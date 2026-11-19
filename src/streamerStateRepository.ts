@@ -35,6 +35,8 @@ export class StreamerStateRepository {
                 bot_token TEXT,
                 permissions TEXT,
                 is_active INTEGER DEFAULT 1,
+                notify_twitch INTEGER DEFAULT 1,
+                notify_youtube INTEGER DEFAULT 0,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         `);
@@ -47,7 +49,9 @@ export class StreamerStateRepository {
                 bot_token TEXT,
                 channel_id TEXT,
                 label TEXT,
-                is_active INTEGER DEFAULT 1
+                is_active INTEGER DEFAULT 1,
+                notify_twitch INTEGER DEFAULT 1,
+                notify_youtube INTEGER DEFAULT 0
             )
         `);
 
@@ -90,12 +94,28 @@ export class StreamerStateRepository {
         `);
 
         this.db.exec(`
-            CREATE TABLE IF NOT EXISTS application_logs (
+            CREATE TABLE IF NOT EXISTS youtube_channels (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
-                type TEXT,
-                message TEXT,
-                level TEXT DEFAULT 'INFO'
+                streamer_id TEXT,
+                channel_id TEXT,
+                channel_name TEXT,
+                url TEXT,
+                order_index INTEGER DEFAULT 0,
+                is_visible INTEGER DEFAULT 1,
+                notifications_enabled INTEGER DEFAULT 1,
+                last_notified_video_id TEXT,
+                FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
+            )
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS streamer_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                streamer_id TEXT,
+                label TEXT,
+                url TEXT,
+                order_index INTEGER DEFAULT 0,
+                FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
             )
         `);
 
@@ -171,6 +191,14 @@ export class StreamerStateRepository {
             console.log('[StreamerStateRepository] Migrating: Adding is_active column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN is_active INTEGER DEFAULT 1');
         }
+        if (!discordColumnNames.includes('notify_twitch')) {
+            console.log('[StreamerStateRepository] Migrating: Adding notify_twitch column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_twitch INTEGER DEFAULT 1');
+        }
+        if (!discordColumnNames.includes('notify_youtube')) {
+            console.log('[StreamerStateRepository] Migrating: Adding notify_youtube column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_youtube INTEGER DEFAULT 0');
+        }
 
         const trackedColumns = this.db.prepare('PRAGMA table_info(tracked_entities)').all() as any[];
         const trackedColumnNames = trackedColumns.map(col => col.name);
@@ -194,6 +222,14 @@ export class StreamerStateRepository {
         if (!mattermostColumnNames.includes('is_active')) {
             console.log('[StreamerStateRepository] Migrating: Adding is_active column to mattermost_configs...');
             this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN is_active INTEGER DEFAULT 1');
+        }
+        if (!mattermostColumnNames.includes('notify_twitch')) {
+            console.log('[StreamerStateRepository] Migrating: Adding notify_twitch column to mattermost_configs...');
+            this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_twitch INTEGER DEFAULT 1');
+        }
+        if (!mattermostColumnNames.includes('notify_youtube')) {
+            console.log('[StreamerStateRepository] Migrating: Adding notify_youtube column to mattermost_configs...');
+            this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_youtube INTEGER DEFAULT 0');
         }
 
     }

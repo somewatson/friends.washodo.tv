@@ -13,6 +13,8 @@ import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
 import { UmamiAnalytics } from './services/umami.service';
 import { Logger } from './services/logger.service';
+import { YouTubeStateRepository } from './youtubeStateRepository';
+import { YouTubeNotificationService } from './services/youtube.notification.service';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -184,6 +186,10 @@ class WashodoWardApp {
             await stateRepo.init();
             this.stateRepo = stateRepo;
 
+            // Initialize YouTube State Repository
+            const ytRepo = new YouTubeStateRepository();
+            await ytRepo.init();
+
             // Initialize Logger
             Logger.init(stateRepo);
             await Logger.info('BOOT', 'Application bootstrapping started...');
@@ -201,10 +207,15 @@ class WashodoWardApp {
             const discordNotifier = new DiscordNotifier(stateRepo, twitchClient);
             const twitchChatClient = new TwitchChatClient(stateRepo, twitchClient);
             
+            // Initialize YouTube Notification Service
+            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier);
+
             // Store them for the API server/forced broadcast
             (this as any).mattermostNotifier = mattermostNotifier;
             (this as any).discordNotifier = discordNotifier;
             (this as any).twitchChatClient = twitchChatClient;
+            (this as any).ytRepo = ytRepo;
+            (this as any).ytNotificationService = ytNotificationService;
 
             // Start Discord in the background so it doesn't block Mattermost/Twitch bootstrap
             discordNotifier.start().catch(err => {
@@ -224,11 +235,17 @@ class WashodoWardApp {
             // Set up the cron job with the initialized services
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
             cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo));
+            
+            // Schedule YouTube check every 30 minutes
+            cron.schedule('*/30 * * * *', () => ytNotificationService.checkAllChannels());
 
             // Schedule broadcasts once on bootstrap
             await this.scheduleBroadcasts(mattermostNotifier, discordNotifier, twitchChatClient);
 
             await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo);
+            
+            // Initial YouTube check on startup
+            await ytNotificationService.checkAllChannels();
 
             console.log(`Twitch Notifier started. Polling every ${intervalStr}`);
         } catch (error) {

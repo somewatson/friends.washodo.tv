@@ -52,22 +52,22 @@ export class MattermostNotifier {
     }).filter((s): s is ServerConfig => s !== null);
   }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = ''): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE'): Promise<void> {
       await this.initializeServers();
       console.log(`[MattermostNotifier] notify called for ${streamer.user_name}. Servers found: ${this.servers.length}`);
       if (this.servers.length === 0) {
         console.warn('[MattermostNotifier] No servers configured in database or MATTERMOST_BOTS');
         return;
       }
-
+    
     const statusText = isRecurring ? 'is STILL LIVE!' : 'is now LIVE!';
     const prefix = isRecurring ? '🔔 *Reminder:* ' : '';
     const envPrefix = getEnvPrefix();
-
+    
     const thumbnail = streamer.thumbnail_url 
       ? streamer.thumbnail_url.replace('{width}', '400').replace('{height}', '225') 
       : '';
-
+    
     // Process servers sequentially to avoid unbounded concurrency and DB pressure
     for (const server of this.servers) {
       if (!server.isActive) {
@@ -76,11 +76,16 @@ export class MattermostNotifier {
         }
         continue;
       }
+
+      // Route based on event type
+      if (eventType === 'TWITCH_LIVE' && !server.notify_twitch) continue;
+      if (eventType === 'YOUTUBE_VIDEO' && !server.notify_youtube) continue;
+
       try {
         const cooldown = isRecurring 
           ? (parseInt(process.env.RECURRING_NOTIFICATION_MINUTES || '180')) 
           : 0;
-
+    
         const shouldNotify = await this.stateRepo.shouldNotify(
           streamer.user_login, 
           'mattermost', 
@@ -88,16 +93,16 @@ export class MattermostNotifier {
           cooldown
         );
         console.log(`[MattermostNotifier] shouldNotify for ${streamer.user_login} on channel ${server.channelId}: ${shouldNotify}`);
-
+    
         if (!shouldNotify) {
           if (process.env.DEBUG === 'true') {
             console.log(`[MattermostNotifier] Cooldown active for ${streamer.user_login} on ${server.label || server.serverUrl}; skipping.`);
           }
           continue;
         }
-
-        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}\n${thumbnail ? `![Stream Thumbnail](${thumbnail})\n` : ''}Title: ${streamer.title || 'No title provided'}\nLink: https://twitch.tv/${streamer.user_login}${scheduleText ? `\n\n${scheduleText}` : ''}`;
-
+    
+        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}\n${thumbnail ? `![Stream Thumbnail](${thumbnail})\n` : ''}Title: ${streamer.title || 'No title provided'}\nLink: ${streamer.url || `https://twitch.tv/${streamer.user_login}`}${scheduleText ? `\n\n${scheduleText}` : ''}`;
+    
         await withRetry(
           () => axios.post(`${server.serverUrl}/api/v4/posts`, {
             channel_id: server.channelId,
@@ -111,7 +116,7 @@ export class MattermostNotifier {
           (err, attempt) => console.log(`[MattermostNotifier] Retry ${attempt} for ${server.serverUrl} due to: ${err.message}`)
         );
         await this.stateRepo.saveLog('MATTERMOST_NOTIFY', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl}`, 'INFO', 'mattermost', server.channelId);
-
+    
         await this.stateRepo.recordNotification(streamer.user_login, 'mattermost', server.channelId);
       } catch (error: any) {
         const logKey = `mattermost_error_${server.serverUrl}`;

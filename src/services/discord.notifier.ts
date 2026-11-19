@@ -24,7 +24,9 @@ export class DiscordNotifier {
                 this.configs = integrations.map((i: any) => ({
                     token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
                     channelId: i.channel_id,
-                    isActive: Boolean(i.is_active)
+                    isActive: Boolean(i.is_active),
+                    notifyTwitch: Boolean(i.notify_twitch),
+                    notifyYoutube: Boolean(i.notify_youtube)
                 })).filter((c: any) => c.token && c.channelId);
 
                 if (this.configs.length > 0) {
@@ -44,7 +46,7 @@ export class DiscordNotifier {
                 console.warn(`[DiscordNotifier] Invalid server config found in env: ${str}`);
                 return null;
             }
-            return { token, channelId, isActive: true };
+            return { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false };
         }).filter((c): c is DiscordConfig => c !== null);
     }
 
@@ -185,7 +187,7 @@ export class DiscordNotifier {
         }
     }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = ''): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE'): Promise<void> {
         if (this.configs.length === 0) {
             console.warn('[DiscordNotifier] No servers configured in database or DISCORD_BOTS');
             return;
@@ -203,6 +205,11 @@ export class DiscordNotifier {
                 }
                 continue;
             }
+
+            // Route based on event type
+            if (eventType === 'TWITCH_LIVE' && !config.notifyTwitch) continue;
+            if (eventType === 'YOUTUBE_VIDEO' && !config.notifyYoutube) continue;
+
             try {
                 const cooldown = isRecurring
                     ? (parseInt(process.env.RECURRING_NOTIFICATION_MINUTES || '180'))
@@ -233,9 +240,9 @@ export class DiscordNotifier {
                             token: config.token,
                             channelId: config.channelId,
                             embed: {
-                                color: 0xFF0000,
+                                color: eventType === 'TWITCH_LIVE' ? 0xFF0000 : 0xFF0000, // Can customize color for YT
                                 title: `${getEnvPrefix()}${streamer.user_name} ${statusText}`,
-                                description: `**Title:** ${streamer.title || 'No title provided'}\n**Link:** https://twitch.tv/${streamer.user_login}`,
+                                 description: `**Title:** ${streamer.title || "No title provided"}\n**Link:** ${streamer.url || "https://twitch.tv/" + streamer.user_login}`,
                                 thumbnail: thumbnail || null
                             }
                         });

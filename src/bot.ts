@@ -135,6 +135,33 @@ async function runBot() {
     client.on('messageCreate', async (message) => {
         if (message.author.bot) return;
         
+        const content = message.content.toLowerCase();
+        
+        // Handle !youtube <name> command
+        if (content.startsWith('!youtube ')) {
+            const username = content.split(' ')[1]?.trim();
+            if (!username) {
+                return message.reply('Please provide a username. Example: `!youtube shodesu`');
+            }
+
+            try {
+                const ytRepo = new (require('./youtubeStateRepository').YouTubeStateRepository)();
+                await ytRepo.init();
+                const channels = await ytRepo.getChannelsByStreamer(username);
+                const visibleChannels = channels.filter((c: any) => c.is_visible);
+
+                if (visibleChannels.length === 0) {
+                    return message.reply(`No public YouTube channels found for **${username}**.`);
+                }
+
+                const links = visibleChannels.map((c: any) => `**${c.channel_name}**: ${c.url}`).join('\\n');
+                return message.reply(`📺 **YouTube Channels for ${username}:**\\n${links}`);
+            } catch (error) {
+                console.error(`[DiscordBot] Error handling !youtube command:`, error);
+                return message.reply('An error occurred while fetching YouTube channels.');
+            }
+        }
+        
         // Log mentions of the bot for observability
         if (message.mentions.has(client.user!)) {
             const channelName = (message.channel as any).name || 'Unknown';

@@ -1,0 +1,117 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export interface YouTubeChannel {
+    id: number;
+    streamer_id: string;
+    channel_id: string;
+    channel_name: string;
+    url: string;
+    order_index: number;
+    is_visible: boolean;
+    notifications_enabled: boolean;
+    last_notified_video_id: string | null;
+}
+
+export interface StreamerLink {
+    id: number;
+    streamer_id: string;
+    label: string;
+    url: string;
+    order_index: number;
+}
+
+export class YouTubeStateRepository {
+    private db: DatabaseSync | null = null;
+    private dbPath = process.env.DATABASE_PATH || './data/streamers.db';
+
+    async init() {
+        this.db = new DatabaseSync(this.dbPath);
+    }
+
+    async getChannelsByStreamer(username: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM youtube_channels WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as YouTubeChannel[];
+    }
+
+    async getEnabledChannels() {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM youtube_channels WHERE notifications_enabled = 1').all() as YouTubeChannel[];
+    }
+
+    async saveChannel(channel: Partial<YouTubeChannel>) {
+        if (!this.db) throw new Error('Database not initialized');
+        
+        if (channel.id) {
+            this.db.prepare(`
+                UPDATE youtube_channels 
+                SET channel_id = ?, channel_name = ?, url = ?, order_index = ?, is_visible = ?, notifications_enabled = ?, last_notified_video_id = ?
+                WHERE id = ?
+            `).run(
+                channel.channel_id, 
+                channel.channel_name, 
+                channel.url, 
+                channel.order_index, 
+                channel.is_visible ? 1 : 0, 
+                channel.notifications_enabled ? 1 : 0, 
+                channel.last_notified_video_id, 
+                channel.id
+            );
+        } else {
+            const maxOrder = this.db.prepare('SELECT MAX(order_index) as max FROM youtube_channels WHERE streamer_id = ?').get(channel.streamer_id) as { max: number } | null;
+            const nextOrder = (maxOrder?.max || 0) + 1;
+            
+            this.db.prepare(`
+                INSERT INTO youtube_channels (streamer_id, channel_id, channel_name, url, order_index, is_visible, notifications_enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            `).run(
+                channel.streamer_id?.toLowerCase(),
+                channel.channel_id,
+                channel.channel_name,
+                channel.url,
+                nextOrder,
+                channel.is_visible !== false ? 1 : 0,
+                channel.notifications_enabled !== false ? 1 : 0
+            );
+        }
+    }
+
+    async removeChannel(id: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('DELETE FROM youtube_channels WHERE id = ?').run(id);
+    }
+
+    async updateChannelVideoId(channelId: number, videoId: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_channels SET last_notified_video_id = ? WHERE id = ?').run(videoId, channelId);
+    }
+
+    async getLinksByStreamer(username: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as StreamerLink[];
+    }
+
+    async saveLink(link: Partial<StreamerLink>) {
+        if (!this.db) throw new Error('Database not initialized');
+        
+        if (link.id) {
+            this.db.prepare(`
+                UPDATE streamer_links 
+                SET label = ?, url = ?, order_index = ?
+                WHERE id = ?
+            `).run(link.label, link.url, link.order_index, link.id);
+        } else {
+            const maxOrder = this.db.prepare('SELECT MAX(order_index) as max FROM streamer_links WHERE streamer_id = ?').get(link.streamer_id) as { max: number } | null;
+            const nextOrder = (maxOrder?.max || 0) + 1;
+            
+            this.db.prepare(`
+                INSERT INTO streamer_links (streamer_id, label, url, order_index)
+                VALUES (?, ?, ?, ?)
+            `).run(link.streamer_id?.toLowerCase(), link.label, link.url, nextOrder);
+        }
+    }
+
+    async removeLink(id: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('DELETE FROM streamer_links WHERE id = ?').run(id);
+    }
+}

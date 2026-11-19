@@ -178,6 +178,125 @@ export class ApiServer {
         if (interactiveApp) {
             this.app.use(interactiveApp);
         }
+        
+        // Inject dependencies for API access
+        const ytRepo = (this.mainApp as any).ytRepo;
+        const ytClient = (this.mainApp as any).ytNotificationService?.ytClient || new (require('./clients/youtube.client').YouTubeClient)();
+
+        this.app.get('/api/streamer/:username/profile', async (req, res) => {
+            const username = req.params.username.toLowerCase();
+            try {
+                const channels = await ytRepo.getChannelsByStreamer(username);
+                const links = await ytRepo.getLinksByStreamer(username);
+                res.json({
+                    username,
+                    youtube_channels: channels.filter(c => c.is_visible),
+                    links
+                });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to fetch streamer profile data', details: error.message });
+            }
+        });
+
+        this.app.get('/api/admin/streamers/:username/youtube', async (req, res) => {
+            try {
+                const username = req.params.username.toLowerCase();
+                const channels = await ytRepo.getChannelsByStreamer(username);
+                res.json(channels);
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to fetch YouTube channels', details: error.message });
+            }
+        });
+
+        this.app.post('/api/admin/streamers/:username/youtube', async (req, res) => {
+            try {
+                const username = req.params.username.toLowerCase();
+                const channelData = req.body;
+                await ytRepo.saveChannel({ ...channelData, streamer_id: username });
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to save YouTube channel', details: error.message });
+            }
+        });
+
+        this.app.delete('/api/admin/streamers/:username/youtube/:id', async (req, res) => {
+            try {
+                await ytRepo.removeChannel(parseInt(req.params.id));
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to remove YouTube channel', details: error.message });
+            }
+        });
+
+        this.app.post('/api/admin/streamers/:username/youtube/reorder', async (req, res) => {
+            try {
+                const { order } = req.body;
+                if (!Array.isArray(order)) return res.status(400).json({ error: 'Invalid order format' });
+                
+                for (const item of order) {
+                    await ytRepo.saveChannel({ id: item.id, order_index: item.order_index });
+                }
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to reorder YouTube channels', details: error.message });
+            }
+        });
+
+        this.app.post('/api/admin/streamers/:username/youtube/fetch', async (req, res) => {
+            try {
+                const { channelId } = req.body;
+                if (!channelId) return res.status(400).json({ error: 'channelId is required' });
+                
+                const details = await ytClient.fetchChannelDetails(channelId);
+                res.json(details);
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to fetch YouTube channel details', details: error.message });
+            }
+        });
+
+        this.app.get('/api/admin/streamers/:username/links', async (req, res) => {
+            try {
+                const username = req.params.username.toLowerCase();
+                const links = await ytRepo.getLinksByStreamer(username);
+                res.json(links);
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to fetch streamer links', details: error.message });
+            }
+        });
+
+        this.app.post('/api/admin/streamers/:username/links', async (req, res) => {
+            try {
+                const username = req.params.username.toLowerCase();
+                const linkData = req.body;
+                await ytRepo.saveLink({ ...linkData, streamer_id: username });
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to save link', details: error.message });
+            }
+        });
+
+        this.app.delete('/api/admin/streamers/:username/links/:id', async (req, res) => {
+            try {
+                await ytRepo.removeLink(parseInt(req.params.id));
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to remove link', details: error.message });
+            }
+        });
+
+        this.app.post('/api/admin/streamers/:username/links/reorder', async (req, res) => {
+            try {
+                const { order } = req.body;
+                if (!Array.isArray(order)) return res.status(400).json({ error: 'Invalid order format' });
+                
+                for (const item of order) {
+                    await ytRepo.saveLink({ id: item.id, order_index: item.order_index });
+                }
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to reorder links', details: error.message });
+            }
+        });
 
         // Warden Login
         this.app.get('/warden-gate', (req, res) => {
