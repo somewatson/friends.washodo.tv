@@ -84,21 +84,25 @@ async function createBrowser(browserlessUrl, token) {
       process.exit(1);
     }
     console.log(`✅ Tunnel is healthy.`);
-  } else {
-    console.log(`🌐 Spinning up a programmatic Cloudflare tunnel on port ${PORT}...`);
-    try {
-      tunnel = Tunnel.quick(`http://localhost:${PORT}`);
-      targetUrl = await new Promise((resolve) => tunnel.once('url', resolve));
-      targetUrl = targetUrl.replace(/\/$/, '');
-      console.log(`✅ Cloudflare Tunnel active: ${targetUrl}`);
-      
-      await new Promise((resolve) => tunnel.once('connected', resolve));
-      console.log(`✅ Tunnel connection established.`);
-    } catch (err) {
-      console.error(`❌ Failed to create tunnel: ${err.message}`);
-      process.exit(1);
+    } else {
+      console.log(`🌐 Spinning up a programmatic Cloudflare tunnel on port ${PORT}...`);
+      try {
+        tunnel = Tunnel.quick(`http://localhost:${PORT}`);
+        targetUrl = await new Promise((resolve) => tunnel.once("url", resolve));
+        targetUrl = targetUrl.replace(/\/$/, "");
+        console.log(`✅ Cloudflare Tunnel active: ${targetUrl}`);
+        
+        await new Promise((resolve) => tunnel.once("connected", resolve));
+        console.log(`✅ Tunnel connection established.`);
+        
+        console.log(`⏳ Waiting 10s for DNS propagation...`);
+        await new Promise(resolve => setTimeout(resolve, 10000));
+        console.log(`✅ DNS warm-up complete.`);
+      } catch (err) {
+        console.error(`❌ Failed to create tunnel: ${err.message}`);
+        process.exit(1);
+      }
     }
-  }
 
   const viewports = [
     { name: 'desktop', width: 1920, height: 1080 },
@@ -109,7 +113,7 @@ async function createBrowser(browserlessUrl, token) {
 
   const routes = [
     { path: '/warden/streamers', name: 'streamers', waitSelector: '.streamer-card, #streamers-table' },
-    { path: '/warden/streamer-details', name: 'streamer-details', waitSelector: '.detail-header, .section' },
+    { path: '/warden/streamer-details', name: 'streamer-details', waitSelector: '.section' },
     { path: '/warden/discord', name: 'discord', waitSelector: '.card' },
     { path: '/warden/discord-logs', name: 'discord-logs', waitSelector: '.interaction-card, #discord-logs-container' },
     { path: '/warden/mattermost', name: 'mattermost', waitSelector: '.card' },
@@ -204,17 +208,20 @@ async function createBrowser(browserlessUrl, token) {
                 }
               }
 
-              if (route.name === 'streamer-details') {
-                // To capture details, we must first go to streamers list and click a detail button
-                await page.goto(`${targetUrl}/warden/streamers`, { waitUntil: 'networkidle' });
-                await page.waitForSelector('.btn-primary', { timeout: 10000 });
-                
-                // Use a simple click and wait for the selector of the detail page
-                await page.click('.btn-primary');
-                await page.waitForSelector('.detail-header, .section', { timeout: 15000 });
-              } else {
-                const navLink = page.locator(`a[href*=\"${route.path}\"]`);
-                await navLink.click({ timeout: 5000, force: true });
+                if (route.name === "streamer-details") {
+                  // To capture details, we must first go to streamers list and click a detail button
+                  try {
+                    await page.goto(`${targetUrl}/warden/streamers`, { waitUntil: "domcontentloaded", timeout: 15000 });
+                  } catch (e) {
+                    if (!e.message.includes("interrupted")) throw e;
+                  }
+                  
+                  const gearBtn = page.locator('button[title="Manage Profile"]').filter({ visible: true }).first();
+                  await gearBtn.waitFor({ state: "visible", timeout: 10000 });
+                  await gearBtn.click();
+                  
+                  await page.waitForSelector(".section", { timeout: 15000 });
+                } else {
                 await page.waitForLoadState('domcontentloaded');
               }
             } catch (clickErr) {

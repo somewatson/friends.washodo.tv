@@ -91,7 +91,7 @@ async function renderStreamers(container) {
         }).join('');
 
         // Render mobile cards
-        const mobileList = document.getElementById('streamers-mobile-list');
+        const mobileList = document.getElementById("streamers-mobile-list");
         if (mobileList) {
             mobileList.innerHTML = data.map(s => {
                 const profilePic = s.profileImage || s.profile_image_url;
@@ -99,40 +99,52 @@ async function renderStreamers(container) {
                 <div class="streamer-card">
                     <div class="card-header">
                         <div style="display: flex; align-items: center; gap: 12px;">
-                            ${profilePic ? `<img src="${profilePic}" class="guild-icon" alt="">` : `<div class="guild-icon-placeholder" style="--pill-color: var(--vibe-${s.category === 'streamer' ? 'partner' : s.category})">${s.username?.charAt(0).toUpperCase() || '?'}</div>`}
+                            ${profilePic ? `<img src="${profilePic}" class="guild-icon" alt="">` : `<div class="guild-icon-placeholder" style="--pill-color: var(--vibe-${s.category === "streamer" ? "partner" : s.category})">${s.username?.charAt(0).toUpperCase() || "?"}</div>`}
                             <div style="display: flex; flex-direction: column;">
                                 <strong style="color: white;">${s.username}</strong>
                                 <span style="font-size: 0.8em; color: #888;">${s.followerCount.toLocaleString()} followers</span>
                             </div>
                         </div>
-                        <span class="status-pill pill-category" style="--pill-color: var(--vibe-${s.category === 'streamer' ? 'partner' : s.category})">${s.category}</span>
+                        <span class="status-pill pill-category" style="--pill-color: var(--vibe-${s.category === "streamer" ? "partner" : s.category})">${s.category}</span>
                     </div>
                     <div class="card-body">
                         <div class="card-toggle-row">
                             <label class="toggle-item">
                                 <span class="toggle-label">Notifications</span>
                                 <label class="switch">
-                                    <input type="checkbox" ${s.notify_enabled ? 'checked' : ''} onchange="toggleStreamerNotify('${s.username}', this.checked)">
+                                    <input type="checkbox" ${s.notify_enabled ? "checked" : ""} onchange="toggleStreamerNotify('${s.username}', this.checked)">
                                     <span class="slider"></span>
                                 </label>
                             </label>
                             <label class="toggle-item">
                                 <span class="toggle-label">Visibility</span>
                                 <label class="switch">
-                                    <input type="checkbox" ${s.show_on_page ? 'checked' : ''} onchange="toggleStreamerShow('${s.username}', this.checked)">
+                                    <input type="checkbox" ${s.show_on_page ? "checked" : ""} onchange="toggleStreamerShow('${s.username}', this.checked)">
                                     <span class="slider"></span>
                                 </label>
                             </label>
                         </div>
                         <div class="card-actions">
                             <button class="btn-success" onclick="forceNotify('${s.username}')">⚡ Force Notify</button>
+                            <button class="btn-primary" onclick="renderStreamerDetails('${s.username}')" title="Manage Profile">⚙️</button>
                             <button class="btn-danger" onclick="removeStreamer('${s.username}')">Remove</button>
                         </div>
                     </div>
                 </div>
             `;
-        }).join('');
+            }).join("");
         }
+        
+        // Explicitly handle view toggle for robustness
+        const updateView = () => {
+            const isMobile = window.innerWidth < 768;
+            const table = document.querySelector(".table-responsive");
+            const mobile = document.getElementById("streamers-mobile-list");
+            if (table) table.style.display = isMobile ? "none" : "block";
+            if (mobile) mobile.style.display = isMobile ? "block" : "none";
+        };
+        window.addEventListener("resize", updateView);
+        updateView();
         
         new Sortable(tbody, {
             animation: 150,
