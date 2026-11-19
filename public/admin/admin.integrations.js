@@ -27,6 +27,7 @@ async function renderDiscord(container) {
                             <th>Members</th>
                             <th>Owner</th>
                             <th>Active</th>
+                            <th>YouTube</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -66,6 +67,12 @@ async function renderDiscord(container) {
                 <td class="col-toggle text-center">
                     <label class="switch">
                         <input type="checkbox" ${d.is_active ? 'checked' : ''} onchange="toggleDiscord('${d.guild_id}', this.checked)">
+                        <span class="slider"></span>
+                    </label>
+                </td>
+                <td class="col-toggle text-center">
+                    <label class="switch">
+                        <input type="checkbox" ${d.notify_youtube ? 'checked' : ''} onchange="toggleDiscordYoutube('${d.guild_id}', this.checked)">
                         <span class="slider"></span>
                     </label>
                 </td>
@@ -244,6 +251,15 @@ async function toggleDiscord(guildId, active) {
     }
 }
 
+async function toggleDiscordYoutube(guildId, active) {
+    try {
+        await api('/api/admin/discord/toggle-youtube', 'POST', { guildId, active });
+        notify('Discord YouTube notification setting updated!');
+    } catch (e) {
+        notify('Failed to update Discord YouTube status: ' + e.message, 'error');
+    }
+}
+
 async function renderMattermost(container) {
     container.innerHTML = `
         <div class="card">
@@ -263,6 +279,7 @@ async function renderMattermost(container) {
                             <th>URL</th>
                             <th>Channel</th>
                             <th>Active</th>
+                            <th>YouTube</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -302,6 +319,12 @@ async function renderMattermost(container) {
                 <td class="col-toggle text-center">
                     <label class="switch">
                         <input type="checkbox" ${m.is_active ? 'checked' : ''} onchange="toggleMattermost(${m.id}, this.checked)">
+                        <span class="slider"></span>
+                    </label>
+                </td>
+                <td class="col-toggle text-center">
+                    <label class="switch">
+                        <input type="checkbox" ${m.notify_youtube ? 'checked' : ''} onchange="toggleMattermostYoutube(${m.id}, this.checked)">
                         <span class="slider"></span>
                     </label>
                 </td>
@@ -360,6 +383,15 @@ async function toggleMattermost(id, active) {
         notify('Mattermost configuration status updated!');
     } catch (e) {
         notify('Failed to update Mattermost status: ' + e.message, 'error');
+    }
+}
+
+async function toggleMattermostYoutube(id, active) {
+    try {
+        await api('/api/admin/mattermost/toggle-youtube', 'POST', { id, active });
+        notify('Mattermost YouTube notification setting updated!');
+    } catch (e) {
+        notify('Failed to update Mattermost YouTube status: ' + e.message, 'error');
     }
 }
 

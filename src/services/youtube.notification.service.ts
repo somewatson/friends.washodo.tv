@@ -21,6 +21,13 @@ export class YouTubeNotificationService {
     }
 
     async checkAllChannels() {
+        if (!this.ytClient['apiKey']) {
+            if (process.env.DEBUG === 'true') {
+                console.log('[YouTubeNotificationService] Skipping scan because YOUTUBE_API_KEY is missing.');
+            }
+            return;
+        }
+
         console.log('[YouTubeNotificationService] Starting scan of enabled YouTube channels...');
         const channels = await this.ytRepo.getEnabledChannels();
         
@@ -43,7 +50,7 @@ export class YouTubeNotificationService {
                     // 4. Update last notified ID
                     await this.ytRepo.updateChannelVideoId(channel.id, latestVideo.videoId);
                 }
-            } catch (err: { message: string }) {
+            } catch (err: any) {
                 console.error(`[YouTubeNotificationService] Error checking channel ${channel.channel_name}: ${err.message}`);
             }
         }

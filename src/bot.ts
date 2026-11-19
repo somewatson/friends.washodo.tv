@@ -155,7 +155,7 @@ async function runBot() {
                 }
 
                 const links = visibleChannels.map((c: any) => `**${c.channel_name}**: ${c.url}`).join('\\n');
-                return message.reply(`📺 **YouTube Channels for ${username}:**\\n${links}`);
+                return message.reply(`📺 **YouTube Channels for ${username}:**\n${links}`);
             } catch (error) {
                 console.error(`[DiscordBot] Error handling !youtube command:`, error);
                 return message.reply('An error occurred while fetching YouTube channels.');

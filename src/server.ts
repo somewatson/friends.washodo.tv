@@ -190,7 +190,7 @@ export class ApiServer {
                 const links = await ytRepo.getLinksByStreamer(username);
                 res.json({
                     username,
-                    youtube_channels: channels.filter(c => c.is_visible),
+                    youtube_channels: channels.filter((c: any) => c.is_visible),
                     links
                 });
             } catch (error: any) {
@@ -1029,6 +1029,8 @@ export class ApiServer {
             try {
                 const liveList = await this.twitch.getLiveStreamers([username]);
                 const userList = await this.twitch.getUsers([username]);
+                const youtubeChannels = (await ytRepo.getChannelsByStreamer(username)).filter((c: any) => c.is_visible);
+                const links = await ytRepo.getLinksByStreamer(username);
                 const stream = liveList[0];
                 const user = userList[0];
                 const isLive = !!stream;
@@ -1060,6 +1062,31 @@ export class ApiServer {
                             ${tagline ? `<div class="detail-tagline">${tagline}</div>` : ''}
                             <a href="${twitchUrl}" target="_blank" class="detail-watch-button">Watch on Twitch</a>
                         </div>
+                        ${youtubeChannels.length > 0 || links.length > 0 ? `
+                        <div class="detail-links">
+                            ${youtubeChannels.length > 0 ? `
+                                <div class="links-section">
+                                    <h3>YouTube Channels</h3>
+                                    <div class="links-grid">
+                                        ${youtubeChannels.map((ch: any) => `
+                                            <a href="${ch.url}" target="_blank" class="link-card">
+                                                <span>${ch.channel_name}</span>
+                                            </a>
+                                        `).join('')}
+                                    </div>
+                                </div>` : ''}
+                            ${links.length > 0 ? `
+                                <div class="links-section">
+                                    <h3>Other Links</h3>
+                                    <div class="links-grid">
+                                        ${links.map((link: any) => `
+                                            <a href="${link.url}" target="_blank" class="link-card">
+                                                <span>${link.label}</span>
+                                            </a>
+                                        `).join('')}
+                                    </div>
+                                </div>` : ''}
+                        </div>` : ''}
                         <div class="detail-footer">
                             <a href="/" class="detail-back-link">← Back to all streamers</a>
                         </div>

@@ -8,6 +8,8 @@ interface ServerConfig {
   botToken: string;
   channelId: string;
   isActive: boolean;
+  notifyTwitch?: boolean;
+  notifyYoutube?: boolean;
   label?: string;
 }
 
@@ -30,6 +32,8 @@ export class MattermostNotifier {
             botToken: cfg.bot_token,
             channelId: cfg.channel_id,
             isActive: Boolean(cfg.is_active),
+            notifyTwitch: Boolean(cfg.notify_twitch),
+            notifyYoutube: Boolean(cfg.notify_youtube),
             label: cfg.label
           }));
           return;
@@ -78,8 +82,8 @@ export class MattermostNotifier {
       }
 
       // Route based on event type
-      if (eventType === 'TWITCH_LIVE' && !server.notify_twitch) continue;
-      if (eventType === 'YOUTUBE_VIDEO' && !server.notify_youtube) continue;
+      if (eventType === 'TWITCH_LIVE' && !server.notifyTwitch) continue;
+      if (eventType === 'YOUTUBE_VIDEO' && !server.notifyYoutube) continue;
 
       try {
         const cooldown = isRecurring 

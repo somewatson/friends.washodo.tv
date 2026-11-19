@@ -170,14 +170,16 @@ async function bootstrap() {
         const configs: DiscordConfig[] = integrations.map((i: any) => ({
             token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
             channelId: i.channel_id,
-            isActive: Boolean(i.is_active)
-        })).filter((c: any) => c.token && c.channelId);
+            isActive: Boolean(i.is_active),
+            notifyTwitch: Boolean(i.notify_twitch),
+            notifyYoutube: Boolean(i.notify_youtube)
+        })).filter((c: any) => c.token && c.channelId) as DiscordConfig[];
 
         // Also include env bots
         const discordEnv = process.env.DISCORD_BOTS || '';
         const envConfigs = discordEnv.split(',').filter(Boolean).map(str => {
             const [token, channelId] = str.split('|');
-            return (token && channelId) ? { token, channelId, isActive: true } : null;
+            return (token && channelId) ? { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false } : null;
         }).filter((c): c is DiscordConfig => c !== null);
 
         const allConfigs = [...configs, ...envConfigs];

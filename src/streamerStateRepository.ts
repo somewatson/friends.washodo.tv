@@ -528,6 +528,59 @@ export class StreamerStateRepository {
         return this.db.prepare('SELECT * FROM discord_logs ORDER BY timestamp DESC LIMIT ?').all(limit) as any[];
     }
 
+    async getChannelsByStreamer(username: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM youtube_channels WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as any[];
+    }
+
+    async saveChannel(channel: { id?: number, streamer_id: string, channel_id: string, channel_name: string, url: string, order_index?: number, is_visible?: number, notifications_enabled?: number, last_notified_video_id?: string }) {
+        if (!this.db) throw new Error('Database not initialized');
+        if (channel.id) {
+            this.db.prepare(`
+                UPDATE youtube_channels 
+                SET channel_id = ?, channel_name = ?, url = ?, order_index = ?, is_visible = ?, notifications_enabled = ?, last_notified_video_id = ?
+                WHERE id = ?
+            `).run(channel.channel_id, channel.channel_name, channel.url, channel.order_index ?? 0, channel.is_visible ?? 1, channel.notifications_enabled ?? 1, channel.last_notified_video_id ?? null, channel.id);
+        } else {
+            this.db.prepare(`
+                INSERT INTO youtube_channels (streamer_id, channel_id, channel_name, url, order_index, is_visible, notifications_enabled) 
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            `).run(channel.streamer_id.toLowerCase(), channel.channel_id, channel.channel_name, channel.url, channel.order_index ?? 0, channel.is_visible ?? 1, channel.notifications_enabled ?? 1);
+        }
+    }
+
+    async removeChannel(id: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('DELETE FROM youtube_channels WHERE id = ?').run(id);
+    }
+
+    async getLinksByStreamer(username: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as any[];
+    }
+
+    async saveLink(link: { id?: number, streamer_id: string, label: string, url: string, order_index?: number }) {
+        if (!this.db) throw new Error('Database not initialized');
+        if (link.id) {
+            this.db.prepare(`
+                UPDATE streamer_links 
+                SET label = ?, url = ?, order_index = ?
+                WHERE id = ?
+            `).run(link.label, link.url, link.order_index ?? 0, link.id);
+        } else {
+            this.db.prepare(`
+                INSERT INTO streamer_links (streamer_id, label, url, order_index) 
+                VALUES (?, ?, ?, ?)
+            `).run(link.streamer_id.toLowerCase(), link.label, link.url, link.order_index ?? 0);
+        }
+    }
+
+    async removeLink(id: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('DELETE FROM streamer_links WHERE id = ?').run(id);
+    }
+
+
     async getDiscordIntegration(guildId: string) {
         if (!this.db) throw new Error('Database not initialized');
         const row = this.db.prepare('SELECT * FROM discord_integrations WHERE guild_id = ?').get(guildId);

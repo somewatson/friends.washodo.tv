@@ -109,6 +109,7 @@ async function createBrowser(browserlessUrl, token) {
 
   const routes = [
     { path: '/warden/streamers', name: 'streamers', waitSelector: '.streamer-card, #streamers-table' },
+    { path: '/warden/streamer-details', name: 'streamer-details', waitSelector: '.detail-header, .section' },
     { path: '/warden/discord', name: 'discord', waitSelector: '.card' },
     { path: '/warden/discord-logs', name: 'discord-logs', waitSelector: '.interaction-card, #discord-logs-container' },
     { path: '/warden/mattermost', name: 'mattermost', waitSelector: '.card' },
@@ -202,11 +203,28 @@ async function createBrowser(browserlessUrl, token) {
                   await page.waitForTimeout(500);
                 }
               }
-              const navLink = page.locator(`a[href*=\"${route.path}\"]`);
-              await navLink.click({ timeout: 5000, force: true });
-              await page.waitForLoadState('domcontentloaded');
+
+              if (route.name === 'streamer-details') {
+                // To capture details, we must first go to streamers list and click a detail button
+                await page.goto(`${targetUrl}/warden/streamers`, { waitUntil: 'networkidle' });
+                await page.waitForSelector('.btn-primary', { timeout: 10000 });
+                
+                // Use a simple click and wait for the selector of the detail page
+                await page.click('.btn-primary');
+                await page.waitForSelector('.detail-header, .section', { timeout: 15000 });
+              } else {
+                const navLink = page.locator(`a[href*=\"${route.path}\"]`);
+                await navLink.click({ timeout: 5000, force: true });
+                await page.waitForLoadState('domcontentloaded');
+              }
             } catch (clickErr) {
-              await page.goto(`${targetUrl}${route.path}`, { waitUntil: 'domcontentloaded' });
+              // Only attempt direct navigation if it's NOT the detail view (which is dynamic)
+              if (route.name !== 'streamer-details') {
+                await page.goto(`${targetUrl}${route.path}`, { waitUntil: 'domcontentloaded' });
+              } else {
+                console.error(`❌ Detail view navigation failed: ${clickErr.message}`);
+                throw clickErr;
+              }
             }
 
             try {

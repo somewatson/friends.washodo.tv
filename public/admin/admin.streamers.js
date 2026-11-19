@@ -84,6 +84,7 @@ async function renderStreamers(container) {
                 </td>
                 <td class="text-center">
                     <button class="btn-success" onclick="forceNotify('${s.username}')" title="Force Notify Live">⚡</button>
+                    <button class="btn-primary" onclick="renderStreamerDetails('${s.username}')" title="Manage Profile">⚙️</button>
                     <button class="btn-danger" onclick="removeStreamer('${s.username}')">Remove</button>
                 </td>
             </tr>`;
@@ -236,3 +237,210 @@ function selectUser(username) {
     document.getElementById('streamer-user').value = username;
     document.getElementById('search-results').style.display = 'none';
 }
+
+async function renderStreamerDetails(username) {
+    const container = document.getElementById('content-area');
+    const pageTitle = document.getElementById('page-title');
+    pageTitle.innerText = `Manage Profile: ${username}`;
+
+    container.innerHTML = `
+        <div class="card">
+            <div class="card-header">
+                <button class="btn-secondary" onclick="renderStreamers(document.getElementById('content-area'))">⬅️ Back to List</button>
+            </div>
+            
+            <div class="section">
+                <h3>📺 YouTube Channels</h3>
+                <div class="form-group">
+                    <div class="input-wrapper">
+                        <input type="text" id="yt-id" placeholder="Channel ID">
+                        <button class="btn-success" onclick="fetchYouTubeDetails('${username}')">Fetch</button>
+                    </div>
+                    <div class="input-wrapper">
+                        <input type="text" id="yt-name" placeholder="Channel Name">
+                    </div>
+                    <div class="input-wrapper">
+                        <input type="text" id="yt-url" placeholder="URL">
+                    </div>
+                    <div class="checkbox-group">
+                        <label><input type="checkbox" id="yt-visible" checked> Visible</label>
+                        <label><input type="checkbox" id="yt-notify" checked> Notify</label>
+                    </div>
+                    <button class="btn-primary" onclick="saveYouTubeChannel('${username}')">Save Channel</button>
+                </div>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 40px"></th>
+                                <th>Name</th>
+                                <th>Visibility</th>
+                                <th>Notify</th>
+                                <th style="width: 80px">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="yt-list"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="section" style="margin-top: 40px">
+                <h3>🔗 Custom Links</h3>
+                <div class="form-group">
+                    <div class="input-wrapper">
+                        <input type="text" id="link-label" placeholder="Label (e.g. Twitter)">
+                    </div>
+                    <div class="input-wrapper">
+                        <input type="text" id="link-url" placeholder="URL">
+                    </div>
+                    <button class="btn-primary" onclick="saveLink('${username}')">Save Link</button>
+                </div>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 40px"></th>
+                                <th>Label</th>
+                                <th>URL</th>
+                                <th style="width: 80px">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="link-list"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
+
+    await refreshYouTubeList(username);
+    await refreshLinksList(username);
+}
+
+async function fetchYouTubeDetails(username) {
+    const id = document.getElementById('yt-id').value;
+    if (!id) return notify('Please enter a Channel ID');
+    try {
+        const data = await api(`/api/admin/streamers/${username}/youtube/fetch`, 'POST', { channelId: id });
+        document.getElementById('yt-name').value = data.title || '';
+        document.getElementById('yt-url').value = `https://www.youtube.com/channel/${id}`;
+    } catch (e) {
+        notify('Failed to fetch channel details');
+    }
+}
+
+async function saveYouTubeChannel(username) {
+    const data = {
+        channelId: document.getElementById('yt-id').value,
+        title: document.getElementById('yt-name').value,
+        url: document.getElementById('yt-url').value,
+        is_visible: document.getElementById('yt-visible').checked ? 1 : 0,
+        notifications_enabled: document.getElementById('yt-notify').checked ? 1 : 0
+    };
+    if (!data.channelId) return notify('Channel ID is required');
+    try {
+        await api(`/api/admin/streamers/${username}/youtube`, 'POST', data);
+        notify('Channel saved');
+        await refreshYouTubeList(username);
+    } catch (e) {
+        notify('Error saving channel');
+    }
+}
+
+async function removeYouTubeChannel(username, id) {
+    if (!confirm('Remove this channel?')) return;
+    try {
+        await api(`/api/admin/streamers/${username}/youtube/${id}`, 'DELETE');
+        notify('Channel removed');
+        await refreshYouTubeList(username);
+    } catch (e) {
+        notify('Error removing channel');
+    }
+}
+
+async function refreshYouTubeList(username) {
+    const list = document.getElementById('yt-list');
+    const data = await api(`/api/admin/streamers/${username}/youtube`);
+    if (!data || data.length === 0) {
+        list.innerHTML = `<tr><td colspan="5" class="text-center" style="padding: 20px; color: #888;">No YouTube channels added yet.</td></tr>`;
+        return;
+    }
+    list.innerHTML = data.map(c => `
+        <tr>
+            <td><span class="drag-handle">☰</span></td>
+            <td>${c.title}</td>
+            <td class="text-center">${c.is_visible ? '✅' : '❌'}</td>
+            <td class="text-center">${c.notifications_enabled ? '🔔' : '🔕'}</td>
+            <td><button class="btn-danger" onclick="removeYouTubeChannel('${username}', ${c.id})">Remove</button></td>
+        </tr>
+    `).join('');
+    
+    new Sortable(list, {
+        handle: '.drag-handle',
+        onEnd: async () => {
+            const order = Array.from(list.children).map(row => {
+                const btn = row.querySelector('button');
+                if (!btn) return null;
+                const id = btn.onclick.toString().match(/\d+/)[0];
+                return parseInt(id);
+            }).filter(id => id !== null);
+            await api(`/api/admin/streamers/${username}/youtube/reorder`, 'POST', { order });
+        }
+    });
+}
+
+async function saveLink(username) {
+    const data = {
+        label: document.getElementById('link-label').value,
+        url: document.getElementById('link-url').value
+    };
+    if (!data.label || !data.url) return notify('Label and URL are required');
+    try {
+        await api(`/api/admin/streamers/${username}/links`, 'POST', data);
+        notify('Link saved');
+        await refreshLinksList(username);
+    } catch (e) {
+        notify('Error saving link');
+    }
+}
+
+async function removeLink(username, id) {
+    if (!confirm('Remove this link?')) return;
+    try {
+        await api(`/api/admin/streamers/${username}/links/${id}`, 'DELETE');
+        notify('Link removed');
+        await refreshLinksList(username);
+    } catch (e) {
+        notify('Error removing link');
+    }
+}
+
+async function refreshLinksList(username) {
+    const list = document.getElementById('link-list');
+    const data = await api(`/api/admin/streamers/${username}/links`);
+    if (!data || data.length === 0) {
+        list.innerHTML = `<tr><td colspan="4" class="text-center" style="padding: 20px; color: #888;">No custom links added yet.</td></tr>`;
+        return;
+    }
+    list.innerHTML = data.map(l => `
+        <tr>
+            <td><span class="drag-handle">☰</span></td>
+            <td>${l.label}</td>
+            <td><a href="${l.url}" target="_blank">${l.url}</a></td>
+            <td><button class="btn-danger" onclick="removeLink('${username}', ${l.id})">Remove</button></td>
+        </tr>
+    `).join('');
+
+    new Sortable(list, {
+        handle: '.drag-handle',
+        onEnd: async () => {
+            const order = Array.from(list.children).map(row => {
+                const btn = row.querySelector('button');
+                if (!btn) return null;
+                const id = btn.onclick.toString().match(/\d+/)[0];
+                return parseInt(id);
+            }).filter(id => id !== null);
+            await api(`/api/admin/streamers/${username}/links/reorder`, 'POST', { order });
+        }
+    });
+}
+

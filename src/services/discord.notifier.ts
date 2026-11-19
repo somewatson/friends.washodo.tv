@@ -27,8 +27,8 @@ export class DiscordNotifier {
                     isActive: Boolean(i.is_active),
                     notifyTwitch: Boolean(i.notify_twitch),
                     notifyYoutube: Boolean(i.notify_youtube)
-                })).filter((c: any) => c.token && c.channelId);
-
+                })).filter((c: any) => c.token && c.channelId) as DiscordConfig[];
+ 
                 if (this.configs.length > 0) {
                     return;
                 }
@@ -36,10 +36,10 @@ export class DiscordNotifier {
         } catch (err) {
             console.error(`[DiscordNotifier] Error loading configs from DB: ${err}`);
         }
-
+ 
         const discordEnv = process.env.DISCORD_BOTS || '';
         const configStrings = discordEnv.split(',').filter(Boolean);
-
+ 
         this.configs = configStrings.map(str => {
             const [token, channelId] = str.split('|');
             if (!token || !channelId) {

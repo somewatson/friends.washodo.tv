@@ -30,12 +30,12 @@ export class YouTubeStateRepository {
 
     async getChannelsByStreamer(username: string) {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM youtube_channels WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as YouTubeChannel[];
+        return this.db.prepare('SELECT * FROM youtube_channels WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as unknown as YouTubeChannel[];
     }
 
     async getEnabledChannels() {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM youtube_channels WHERE notifications_enabled = 1').all() as YouTubeChannel[];
+        return this.db.prepare('SELECT * FROM youtube_channels WHERE notifications_enabled = 1').all() as unknown as YouTubeChannel[];
     }
 
     async saveChannel(channel: Partial<YouTubeChannel>) {
@@ -47,27 +47,27 @@ export class YouTubeStateRepository {
                 SET channel_id = ?, channel_name = ?, url = ?, order_index = ?, is_visible = ?, notifications_enabled = ?, last_notified_video_id = ?
                 WHERE id = ?
             `).run(
-                channel.channel_id, 
-                channel.channel_name, 
-                channel.url, 
-                channel.order_index, 
+                channel.channel_id ?? null, 
+                channel.channel_name ?? null, 
+                channel.url ?? null, 
+                channel.order_index ?? 0, 
                 channel.is_visible ? 1 : 0, 
                 channel.notifications_enabled ? 1 : 0, 
-                channel.last_notified_video_id, 
+                channel.last_notified_video_id ?? null, 
                 channel.id
             );
         } else {
-            const maxOrder = this.db.prepare('SELECT MAX(order_index) as max FROM youtube_channels WHERE streamer_id = ?').get(channel.streamer_id) as { max: number } | null;
+            const maxOrder = this.db.prepare('SELECT MAX(order_index) as max FROM youtube_channels WHERE streamer_id = ?').get(channel.streamer_id ?? '') as { max: number } | undefined;
             const nextOrder = (maxOrder?.max || 0) + 1;
             
             this.db.prepare(`
                 INSERT INTO youtube_channels (streamer_id, channel_id, channel_name, url, order_index, is_visible, notifications_enabled)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             `).run(
-                channel.streamer_id?.toLowerCase(),
-                channel.channel_id,
-                channel.channel_name,
-                channel.url,
+                channel.streamer_id?.toLowerCase() ?? '',
+                channel.channel_id ?? '',
+                channel.channel_name ?? '',
+                channel.url ?? '',
                 nextOrder,
                 channel.is_visible !== false ? 1 : 0,
                 channel.notifications_enabled !== false ? 1 : 0
@@ -87,7 +87,7 @@ export class YouTubeStateRepository {
 
     async getLinksByStreamer(username: string) {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as StreamerLink[];
+        return this.db.prepare('SELECT * FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as unknown as StreamerLink[];
     }
 
     async saveLink(link: Partial<StreamerLink>) {
@@ -98,15 +98,15 @@ export class YouTubeStateRepository {
                 UPDATE streamer_links 
                 SET label = ?, url = ?, order_index = ?
                 WHERE id = ?
-            `).run(link.label, link.url, link.order_index, link.id);
+            `).run(link.label ?? '', link.url ?? '', link.order_index ?? 0, link.id);
         } else {
-            const maxOrder = this.db.prepare('SELECT MAX(order_index) as max FROM streamer_links WHERE streamer_id = ?').get(link.streamer_id) as { max: number } | null;
+            const maxOrder = this.db.prepare('SELECT MAX(order_index) as max FROM streamer_links WHERE streamer_id = ?').get(link.streamer_id ?? '') as { max: number } | undefined;
             const nextOrder = (maxOrder?.max || 0) + 1;
             
             this.db.prepare(`
                 INSERT INTO streamer_links (streamer_id, label, url, order_index)
                 VALUES (?, ?, ?, ?)
-            `).run(link.streamer_id?.toLowerCase(), link.label, link.url, nextOrder);
+            `).run(link.streamer_id?.toLowerCase() ?? '', link.label ?? '', link.url ?? '', nextOrder);
         }
     }
 

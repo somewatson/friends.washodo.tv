@@ -8,7 +8,9 @@ export class YouTubeClient {
     constructor() {
         const key = process.env.YOUTUBE_API_KEY;
         if (!key) {
-            throw new Error('[YouTubeClient] YOUTUBE_API_KEY is not defined in environment variables');
+            console.warn('[YouTubeClient] YOUTUBE_API_KEY is not defined in environment variables. YouTube notifications will be disabled.');
+            this.apiKey = '';
+            return;
         }
         this.apiKey = key;
     }
