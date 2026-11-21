@@ -204,3 +204,84 @@ async function renderSystem(container) {
         </div>
     `;
 }
+
+async function renderAnalytics(container) {
+    container.innerHTML = `
+        <div class="card">
+            <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0;">Notification Analytics</h3>
+                <button class="btn-primary" onclick="refreshAnalytics()">🔄 Refresh</button>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin: 20px 0;">
+                <div style="background: rgba(0,0,0,0.3); padding: 20px; border-radius: 12px; border: 1px solid #444; text-align: center;">
+                    <div style="color: #888; font-size: 0.9em; margin-bottom: 10px;">Notifications (Last 7d)</div>
+                    <div id="stat-total" style="font-size: 2em; font-weight: bold; color: #a970ff;">Loading...</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.3); padding: 20px; border-radius: 12px; border: 1px solid #444; text-align: center;">
+                    <div style="color: #888; font-size: 0.9em; margin-bottom: 10px;">Active Streamers (Notified)</div>
+                    <div id="stat-streamers" style="font-size: 2em; font-weight: bold; color: #a970ff;">Loading...</div>
+                </div>
+            </div>
+            
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
+                <div style="background: rgba(0,0,0,0.2); padding: 20px; border-radius: 12px; border: 1px solid #444;">
+                    <h4 style="margin-top: 0; color: #eee;">Top Streamers (Volume)</h4>
+                    <div class="table-responsive">
+                        <table class="admin-table">
+                            <thead>
+                                <tr><th>Streamer</th><th class="text-center">Count</th></tr>
+                            </thead>
+                            <tbody id="analytics-streamers"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 20px; border-radius: 12px; border: 1px solid #444;">
+                    <h4 style="margin-top: 0; color: #eee;">Platform Distribution</h4>
+                    <div class="table-responsive">
+                        <table class="admin-table">
+                            <thead>
+                                <tr><th>Platform</th><th class="text-center">Count</th></tr>
+                            </thead>
+                            <tbody id="analytics-platforms"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+    refreshAnalytics();
+}
+
+async function refreshAnalytics() {
+    try {
+        const stats = await api('/api/admin/analytics');
+        
+        const totalEl = document.getElementById('stat-total');
+        if (totalEl) totalEl.innerText = stats.totalLast7Days;
+        
+        const streamersEl = document.getElementById('stat-streamers');
+        if (streamersEl) streamersEl.innerText = stats.byStreamer.length;
+
+        const streamerList = document.getElementById('analytics-streamers');
+        if (streamerList) {
+            streamerList.innerHTML = stats.byStreamer.map(s => `
+                <tr>
+                    <td>${s.username}</td>
+                    <td class="text-center">${s.count}</td>
+                </tr>
+            `).join('');
+        }
+
+        const platformList = document.getElementById('analytics-platforms');
+        if (platformList) {
+            platformList.innerHTML = stats.byPlatform.map(p => `
+                <tr>
+                    <td>${p.platform}</td>
+                    <td class="text-center">${p.count}</td>
+                </tr>
+            `).join('');
+        }
+    } catch (e) {
+        notify('Error loading analytics: ' + e.message, 'error');
+    }
+}

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { YouTubeChannel } from '../youtubeStateRepository';
+import { Logger } from '../services/logger.service';
 
 export class YouTubeClient {
     private apiKey: string;
@@ -8,7 +9,7 @@ export class YouTubeClient {
     constructor() {
         const key = process.env.YOUTUBE_API_KEY;
         if (!key) {
-            console.warn('[YouTubeClient] YOUTUBE_API_KEY is not defined in environment variables. YouTube notifications will be disabled.');
+            Logger.warn('YouTubeClient', 'YOUTUBE_API_KEY is not defined in environment variables. YouTube notifications will be disabled.');
             this.apiKey = '';
             return;
         }
@@ -39,7 +40,7 @@ export class YouTubeClient {
     async getLatestVideo(uploadsPlaylistId: string) {
         const response = await axios.get(`${this.baseUrl}/playlistItems`, {
             params: {
-                part: 'snippet',
+                part: 'snippet,contentDetails',
                 playlistId: uploadsPlaylistId,
                 maxResults: 1,
                 key: this.apiKey
@@ -51,12 +52,27 @@ export class YouTubeClient {
         }
 
         const item = response.data.items[0];
+        const videoId = item.snippet.resourceId.videoId;
+
+        // Use videos.list to determine if the video is actually a live stream
+        const videoDetails = await axios.get(`${this.baseUrl}/videos`, {
+            params: {
+                part: 'snippet,liveStreamingDetails',
+                id: videoId,
+                key: this.apiKey
+            }
+        });
+
+        const details = videoDetails.data.items?.[0];
+        const isLive = !!details?.liveStreamingDetails;
+
         return {
-            videoId: item.snippet.resourceId.videoId,
+            videoId: videoId,
             title: item.snippet.title,
             publishedAt: item.snippet.publishedAt,
-            url: `https://www.youtube.com/watch?v=${item.snippet.resourceId.videoId}`,
-            thumbnail: item.snippet.thumbnails.high?.url || item.snippet.thumbnails.default?.url
+            url: `https://www.youtube.com/watch?v=${videoId}`,
+            thumbnail: item.snippet.thumbnails.high?.url || item.snippet.thumbnails.default?.url,
+            isLive: isLive
         };
     }
 

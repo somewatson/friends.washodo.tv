@@ -64,7 +64,7 @@ async function createBrowser(browserlessUrl, token) {
   console.log(`🚀 Starting RESILIENT Visual Audit with Cloudflare...`);
   
   if (!(await waitForApp(localUrl))) {
-    console.error('❌ App not found on port 4000. Please run \"npm run dev\".');
+    console.error(`❌ App not found on port ${PORT}. Please run \"npm run dev\".`);
     process.exit(1);
   }
 
@@ -112,13 +112,15 @@ async function createBrowser(browserlessUrl, token) {
   ];
 
   const routes = [
-    { path: '/warden/streamers', name: 'streamers', waitSelector: '.streamer-card, #streamers-table' },
-    { path: '/warden/streamer-details', name: 'streamer-details', waitSelector: '.section' },
-    { path: '/warden/discord', name: 'discord', waitSelector: '.card' },
-    { path: '/warden/discord-logs', name: 'discord-logs', waitSelector: '.interaction-card, #discord-logs-container' },
-    { path: '/warden/mattermost', name: 'mattermost', waitSelector: '.card' },
-    { path: '/warden/broadcasts', name: 'broadcasts', waitSelector: '.card' },
-    { path: '/warden/system', name: 'system', waitSelector: '.card' },
+    { path: '/warden/streamers', name: 'streamers', waitSelector: '.streamer-card, #streamers-table, .mobile-streamers-list, .card', auth: true },
+    { path: '/warden/streamer-details', name: 'streamer-details', waitSelector: '.section', auth: true },
+    { path: '/warden/discord', name: 'discord', waitSelector: '.card', auth: true },
+    { path: '/warden/discord-logs', name: 'discord-logs', waitSelector: '.card, #discord-logs-container', auth: true },
+    { path: '/warden/mattermost', name: 'mattermost', waitSelector: '.card', auth: true },
+    { path: '/warden/broadcasts', name: 'broadcasts', waitSelector: '.card, #broadcasts-container', auth: true },
+    { path: '/warden/system', name: 'system', waitSelector: '.card', auth: true },
+    { path: '/warden/analytics', name: 'analytics', waitSelector: '.card', auth: true },
+    { path: '/streamer/:username', name: 'public-profile', waitSelector: '.streamer-detail', auth: false },
   ];
 
   // Check for target route in command line arguments
@@ -191,22 +193,31 @@ async function createBrowser(browserlessUrl, token) {
               await page.goto(`https://localtunnel.me/tunnel-password?password=${ip}`, { waitUntil: 'networkidle' });
             }
 
-            await page.goto(`${targetUrl}/warden-gate`, { waitUntil: 'domcontentloaded' });
-            await page.fill('input[name=\"username\"]', process.env.ADMIN_USERNAME || 'admin');
-            await page.fill('input[name=\"password\"]', process.env.ADMIN_PASSWORD || 'password');
-            await Promise.all([
-              page.click('button[type=\"submit\"]'),
-              page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-            ]);
+            const finalPath = route.path.includes(':username') 
+                ? `/streamer/${process.env.TEST_USERNAME || 'washodo'}` 
+                : route.path;
+
+            if (route.auth) {
+                await page.goto(`${targetUrl}/warden-gate`, { waitUntil: 'domcontentloaded' });
+                await page.fill('input[name=\"username\"]', process.env.ADMIN_USERNAME || 'admin');
+                await page.fill('input[name=\"password\"]', process.env.ADMIN_PASSWORD || 'password');
+                await Promise.all([
+                    page.click('button[type=\"submit\"]'),
+                    page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+                ]);
+            } else {
+                await page.goto(`${targetUrl}${finalPath}`, { waitUntil: 'domcontentloaded' });
+            }
 
             try {
-              if (vp.name === 'tablet' || vp.name === 'mobile') {
+              if (route.auth && (vp.name === 'tablet' || vp.name === 'mobile')) {
                 const menuBtn = page.locator('.collapse-btn');
                 if (await menuBtn.isVisible()) {
                   await menuBtn.click();
                   await page.waitForTimeout(500);
                 }
               }
+
 
                 if (route.name === "streamer-details") {
                   // To capture details, we must first go to streamers list and click a detail button

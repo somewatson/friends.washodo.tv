@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { TwitchClient } from './clients/twitch.client';
 import { WebhookNotifier } from './webhookNotifier';
 import { StreamerStateRepository } from './streamerStateRepository';
+import { Logger } from './services/logger.service';
 import axios from 'axios';
 import fs from 'fs';
 import cookieParser from 'cookie-parser';
@@ -34,6 +35,7 @@ export class ApiServer {
         'warden-broadcasts': '/warden/broadcasts',
         'warden-system': '/warden/system',
         'warden-logs': '/warden/logs',
+        'warden-analytics': '/warden/analytics',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
@@ -413,7 +415,7 @@ export class ApiServer {
                             profileUrl: user ? `https://twitch.tv/${user.login}` : `https://twitch.tv/${s.username}`
                         };
                     } catch (e) {
-                        console.error(`[Admin API] Failed to hydrate streamer ${s.username}:`, e);
+                        Logger.error('Admin API', `Failed to hydrate streamer ${s.username}:`, e);
                         return { ...s, followerCount: 0, profileImage: null, profileUrl: `https://twitch.tv/${s.username}` };
                     }
                 }));
@@ -521,7 +523,7 @@ export class ApiServer {
                             serverIcon: details.icon
                         };
                     } catch (e) {
-                        console.error(`[Admin API] Failed to fetch details for guild ${integration.guild_id}:`, e);
+                        Logger.error('Admin API', `Failed to fetch details for guild ${integration.guild_id}:`, e);
                         return {
                             ...integration,
                             serverName: 'Unknown Server',
@@ -544,7 +546,7 @@ export class ApiServer {
             const query = q as string;
             if (query.length < 3) {
                 if (process.env.DEBUG === 'true') {
-                    console.log(`[Admin API] Twitch search query too short (${query.length} chars); skipping API call.`);
+                    Logger.debug('Admin API', `Twitch search query too short (${query.length} chars); skipping API call.`);
                 }
                 return res.json([]);
             }
@@ -707,7 +709,7 @@ export class ApiServer {
 
                 res.json({ success: true });
             } catch (error: any) {
-                console.error('[Admin API] Failed to save announcement:', error);
+                Logger.error('Admin API', 'Failed to save announcement:', error);
                 res.status(500).json({ error: 'Failed to save announcement', details: error.message });
             }
         });
@@ -732,13 +734,12 @@ export class ApiServer {
             }
         });
 
-        this.app.get('/api/admin/logs', async (req, res) => {
+        this.app.get('/api/admin/analytics', async (req, res) => {
             try {
-                const { type } = req.query;
-                const logs = await this.stateRepo.getLogs(type as string);
-                res.json(logs);
+                const stats = await this.stateRepo.getNotificationStats();
+                res.json(stats);
             } catch (error: any) {
-                res.status(500).json({ error: 'Failed to fetch logs', details: error.message });
+                res.status(500).json({ error: 'Failed to fetch analytics data', details: error.message });
             }
         });
 
@@ -818,7 +819,7 @@ export class ApiServer {
                 const config = await this.stateRepo.getMattermostConfig(parseInt(req.params.id));
                 if (!config) return res.status(404).json({ error: 'Mattermost config not found' });
                 
-                console.log(`[Admin Panel] Sending Mattermost test notification for config ${req.params.id}`);
+                Logger.info('Admin Panel', `Sending Mattermost test notification for config ${req.params.id}`);
                 const env = process.env.APP_ENV;
                 const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
                 
@@ -834,7 +835,7 @@ export class ApiServer {
             if (!this.mainApp) return res.status(500).json({ error: 'Main app not initialized' });
             const discordNotifier = (this.mainApp as any).discordNotifier;
             const status = await discordNotifier.getStatus();
-            console.log(`[Admin API] Discord Status Response:`, status);
+            Logger.info('Admin API', `Discord Status Response: ${JSON.stringify(status)}`);
             res.json(status);
         });
 
@@ -878,7 +879,7 @@ export class ApiServer {
                 const integration = await this.stateRepo.getDiscordIntegration(req.params.guildId);
                 if (!integration) return res.status(404).json({ error: 'Discord integration not found' });
                 
-                console.log(`[Admin Panel] Sending Discord test notification for guild ${req.params.guildId}`);
+                Logger.info('Admin Panel', `Sending Discord test notification for guild ${req.params.guildId}`);
                 const discordNotifier = (this.mainApp as any).discordNotifier;
                 await discordNotifier.sendTestMessage(integration);
                 res.json({ success: true });
@@ -912,7 +913,7 @@ export class ApiServer {
                 await this.stateRepo.importData(data);
                 res.json({ success: true, message: 'Database import completed successfully' });
             } catch (error: any) {
-                console.error('[DB Import] Error:', error);
+                Logger.error('DB Import', 'Error:', error);
                 res.status(500).json({ error: 'Import failed', details: error.message });
             }
         });
@@ -981,7 +982,7 @@ export class ApiServer {
                     const hasManageGuild = (g.permissions & 0x20) === 0x20;
                     if (!hasManageGuild) {
                         if (process.env.DEBUG === 'true') {
-                            console.log(`[Discord OAuth] User lacks MANAGE_GUILD permission for guild ${g.id}; skipping.`);
+                            Logger.debug('Discord OAuth', `User lacks MANAGE_GUILD permission for guild ${g.id}; skipping.`);
                         }
                         continue;
                     }
@@ -993,7 +994,7 @@ export class ApiServer {
                         break;
                     } catch {
                         if (process.env.DEBUG === 'true') {
-                            console.log(`[Discord OAuth] Bot is not a member of guild ${g.id}; skipping.`);
+                            Logger.debug('Discord OAuth', `Bot is not a member of guild ${g.id}; skipping.`);
                         }
                         // Bot not in this guild
                         continue;
@@ -1011,7 +1012,7 @@ export class ApiServer {
     
                 res.send(layout('✅ Setup Complete!', 'The announcement channel has been created or linked successfully. You can now close this window or return to the dashboard.'));
             } catch (error: any) {
-                console.error('[Discord OAuth] Setup error:', error.response?.data || error.message);
+                Logger.error('Discord OAuth', 'Setup error:', error.response?.data || error.message);
                 res.status(500).send(layout('❌ Setup Failed', `An unexpected error occurred: ${error.message}`));
             }
         });
@@ -1066,22 +1067,24 @@ export class ApiServer {
                         <div class="detail-links">
                             ${youtubeChannels.length > 0 ? `
                                 <div class="links-section">
-                                    <h3>YouTube Channels</h3>
+                                    <h3 class="links-title">📺 YouTube Channels</h3>
                                     <div class="links-grid">
                                         ${youtubeChannels.map((ch: any) => `
                                             <a href="${ch.url}" target="_blank" class="link-card">
-                                                <span>${ch.channel_name}</span>
+                                                <div class="link-icon"></div>
+                                                <span class="link-name">${ch.channel_name}</span>
                                             </a>
                                         `).join('')}
                                     </div>
                                 </div>` : ''}
                             ${links.length > 0 ? `
                                 <div class="links-section">
-                                    <h3>Other Links</h3>
+                                    <h3 class="links-title">🔗 Other Links</h3>
                                     <div class="links-grid">
                                         ${links.map((link: any) => `
                                             <a href="${link.url}" target="_blank" class="link-card">
-                                                <span>${link.label}</span>
+                                                <div class="link-icon">🌐</div>
+                                                <span class="link-name">${link.label}</span>
                                             </a>
                                         `).join('')}
                                     </div>
@@ -1100,7 +1103,7 @@ export class ApiServer {
                 
                 res.send(this.injectEnvBanner(template));
             } catch (error) {
-                console.error(`Error rendering status page for ${username}:`, error);
+                Logger.error('Status Page', `Error rendering status page for ${username}:`, error);
                 res.status(500).send('<h1 style="color:white; background:#333; padding:20px;">Internal Server Error</h1>');
             }
         });
@@ -1185,7 +1188,7 @@ export class ApiServer {
                 
                 res.send(this.injectEnvBanner(template));
             } catch (error) {
-                console.error('Error rendering status page:', error);
+                Logger.error('Status Page', 'Error rendering status page:', error);
                 res.status(500).send('<h1 style="color:white; background:#333; padding:20px;">Internal Server Error</h1><p style="color:white; background:#333; padding:20px;">Failed to fetch streamer status.</p>');
             }
         });
@@ -1196,7 +1199,7 @@ export class ApiServer {
                 const discordNotifier = (this.mainApp as any).discordNotifier;
                 res.json({ url: discordNotifier.getInviteUrl() });
             } catch (error: any) {
-                console.error('[Discord Setup] Error generating invite link:', error.message);
+                Logger.error('Discord Setup', 'Error generating invite link:', error.message);
                 res.status(500).json({ error: error.message });
             }
         });
@@ -1275,7 +1278,7 @@ export class ApiServer {
                             res.setHeader('Content-Type', String(response.headers['content-type'] || 'image/jpeg'));
                             return res.send(response.data);
                         } catch (error) {
-                            console.error(`Error proxying thumbnail for ${username}:`, error);
+                            Logger.error('Thumbnail Proxy', `Error proxying thumbnail for ${username}:`, error);
                             // Fallback to redirect if proxy fails
                             return res.redirect(302, targetUrl);
                         }
@@ -1286,7 +1289,7 @@ export class ApiServer {
                 // as thumbnails are removed from notifications.
                 res.status(404).send('Thumbnail not available');
             } catch (error) {
-                console.error(`Error serving thumbnail for ${username}:`, error);
+                Logger.error('Thumbnail Proxy', `Error serving thumbnail for ${username}:`, error);
                 res.status(500).send('Internal Server Error');
             }
         });
@@ -1313,14 +1316,14 @@ export class ApiServer {
     public async start() {
         const portNumber = typeof this.port === 'string' ? parseInt(this.port, 10) : this.port;
         this.server = this.app.listen(portNumber, () => {
-            console.log(`API Server running on port ${portNumber}`);
+            Logger.info('API Server', `API Server running on port ${portNumber}`);
         })
         .on('error', (err: any) => {
             if (err.code === 'EADDRINUSE') {
-                console.error(`Port ${portNumber} is already in use. Retrying in 1 second...`);
+                Logger.error('API Server', `Port ${portNumber} is already in use. Retrying in 1 second...`);
                 setTimeout(() => this.start(), 1000);
             } else {
-                console.error('API Server Error:', err);
+                Logger.error('API Server', 'API Server Error:', err);
                 process.exit(1);
             }
         });
@@ -1328,15 +1331,15 @@ export class ApiServer {
 
     public stop() {
         if (this.server) {
-            console.log('Closing API Server...');
+            Logger.info('API Server', 'Closing API Server...');
             return new Promise<void>((resolve) => {
                 const timer = setTimeout(() => {
-                    console.log('Server close timed out, forcing resolve.');
+                    Logger.info('API Server', 'Server close timed out, forcing resolve.');
                     resolve();
                 }, 2000);
 
                 this.server.close(() => {
-                    console.log('API Server closed.');
+                    Logger.info('API Server', 'API Server closed.');
                     clearTimeout(timer);
                     resolve();
                 });

@@ -438,7 +438,7 @@ body {
 
 .card-actions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+    grid-template-columns: 1fr;
     gap: 10px;
 }
 

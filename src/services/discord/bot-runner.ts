@@ -3,6 +3,7 @@ import { Client, GatewayIntentBits, EmbedBuilder } from 'discord.js';
 import { DiscordSessionManager } from './session.manager';
 import { DiscordCommandHandler } from './command.handler';
 import { getEnvPrefix } from '../../utils/env';
+import { Logger } from '../../services/logger.service';
 import { DiscordConfig } from './types';
 import { StreamerStateRepository } from '../../streamerStateRepository';
 import { TwitchClient } from '../../clients/twitch.client';
@@ -52,7 +53,7 @@ app.post('/send', async (req, res) => {
         await (channel as any).send({ embeds: [discordEmbed] });
         res.json({ success: true });
     } catch (error: any) {
-        console.error(`[BotRunner] Send error: ${error.message}`);
+        Logger.error('BotRunner', `Send error: ${error.message}`);
         res.status(500).json({ error: error.message });
     }
 });
@@ -154,7 +155,7 @@ app.get('/status', (req, res) => {
 });
 
 app.post('/restart', (req, res) => {
-    console.log('[BotRunner] Restart requested. Exiting process for Docker restart...');
+    Logger.info('BotRunner', 'Restart requested. Exiting process for Docker restart...');
     res.json({ success: true, message: 'Restarting Bot Runner...' });
     // Delay exit slightly to allow response to be sent
     setTimeout(() => process.exit(1), 1000);
@@ -162,7 +163,7 @@ app.post('/restart', (req, res) => {
 
 async function bootstrap() {
     const env = getEnvPrefix();
-    console.log(`${env}[BotRunner] Bootstrapping Discord Bot Runner...`);
+    Logger.info('BotRunner', 'Bootstrapping Discord Bot Runner...');
 
     try {
         await stateRepo.init();
@@ -188,10 +189,10 @@ async function bootstrap() {
         await sessionManager.start(uniqueConfigs);
 
         app.listen(PORT, () => {
-            console.log(`${env}[BotRunner] Internal API listening on port ${PORT}`);
+            Logger.info('BotRunner', `Internal API listening on port ${PORT}`);
         });
     } catch (error) {
-        console.error(`${env}[BotRunner] Bootstrap failed:`, error);
+        Logger.error('BotRunner', 'Bootstrap failed:', error);
         process.exit(1);
     }
 }

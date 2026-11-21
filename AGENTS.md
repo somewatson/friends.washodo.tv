@@ -76,6 +76,7 @@ Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly i
 
 ## 🎨 Style & Conventions
 - **Environment Variables**: Do not inject environment variables directly into shell commands (e.g., `VAR=value node script.js`). This is an anti-pattern. Rely on `.env` files or system-level environment configuration.
+- **UI Controls**: Prefer toggle switches over standard checkboxes for boolean settings to ensure a modern, consistent look and feel across the Admin Panel.
 - **Discord Messaging**: For multi-line messages in `discord.js`, prefer using template literals (backticks) with actual line breaks in the source code rather than `\n` characters. This improves readability and prevents accidental double-escaping (`\\n`).
 - **File Edits**: Always read the file in its entirety (or the relevant section) immediately before performing any edit to ensure context is current and minimize errors.
 - **Forbidden**: Do not "monkey-patch" existing methods, classes, or prototype objects. If a change is needed in a service or library, modify the source code directly or use proper inheritance/composition.

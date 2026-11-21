@@ -31,7 +31,7 @@ export class InteractiveReceiver {
     this.app.use(bodyParser.urlencoded({ extended: true }));
     this.app.use(express.json());
 
-    this.initializeServers().catch(err => console.error(`[Receiver] Initialization failed: ${err}`));
+    this.initializeServers().catch(err => Logger.error('Receiver', `Initialization failed: ${err}`));
     this.setupRoutes();
   }
 
@@ -47,12 +47,12 @@ export class InteractiveReceiver {
             serverUrl: cfg.server_url, 
             botToken: cfg.bot_token 
           });
-          console.log(`[Receiver] Configured server from DB: ${cfg.server_url} (Channel: ${cfg.channel_id})`);
+          Logger.info('Receiver', `Configured server from DB: ${cfg.server_url} (Channel: ${cfg.channel_id})`);
         });
         return;
       }
     } catch (err) {
-      console.error(`[Receiver] Error loading configs from DB: ${err}`);
+      Logger.error('Receiver', `Error loading configs from DB: ${err}`);
     }
 
     // 2. Fallback to Environment Variable
@@ -63,9 +63,9 @@ export class InteractiveReceiver {
       const [webhookToken, serverUrl, botToken] = str.split('|');
       if (webhookToken && serverUrl && botToken) {
         this.servers.set(webhookToken, { webhookToken, serverUrl, botToken });
-        console.log(`[Receiver] Configured server from env: ${serverUrl}`);
+        Logger.info('Receiver', `Configured server from env: ${serverUrl}`);
       } else {
-        console.warn(`[Receiver] Invalid server config found in env: ${str}`);
+        Logger.warn('Receiver', `Invalid server config found in env: ${str}`);
       }
     });
   }
@@ -79,22 +79,22 @@ export class InteractiveReceiver {
       const serverConfig = this.servers.get(key);
 
       if (!serverConfig) {
-        console.error(`[Security] Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);
+        Logger.error('Security', `Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);
         return res.status(401).send('Unauthorized');
       }
 
-      console.log(`[Webhook] Received message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
+      Logger.info('Webhook', `Received message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
       
       // Log the chat event and track in Umami
       await Logger.info('MATTERMOST_CHAT', `Message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
       UmamiAnalytics.trackEvent('Mattermost Chat', { user: user_name, server: serverConfig.serverUrl })
-        .catch(err => console.error(`[Umami] Tracking failed for ${user_name}: ${err.message}`));
+        .catch(err => Logger.error('Umami', `Tracking failed for ${user_name}: ${err.message}`));
 
       try {
         await this.handleCommand(text, channel_id, serverConfig, root_id);
         res.status(200).send('OK');
       } catch (error) {
-        console.error('[Receiver] Error handling command:', error);
+        Logger.error('Receiver', 'Error handling command:', error);
         res.status(500).send('Internal Server Error');
       }
     });
@@ -209,7 +209,7 @@ export class InteractiveReceiver {
 
       await this.sendResponse(channelId, response.trim(), serverConfig, rootId, true);
     } catch (error) {
-      console.error('[Receiver] Error listing streamers:', error);
+      Logger.error('Receiver', 'Error listing streamers:', error);
       await this.sendResponse(channelId, '❌ Error fetching streamer statuses.', serverConfig, rootId, false);
     }
   }
@@ -225,7 +225,7 @@ export class InteractiveReceiver {
         await this.sendResponse(channelId, `⚪ **${username}** is currently offline.`, serverConfig, rootId, false);
       }
     } catch (error) {
-      console.error('[Receiver] Error checking streamer:', error);
+      Logger.error('Receiver', 'Error checking streamer:', error);
       await this.sendResponse(channelId, `❌ Error checking status for ${username}.`, serverConfig, rootId, false);
     }
   }
@@ -246,7 +246,7 @@ export class InteractiveReceiver {
         headers: { 'Authorization': `Bearer ${serverConfig.botToken}` }
       });
     } catch (error: any) {
-      console.error(`[Receiver] Failed to send response to ${serverConfig.serverUrl}:`, error.response?.data || error.message);
+      Logger.error('Receiver', `Failed to send response to ${serverConfig.serverUrl}:`, error.response?.data || error.message);
     }
   }
 
@@ -257,7 +257,7 @@ export class InteractiveReceiver {
   public listen(port: number): void {
     this.app.listen(port, () => {
       const baseUrl = process.env.BASE_URL || 'http://localhost';
-      console.log(`🚀 Mattermost Outgoing Webhook ready at: ${baseUrl}/mattermost/webhook`);
+      Logger.info('Receiver', `🚀 Mattermost Outgoing Webhook ready at: ${baseUrl}/mattermost/webhook`);
     });
   }
 }

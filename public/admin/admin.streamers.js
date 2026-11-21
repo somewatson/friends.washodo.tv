@@ -84,6 +84,7 @@ async function renderStreamers(container) {
                 </td>
                 <td class="text-center">
                     <button class="btn-success" onclick="forceNotify('${s.username}')" title="Force Notify Live">⚡</button>
+                    <button class="btn-primary" onclick="copyProfileUrl('${s.profileUrl}')" title="Copy Profile Link">🔗</button>
                     <button class="btn-primary" onclick="renderStreamerDetails('${s.username}')" title="Manage Profile">⚙️</button>
                     <button class="btn-danger" onclick="removeStreamer('${s.username}')">Remove</button>
                 </td>
@@ -126,6 +127,7 @@ async function renderStreamers(container) {
                         </div>
                         <div class="card-actions">
                             <button class="btn-success" onclick="forceNotify('${s.username}')">⚡ Force Notify</button>
+                            <button class="btn-primary" onclick="copyProfileUrl('${s.profileUrl}')" title="Copy Profile Link">🔗</button>
                             <button class="btn-primary" onclick="renderStreamerDetails('${s.username}')" title="Manage Profile">⚙️</button>
                             <button class="btn-danger" onclick="removeStreamer('${s.username}')">Remove</button>
                         </div>
@@ -192,13 +194,22 @@ async function addStreamer() {
 }
 
 async function removeStreamer(username) {
-    if (!confirm(`Remove ${username} from tracked list?`)) return;
+    if (!confirm(`Remove ${username} from tracked list? This action cannot be undone.`)) return;
     try {
         await api(`/api/admin/streamers/${username}`, 'DELETE');
         notify('Streamer removed!');
         renderStreamers(document.getElementById('content-area'));
     } catch (e) {
         notify('Failed to remove streamer: ' + e.message, 'error');
+    }
+}
+
+async function copyProfileUrl(url) {
+    try {
+        await navigator.clipboard.writeText(url);
+        notify('Profile URL copied to clipboard!');
+    } catch (e) {
+        notify('Failed to copy URL: ' + e.message, 'error');
     }
 }
 
@@ -275,8 +286,24 @@ async function renderStreamerDetails(username) {
                         <input type="text" id="yt-url" placeholder="URL">
                     </div>
                     <div class="checkbox-group">
-                        <label><input type="checkbox" id="yt-visible" checked> Visible</label>
-                        <label><input type="checkbox" id="yt-notify" checked> Notify</label>
+                        <label class="switch">
+                            <input type="checkbox" id="yt-visible" checked>
+                            <span class="slider"></span>
+                        </label>
+                        <span class="label-text">Visible</span>
+                        <label class="switch">
+                            <input type="checkbox" id="yt-notify" checked>
+                            <span class="slider"></span>
+                        </label>
+                        <span class="label-text">Notify</span>
+                        <div class="type-selector" style="display: flex; gap: 12px; align-items: center; margin-top: 8px; font-size: 0.9rem; color: #ccc;">
+                            <label class="radio-label" style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                                <input type="radio" name="yt-type" value="live" checked> <span>Live Only</span>
+                            </label>
+                            <label class="radio-label" style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                                <input type="radio" name="yt-type" value="all"> <span>All Uploads</span>
+                            </label>
+                        </div>
                     </div>
                     <button class="btn-primary" onclick="saveYouTubeChannel('${username}')">Save Channel</button>
                 </div>
@@ -341,12 +368,14 @@ async function fetchYouTubeDetails(username) {
 }
 
 async function saveYouTubeChannel(username) {
+    const typeElement = document.querySelector('input[name="yt-type"]:checked');
     const data = {
         channelId: document.getElementById('yt-id').value,
         title: document.getElementById('yt-name').value,
         url: document.getElementById('yt-url').value,
         is_visible: document.getElementById('yt-visible').checked ? 1 : 0,
-        notifications_enabled: document.getElementById('yt-notify').checked ? 1 : 0
+        notifications_enabled: document.getElementById('yt-notify').checked ? 1 : 0,
+        notification_type: typeElement ? typeElement.value : 'live'
     };
     if (!data.channelId) return notify('Channel ID is required');
     try {
@@ -355,6 +384,24 @@ async function saveYouTubeChannel(username) {
         await refreshYouTubeList(username);
     } catch (e) {
         notify('Error saving channel');
+    }
+}
+
+async function toggleYouTubeVisibility(username, channelId, visible) {
+    try {
+        await api(`/api/admin/streamers/${username}/youtube/${channelId}/visibility`, 'POST', { visible });
+        notify('YouTube visibility updated!');
+    } catch (e) {
+        notify('Failed to update YouTube visibility: ' + e.message, 'error');
+    }
+}
+
+async function toggleYouTubeNotify(username, channelId, enabled) {
+    try {
+        await api(`/api/admin/streamers/${username}/youtube/${channelId}/notify`, 'POST', { enabled });
+        notify('YouTube notification updated!');
+    } catch (e) {
+        notify('Failed to update YouTube notification: ' + e.message, 'error');
     }
 }
 
@@ -377,11 +424,22 @@ async function refreshYouTubeList(username) {
         return;
     }
     list.innerHTML = data.map(c => `
-        <tr>
+        <tr class="youtube-row">
             <td><span class="drag-handle">☰</span></td>
             <td>${c.title}</td>
-            <td class="text-center">${c.is_visible ? '✅' : '❌'}</td>
-            <td class="text-center">${c.notifications_enabled ? '🔔' : '🔕'}</td>
+            <td class="text-center">
+                <label class="switch">
+                    <input type="checkbox" ${c.is_visible ? 'checked' : ''} onchange="toggleYouTubeVisibility('${username}', ${c.id}, this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </td>
+            <td class="text-center">
+                <label class="switch">
+                    <input type="checkbox" ${c.notifications_enabled ? 'checked' : ''} onchange="toggleYouTubeNotify('${username}', ${c.id}, this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </td>
+            <td class="text-center">${c.notification_type === 'all' ? 'All' : 'Live'}</td>
             <td><button class="btn-danger" onclick="removeYouTubeChannel('${username}', ${c.id})">Remove</button></td>
         </tr>
     `).join('');

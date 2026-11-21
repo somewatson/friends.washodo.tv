@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { Logger } from './services/logger.service';
 
 export class StreamerStateRepository {
     private db: DatabaseSync | null = null;
@@ -119,18 +120,6 @@ export class StreamerStateRepository {
             )
         `);
 
-        const logColumns = this.db.prepare('PRAGMA table_info(application_logs)').all() as any[];
-        const logColumnNames = logColumns.map(col => col.name);
-
-        if (!logColumnNames.includes('platform')) {
-            console.log('[StreamerStateRepository] Migrating: Adding platform column to application_logs...');
-            this.db.exec('ALTER TABLE application_logs ADD COLUMN platform TEXT');
-        }
-        if (!logColumnNames.includes('target_id')) {
-            console.log('[StreamerStateRepository] Migrating: Adding target_id column to application_logs...');
-            this.db.exec('ALTER TABLE application_logs ADD COLUMN target_id TEXT');
-        }
-
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS discord_sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -172,11 +161,11 @@ export class StreamerStateRepository {
         const columnNames = columns.map(col => col.name);
 
         if (!columnNames.includes('last_thumbnail_url')) {
-            console.log('[StreamerStateRepository] Migrating: Adding last_thumbnail_url column...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding last_thumbnail_url column...');
             this.db.exec('ALTER TABLE streamer_status ADD COLUMN last_thumbnail_url TEXT');
         }
         if (!columnNames.includes('profile_image_url')) {
-            console.log('[StreamerStateRepository] Migrating: Adding profile_image_url column...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding profile_image_url column...');
             this.db.exec('ALTER TABLE streamer_status ADD COLUMN profile_image_url TEXT');
         }
 
@@ -184,19 +173,19 @@ export class StreamerStateRepository {
         const discordColumnNames = discordColumns.map(col => col.name);
 
         if (!discordColumnNames.includes('bot_token')) {
-            console.log('[StreamerStateRepository] Migrating: Adding bot_token column to discord_integrations...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding bot_token column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN bot_token TEXT');
         }
         if (!discordColumnNames.includes('is_active')) {
-            console.log('[StreamerStateRepository] Migrating: Adding is_active column to discord_integrations...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding is_active column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN is_active INTEGER DEFAULT 1');
         }
         if (!discordColumnNames.includes('notify_twitch')) {
-            console.log('[StreamerStateRepository] Migrating: Adding notify_twitch column to discord_integrations...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_twitch column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_twitch INTEGER DEFAULT 1');
         }
         if (!discordColumnNames.includes('notify_youtube')) {
-            console.log('[StreamerStateRepository] Migrating: Adding notify_youtube column to discord_integrations...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_youtube column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_youtube INTEGER DEFAULT 0');
         }
 
@@ -204,15 +193,15 @@ export class StreamerStateRepository {
         const trackedColumnNames = trackedColumns.map(col => col.name);
 
         if (!trackedColumnNames.includes('order_index')) {
-            console.log('[StreamerStateRepository] Migrating: Adding order_index column to tracked_entities...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding order_index column to tracked_entities...');
             this.db.exec('ALTER TABLE tracked_entities ADD COLUMN order_index INTEGER DEFAULT 0');
         }
         if (!trackedColumnNames.includes('notify_enabled')) {
-            console.log('[StreamerStateRepository] Migrating: Adding notify_enabled column to tracked_entities...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_enabled column to tracked_entities...');
             this.db.exec('ALTER TABLE tracked_entities ADD COLUMN notify_enabled INTEGER DEFAULT 1');
         }
         if (!trackedColumnNames.includes('show_on_page')) {
-            console.log('[StreamerStateRepository] Migrating: Adding show_on_page column to tracked_entities...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding show_on_page column to tracked_entities...');
             this.db.exec('ALTER TABLE tracked_entities ADD COLUMN show_on_page INTEGER DEFAULT 1');
         }
 
@@ -220,15 +209,15 @@ export class StreamerStateRepository {
         const mattermostColumnNames = mattermostColumns.map(col => col.name);
 
         if (!mattermostColumnNames.includes('is_active')) {
-            console.log('[StreamerStateRepository] Migrating: Adding is_active column to mattermost_configs...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding is_active column to mattermost_configs...');
             this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN is_active INTEGER DEFAULT 1');
         }
         if (!mattermostColumnNames.includes('notify_twitch')) {
-            console.log('[StreamerStateRepository] Migrating: Adding notify_twitch column to mattermost_configs...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_twitch column to mattermost_configs...');
             this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_twitch INTEGER DEFAULT 1');
         }
         if (!mattermostColumnNames.includes('notify_youtube')) {
-            console.log('[StreamerStateRepository] Migrating: Adding notify_youtube column to mattermost_configs...');
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_youtube column to mattermost_configs...');
             this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_youtube INTEGER DEFAULT 0');
         }
 
@@ -446,22 +435,7 @@ export class StreamerStateRepository {
         this.db.prepare('INSERT INTO discord_global_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
         this.db.prepare('INSERT INTO discord_global_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(`${key}_timestamp`, timestamp);
     }
-
-    async saveLog(type: string, message: string, level: string = 'INFO', platform?: string, targetId?: string) {
-        if (!this.db) throw new Error('Database not initialized');
-        this.db.prepare(
-            'INSERT INTO application_logs (type, message, level, platform, target_id) VALUES (?, ?, ?, ?, ?)'
-        ).run(type, message, level, platform || null, targetId || null);
-    }
-
-    async getLogs(type?: string, limit: number = 1000) {
-        if (!this.db) throw new Error('Database not initialized');
-        if (type) {
-            return this.db.prepare('SELECT * FROM application_logs WHERE type = ? ORDER BY timestamp DESC LIMIT ?').all(type, limit) as any[];
-        }
-        return this.db.prepare('SELECT * FROM application_logs ORDER BY timestamp DESC LIMIT ?').all(limit) as any[];
-    }
-
+    
     async clearNotificationsForStreamer(username: string) {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('DELETE FROM notification_log WHERE username = ?').run(username.toLowerCase());
@@ -523,9 +497,37 @@ export class StreamerStateRepository {
         `).run();
     }
 
-    async getDiscordLogs(limit: number = 100) {
+    async getNotificationStats() {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM discord_logs ORDER BY timestamp DESC LIMIT ?').all(limit) as any[];
+        
+        // Total notifications by streamer
+        const byStreamer = this.db.prepare(`
+            SELECT username, COUNT(*) as count 
+            FROM notification_log 
+            GROUP BY username 
+            ORDER BY count DESC 
+            LIMIT 20
+        `).all() as any[];
+
+        // Notifications by platform
+        const byPlatform = this.db.prepare(`
+            SELECT platform, COUNT(*) as count 
+            FROM notification_log 
+            GROUP BY platform
+        `).all() as any[];
+
+        // Notifications over the last 7 days
+        const last7Days = this.db.prepare(`
+            SELECT COUNT(*) as count 
+            FROM notification_log 
+            WHERE sent_at >= datetime('now', '-7 days')
+        `).get() as { count: number } | undefined;
+
+        return {
+            byStreamer,
+            byPlatform,
+            totalLast7Days: last7Days?.count || 0
+        };
     }
 
     async getChannelsByStreamer(username: string) {
@@ -609,7 +611,7 @@ export class StreamerStateRepository {
         ).get(lowerUser, platform, targetId) as { sent_at: string } | undefined;
 
         if (!row) {
-            console.log(`[NotificationCheck] No previous notification found for ${lowerUser} on ${platform} (${targetId}). Allowing notification.`);
+            Logger.info('NotificationCheck', `No previous notification found for ${lowerUser} on ${platform} (${targetId}). Allowing notification.`);
             return true;
         }
 
@@ -619,7 +621,7 @@ export class StreamerStateRepository {
 
         const result = diffMinutes >= intervalMinutes;
         
-        console.log(`[NotificationCheck] ${platform} cooldown for ${lowerUser} (${targetId}): ${diffMinutes.toFixed(2)}m elapsed, required: ${intervalMinutes}m. Result: ${result ? 'ALLOW' : 'SKIP'}`);
+        Logger.info('NotificationCheck', `${platform} cooldown for ${lowerUser} (${targetId}): ${diffMinutes.toFixed(2)}m elapsed, required: ${intervalMinutes}m. Result: ${result ? 'ALLOW' : 'SKIP'}`);
         
         return result;
     }
@@ -629,6 +631,12 @@ export class StreamerStateRepository {
         this.db.prepare(
             'INSERT INTO notification_log (username, platform, target_id, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(username, platform, target_id) DO UPDATE SET sent_at = ?'
         ).run(username.toLowerCase(), platform, targetId, new Date().toISOString(), new Date().toISOString());
+    }
+
+
+    async getDiscordLogs() {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM notification_log WHERE platform = "discord" ORDER BY sent_at DESC LIMIT 100').all() as any;
     }
 
     async importData(data: any) {

@@ -9,6 +9,7 @@ export interface YouTubeChannel {
     order_index: number;
     is_visible: boolean;
     notifications_enabled: boolean;
+    notification_type: 'live' | 'all';
     last_notified_video_id: string | null;
 }
 
@@ -44,7 +45,7 @@ export class YouTubeStateRepository {
         if (channel.id) {
             this.db.prepare(`
                 UPDATE youtube_channels 
-                SET channel_id = ?, channel_name = ?, url = ?, order_index = ?, is_visible = ?, notifications_enabled = ?, last_notified_video_id = ?
+                SET channel_id = ?, channel_name = ?, url = ?, order_index = ?, is_visible = ?, notifications_enabled = ?, notification_type = ?, last_notified_video_id = ?
                 WHERE id = ?
             `).run(
                 channel.channel_id ?? null, 
@@ -53,6 +54,7 @@ export class YouTubeStateRepository {
                 channel.order_index ?? 0, 
                 channel.is_visible ? 1 : 0, 
                 channel.notifications_enabled ? 1 : 0, 
+                channel.notification_type ?? 'live',
                 channel.last_notified_video_id ?? null, 
                 channel.id
             );
@@ -61,8 +63,8 @@ export class YouTubeStateRepository {
             const nextOrder = (maxOrder?.max || 0) + 1;
             
             this.db.prepare(`
-                INSERT INTO youtube_channels (streamer_id, channel_id, channel_name, url, order_index, is_visible, notifications_enabled)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO youtube_channels (streamer_id, channel_id, channel_name, url, order_index, is_visible, notifications_enabled, notification_type)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `).run(
                 channel.streamer_id?.toLowerCase() ?? '',
                 channel.channel_id ?? '',
@@ -70,7 +72,8 @@ export class YouTubeStateRepository {
                 channel.url ?? '',
                 nextOrder,
                 channel.is_visible !== false ? 1 : 0,
-                channel.notifications_enabled !== false ? 1 : 0
+                channel.notifications_enabled !== false ? 1 : 0,
+                channel.notification_type ?? 'live'
             );
         }
     }

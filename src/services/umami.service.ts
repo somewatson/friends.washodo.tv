@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { Logger } from './logger.service';
 
 export class UmamiAnalytics {
     private static websiteId = process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75';
@@ -25,7 +26,7 @@ export class UmamiAnalytics {
                 },
             });
         } catch (error) {
-            console.error('[Umami] Failed to track event:', error);
+            Logger.error('Umami', 'Failed to track event:', error);
         }
     }
 }

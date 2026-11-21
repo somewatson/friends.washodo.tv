@@ -1,6 +1,6 @@
 import { Client, GatewayIntentBits } from 'discord.js';
 import { StreamerStateRepository } from './streamerStateRepository';
-import { getEnvPrefix } from './utils/env';
+import { Logger } from './services/logger.service';
 
 /**
  * This worker process is managed by ShardingManager.
@@ -8,12 +8,11 @@ import { getEnvPrefix } from './utils/env';
  * and event processing for a single bot token.
  */
 async function runBot() {
-    const env = getEnvPrefix();
     const token = process.env.DISCORD_TOKEN;
     const channelId = process.env.DISCORD_CHANNEL_ID;
 
     if (!token) {
-        console.error(`${env}[DiscordBot] ERROR: DISCORD_TOKEN not provided to bot process`);
+        Logger.error('DiscordBot', 'ERROR: DISCORD_TOKEN not provided to bot process');
         process.exit(1);
     }
 
@@ -39,7 +38,7 @@ async function runBot() {
     if (sessionData) {
         try {
             const session = JSON.parse(sessionData);
-            console.log(`${env}[DiscordBot] [Decision Point] Bot ...${token.slice(-4)}: Resuming session (SessionID: ${session.sessionId})`);
+            Logger.info('DiscordBot', `[Decision Point] Bot ...${token.slice(-4)}: Resuming session (SessionID: ${session.sessionId})`);
             
             // In discord.js, the way to resume is to provide the session data to the Client 
             // during initialization or via a ShardingManager that passes it.
@@ -54,7 +53,7 @@ async function runBot() {
             // we have ensured the data is passed. If the library version supports it 
             // via environment or internal state, it will be used.
         } catch (e) {
-            console.error(`${env}[DiscordBot] Failed to parse session data: ${e}`);
+            Logger.error('DiscordBot', `Failed to parse session data: ${e}`);
         }
     }
     
@@ -79,18 +78,18 @@ async function runBot() {
                 (client as any).sessionInfo;
 
             if (!sessionInfo) {
-                console.log(`${env}[DiscordBot] [Debug] SessionInfo not found. Deep State inspection:`, {
+                Logger.info('DiscordBot', `[Debug] SessionInfo not found. Deep State inspection: ${JSON.stringify({
                     wsKeys: ws ? Object.keys(ws) : 'N/A',
                     shardsType: typeof shards,
                     shardsValue: shards, // Log the actual value to see what it is
                     clientHasShard: !!(client as any).shard,
                     shardKeys: (client as any).shard ? Object.keys((client as any).shard) : 'N/A',
                     internalWsKeys: (ws as any)._ws ? Object.keys((ws as any)._ws) : 'N/A'
-                });
+                })}`);
             }
 
             if (sessionInfo) {
-                console.log(`${env}[DiscordBot] [Decision Point] Bot ...${token.slice(-4)}: Captured session info. Saving to DB...`);
+                Logger.info('DiscordBot', `[Decision Point] Bot ...${token.slice(-4)}: Captured session info. Saving to DB...`);
                 
                 await stateRepo.saveDiscordSession(token, {
                     sessionId: sessionInfo.sessionId,
@@ -101,7 +100,7 @@ async function runBot() {
                 });
                 
                 if (process.send) {
-                    console.log(`${env}[DiscordBot] Sending SESSION_UPDATE to parent via IPC...`);
+                    Logger.info('DiscordBot', 'Sending SESSION_UPDATE to parent via IPC...');
                     process.send({
                         type: 'SESSION_UPDATE',
                         token: token,
@@ -109,18 +108,18 @@ async function runBot() {
                     });
                 }
             } else {
-                console.warn(`${env}[DiscordBot] clientReady event fired but no sessionInfo found.`);
+                Logger.warn('DiscordBot', 'clientReady event fired but no sessionInfo found.');
             }
-            console.log(`${env}[DiscordBot] Logged in as ${client.user?.tag}`);
+            Logger.info('DiscordBot', `Logged in as ${client.user?.tag}`);
         } catch (err) {
-            console.error(`${env}[DiscordBot] Failed to save session info: ${err}`);
+            Logger.error('DiscordBot', `Failed to save session info: ${err}`);
         }
     });
 
     // Handle INVALID_SESSION to clear persisted data
     (client.ws as any).on('shardDisconnect', (event: any) => {
         if (event.reason === 'INVALID_SESSION') {
-            console.warn(`${env}[DiscordBot] Invalid session detected. Clearing persisted session...`);
+            Logger.warn('DiscordBot', 'Invalid session detected. Clearing persisted session...');
             if (process.send) {
                 process.send({
                     type: 'SESSION_INVALID',
@@ -157,7 +156,7 @@ async function runBot() {
                 const links = visibleChannels.map((c: any) => `**${c.channel_name}**: ${c.url}`).join('\\n');
                 return message.reply(`📺 **YouTube Channels for ${username}:**\n${links}`);
             } catch (error) {
-                console.error(`[DiscordBot] Error handling !youtube command:`, error);
+                Logger.error('DiscordBot', 'Error handling !youtube command:', error);
                 return message.reply('An error occurred while fetching YouTube channels.');
             }
         }
@@ -165,19 +164,19 @@ async function runBot() {
         // Log mentions of the bot for observability
         if (message.mentions.has(client.user!)) {
             const channelName = (message.channel as any).name || 'Unknown';
-            console.log(`${env}[Discord Chat] Bot mentioned by ${message.author.tag} in #${channelName}: ${message.content}`);
+            Logger.info('Discord Chat', `Bot mentioned by ${message.author.tag} in #${channelName}: ${message.content}`);
         }
     });
 
     try {
         await client.login(token);
     } catch (error) {
-        console.error(`${env}[DiscordBot] Login failed: ${error}`);
+        Logger.error('DiscordBot', `Login failed: ${error}`);
         process.exit(1);
     }
 }
 
 runBot().catch(err => {
-    console.error('[DiscordBot] Fatal error in worker process:', err);
+    Logger.error('DiscordBot', 'Fatal error in worker process:', err);
     process.exit(1);
 });
