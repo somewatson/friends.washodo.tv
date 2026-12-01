@@ -9,8 +9,10 @@ describe('Static Assets', () => {
         htmlContent = fs.readFileSync(htmlPath, 'utf8');
     });
 
-    it('should contain the Umami analytics script with correct website-id', () => {
-        const expectedScript = '<script defer src="https://beancounter.somewatson.com/script.js" data-website-id="cf5643bb-9645-4789-b5fd-a03e9944cf75"></script>';
+    it('should contain the Umami analytics script with a website-id', () => {
+        // The real website ID is injected at render time by ApiServer.injectEnvBanner()
+        // (process.env.UMAMI_WEBSITE_ID || default), so the static template keeps a placeholder.
+        const expectedScript = '<script defer src="https://beancounter.somewatson.com/script.js" data-website-id="UMAMI_WEBSITE_ID_PLACEHOLDER"></script>';
         expect(htmlContent).toContain(expectedScript);
     });
 

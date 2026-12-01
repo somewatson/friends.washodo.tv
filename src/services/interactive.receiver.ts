@@ -74,9 +74,10 @@ export class InteractiveReceiver {
     this.app.post('/mattermost/webhook', async (req, res) => {
       const { token, text, channel_id, root_id, user_name } = req.body as any;
 
-      // Look up server config by the combined webhook token and channel ID
-      const key = `${token}:${channel_id}`;
-      const serverConfig = this.servers.get(key);
+      // Look up server config: DB-configured servers are keyed by the combined
+      // webhook token + channel ID; env-configured (fallback) servers are keyed
+      // by token alone. Fall back to a token-only match so the env fallback works.
+      const serverConfig = this.servers.get(`${token}:${channel_id}`) || this.servers.get(token);
 
       if (!serverConfig) {
         Logger.error('Security', `Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);

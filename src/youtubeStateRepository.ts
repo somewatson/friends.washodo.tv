@@ -21,6 +21,13 @@ export interface StreamerLink {
     order_index: number;
 }
 
+// Normalize a boolean/numeric flag field for storage in SQLite (no native booleans).
+// undefined/null defaults to `def`; true/1 -> 1; false/0 -> 0.
+function normalizeFlag(value: unknown, def: number): number {
+    if (value === undefined || value === null) return def;
+    return value ? 1 : 0;
+}
+
 export class YouTubeStateRepository {
     private db: DatabaseSync | null = null;
     private dbPath = process.env.DATABASE_PATH || './data/streamers.db';
@@ -71,8 +78,9 @@ export class YouTubeStateRepository {
                 channel.channel_name ?? '',
                 channel.url ?? '',
                 nextOrder,
-                channel.is_visible !== false ? 1 : 0,
-                channel.notifications_enabled !== false ? 1 : 0,
+                // Normalize flag fields (accept boolean or numeric 0/1; undefined defaults to enabled).
+                normalizeFlag(channel.is_visible, 1),
+                normalizeFlag(channel.notifications_enabled, 1),
                 channel.notification_type ?? 'live'
             );
         }

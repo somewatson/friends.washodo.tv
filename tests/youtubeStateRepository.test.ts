@@ -14,6 +14,19 @@ beforeAll(async () => {
     // `youtube_channels` and `streamer_links` tables (with notification_type).
     const schemaRepo = new StreamerStateRepository();
     await schemaRepo.init();
+
+    // Seed parent tracked_entities rows so the FOREIGN KEY constraints on
+    // youtube_channels(streamer_id) and streamer_links(streamer_id) are satisfied.
+    const seeder = new DatabaseSync(tmpPath);
+    const parentUsers = [
+        'shodesu', 'person-a', 'person-b', 'toggle-test',
+        'notify-test', 'reorder-test', 'link-test', 'dflt-test'
+    ];
+    const insert = seeder.prepare('INSERT OR IGNORE INTO tracked_entities (username, platform, category) VALUES (?, ?, ?)');
+    for (const user of parentUsers) {
+        insert.run(user, 'twitch', 'member');
+    }
+    seeder.close();
 });
 
 afterAll(() => {

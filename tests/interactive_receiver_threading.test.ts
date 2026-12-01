@@ -17,13 +17,22 @@ describe('InteractiveReceiver Threading', () => {
         jest.clearAllMocks();
         
         // Mock dependencies
-        mockTwitchClient = {} as TwitchClient;
+        mockTwitchClient = {
+            getStreamStatus: jest.fn().mockResolvedValue([]),
+        } as TwitchClient;
         mockWebhookNotifier = {} as WebhookNotifier;
 
         // Configure environment for a test server
         process.env.MATTERMOST_BOTS = 'test-token|http://test-server.com|test-bot-token';
+        process.env.TRACKED_STREAMERS = '';
+
+        // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
+        const mockStateRepo = {
+            getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
+        };
         
-        receiver = new InteractiveReceiver(mockWebhookNotifier, mockTwitchClient);
+        receiver = new InteractiveReceiver(mockWebhookNotifier, mockTwitchClient, mockStateRepo);
         app = receiver.getApp();
     });
 
@@ -65,7 +74,7 @@ describe('InteractiveReceiver Threading', () => {
         (mockTwitchClient.getStreamStatus as jest.Mock) = jest.fn().mockResolvedValue([
             { user_login: 'teststreamer', user_name: 'Test Streamer', title: 'Test Stream' }
         ]);
-        process.env.WASHODO_MEMBERS = 'teststreamer';
+        process.env.TRACKED_STREAMERS = 'teststreamer';
 
         mockedAxios.post.mockResolvedValueOnce({ data: {} });
 

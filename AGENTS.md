@@ -11,6 +11,16 @@ Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly i
 - **Lint Assets**: `npm run lint` (checks HTML, CSS, JS, and TS in `public/` and `src/`)
 - **Build & Verify**: Always run `npm run lint` followed by `npm run build` before committing.
 
+## 🖥 Shell & Permissions (OpenCode)
+The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.json`). **Any command outside that allow-list triggers a permission prompt** — the user has to approve it every time, which slows the loop down. Follow these rules:
+
+- **Run one command per Shell call.** Compound commands (`cmd1 && cmd2`, `cmd1 | cmd2`, `;` chains) are checked **piece by piece**, and if *any* piece is not allow-listed the whole command prompts. Avoid chaining in the first place; grab output with a single allow-listed filter (`grep *`, `head *`, `tail *`) attached to an allowed command only.
+- **Allowed without prompting**: `git status/diff/log/branch/show/rev-parse/remote/ls-files`, `npm run build`, `npm run lint*`, `npm test`, `npx stylelint *`, `npx eslint *`, `npx htmlhint *`, and read-only inspection: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `tree`, `which`, `du`, `df`, `pwd`, `sort`, `uniq`, `cut`, `tr`, `column`, `jq`, `stat`, `file`, `realpath`, `dirname`, `basename`, `sed -n`, `cd`.
+- **Will prompt (avoid or expect confirmation)**: `node ...`, `npx jest ...`, `echo`, `rm`, `mkdir`, `touch`, `curl`/`wget`, `pkill`/`kill`/`sleep`, `npm run <anything else>`, and any `git push`/`sudo` (denied outright).
+- **Testing**: use `npm test` for the whole suite (allowed). To diagnose a single suite, **read the test file and its target source** rather than running `npx jest <file>` (not allowed). Note: the suite has several pre-existing failures — compare against the last "pre-existing failures" note in this file before assuming a new change broke things.
+- **Filesystem work** should go through the dedicated tools (`read`, `edit`, `write`, `glob`, `grep`) instead of shell `cat`/`sed`/`rm`.
+- Do **not** try to loosen permissions by editing `opencode.json` or `.env` files — the config prompts on those paths by design. If a specific command is needed routinely, ask the user to add it to the allow-list.
+
 ## 🏗 Architecture & Flow
 - **Hybrid Nature**: Node.js/TypeScript. Source in `src/`, builds to `dist/`.
 - **Main Loop**: `src/index.ts` bootstraps the app and schedules a `node-cron` job based on `CHECK_INTERVAL`.
@@ -73,6 +83,8 @@ Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly i
 - **Framework**: `jest` with `ts-jest`.
 - **Location**: Tests are in `tests/`.
 - **Verification**: Use `npm run verify` to check deployment status via the helper script.
+- **Suite is currently green**: `npm test` (full suite) should pass 47/47. Note: console ERROR/stack lines during the run are *expected* — several tests deliberately trigger error paths (unauthorized webhooks, rate limits, failed YouTube fetches) to assert handling. If a test fails, read the test + its target source to diagnose; don't run `npx jest <file>` (not allow-listed in the permission config).
+- **Mocking note**: `TwitchClient.request()` calls axios **functionally** (`axios({ url, ... })`), not `axios.get()`/`axios.post()` — mock the callable `mockedAxios.mockResolvedValueOnce(...)` for endpoint responses and `mockedAxios.post` only for the OAuth token call. Also remember `getLiveStreamers()` issues *two* requests: `/helix/streams` then `/helix/users`.
 
 ## 🎨 Style & Conventions
 - **Environment Variables**: Do not inject environment variables directly into shell commands (e.g., `VAR=value node script.js`). This is an anti-pattern. Rely on `.env` files or system-level environment configuration.

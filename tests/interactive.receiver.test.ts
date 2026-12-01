@@ -25,7 +25,12 @@ describe('InteractiveReceiver', () => {
         // Set environment variables for server config
         process.env.MATTERMOST_BOTS = 'validToken|http://test-server.com|botToken';
         
-        receiver = new InteractiveReceiver(mockNotifier, mockTwitchClient);
+        // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
+        const mockStateRepo = {
+            getMattermostConfigs: jest.fn().mockResolvedValue([]),
+        };
+        
+        receiver = new InteractiveReceiver(mockNotifier, mockTwitchClient, mockStateRepo);
         app = receiver.getApp();
     });
 
