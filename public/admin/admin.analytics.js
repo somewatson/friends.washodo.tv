@@ -79,6 +79,7 @@ async function renderAnalyticsView(container) {
             <div class="card">
                 <h3 style="margin: 0 0 16px;">Daily Snapshot History</h3>
                 <p style="color: #6b7280; margin: 0 0 16px; font-size: 0.9em;">One row per day, showing how the network's aggregate reach has changed over time.</p>
+                <div id="impact-trend-chart" style="margin-bottom: 20px;"></div>
                 <div class="table-responsive">
                     <table class="admin-table">
                         <thead>
@@ -99,6 +100,7 @@ async function renderAnalyticsView(container) {
         renderDiscord(data.discord || []);
         renderYoutube(data.youtube || []);
         renderSnapshots(data.snapshots || []);
+        renderTrendChart(document.getElementById('impact-trend-chart'), data.snapshots || []);
     } catch (e) {
         container.innerHTML = `
             <div class="card empty-state">
@@ -187,8 +189,81 @@ function renderSnapshots(list) {
     `).join('');
 }
 
-async function refreshImpact() {
-    const btn = document.getElementById('impact-refresh');
+// Lightweight SVG trend chart for daily snapshots. No chart library: each metric
+// is normalized to its own min/max range so the shape of the trend stays readable
+// even when follower counts dwarf YouTube subscriber counts.
+function renderTrendChart(container, snapshots) {
+    if (!container) return;
+
+    const data = (snapshots || []).slice().sort((a, b) => (String(a.date) < String(b.date) ? -1 : 1));
+    const metrics = [
+        { key: 'twitch_followers', label: 'Twitch Followers', color: '#b60076' },
+        { key: 'discord_members', label: 'Discord Members', color: '#3c86d9' },
+        { key: 'youtube_subscribers', label: 'YouTube Subs', color: '#a16207' }
+    ];
+    const series = metrics.filter(m => data.some(d => Number(d[m.key]) > 0));
+
+    if (data.length < 2 || series.length === 0) {
+        container.innerHTML = `
+            <p style="color: #6b7280; font-size: 0.9em; margin: 8px 0;">
+                A trend line needs at least two daily snapshots. Snapshots are recorded automatically once per day as metrics are collected, so this chart will fill in after a couple of days with data.
+            </p>
+        `;
+        return;
+    }
+
+    const W = 640, H = 200, padL = 10, padR = 10, padT = 16, padB = 26;
+    const iw = W - padL - padR;
+    const ih = H - padT - padB;
+    const x = i => padL + (data.length === 1 ? iw / 2 : (i / (data.length - 1)) * iw);
+    const y = (v, min, max) => padT + ih - (max === min ? 0.5 : ((v - min) / (max - min)) * ih);
+
+    const legend = metrics.map(m => {
+        const last = data[data.length - 1];
+        const val = last ? Number(last[m.key] || 0).toLocaleString() : '—';
+        return `
+            <span style="display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; font-size: 0.85em; color: #444748;">
+                <span style="width: 10px; height: 10px; border-radius: 3px; background: ${m.color}; display: inline-block;"></span>
+                ${m.label}: <strong>${val}</strong>
+            </span>`;
+    }).join('');
+
+    const paths = [];
+    for (const m of series) {
+        const vals = data.map(d => Number(d[m.key]) || 0);
+        const min = Math.min.apply(null, vals);
+        const max = Math.max.apply(null, vals);
+        const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v, min, max).toFixed(1)}`);
+        const line = `M${pts.join(' L')}`;
+        const area = `${line} L${x(data.length - 1).toFixed(1)},${(padT + ih)} L${x(0).toFixed(1)},${(padT + ih)} Z`;
+        paths.push(`
+            <path d="${area}" fill="${m.color}" opacity="0.08"></path>
+            <path d="${line}" fill="none" stroke="${m.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
+            <circle cx="${x(data.length - 1).toFixed(1)}" cy="${y(vals[vals.length - 1], min, max).toFixed(1)}" r="3.5" fill="${m.color}"></circle>
+        `);
+    }
+
+    const lastIdx = data.length - 1;
+    const midIdx = Math.floor(lastIdx / 2);
+    const labelIndexes = [0, midIdx, lastIdx].filter((v, i, a) => a.indexOf(v) === i);
+    const labels = labelIndexes.map(i => `
+        <text x="${x(i).toFixed(1)}" y="${H - 7}" text-anchor="${i === 0 ? 'start' : i === lastIdx ? 'end' : 'middle'}" font-size="10" fill="#6b7280">${String(data[i].date).slice(5)}</text>
+    `).join('');
+
+    container.innerHTML = `
+        <h4 style="margin: 0 0 8px; color: #1b1c19;">Reach over time</h4>
+        <p style="color: #6b7280; font-size: 0.85em; margin: 0 0 12px;">Daily aggregate reach. Each line is normalized to its own range so the shape of the trend is visible regardless of magnitude; end values are shown in the legend.</p>
+        <div style="margin-bottom: 10px;">${legend}</div>
+        <div style="overflow-x: auto;">
+            <svg viewBox="0 0 ${W} ${H}" style="width: 100%; min-width: 460px; display: block;" role="img" aria-label="Reach trend chart for Twitch followers, Discord members and YouTube subscribers">
+                ${paths.join('')}
+                ${labels}
+            </svg>
+        </div>
+    `;
+}
+
+async function refreshImpact() {    const btn = document.getElementById('impact-refresh');
     if (btn) {
         btn.disabled = true;
         btn.innerText = 'Refreshing...';

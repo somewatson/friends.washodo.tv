@@ -314,6 +314,28 @@ img {
     text-align: center;
     font-size: 0.75rem;
     color: var(--color-outline);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-sm);
+}
+
+.stats-refresh {
+    background: transparent;
+    border: 1px solid var(--color-outline-variant);
+    color: var(--color-secondary);
+    border-radius: 100px;
+    padding: 3px 14px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--font-body);
+    transition: all 0.2s ease;
+}
+
+.stats-refresh:hover {
+    border-color: var(--color-secondary);
+    background: var(--color-secondary-fixed);
 }
 
 /* Tier Sections */

@@ -195,14 +195,14 @@ export class ApiServer {
         try {
             const summary = await this.stateRepo.getReachSummary();
             const stats = [
-                { label: 'Twitch Followers', value: this.formatNumber(summary.twitchFollowers) },
-                { label: 'Discord Members', value: this.formatNumber(summary.discordMembers) },
-                { label: 'YouTube Subscribers', value: this.formatNumber(summary.youtubeSubscribers) },
-                { label: 'Streamers Tracked', value: this.formatNumber(summary.streamers) },
+                { label: 'Twitch Followers', metric: 'twitchFollowers', value: this.formatNumber(summary.twitchFollowers) },
+                { label: 'Discord Members', metric: 'discordMembers', value: this.formatNumber(summary.discordMembers) },
+                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', value: this.formatNumber(summary.youtubeSubscribers) },
+                { label: 'Streamers Tracked', metric: 'streamers', value: this.formatNumber(summary.streamers) },
             ];
             const items = stats.map(s => `
                 <div class="stat-item">
-                    <div class="stat-value">${s.value}</div>
+                    <div class="stat-value" data-metric="${s.metric}">${s.value}</div>
                     <div class="stat-label">${s.label}</div>
                 </div>
             `).join('');
@@ -211,11 +211,19 @@ export class ApiServer {
             if (summary.lastUpdated) {
                 const ts = new Date(summary.lastUpdated);
                 if (!isNaN(ts.getTime())) {
-                    updatedNote = `<div class="stats-updated">Reach data updated ${ts.toLocaleDateString()} at ${ts.toLocaleTimeString()}</div>`;
+                    updatedNote = `Reach data updated ${ts.toLocaleDateString()} at ${ts.toLocaleTimeString()}`;
                 }
             }
 
-            return `<div class="stats-bar">${items}</div>${updatedNote}`;
+            // Stats are refreshed client-side from /api/analytics/summary; the
+            // refresh button + interval just re-pull the same cached endpoint.
+            return `
+                <div class="stats-bar" id="impact-stats">${items}</div>
+                <div class="stats-updated" id="stats-updated">
+                    <span id="stats-updated-line">${updatedNote || 'Reach data not collected yet'}</span>
+                    <button type="button" class="stats-refresh" id="stats-refresh-btn" title="Refresh numbers from the cache">↻ Refresh</button>
+                </div>
+            `;
         } catch (err: any) {
             Logger.error('Status Page', 'Failed to build stats bar', err);
             return '';
