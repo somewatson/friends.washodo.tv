@@ -4,7 +4,7 @@ async function renderBroadcasts(container) {
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                 <div>
                     <h3 style="margin: 0;">Manage Announcements</h3>
-                    <p style="color: #888; margin: 5px 0 0 0;">Scheduled global broadcasts for Discord and Mattermost.</p>
+                    <p style="color: #6b7280; margin: 5px 0 0 0;">Scheduled global broadcasts for Discord and Mattermost.</p>
                 </div>
                 <div style="display: flex; gap: 10px;">
                     <button class="btn-success" onclick="previewBroadcast()">👁️ Preview</button>
@@ -86,14 +86,14 @@ async function renderBroadcasts(container) {
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <div class="guild-icon-placeholder">📢</div>
                             <div style="display: flex; flex-direction: column;">
-                                <strong style="color: white;">Announcement</strong>
-                                <span style="font-size: 0.8em; color: #888;">${a.cron_schedule || 'Manual'}</span>
+                                <strong style="color: #1b1c19;">Announcement</strong>
+                                <span style="font-size: 0.8em; color: #6b7280;">${a.cron_schedule || 'Manual'}</span>
                             </div>
                         </div>
                         <span class="status-pill pill-category" style="--pill-color: ${a.is_active ? 'var(--success-color)' : 'var(--danger-color)'}">${a.is_active ? 'Active' : 'Inactive'}</span>
                     </div>
                     <div class="card-body">
-                        <div style="margin-bottom: 12px; font-size: 0.9rem; color: #ccc;">${a.text}</div>
+                        <div style="margin-bottom: 12px; font-size: 0.9rem; color: #444748;">${a.text}</div>
                         <div class="card-toggle-row">
                             <label class="toggle-item">
                                 <span class="toggle-label">Status</span>
@@ -104,7 +104,7 @@ async function renderBroadcasts(container) {
                             </label>
                             <label class="toggle-item">
                                 <span class="toggle-label">Next Run</span>
-                                <span style="font-size: 0.85em; color: #ccc;">${a.next_run ? new Date(a.next_run).toLocaleDateString() : '—'}</span>
+                                <span style="font-size: 0.85em; color: #444748;">${a.next_run ? new Date(a.next_run).toLocaleDateString() : '—'}</span>
                             </label>
                         </div>
                         <div class="card-actions">
@@ -147,7 +147,7 @@ async function previewBroadcast() {
             html += '</div>';
 
             if (data.targets.discord.length > 0) {
-                html += '<div class="preview-section"><h4 style="color: var(--secondary-color)">💬 Discord Channels</h4><p style="font-size: 0.85em; color: #aaa; margin-bottom: 10px;">Active Discord servers and the specific channels where notifications are sent.</p>';
+                html += '<div class="preview-section"><h4 style="color: var(--secondary-color)">💬 Discord Channels</h4><p style="font-size: 0.85em; color: #6b7280; margin-bottom: 10px;">Active Discord servers and the specific channels where notifications are sent.</p>';
                 html += data.targets.discord.map(t => `
                     <div class="preview-item">
                         <span class="target-name">${t.guildName} / ${t.channelName}</span>
@@ -158,7 +158,7 @@ async function previewBroadcast() {
             }
 
             if (data.targets.mattermost.length > 0) {
-                html += '<div class="preview-section"><h4 style="color: var(--secondary-color)">🏢 Mattermost Webhooks</h4><p style="font-size: 0.85em; color: #aaa; margin-bottom: 10px;">Active Mattermost server configurations and their designated webhook endpoints.</p>';
+                html += '<div class="preview-section"><h4 style="color: var(--secondary-color)">🏢 Mattermost Webhooks</h4><p style="font-size: 0.85em; color: #6b7280; margin-bottom: 10px;">Active Mattermost server configurations and their designated webhook endpoints.</p>';
                 html += data.targets.mattermost.map(t => `
                     <div class="preview-item">
                         <span class="target-name">${t.label}</span>

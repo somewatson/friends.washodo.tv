@@ -14,7 +14,7 @@ async function renderStreamers(container) {
                 <div class="form-group streamers-form">
                     <div class="input-wrapper">
                         <input type="text" id="streamer-user" placeholder="Username" oninput="handleUserSearch(this.value)">
-                        <div id="search-results" style="position: absolute; top: 100%; left: 0; width: 200px; background: #2d2d2d; border: 1px solid #555; border-radius: 4px; z-index: 1000; display: none; max-height: 200px; overflow-y: auto; box-shadow: 0 4px 10px rgba(0,0,0,0.5);"></div>
+                        <div id="search-results" style="position: absolute; top: 100%; left: 0; width: 200px; background: #ffffff; border: 1px solid #c4c7c7; border-radius: 4px; z-index: 1000; display: none; max-height: 200px; overflow-y: auto; box-shadow: 0 4px 10px rgba(0,0,0,0.15);"></div>
                     </div>
                     <div class="input-wrapper">
                         <select id="streamer-cat">
@@ -64,7 +64,7 @@ async function renderStreamers(container) {
             const profilePic = s.profileImage || s.profile_image_url;
             return `
             <tr class="draggable-row" data-username="${s.username}">
-                <td><a href="${s.profileUrl}" target="_blank" style="color: white; text-decoration: none; font-weight: bold; display: flex; align-items: center; gap: 12px;">
+                <td><a href="${s.profileUrl}" target="_blank" style="color: #1b1c19; text-decoration: none; font-weight: bold; display: flex; align-items: center; gap: 12px;">
                     ${profilePic ? `<img src="${profilePic}" class="guild-icon" alt="">` : `<div class="guild-icon-placeholder" style="--pill-color: var(--vibe-${s.category === 'streamer' ? 'partner' : s.category})">${s.username?.charAt(0).toUpperCase() || '?'}</div>`}
                     ${s.username} ↗
                 </a></td>
@@ -102,8 +102,8 @@ async function renderStreamers(container) {
                         <div style="display: flex; align-items: center; gap: 12px;">
                             ${profilePic ? `<img src="${profilePic}" class="guild-icon" alt="">` : `<div class="guild-icon-placeholder" style="--pill-color: var(--vibe-${s.category === "streamer" ? "partner" : s.category})">${s.username?.charAt(0).toUpperCase() || "?"}</div>`}
                             <div style="display: flex; flex-direction: column;">
-                                <strong style="color: white;">${s.username}</strong>
-                                <span style="font-size: 0.8em; color: #888;">${s.followerCount.toLocaleString()} followers</span>
+                                <strong style="color: #1b1c19;">${s.username}</strong>
+                                <span style="font-size: 0.8em; color: #6b7280;">${s.followerCount.toLocaleString()} followers</span>
                             </div>
                         </div>
                         <span class="status-pill pill-category" style="--pill-color: var(--vibe-${s.category === "streamer" ? "partner" : s.category})">${s.category}</span>
@@ -241,7 +241,7 @@ async function handleUserSearch(query) {
     try {
         const results = await api(`/api/admin/twitch/search?q=${encodeURIComponent(query)}`);
         if (results.length === 0) {
-            resultsDiv.innerHTML = '<div style="padding: 10px; color: #888;">No users found</div>';
+            resultsDiv.innerHTML = '<div style="padding: 10px; color: #6b7280;">No users found</div>';
         } else {
             resultsDiv.innerHTML = results.map(u => `
                 <div class="search-item" onclick="selectUser('${u.broadcaster_login || u.username}')" style="padding: 10px; cursor: pointer; border-bottom: 1px solid #444; display: flex; align-items: center; gap: 10px;">
@@ -296,7 +296,7 @@ async function renderStreamerDetails(username) {
                             <span class="slider"></span>
                         </label>
                         <span class="label-text">Notify</span>
-                        <div class="type-selector" style="display: flex; gap: 12px; align-items: center; margin-top: 8px; font-size: 0.9rem; color: #ccc;">
+                        <div class="type-selector" style="display: flex; gap: 12px; align-items: center; margin-top: 8px; font-size: 0.9rem; color: #444748;">
                             <label class="radio-label" style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
                                 <input type="radio" name="yt-type" value="live" checked> <span>Live Only</span>
                             </label>
@@ -370,14 +370,14 @@ async function fetchYouTubeDetails(username) {
 async function saveYouTubeChannel(username) {
     const typeElement = document.querySelector('input[name="yt-type"]:checked');
     const data = {
-        channelId: document.getElementById('yt-id').value,
-        title: document.getElementById('yt-name').value,
+        channel_id: document.getElementById('yt-id').value,
+        channel_name: document.getElementById('yt-name').value,
         url: document.getElementById('yt-url').value,
         is_visible: document.getElementById('yt-visible').checked ? 1 : 0,
         notifications_enabled: document.getElementById('yt-notify').checked ? 1 : 0,
         notification_type: typeElement ? typeElement.value : 'live'
     };
-    if (!data.channelId) return notify('Channel ID is required');
+    if (!data.channel_id) return notify('Channel ID is required');
     try {
         await api(`/api/admin/streamers/${username}/youtube`, 'POST', data);
         notify('Channel saved');
@@ -420,13 +420,13 @@ async function refreshYouTubeList(username) {
     const list = document.getElementById('yt-list');
     const data = await api(`/api/admin/streamers/${username}/youtube`);
     if (!data || data.length === 0) {
-        list.innerHTML = `<tr><td colspan="5" class="text-center" style="padding: 20px; color: #888;">No YouTube channels added yet.</td></tr>`;
+        list.innerHTML = `<tr><td colspan="5" class="text-center" style="padding: 20px; color: #6b7280;">No YouTube channels added yet.</td></tr>`;
         return;
     }
     list.innerHTML = data.map(c => `
-        <tr class="youtube-row">
+        <tr class="youtube-row" data-id="${c.id}">
             <td><span class="drag-handle">☰</span></td>
-            <td>${c.title}</td>
+            <td>${c.channel_name}</td>
             <td class="text-center">
                 <label class="switch">
                     <input type="checkbox" ${c.is_visible ? 'checked' : ''} onchange="toggleYouTubeVisibility('${username}', ${c.id}, this.checked)">
@@ -447,12 +447,7 @@ async function refreshYouTubeList(username) {
     new Sortable(list, {
         handle: '.drag-handle',
         onEnd: async () => {
-            const order = Array.from(list.children).map(row => {
-                const btn = row.querySelector('button');
-                if (!btn) return null;
-                const id = btn.onclick.toString().match(/\d+/)[0];
-                return parseInt(id);
-            }).filter(id => id !== null);
+            const order = Array.from(list.children).map(row => parseInt(row.dataset.id)).filter(id => !isNaN(id));
             await api(`/api/admin/streamers/${username}/youtube/reorder`, 'POST', { order });
         }
     });
@@ -488,11 +483,11 @@ async function refreshLinksList(username) {
     const list = document.getElementById('link-list');
     const data = await api(`/api/admin/streamers/${username}/links`);
     if (!data || data.length === 0) {
-        list.innerHTML = `<tr><td colspan="4" class="text-center" style="padding: 20px; color: #888;">No custom links added yet.</td></tr>`;
+        list.innerHTML = `<tr><td colspan="4" class="text-center" style="padding: 20px; color: #6b7280;">No custom links added yet.</td></tr>`;
         return;
     }
     list.innerHTML = data.map(l => `
-        <tr>
+        <tr data-id="${l.id}">
             <td><span class="drag-handle">☰</span></td>
             <td>${l.label}</td>
             <td><a href="${l.url}" target="_blank">${l.url}</a></td>
@@ -503,12 +498,7 @@ async function refreshLinksList(username) {
     new Sortable(list, {
         handle: '.drag-handle',
         onEnd: async () => {
-            const order = Array.from(list.children).map(row => {
-                const btn = row.querySelector('button');
-                if (!btn) return null;
-                const id = btn.onclick.toString().match(/\d+/)[0];
-                return parseInt(id);
-            }).filter(id => id !== null);
+            const order = Array.from(list.children).map(row => parseInt(row.dataset.id)).filter(id => !isNaN(id));
             await api(`/api/admin/streamers/${username}/links/reorder`, 'POST', { order });
         }
     });

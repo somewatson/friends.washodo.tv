@@ -1,6 +1,6 @@
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
-import { Logger } from '../services/logger.service';
+import { Logger } from '../logger.service';
 
 export class DiscordCommandHandler {
     constructor(private stateRepo: any, private twitchClient: any) {}

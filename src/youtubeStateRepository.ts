@@ -88,6 +88,26 @@ export class YouTubeStateRepository {
         this.db.prepare('UPDATE youtube_channels SET last_notified_video_id = ? WHERE id = ?').run(videoId, channelId);
     }
 
+    async setChannelVisibility(id: number, visible: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_channels SET is_visible = ? WHERE id = ?').run(visible ? 1 : 0, id);
+    }
+
+    async setChannelNotificationEnabled(id: number, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_channels SET notifications_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, id);
+    }
+
+    async updateChannelOrder(id: number, orderIndex: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_channels SET order_index = ? WHERE id = ?').run(orderIndex, id);
+    }
+
+    async updateLinkOrder(id: number, orderIndex: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE streamer_links SET order_index = ? WHERE id = ?').run(orderIndex, id);
+    }
+
     async getLinksByStreamer(username: string) {
         if (!this.db) throw new Error('Database not initialized');
         return this.db.prepare('SELECT * FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as unknown as StreamerLink[];

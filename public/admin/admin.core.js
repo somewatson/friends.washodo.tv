@@ -73,6 +73,11 @@ async function handlePageLoad() {
         titleEl.textContent = 'Community Broadcasts';
         descEl.textContent = 'Manage global settings and scheduled announcements.';
         loadPromise = renderBroadcasts(contentArea);
+    } else if (path === '/warden/analytics') {
+        document.getElementById('nav-analytics').classList.add('active');
+        titleEl.textContent = 'Network Analytics';
+        descEl.textContent = 'Aggregate reach and impact across Twitch, Discord, and YouTube.';
+        loadPromise = renderAnalytics(contentArea);
     } else if (path === '/warden/system') {
         document.getElementById('nav-system').classList.add('active');
         titleEl.textContent = 'System Tools';

@@ -2,9 +2,26 @@
 
 Based on analysis of `washodo.tv`, `puddotv.com`, and `somewatson.com`, this guide defines the visual language to be used for the Streamer Status page to ensure brand consistency.
 
+> **Current Direction (as of the light-theme update):** The live `washodo.tv` site uses a **light "rice-paper" Material theme** — cream background (`#fbf9f4`), black primary, **hot-pink/magenta** secondary (`#b60076` / `#fd4eae` / `#ffafd1`), serif headlines (Source Serif 4), Inter body. **All new UI (public status pages, discord-setup, tools) should follow this light theme.** The Warden admin panel uses the same palette but keeps a **dark sidebar** (`#1b1c19`) for dashboard contrast, with light cream content surfaces. The purple/sky-blue "agency" palette below is retained only as a fallback reference.
+
 ## 1. Color Palette
 The ecosystem uses a mix of "Modern Clean" (white/gray/sky-blue) and "Dark Mode" (deep grays/purples). For the status page, we will lean into the **Dark Mode** aesthetic to maintain a "dashboard" feel while incorporating brand accents.
 
+### 1a. Current (light rice-paper) palette — use this for new UI
+| Element | Color | Hex/CSS | Note |
+| :--- | :--- | :--- | :--- |
+| **Background ("rice paper")** | Cream | `#fbf9f4` | Body background |
+| **Primary / Text** | Near-Black | `#1b1c19` | Headings and body text |
+| **Accent (Secondary)** | Magenta | `#b60076` | Primary brand identifier (buttons, links) |
+| **Accent Container** | Hot Pink | `#fd4eae` | Hero/CTA surfaces, watch buttons |
+| **Accent Fixed** | Blush | `#ffd8e6` / `#ffafd1` | Badges, hover tints, pastel fills |
+| **Surface / Cards** | White | `#ffffff` | Cards, modals |
+| **Surface Container** | Light Gray | `#f0eee9` | Card alt backgrounds |
+| **Outline / Borders** | Muted Gray | `#c4c7c7` / `#e4e2dd` | Borders, dividers |
+| **Live Status** | Alert Red | `#ff4b4b` | Standard "Live" indicator |
+| **Admin Sidebar** | Near-Black | `#1b1c19` | Warden admin sidebar background |
+
+### 1b. Legacy (dark) palette — fallback only
 | Element | Color | Hex/CSS | Note |
 | :--- | :--- | :--- | :--- |
 | **Primary Background** | Deep Dark | `#1a1a1a` or `#121212` | Common base for dark themes |
@@ -19,6 +36,7 @@ The ecosystem uses a mix of "Modern Clean" (white/gray/sky-blue) and "Dark Mode"
 The sites favor clean, modern sans-serif fonts with occasional serif accents for a "studio" feel.
 
 - **Primary Font**: `Inter`, `-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`, `Helvetica`, `Arial`, `sans-serif`.
+- **Headline Font (current rice-paper theme)**: `Source Serif 4`, serif — used for `h1`–`h5`, hero titles, card names, and the logo.
 - **Font Weights**:
     - **Bold (600/700)**: Usernames, Section Titles.
     - **Regular (400)**: Stream titles, descriptions.

@@ -19,7 +19,7 @@ export class YouTubeClient {
     async fetchChannelDetails(channelId: string) {
         const response = await axios.get(`${this.baseUrl}/channels`, {
             params: {
-                part: 'snippet,contentDetails',
+                part: 'snippet,contentDetails,statistics',
                 id: channelId,
                 key: this.apiKey
             }
@@ -33,7 +33,8 @@ export class YouTubeClient {
         return {
             title: item.snippet.title,
             thumbnail: item.snippet.thumbnails.high?.url || item.snippet.thumbnails.default?.url,
-            uploadsPlaylistId: item.contentDetails.relatedPlaylists.uploads
+            uploadsPlaylistId: item.contentDetails.relatedPlaylists.uploads,
+            subscriberCount: Number(item.statistics?.subscriberCount) || 0
         };
     }
 
@@ -83,7 +84,7 @@ export class YouTubeClient {
             const chunk = channelIds.slice(i, i + 50);
             const response = await axios.get(`${this.baseUrl}/channels`, {
                 params: {
-                    part: 'snippet,contentDetails',
+                    part: 'snippet,contentDetails,statistics',
                     id: chunk.join(','),
                     key: this.apiKey
                 }
@@ -91,5 +92,20 @@ export class YouTubeClient {
             results.push(...response.data.items);
         }
         return results;
+    }
+
+    async fetchSubscriberCounts(channelIds: string[]): Promise<Map<string, number>> {
+        const map = new Map<string, number>();
+        if (!channelIds || channelIds.length === 0) return map;
+        try {
+            const items = await this.batchFetchChannelDetails(channelIds);
+            for (const item of items) {
+                const count = Number(item.statistics?.subscriberCount) || 0;
+                map.set(item.id, count);
+            }
+        } catch (error: any) {
+            Logger.error('YouTubeClient', 'Error fetching subscriber counts:', error.response?.data || error.message);
+        }
+        return map;
     }
 }

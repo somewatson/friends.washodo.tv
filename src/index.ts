@@ -12,9 +12,11 @@ import { StreamerStateRepository } from './streamerStateRepository';
 import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
 import { UmamiAnalytics } from './services/umami.service';
+import { MetricsCollector } from './services/metrics.collector';
 import { Logger } from './services/logger.service';
 import { YouTubeStateRepository } from './youtubeStateRepository';
 import { YouTubeNotificationService } from './services/youtube.notification.service';
+import { YouTubeClient } from './clients/youtube.client';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -219,6 +221,11 @@ class WashodoWardApp {
             (this as any).twitchChatClient = twitchChatClient;
             (this as any).ytRepo = ytRepo;
             (this as any).ytNotificationService = ytNotificationService;
+            (this as any).twitchClient = twitchClient;
+
+            // Metrics collector for aggregate reach analytics
+            const metricsCollector = new MetricsCollector(stateRepo, twitchClient, discordNotifier, ytRepo, new YouTubeClient());
+            (this as any).metricsCollector = metricsCollector;
 
             // Start Discord in the background so it doesn't block Mattermost/Twitch bootstrap
             discordNotifier.start().catch(err => {
@@ -241,6 +248,13 @@ class WashodoWardApp {
             
             // Schedule YouTube check every 30 minutes
             cron.schedule('*/30 * * * *', () => ytNotificationService.checkAllChannels());
+
+            // Collect reach metrics on startup (background so it doesn't block boot), then on an interval
+            const metricsInterval = process.env.METRICS_COLLECT_INTERVAL || '0 * * * *';
+            metricsCollector.collectAll().catch(err => Logger.error('MetricsCollector', `Startup collection failed: ${err.message}`, err));
+            cron.schedule(metricsInterval, () => {
+                metricsCollector.collectAll().catch(err => Logger.error('MetricsCollector', `Scheduled collection failed: ${err.message}`, err));
+            });
 
             // Schedule broadcasts once on bootstrap
             await this.scheduleBroadcasts(mattermostNotifier, discordNotifier, twitchChatClient);

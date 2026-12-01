@@ -59,7 +59,7 @@ async function renderDiscord(container) {
             <tr>
                 <td>
                     ${d.serverIcon ? `<img src="${d.serverIcon}" class="guild-icon" alt="">` : `<div class="guild-icon-placeholder">${d.name?.charAt(0).toUpperCase() || '?'}</div>`}
-                    <strong>${d.serverName || d.guildName || 'Unknown Server'}</strong><br><small style="color: #888">${d.guild_id}</small>
+                    <strong>${d.serverName || d.guildName || 'Unknown Server'}</strong><br><small style="color: #6b7280">${d.guild_id}</small>
                 </td>
                 <td>${d.channel_id}</td>
                 <td class="text-center">${d.memberCount ? d.memberCount.toLocaleString() : '0'}</td>
@@ -93,8 +93,8 @@ async function renderDiscord(container) {
                         <div style="display: flex; align-items: center; gap: 12px;">
                             ${d.serverIcon ? `<img src="${d.serverIcon}" class="guild-icon" alt="">` : `<div class="guild-icon-placeholder">${d.name?.charAt(0).toUpperCase() || '?'}</div>`}
                             <div style="display: flex; flex-direction: column;">
-                                <strong style="color: white;">${d.serverName || d.guildName || 'Unknown Server'}</strong>
-                                <span style="font-size: 0.8em; color: #888;">${d.guild_id}</span>
+                                <strong style="color: #1b1c19;">${d.serverName || d.guildName || 'Unknown Server'}</strong>
+                                <span style="font-size: 0.8em; color: #6b7280;">${d.guild_id}</span>
                             </div>
                         </div>
                         <span class="status-pill pill-category" style="--pill-color: ${d.is_active ? 'var(--success-color)' : 'var(--danger-color)'}">${d.is_active ? 'Active' : 'Inactive'}</span>
@@ -103,7 +103,7 @@ async function renderDiscord(container) {
                         <div class="card-toggle-row">
                             <label class="toggle-item">
                                 <span class="toggle-label">Channel ID</span>
-                                <span style="font-size: 0.85em; color: #ccc;">${d.channel_id}</span>
+                                <span style="font-size: 0.85em; color: #444748;">${d.channel_id}</span>
                             </label>
                             <label class="toggle-item">
                                 <span class="toggle-label">Status</span>
@@ -153,24 +153,24 @@ async function updateDiscordGlobalStatus() {
             statusHtml = `🟢 <span style="color: var(--success-color)">Operational</span> - ${status.botCount} bots connected`;
             retryBtn.style.display = 'none';
         } else {
-            statusHtml = `⚪ <span style="color: #888">Disconnected</span>`;
+            statusHtml = `⚪ <span style="color: #6b7280">Disconnected</span>`;
             retryBtn.style.display = 'block';
         }
 
         if (status.bots && status.bots.length > 0) {
             statusHtml += `
-                <div style="margin-top: 12px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 6px; border: 1px solid #444; font-size: 0.85em; line-height: 1.6;">
-                    <div style="font-weight: bold; margin-bottom: 8px; color: #eee; border-bottom: 1px solid #444; padding-bottom: 4px;">Connected Bots</div>
+                <div style="margin-top: 12px; padding: 10px; background: rgba(0,0,0,0.04); border-radius: 6px; border: 1px solid #e4e2dd; font-size: 0.85em; line-height: 1.6;">
+                    <div style="font-weight: bold; margin-bottom: 8px; color: #1b1c19; border-bottom: 1px solid #e4e2dd; padding-bottom: 4px;">Connected Bots</div>
                     <div style="display: flex; flex-direction: column; gap: 8px;">
                         ${status.bots.map(bot => `
                             <div style="display: flex; align-items: center; gap: 8px;">
                                 ${bot.avatar ? `<img src="${bot.avatar}" style="width: 24px; height: 24px; border-radius: 50%;" alt="">` : '<div style="width: 24px; height: 24px; background: #555; border-radius: 50%;"></div>'}
-                                <span><strong>${bot.tag}</strong> <small style="color: #888;">(${bot.id})</small> <span class="status-pill pill-${bot.status || 'offline'}" style="font-size: 0.7em; padding: 1px 4px; margin-left: 4px;">${bot.status || 'offline'}</span></span>
+                                <span><strong>${bot.tag}</strong> <small style="color: #6b7280;">(${bot.id})</small> <span class="status-pill pill-${bot.status || 'offline'}" style="font-size: 0.7em; padding: 1px 4px; margin-left: 4px;">${bot.status || 'offline'}</span></span>
                             </div>
                         `).join('')}
                     </div>
                     ${status.sessionStatus ? `
-                        <div style="margin-top: 12px; padding-top: 8px; border-top: 1px solid #444; font-weight: bold; color: #ccc;">
+                        <div style="margin-top: 12px; padding-top: 8px; border-top: 1px solid #e4e2dd; font-weight: bold; color: #444748;">
                             Session Mode: <span style="color: ${status.sessionStatus === 'Cached' ? 'var(--success-color)' : 'var(--accent-color)'}">${status.sessionStatus}</span>
                         </div>
                     ` : ''}
@@ -344,8 +344,8 @@ async function renderMattermost(container) {
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <div class="guild-icon-placeholder">🏢</div>
                             <div style="display: flex; flex-direction: column;">
-                                <strong style="color: white;">${m.label}</strong>
-                                <span style="font-size: 0.8em; color: #888;">${m.server_url}</span>
+                                <strong style="color: #1b1c19;">${m.label}</strong>
+                                <span style="font-size: 0.8em; color: #6b7280;">${m.server_url}</span>
                             </div>
                         </div>
                         <span class="status-pill pill-category" style="--pill-color: ${m.is_active ? 'var(--success-color)' : 'var(--danger-color)'}">${m.is_active ? 'Active' : 'Inactive'}</span>
@@ -354,7 +354,7 @@ async function renderMattermost(container) {
                         <div class="card-toggle-row">
                             <label class="toggle-item">
                                 <span class="toggle-label">Channel ID</span>
-                                <span style="font-size: 0.85em; color: #ccc;">${m.channel_id}</span>
+                                <span style="font-size: 0.85em; color: #444748;">${m.channel_id}</span>
                             </label>
                             <label class="toggle-item">
                                 <span class="toggle-label">Status</span>

@@ -104,6 +104,7 @@ export class StreamerStateRepository {
                 order_index INTEGER DEFAULT 0,
                 is_visible INTEGER DEFAULT 1,
                 notifications_enabled INTEGER DEFAULT 1,
+                notification_type TEXT DEFAULT 'live',
                 last_notified_video_id TEXT,
                 FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
             )
@@ -151,6 +152,28 @@ export class StreamerStateRepository {
             CREATE TABLE IF NOT EXISTS discord_global_state (
                 key TEXT PRIMARY KEY,
                 value TEXT
+            )
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS reach_metrics (
+                source TEXT PRIMARY KEY,
+                source_type TEXT NOT NULL,
+                metric_type TEXT NOT NULL,
+                value INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT
+            )
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS reach_snapshots (
+                date TEXT PRIMARY KEY,
+                twitch_followers INTEGER NOT NULL DEFAULT 0,
+                discord_members INTEGER NOT NULL DEFAULT 0,
+                youtube_subscribers INTEGER NOT NULL DEFAULT 0,
+                streamers INTEGER NOT NULL DEFAULT 0,
+                servers INTEGER NOT NULL DEFAULT 0,
+                youtube_channels INTEGER NOT NULL DEFAULT 0
             )
         `);
 
@@ -219,6 +242,14 @@ export class StreamerStateRepository {
         if (!mattermostColumnNames.includes('notify_youtube')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding notify_youtube column to mattermost_configs...');
             this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_youtube INTEGER DEFAULT 0');
+        }
+
+        const youtubeColumns = this.db.prepare('PRAGMA table_info(youtube_channels)').all() as any[];
+        const youtubeColumnNames = youtubeColumns.map(col => col.name);
+
+        if (!youtubeColumnNames.includes('notification_type')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notification_type column to youtube_channels...');
+            this.db.exec('ALTER TABLE youtube_channels ADD COLUMN notification_type TEXT DEFAULT \'live\'');
         }
 
     }
@@ -358,12 +389,24 @@ export class StreamerStateRepository {
             .run(active ? 1 : 0, guildId);
     }
 
+    async toggleDiscordYouTubeNotifications(guildId: string, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE discord_integrations SET notify_youtube = ? WHERE guild_id = ?')
+            .run(enabled ? 1 : 0, guildId);
+    }
+
     async toggleMattermostConfig(id: number, active: boolean) {
         if (!this.db) throw new Error('Database not initialized');
         // We need to add is_active to mattermost_configs table if it doesn't exist.
         // But for now, let's assume it exists or we'll add it in init().
         this.db.prepare('UPDATE mattermost_configs SET is_active = ? WHERE id = ?')
             .run(active ? 1 : 0, id);
+    }
+
+    async toggleMattermostYouTubeNotifications(id: number, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE mattermost_configs SET notify_youtube = ? WHERE id = ?')
+            .run(enabled ? 1 : 0, id);
     }
 
     async removeMattermostConfig(id: number) {
@@ -530,57 +573,86 @@ export class StreamerStateRepository {
         };
     }
 
-    async getChannelsByStreamer(username: string) {
+    async saveReachMetric(source: string, sourceType: string, metricType: string, value: number) {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM youtube_channels WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as any[];
+        const now = new Date().toISOString();
+        this.db.prepare(`
+            INSERT INTO reach_metrics (source, source_type, metric_type, value, updated_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(source) DO UPDATE SET source_type = excluded.source_type, metric_type = excluded.metric_type, value = excluded.value, updated_at = excluded.updated_at
+        `).run(source, sourceType, metricType, value, now);
     }
 
-    async saveChannel(channel: { id?: number, streamer_id: string, channel_id: string, channel_name: string, url: string, order_index?: number, is_visible?: number, notifications_enabled?: number, last_notified_video_id?: string }) {
+    async getReachMetrics() {
         if (!this.db) throw new Error('Database not initialized');
-        if (channel.id) {
-            this.db.prepare(`
-                UPDATE youtube_channels 
-                SET channel_id = ?, channel_name = ?, url = ?, order_index = ?, is_visible = ?, notifications_enabled = ?, last_notified_video_id = ?
-                WHERE id = ?
-            `).run(channel.channel_id, channel.channel_name, channel.url, channel.order_index ?? 0, channel.is_visible ?? 1, channel.notifications_enabled ?? 1, channel.last_notified_video_id ?? null, channel.id);
-        } else {
-            this.db.prepare(`
-                INSERT INTO youtube_channels (streamer_id, channel_id, channel_name, url, order_index, is_visible, notifications_enabled) 
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            `).run(channel.streamer_id.toLowerCase(), channel.channel_id, channel.channel_name, channel.url, channel.order_index ?? 0, channel.is_visible ?? 1, channel.notifications_enabled ?? 1);
+        return this.db.prepare('SELECT * FROM reach_metrics').all() as any[];
+    }
+
+    async getReachMetric(source: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM reach_metrics WHERE source = ?').get(source) as any;
+    }
+
+    async getReachSummary() {
+        if (!this.db) throw new Error('Database not initialized');
+        const rows = this.db.prepare('SELECT * FROM reach_metrics').all() as any[];
+
+        let twitchFollowers = 0;
+        let discordMembers = 0;
+        let youtubeSubscribers = 0;
+        let latestUpdated: string | null = null;
+
+        for (const row of rows) {
+            const value = Number(row.value) || 0;
+            if (row.source_type === 'twitch') twitchFollowers += value;
+            else if (row.source_type === 'discord') discordMembers += value;
+            else if (row.source_type === 'youtube') youtubeSubscribers += value;
+            if (row.updated_at && (!latestUpdated || row.updated_at > latestUpdated)) {
+                latestUpdated = row.updated_at as string;
+            }
         }
+
+        const streamersRow = this.db.prepare(
+            "SELECT COUNT(*) as count FROM tracked_entities WHERE is_active = 1 AND category IN ('member', 'friend')"
+        ).get() as { count: number } | undefined;
+        const serversRow = this.db.prepare(
+            'SELECT COUNT(*) as count FROM discord_integrations WHERE is_active = 1'
+        ).get() as { count: number } | undefined;
+        const channelsRow = this.db.prepare(
+            'SELECT COUNT(*) as count FROM youtube_channels WHERE is_visible = 1'
+        ).get() as { count: number } | undefined;
+
+        return {
+            twitchFollowers,
+            discordMembers,
+            youtubeSubscribers,
+            streamers: streamersRow?.count || 0,
+            servers: serversRow?.count || 0,
+            youtubeChannels: channelsRow?.count || 0,
+            lastUpdated: latestUpdated
+        };
     }
 
-    async removeChannel(id: number) {
+    async saveReachSnapshot(snapshot: { twitchFollowers: number, discordMembers: number, youtubeSubscribers: number, streamers: number, servers: number, youtubeChannels: number }) {
         if (!this.db) throw new Error('Database not initialized');
-        this.db.prepare('DELETE FROM youtube_channels WHERE id = ?').run(id);
+        const today = new Date().toISOString().slice(0, 10);
+        this.db.prepare(`
+            INSERT INTO reach_snapshots (date, twitch_followers, discord_members, youtube_subscribers, streamers, servers, youtube_channels)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(date) DO UPDATE SET
+                twitch_followers = excluded.twitch_followers,
+                discord_members = excluded.discord_members,
+                youtube_subscribers = excluded.youtube_subscribers,
+                streamers = excluded.streamers,
+                servers = excluded.servers,
+                youtube_channels = excluded.youtube_channels
+        `).run(today, snapshot.twitchFollowers, snapshot.discordMembers, snapshot.youtubeSubscribers, snapshot.streamers, snapshot.servers, snapshot.youtubeChannels);
     }
 
-    async getLinksByStreamer(username: string) {
+    async getReachSnapshots(limit = 90) {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(username.toLowerCase()) as any[];
+        return this.db.prepare('SELECT * FROM reach_snapshots ORDER BY date DESC LIMIT ?').all(limit) as any[];
     }
 
-    async saveLink(link: { id?: number, streamer_id: string, label: string, url: string, order_index?: number }) {
-        if (!this.db) throw new Error('Database not initialized');
-        if (link.id) {
-            this.db.prepare(`
-                UPDATE streamer_links 
-                SET label = ?, url = ?, order_index = ?
-                WHERE id = ?
-            `).run(link.label, link.url, link.order_index ?? 0, link.id);
-        } else {
-            this.db.prepare(`
-                INSERT INTO streamer_links (streamer_id, label, url, order_index) 
-                VALUES (?, ?, ?, ?)
-            `).run(link.streamer_id.toLowerCase(), link.label, link.url, link.order_index ?? 0);
-        }
-    }
-
-    async removeLink(id: number) {
-        if (!this.db) throw new Error('Database not initialized');
-        this.db.prepare('DELETE FROM streamer_links WHERE id = ?').run(id);
-    }
 
 
     async getDiscordIntegration(guildId: string) {
