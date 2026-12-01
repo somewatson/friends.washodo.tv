@@ -252,6 +252,20 @@ export class StreamerStateRepository {
             this.db.exec('ALTER TABLE youtube_channels ADD COLUMN notification_type TEXT DEFAULT \'live\'');
         }
 
+        // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.
+        // Legacy rows can all share order_index 0 (added before the column existed or via
+        // import), which makes ORDER BY order_index meaningless and MAX()+1 insertion collide.
+        // Assign every row a distinct 0..n-1 index in its current sort order (order_index,
+        // then rowid as the stable tiebreak). Idempotent: re-running preserves the sort order.
+        this.db.exec(`
+            WITH ranked AS (
+                SELECT username, ROW_NUMBER() OVER (ORDER BY order_index, rowid) - 1 AS new_index
+                FROM tracked_entities
+            )
+            UPDATE tracked_entities
+            SET order_index = (SELECT new_index FROM ranked WHERE ranked.username = tracked_entities.username)
+        `);
+
     }
 
     async isKnownLive(username: string): Promise<boolean> {
@@ -342,10 +356,16 @@ export class StreamerStateRepository {
 
     async updateStreamerOrder(updates: {username: string, orderIndex: number}[]) {
         if (!this.db) throw new Error('Database not initialized');
-        
-        for (const update of updates) {
+
+        // Re-index from the array position (0..n-1). This is robust even if a
+        // client sends duplicate/absent orderIndex values, and keeps indexes
+        // gapless so the next MAX()+1 insert lands at the end.
+        const entries = (updates || []).filter(u => u && typeof u.username === 'string');
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (!entry) continue;
             this.db.prepare('UPDATE tracked_entities SET order_index = ? WHERE username = ?')
-                .run(update.orderIndex, update.username.toLowerCase());
+                .run(i, entry.username.toLowerCase());
         }
     }
 
