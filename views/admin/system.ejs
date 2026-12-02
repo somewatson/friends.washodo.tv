@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-system">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>System Tools</h2>
+                <p>Database maintenance and portability tools.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 16px;">Runtime</h3>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px,1fr)); gap:12px;">
+                    <% Object.keys(runtime).forEach(function (key) { %>
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;"><%= key %></div>
+                            <div style="font-weight:600; margin-top:4px; word-break:break-all;"><%= runtime[key] || '—' %></div>
+                        </div>
+                    <% }) %>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">Export state</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Download all tracked streamers and configurations as a JSON file.</p>
+                <a class="btn-primary" href="/api/admin/db/export">⬇️ Export Database</a>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">Restore state</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Paste an exported database JSON below. <strong style="color:var(--danger-color);">This will overwrite current data.</strong></p>
+                <textarea id="import-json" rows="10" style="width:100%; box-sizing:border-box; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px; font-family:monospace;" placeholder='{"tracked_entities": [...], "mattermost_configs": [...], "discord_integrations": [...]}'></textarea>
+                <div class="modal-footer">
+                    <button class="btn-danger" data-raw-action="import" data-url="/api/admin/db/import" data-redirect="/warden/system">Import Database</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

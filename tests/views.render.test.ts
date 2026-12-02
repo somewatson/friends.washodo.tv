@@ -53,13 +53,55 @@ describe('EJS views render without error', () => {
         expect(html).toContain('Authorize Washodo Ward');
     });
 
-    it('admin.ejs', async () => {
-        const html = await render('admin.ejs', { env: base.env, bodyAttrs: ' data-route="warden-discord"' });
-        expect(html).toContain('Washodo Ward Admin');
-        expect(html).toContain('warden-discord');
+    it('admin/streamers.ejs', async () => {
+        const html = await render('admin/streamers.ejs', {
+            env: 'development',
+            active: 'streamers',
+            pageTitle: 'Manage Streamers | Washodo Ward',
+            streamers: [{ username: 'a', category: 'member', notify_enabled: true, show_on_page: true, followerCount: 10, profileImage: null, profileUrl: 'https://twitch.tv/a' }],
+        });
+        expect(html).toContain('Washodo Ward');
+        expect(html).toContain('data-route="warden-streamers"');
     });
 
-    it('warden-gate.ejs', async () => {
+    it('admin/discord.ejs', async () => {
+        const html = await render('admin/discord.ejs', {
+            env: 'development',
+            active: 'discord',
+            pageTitle: 'Discord Integrations | Washodo Ward',
+            status: { connected: true, rateLimited: false, botCount: 1, bots: [{ tag: 'Bot#1', status: 'online' }] },
+            integrations: [],
+        });
+        expect(html).toContain('Discord Integrations');
+    });
+
+    it('admin/logs.ejs', async () => {
+        const html = await render('admin/logs.ejs', {
+            env: 'development',
+            active: 'logs',
+            pageTitle: 'Application Logs | Washodo Ward',
+            logs: [{ timestamp: new Date().toISOString(), type: 'SYSTEM', level: 'INFO', message: 'hello' }],
+            type: '',
+        });
+        expect(html).toContain('hello');
+    });
+
+    it('admin/analytics.ejs', async () => {
+        const html = await render('admin/analytics.ejs', {
+            env: 'development',
+            active: 'analytics',
+            pageTitle: 'Network Analytics | Washodo Ward',
+            summary: { twitchFollowers: 0, discordMembers: 0, youtubeSubscribers: 0, streamers: 0, lastUpdated: null },
+            followers: [],
+            discord: [],
+            youtube: [],
+            snapshots: [],
+            trendSvg: '',
+        });
+        expect(html).toContain('Network Impact');
+    });
+
+    it('oauth-callback.ejs', async () => {
         const html = await render('warden-gate.ejs', { env: base.env });
         expect(html).toContain('Warden Login');
     });

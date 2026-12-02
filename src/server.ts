@@ -195,8 +195,7 @@ export class ApiServer {
      * Build the data objects consumed by views/partials/streamer-card.ejs for a
      * list of tracked entities (live status resolved from Twitch).
      */
-    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>): Promise<any[]> {
-        return Promise.all((list || []).map(async (s: any) => {
+    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>): Promise<any[]> {        return Promise.all((list || []).map(async (s: any) => {
             const username = String(s.username || '');
             const lowerUser = username.toLowerCase();
             const stream = (liveList || []).find((st: any) => String(st.user_login || '').toLowerCase() === lowerUser);
@@ -219,6 +218,140 @@ export class ApiServer {
                 tagline: user?.description || '',
             };
         }));
+    }
+
+    // ---- Server-rendered admin helpers --------------------------------------
+
+    private async prepStreamers(): Promise<any[]> {
+        const streamers = await this.stateRepo.getStreamers();
+        const usernames = (streamers || []).map((s: any) => String(s.username || '')).filter(Boolean);
+        const userMap = new Map<string, any>();
+        if (usernames.length) {
+            const users = await this.twitch.getUsers(usernames);
+            for (const u of users) userMap.set(String(u.login || '').toLowerCase(), u);
+        }
+        const metrics = await this.stateRepo.getReachMetrics();
+        const metricBySource: Record<string, any> = {};
+        for (const m of metrics || []) metricBySource[String(m.source)] = m;
+        return (streamers || []).map((s: any) => {
+            const lowerUser = String(s.username || '').toLowerCase();
+            const user = userMap.get(lowerUser);
+            const cached = metricBySource[`twitch:${lowerUser}`];
+            return {
+                username: s.username,
+                category: s.category || 'streamer',
+                notify_enabled: Boolean(s.notify_enabled),
+                show_on_page: Boolean(s.show_on_page),
+                followerCount: cached ? Number(cached.value) || 0 : 0,
+                profileImage: user?.profile_image_url || null,
+                profileUrl: `https://twitch.tv/${lowerUser}`,
+            };
+        });
+    }
+
+    private async prepStreamer(username: string): Promise<any> {
+        const lowerUser = username.toLowerCase();
+        const metrics = await this.stateRepo.getReachMetrics();
+        const cached = (metrics || []).find((m: any) => m.source === `twitch:${lowerUser}`);
+        const users = await this.twitch.getUsers([username]);
+        const user = users[0];
+        const youtube = await ((this.mainApp as any)?.ytRepo?.getChannelsByStreamer?.(lowerUser) || Promise.resolve([]));
+        const links = await ((this.mainApp as any)?.ytRepo?.getLinksByStreamer?.(lowerUser) || Promise.resolve([]));
+        return {
+            username,
+            profile: {
+                displayName: user?.display_name || username,
+                profileImage: user?.profile_image_url || null,
+                followerCount: cached ? Number(cached.value) || 0 : 0,
+                profileUrl: `https://twitch.tv/${lowerUser}`,
+            },
+            youtube,
+            links,
+        };
+    }
+
+    private async prepDiscord(): Promise<{ status: any, integrations: any[] }> {
+        const status = await (this.mainApp as any).discordNotifier.getStatus();
+        const integrations = await this.stateRepo.getDiscordIntegrations();
+        const rateLimited = await (this.mainApp as any).discordNotifier.isRateLimited().catch(() => false);
+        const hydrated = await Promise.all((integrations || []).map(async (integration: any) => {
+            try {
+                if (rateLimited) throw new Error('Rate limited');
+                const details = await (this.mainApp as any).discordNotifier.getGuildDetails(
+                    integration.guild_id, integration.bot_token || process.env.DISCORD_BOT_TOKEN
+                );
+                return { ...integration, serverName: details.name, memberCount: details.memberCount, serverIcon: details.icon };
+            } catch {
+                return { ...integration, serverName: 'Unknown Server', memberCount: 0, serverIcon: null };
+            }
+        }));
+        return { status, integrations: hydrated };
+    }
+
+    private async analyticsReport(): Promise<any> {
+        const summary = await this.stateRepo.getReachSummary();
+        const metrics = await this.stateRepo.getReachMetrics();
+        const streamers = await this.stateRepo.getStreamers();
+        const integrations = await this.stateRepo.getDiscordIntegrations();
+        const snapshots = await this.stateRepo.getReachSnapshots(30);
+        const youtubeChannels = await ((this.mainApp as any)?.ytRepo?.getEnabledChannels?.() || Promise.resolve([]));
+
+        const metricBySource: Record<string, any> = {};
+        for (const m of metrics || []) metricBySource[String(m.source)] = m;
+
+        const followers = (streamers || []).filter((s: any) => s.show_on_page).map((s: any) => {
+            const username = String(s.username || '');
+            const metric = metricBySource[`twitch:${username.toLowerCase()}`];
+            return { username, followers: metric ? Number(metric.value) || 0 : 0 };
+        }).sort((a: any, b: any) => b.followers - a.followers);
+
+        const discord = (integrations || []).map((integration: any) => {
+            const metric = metricBySource[`discord:${integration.guild_id}`];
+            return {
+                guildId: integration.guild_id,
+                serverName: 'Server ' + integration.guild_id,
+                isActive: Boolean(integration.is_active),
+                members: metric ? Number(metric.value) || 0 : 0,
+            };
+        }).sort((a: any, b: any) => b.members - a.members);
+
+        const youtube = (youtubeChannels || []).map((c: any) => {
+            const id = String(c.channel_id || '');
+            const metric = metricBySource[`youtube:${id}`];
+            return { channelId: id, channelName: c.channel_name || id, subscribers: metric ? Number(metric.value) || 0 : 0 };
+        }).sort((a: any, b: any) => b.subscribers - a.subscribers);
+
+        return { summary, followers, discord, youtube, snapshots: (snapshots || []).slice(0, 30) };
+    }
+
+    private buildTrendSvg(snapshots: any[]): string {
+        const data = (snapshots || []).slice().sort((a: any, b: any) => (String(a.date) < String(b.date) ? -1 : 1));
+        const series = [
+            { key: 'twitch_followers', color: '#b60076' },
+            { key: 'discord_members', color: '#3c86d9' },
+            { key: 'youtube_subscribers', color: '#a16207' },
+        ].filter(m => data.some(d => Number(d[m.key]) > 0));
+        if (data.length < 2 || series.length === 0) return '';
+
+        const W = 640, H = 200, padL = 10, padR = 10, padT = 16, padB = 26;
+        const iw = W - padL - padR, ih = H - padT - padB;
+        const x = (i: number) => padL + (i / (data.length - 1)) * iw;
+        const y = (v: number, min: number, max: number) => padT + ih - (max === min ? 0.5 : ((v - min) / (max - min)) * ih);
+
+        const parts: string[] = [];
+        for (const m of series) {
+            const vals = data.map(d => Number(d[m.key]) || 0);
+            const min = Math.min(...vals), max = Math.max(...vals);
+            const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v, min, max).toFixed(1)}`);
+            const line = `M${pts.join(' L')}`;
+            parts.push(`<path d="${line} L${x(data.length - 1).toFixed(1)},${padT + ih} L${x(0).toFixed(1)},${padT + ih} Z" fill="${m.color}" opacity="0.08"></path>`);
+            parts.push(`<path d="${line}" fill="none" stroke="${m.color}" stroke-width="2"></path>`);
+        }
+        const mid = Math.floor((data.length - 1) / 2);
+        [0, mid, data.length - 1].forEach((i, idx) => {
+            parts.push(`<text x="${x(i).toFixed(1)}" y="${H - 7}" text-anchor="${idx === 0 ? 'start' : idx === 2 ? 'end' : 'middle'}" font-size="10" fill="#6b7280">${String(data[i].date).slice(5)}</text>`);
+        });
+        return `<svg viewBox="0 0 ${W} ${H}" style="width:100%; min-width:460px; display:block;" role="img" aria-label="Reach trend chart">${parts.join('')}</svg>`;
     }
 
     private setupRoutes(interactiveApp?: express.Application) {
@@ -312,6 +445,23 @@ export class ApiServer {
             }
         });
 
+        // Move a YouTube channel up/down within a streamer's ordered list.
+        this.app.post('/api/admin/streamers/:username/youtube/:id/move', async (req, res) => {
+            try {
+                const id = parseInt(req.params.id, 10);
+                const { direction } = req.body;
+                const yt = await ytRepo.getChannelsByStreamer(req.params.username.toLowerCase());
+                const idx = (yt || []).findIndex((c: any) => c.id === id);
+                const to = direction === 'up' ? idx - 1 : idx + 1;
+                if (idx < 0 || to < 0 || to >= (yt || []).length) return res.json({ success: true });
+                await ytRepo.updateChannelOrder(id, yt[to].order_index);
+                await ytRepo.updateChannelOrder(yt[to].id, yt[idx].order_index);
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to move channel', details: error.message });
+            }
+        });
+
         this.app.post('/api/admin/streamers/:username/youtube/fetch', async (req, res) => {
             try {
                 const { channelId } = req.body;
@@ -370,6 +520,23 @@ export class ApiServer {
             }
         });
 
+        // Move a link up/down within a streamer's ordered list.
+        this.app.post('/api/admin/streamers/:username/links/:id/move', async (req, res) => {
+            try {
+                const id = parseInt(req.params.id, 10);
+                const { direction } = req.body;
+                const links = await ytRepo.getLinksByStreamer(req.params.username.toLowerCase());
+                const idx = (links || []).findIndex((l: any) => l.id === id);
+                const to = direction === 'up' ? idx - 1 : idx + 1;
+                if (idx < 0 || to < 0 || to >= (links || []).length) return res.json({ success: true });
+                await ytRepo.updateLinkOrder(id, links[to].order_index);
+                await ytRepo.updateLinkOrder(links[to].id, links[idx].order_index);
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to move link', details: error.message });
+            }
+        });
+
         // Warden Login
         this.app.get('/warden-gate', (req, res) => {
             res.render('warden-gate', { env: this.getEnv() });
@@ -397,27 +564,108 @@ export class ApiServer {
             res.redirect('/warden-gate');
         });
 
-        // Warden Interface
-        this.app.get(['/warden-access', ...Object.values(this.WARDEN_ROUTES)], (req, res) => {
-            const auth = req.cookies['warden_auth'];
-            if (!auth) return res.redirect('/warden-gate');
+        // Warden Interface — server-rendered pages (see views/admin/*.ejs)
+        const requireAuth = (fn: (req: express.Request, res: express.Response) => Promise<void> | void) =>
+            (req: express.Request, res: express.Response) => {
+                const auth = req.cookies['warden_auth'];
+                if (!auth) return res.redirect('/warden-gate');
+                return fn(req, res);
+            };
 
-            // Extract route name from path for the visual-loop handshake
-            const route = Object.entries(this.WARDEN_ROUTES).find(([_, p]) => p === req.path)?.[0] || 'warden-unknown';
+        this.app.get('/warden-access', requireAuth((req, res) => res.redirect('/warden/streamers')));
 
-            res.render('admin', { env: this.getEnv(), bodyAttrs: ` data-route="${route}"` });
-        });
+        this.app.get('/warden/streamers', requireAuth(async (req, res) => {
+            const streamers = await this.prepStreamers();
+            res.render('admin/streamers', { env: this.getEnv(), active: 'streamers', pageTitle: 'Manage Streamers | Washodo Ward', streamers });
+        }));
 
-        // Catch-all for any /warden/* route to support client-side routing (deep linking)
-        this.app.get(/^\/warden\/.*/, (req, res) => {
-            const auth = req.cookies['warden_auth'];
-            if (!auth) return res.redirect('/warden-gate');
+        this.app.get('/warden/streamers/:username', requireAuth(async (req, res) => {
+            const username = String(req.params.username || '').toLowerCase();
+            const data = await this.prepStreamer(username);
+            res.render('admin/streamer-detail', {
+                env: this.getEnv(), active: 'streamers',
+                pageTitle: `${data.username} | Streamer Profile`,
+                username: data.username, profile: data.profile,
+                youtube: data.youtube, links: data.links,
+            });
+        }));
 
-            // For deep links, we use the current path as the route name for the handshake
-            const route = req.path.replace('/warden/', 'warden-');
+        this.app.get('/warden/discord', requireAuth(async (req, res) => {
+            const { status, integrations } = await this.prepDiscord();
+            res.render('admin/discord', { env: this.getEnv(), active: 'discord', pageTitle: 'Discord Integrations | Washodo Ward', status, integrations });
+        }));
 
-            res.render('admin', { env: this.getEnv(), bodyAttrs: ` data-route="${route}"` });
-        });
+        this.app.get('/warden/discord-logs', requireAuth(async (req, res) => {
+            const logs = await this.stateRepo.getDiscordLogs();
+            res.render('admin/discord-logs', { env: this.getEnv(), active: 'discord-logs', pageTitle: 'Discord Logs | Washodo Ward', logs });
+        }));
+
+        this.app.get('/warden/mattermost', requireAuth(async (req, res) => {
+            const configs = await this.stateRepo.getMattermostConfigs();
+            res.render('admin/mattermost', { env: this.getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs });
+        }));
+
+        this.app.get('/warden/broadcasts', requireAuth(async (req, res) => {
+            const announcements = await this.stateRepo.getAnnouncements();
+            const hydrated = (announcements || []).map((a: any) => {
+                let nextRun: string | null = null;
+                if (a.cron_schedule) {
+                    try { nextRun = cronParser.parse(a.cron_schedule).next().toString(); } catch { nextRun = null; }
+                }
+                return {
+                    id: a.id,
+                    text: a.text,
+                    is_active: Boolean(a.is_active),
+                    discord_enabled: Boolean(a.discord_enabled),
+                    mattermost_enabled: Boolean(a.mattermost_enabled),
+                    twitch_enabled: Boolean(a.twitch_enabled),
+                    cron_schedule: a.cron_schedule || null,
+                    order_index: a.order_index || 0,
+                    next_run: nextRun,
+                };
+            });
+            res.render('admin/broadcasts', { env: this.getEnv(), active: 'broadcasts', pageTitle: 'Community Broadcasts | Washodo Ward', announcements: hydrated });
+        }));
+
+        this.app.get('/warden/broadcasts/new', requireAuth(async (req, res) => {
+            res.render('admin/announcement-form', { env: this.getEnv(), active: 'broadcasts', pageTitle: 'New Announcement | Washodo Ward', ann: null });
+        }));
+
+        this.app.get('/warden/broadcasts/:id/edit', requireAuth(async (req, res) => {
+            const id = parseInt(String(req.params.id || ''), 10);
+            const ann = (await this.stateRepo.getAnnouncements()).find((a: any) => a.id === id) || null;
+            res.render('admin/announcement-form', { env: this.getEnv(), active: 'broadcasts', pageTitle: 'Edit Announcement | Washodo Ward', ann });
+        }));
+
+        this.app.get('/warden/analytics', requireAuth(async (req, res) => {
+            const report = await this.analyticsReport();
+            const trendSvg = this.buildTrendSvg(report.snapshots);
+            res.render('admin/analytics', {
+                env: this.getEnv(), active: 'analytics', pageTitle: 'Network Analytics | Washodo Ward',
+                summary: report.summary, followers: report.followers, discord: report.discord,
+                youtube: report.youtube, snapshots: report.snapshots, trendSvg,
+            });
+        }));
+
+        this.app.get('/warden/system', requireAuth(async (req, res) => {
+            const runtime = {
+                'App Environment': process.env.APP_ENV || 'development',
+                'Database': process.env.DATABASE_PATH || './data/streamers.db',
+                'Poll Interval': process.env.CHECK_INTERVAL || '*/5 * * * *',
+                'Metrics Interval': process.env.METRICS_COLLECT_INTERVAL || '0 * * * *',
+                'Base URL': process.env.BASE_URL || '—',
+            };
+            res.render('admin/system', { env: this.getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime });
+        }));
+
+        this.app.get('/warden/logs', requireAuth((req, res) => {
+            const type = typeof req.query.type === 'string' ? req.query.type : undefined;
+            const logs = Logger.getLogs(type);
+            res.render('admin/logs', { env: this.getEnv(), active: 'logs', pageTitle: 'Application Logs | Washodo Ward', logs, type: type || '' });
+        }));
+
+        // Anything else under /warden/* falls back to the streamers page.
+        this.app.get(/^\/warden\/.*/, requireAuth((req, res) => res.redirect('/warden/streamers')));
 
         // Admin APIs
         this.app.use('/api/admin', (req, res, next) => {
@@ -527,6 +775,28 @@ export class ApiServer {
                 res.json({ success: true });
             } catch (error: any) {
                 res.status(500).json({ error: 'Failed to update order', details: error.message });
+            }
+        });
+
+        // Move a streamer up/down in the tracked order (server-rendered admin).
+        this.app.post('/api/admin/streamers/move', async (req, res) => {
+            try {
+                const { username, direction } = req.body;
+                if (!username || !['up', 'down'].includes(direction)) {
+                    return res.status(400).json({ error: 'username and direction (up|down) required' });
+                }
+                const streamers = await this.stateRepo.getStreamers();
+                const idx = (streamers || []).findIndex((s: any) => String(s.username).toLowerCase() === String(username).toLowerCase());
+                const to = direction === 'up' ? idx - 1 : idx + 1;
+                if (idx < 0 || to < 0 || to >= (streamers || []).length) return res.json({ success: true });
+                const a = streamers[idx], b = streamers[to];
+                await this.stateRepo.updateStreamerOrder([
+                    { username: a.username, orderIndex: b.order_index },
+                    { username: b.username, orderIndex: a.order_index },
+                ]);
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to move streamer', details: error.message });
             }
         });
 
@@ -786,6 +1056,45 @@ export class ApiServer {
                 res.json({ success: true });
             } catch (error: any) {
                 res.status(500).json({ error: 'Failed to update order', details: error.message });
+            }
+        });
+
+        // Move an announcement up/down in order.
+        this.app.post('/api/admin/announcements/move', async (req, res) => {
+            try {
+                const { id, direction } = req.body;
+                const list = await this.stateRepo.getAnnouncements();
+                const idx = (list || []).findIndex((a: any) => a.id === Number(id));
+                const to = direction === 'up' ? idx - 1 : idx + 1;
+                if (idx < 0 || to < 0 || to >= (list || []).length) return res.json({ success: true });
+                await this.stateRepo.updateAnnouncementOrder([
+                    { id: list[idx].id, orderIndex: list[to].order_index },
+                    { id: list[to].id, orderIndex: list[idx].order_index },
+                ]);
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to move announcement', details: error.message });
+            }
+        });
+
+        // Toggle a single announcement field (is_active / discord_enabled / ...).
+        this.app.post('/api/admin/announcements/:id/toggle', async (req, res) => {
+            try {
+                const allowed = ['is_active', 'discord_enabled', 'mattermost_enabled', 'twitch_enabled'];
+                const { field, value } = req.body;
+                if (!allowed.includes(field)) return res.status(400).json({ error: 'Invalid field' });
+                const id = Number(req.params.id);
+                const list = await this.stateRepo.getAnnouncements();
+                const ann = (list || []).find((a: any) => a.id === id);
+                if (!ann) return res.status(404).json({ error: 'Announcement not found' });
+                const next = value === true || value === 1 || value === 'true';
+                await this.stateRepo.saveAnnouncement({ ...ann, [field]: next });
+                if (this.mainApp && typeof (this.mainApp as any).scheduleBroadcasts === 'function') {
+                    await (this.mainApp as any).scheduleBroadcasts((this.mainApp as any).mattermostNotifier, (this.mainApp as any).discordNotifier, (this.mainApp as any).twitchChatClient);
+                }
+                res.json({ success: true });
+            } catch (error: any) {
+                res.status(500).json({ error: 'Failed to toggle announcement', details: error.message });
             }
         });
 

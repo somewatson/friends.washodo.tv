@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-analytics">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Network Analytics</h2>
+                <p>Aggregate reach and impact across Twitch, Discord, and YouTube.</p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;">
+                    <div>
+                        <h3 style="margin:0;">Network Impact</h3>
+                        <p style="color:#6b7280; margin:6px 0 0; font-size:0.9em;">Combined reach across the whole Washodo network. Refreshed on a schedule.</p>
+                    </div>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/analytics/refresh" data-redirect="/warden/analytics">🔄 Refresh Metrics</button>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); gap:16px; margin:24px 0;">
+                    <div style="background:#f5f3ee; padding:20px; border-radius:16px; border:1px solid #e4e2dd; text-align:center;">
+                        <div style="color:#6b7280; font-size:0.85em; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">Twitch Followers</div>
+                        <div style="font-size:2em; font-weight:bold; color:#b60076;"><%= Number(summary.twitchFollowers).toLocaleString() %></div>
+                    </div>
+                    <div style="background:#f5f3ee; padding:20px; border-radius:16px; border:1px solid #e4e2dd; text-align:center;">
+                        <div style="color:#6b7280; font-size:0.85em; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">Discord Members</div>
+                        <div style="font-size:2em; font-weight:bold; color:#3c86d9;"><%= Number(summary.discordMembers).toLocaleString() %></div>
+                    </div>
+                    <div style="background:#f5f3ee; padding:20px; border-radius:16px; border:1px solid #e4e2dd; text-align:center;">
+                        <div style="color:#6b7280; font-size:0.85em; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">YouTube Subs</div>
+                        <div style="font-size:2em; font-weight:bold; color:#a16207;"><%= Number(summary.youtubeSubscribers).toLocaleString() %></div>
+                    </div>
+                    <div style="background:#f5f3ee; padding:20px; border-radius:16px; border:1px solid #e4e2dd; text-align:center;">
+                        <div style="color:#6b7280; font-size:0.85em; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">Streamers</div>
+                        <div style="font-size:2em; font-weight:bold; color:#1b1c19;"><%= summary.streamers %></div>
+                    </div>
+                </div>
+
+                <div class="analytics-info" style="background:rgba(253,78,174,0.06); border:1px solid rgba(182,0,118,0.2); border-radius:12px; padding:16px; font-size:0.9em; line-height:1.6; color:#444748;">
+                    <strong>What this means:</strong> These numbers are collected from the Twitch API, Discord, and YouTube and cached in the database. "Refresh Metrics" runs a collection pass immediately. Data updated <%= summary.lastUpdated ? new Date(summary.lastUpdated).toLocaleString() : 'never yet' %>.
+                </div>
+            </div>
+
+            <div class="card">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+                    <div>
+                        <h4 style="margin-top:0; color:#1b1c19;">Twitch Followers</h4>
+                        <div class="table-responsive" style="margin-top:0;">
+                            <table>
+                                <thead><tr><th>Streamer</th><th style="text-align:right;">Followers</th></tr></thead>
+                                <tbody>
+                                    <% (followers || []).forEach(function (f) { %>
+                                        <tr><td><a href="https://twitch.tv/<%= f.username %>" target="_blank" style="color:#1b1c19; font-weight:bold;"><%= f.username %></a></td><td style="text-align:right;"><%= Number(f.followers).toLocaleString() %></td></tr>
+                                    <% }) %>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div>
+                        <h4 style="margin-top:0; color:#1b1c19;">Discord Servers</h4>
+                        <div class="table-responsive" style="margin-top:0;">
+                            <table>
+                                <thead><tr><th>Server</th><th style="text-align:right;">Members</th></tr></thead>
+                                <tbody>
+                                    <% (discord || []).forEach(function (d) { %>
+                                        <tr><td><%= d.serverName %></td><td style="text-align:right;"><%= Number(d.members).toLocaleString() %></td></tr>
+                                    <% }) %>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">Reach over time</h3>
+                <p style="color:#6b7280; margin:0 0 12px; font-size:0.85em;">Daily aggregate reach. Normalized per metric for readability.</p>
+                <% if (trendSvg) { %><%- trendSvg %><% } else { %><p style="color:#6b7280;">A trend line needs at least two daily snapshots. Snapshots are recorded once per day as metrics are collected.</p><% } %>
+
+                <div class="table-responsive">
+                    <table>
+                        <thead><tr><th>Date</th><th style="text-align:right;">Twitch</th><th style="text-align:right;">Discord</th><th style="text-align:right;">YouTube</th></tr></thead>
+                        <tbody>
+                            <% (snapshots || []).forEach(function (sp) { %>
+                                <tr><td><%= sp.date %></td><td style="text-align:right;"><%= Number(sp.twitch_followers).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.discord_members).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.youtube_subscribers).toLocaleString() %></td></tr>
+                            <% }) %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

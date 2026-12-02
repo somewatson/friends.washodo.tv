@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-streamers">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Manage Streamers</h2>
+                <p>Add and organize tracked community members and friends.</p>
+            </div>
+
+            <div class="card">
+                <form class="form-group streamers-form" action="/api/admin/streamers" method="post" data-form="record">
+                    <div class="input-wrapper">
+                        <input type="text" name="username" placeholder="Username" required>
+                    </div>
+                    <div class="input-wrapper">
+                        <select name="category">
+                            <option value="member">Member</option>
+                            <option value="friend">Friend</option>
+                            <option value="streamer">Other Streamer</option>
+                        </select>
+                    </div>
+                    <button class="btn-primary" type="submit">Add / Update</button>
+                </form>
+
+                <% if (!streamers.length) { %>
+                    <div class="empty-state">
+                        <div class="icon">👥</div>
+                        <h3>No Streamers Tracked</h3>
+                        <p>Start by adding community members or friends to track their live status.</p>
+                    </div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table id="streamers-table">
+                            <thead>
+                                <tr>
+                                    <th>Order</th>
+                                    <th>Username</th>
+                                    <th>Category</th>
+                                    <th>Followers</th>
+                                    <th class="text-center">Notify</th>
+                                    <th class="text-center">Show</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <% streamers.forEach(function (s, index) { %>
+                                    <tr data-username="<%= s.username %>">
+                                        <td class="text-center">
+                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/move" data-params='<%- JSON.stringify({ username: s.username, direction: 'up' }) %>' data-redirect="/warden/streamers" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/move" data-params='<%- JSON.stringify({ username: s.username, direction: 'down' }) %>' data-redirect="/warden/streamers" <%= index === streamers.length - 1 ? 'disabled' : '' %>>↓</button>
+                                        </td>
+                                        <td>
+                                            <a href="<%= s.profileUrl %>" target="_blank" style="color:#111; font-weight:bold; text-decoration:none;">
+                                                <% if (s.profileImage) { %><img src="<%= s.profileImage %>" class="guild-icon" alt=""><% } else { %><div class="guild-icon-placeholder"><%= String(s.username || '?').charAt(0).toUpperCase() %></div><% } %>
+                                                <%= s.username %> ↗
+                                            </a>
+                                        </td>
+                                        <td><span class="status-pill pill-category" style="--pill-color: #b60076"><%= s.category %></span></td>
+                                        <td><%= Number(s.followerCount || 0).toLocaleString() %></td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= s.notify_enabled ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/toggle-notify" data-params='<%- JSON.stringify({ username: s.username, enabled: '__CHECKED__' }) %>' data-redirect="/warden/streamers">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= s.show_on_page ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/toggle-show" data-params='<%- JSON.stringify({ username: s.username, visible: '__CHECKED__' }) %>' data-redirect="/warden/streamers">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="text-center">
+                                            <button class="btn-success" data-action="post" data-url="/api/admin/streamers/force-notify" data-params='<%- JSON.stringify({ username: s.username }) %>' data-confirm="Force a live notification for <%= s.username %>?" title="Force Notify (only works while live)">⚡</button>
+                                            <a class="btn-primary" href="/warden/streamers/<%= s.username %>" title="Manage Profile">⚙️</a>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= s.username %>" data-confirm="Remove <%= s.username %> from tracking?" data-redirect="/warden/streamers">Remove</button>
+                                        </td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

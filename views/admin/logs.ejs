@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-logs">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Application Logs</h2>
+                <p>Review system events grouped by type.</p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+                    <form method="get" action="/warden/logs" style="display:flex; gap:12px; align-items:center;">
+                        <label>Filter by Type:</label>
+                        <select name="type" onchange="this.form.submit()">
+                            <option value="">All Logs</option>
+                            <% ['BOOT','STREAMER_CHECK','DISCORD_CHAT','MATTERMOST_CHAT','SYSTEM','ERROR','BROADCAST','MetricsCollector','Admin API'].forEach(function (t) { %>
+                                <option value="<%= t %>" <%= type === t ? 'selected' : '' %>><%= t %></option>
+                            <% }) %>
+                        </select>
+                    </form>
+                    <a class="btn-primary" href="/warden/logs<%= type ? '?type=' + encodeURIComponent(type) : '' %>">Refresh</a>
+                </div>
+
+                <div class="table-responsive">
+                    <table>
+                        <thead><tr><th>Timestamp</th><th>Type</th><th>Level</th><th>Message</th></tr></thead>
+                        <tbody>
+                            <% (logs || []).forEach(function (l) { %>
+                                <tr>
+                                    <td style="font-family:monospace; font-size:0.85em;"><%= new Date(l.timestamp).toLocaleString() %></td>
+                                    <td><span class="status-pill" style="--pill-color:#b60076;"><%= l.type %></span></td>
+                                    <td style="color:<%= l.level === 'ERROR' ? 'var(--danger-color)' : l.level === 'WARN' ? '#b45309' : 'inherit' %>;"><%= l.level %></td>
+                                    <td style="font-family:monospace; white-space:pre-wrap;"><%= l.message %></td>
+                                </tr>
+                            <% }) %>
+                        </tbody>
+                    </table>
+                </div>
+                <% if (!logs || !logs.length) { %><div class="empty-state"><div class="icon">📜</div><h3>No logs</h3><p>Logs appear here as the application runs.</p></div><% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
