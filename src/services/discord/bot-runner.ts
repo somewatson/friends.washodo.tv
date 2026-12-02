@@ -165,6 +165,14 @@ async function bootstrap() {
     const env = getEnvPrefix();
     Logger.info('BotRunner', 'Bootstrapping Discord Bot Runner...');
 
+    // Start the internal API FIRST so the container healthcheck (GET /status)
+    // measures runner liveness only, not Discord connectivity. The Discord
+    // login below can be slow (gateway retries/backoff) or fail entirely
+    // (bad token, no egress) - neither should block /status.
+    const server = app.listen(PORT, () => {
+        Logger.info('BotRunner', `Internal API listening on port ${PORT}`);
+    });
+
     try {
         await stateRepo.init();
         const integrations = await stateRepo.getDiscordIntegrations();
@@ -187,12 +195,9 @@ async function bootstrap() {
         const uniqueConfigs = Array.from(new Map(allConfigs.map(c => [c.channelId, c])).values());
 
         await sessionManager.start(uniqueConfigs);
-
-        app.listen(PORT, () => {
-            Logger.info('BotRunner', `Internal API listening on port ${PORT}`);
-        });
     } catch (error) {
         Logger.error('BotRunner', 'Bootstrap failed:', error);
+        try { server.close(); } catch { /* ignore */ }
         process.exit(1);
     }
 }

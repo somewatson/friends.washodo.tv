@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { Logger } from './services/logger.service';
 
 export interface YouTubeChannel {
     id: number;
@@ -34,9 +35,13 @@ export class YouTubeStateRepository {
 
     async init() {
         this.db = new DatabaseSync(this.dbPath);
-        // Same resilience pragmas as StreamerStateRepository (WAL + busy timeout).
-        this.db.exec('PRAGMA journal_mode = WAL');
-        this.db.exec('PRAGMA synchronous = NORMAL');
+        // Same resilience pragmas as StreamerStateRepository (WAL best-effort + busy timeout).
+        try {
+            this.db.exec('PRAGMA journal_mode = WAL');
+            this.db.exec('PRAGMA synchronous = NORMAL');
+        } catch (err) {
+            Logger.warn('YouTubeStateRepository', `WAL journal mode unavailable; using default journal mode. | Context: ${(err as Error)?.message}`);
+        }
         this.db.exec('PRAGMA busy_timeout = 5000');
     }
 

@@ -8,11 +8,17 @@ export class StreamerStateRepository {
     async init() {
         this.db = new DatabaseSync(this.dbPath);
         // Resilience against transient host I/O errors and two-process access:
-        // WAL reduces per-transaction journal churn, synchronous=NORMAL is the
-        // recommended durable setting under WAL, and busy_timeout avoids
-        // "database is locked" when the bot-runner writes concurrently.
-        this.db.exec('PRAGMA journal_mode = WAL');
-        this.db.exec('PRAGMA synchronous = NORMAL');
+        // WAL reduces per-transaction journal churn and busy_timeout avoids
+        // "database is locked" under concurrent writes. WAL is best-effort -
+        // it needs to create -wal/-shm files, which can fail on read-only or
+        // restricted mounts; fall back to default journal mode instead of
+        // crashing the process.
+        try {
+            this.db.exec('PRAGMA journal_mode = WAL');
+            this.db.exec('PRAGMA synchronous = NORMAL');
+        } catch (err) {
+            Logger.warn('StreamerStateRepository', `WAL journal mode unavailable; using default journal mode. | Context: ${(err as Error)?.message}`);
+        }
         this.db.exec('PRAGMA busy_timeout = 5000');
 
         this.db.exec(`
