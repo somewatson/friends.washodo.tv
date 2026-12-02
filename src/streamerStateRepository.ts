@@ -7,6 +7,13 @@ export class StreamerStateRepository {
 
     async init() {
         this.db = new DatabaseSync(this.dbPath);
+        // Resilience against transient host I/O errors and two-process access:
+        // WAL reduces per-transaction journal churn, synchronous=NORMAL is the
+        // recommended durable setting under WAL, and busy_timeout avoids
+        // "database is locked" when the bot-runner writes concurrently.
+        this.db.exec('PRAGMA journal_mode = WAL');
+        this.db.exec('PRAGMA synchronous = NORMAL');
+        this.db.exec('PRAGMA busy_timeout = 5000');
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS streamer_status (

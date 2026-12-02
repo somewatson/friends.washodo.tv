@@ -34,6 +34,10 @@ export class YouTubeStateRepository {
 
     async init() {
         this.db = new DatabaseSync(this.dbPath);
+        // Same resilience pragmas as StreamerStateRepository (WAL + busy timeout).
+        this.db.exec('PRAGMA journal_mode = WAL');
+        this.db.exec('PRAGMA synchronous = NORMAL');
+        this.db.exec('PRAGMA busy_timeout = 5000');
     }
 
     async getChannelsByStreamer(username: string) {
