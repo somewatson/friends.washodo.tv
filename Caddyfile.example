@@ -1,0 +1,46 @@
+# ---------------------------------------------------------------------------
+# Caddyfile.example — Washodo Friends
+#
+# Copy to your Caddy server's Caddyfile (e.g. /etc/caddy/Caddyfile) and run
+# `caddy reload` (or `sudo systemctl reload caddy`).
+#
+# This example matches the live layout:
+#     washodofriends.somewatson.com -> reverse_proxy 192.168.1.166:3002
+#
+# The app is served by a Node/Express reverse-proxy target; Caddy does NOT
+# cache responses on its own, so these rules only set Cache-Control headers
+# that tell BROWSERS how to treat each response.
+# ---------------------------------------------------------------------------
+
+washodofriends.somewatson.com {
+        reverse_proxy 192.168.1.166:3002
+
+        # --- General rule -------------------------------------------------
+        # Store but always revalidate against the app's ETags (express.static
+        # sends them), so a changed file is picked up on the next page load
+        # even when a ?v= query string is unchanged. This is what prevents the
+        # recurring "still-stale admin JS" problem. Keep this BEFORE the
+        # @private override so the stricter rule below wins for admin paths.
+        header Cache-Control "no-cache"
+
+        # --- Admin panel + API: never cache -------------------------------
+        # The admin HTML is generated dynamically and contains an injected API
+        # key, and the API returns live data. Caching any of it can leak auth
+        # details or serve stale config, so forbid storage entirely.
+        @private path /warden/* /warden-gate /warden-access /api/*
+        header @private Cache-Control "no-store"
+}
+
+# ---- Optional variants -----------------------------------------------------
+
+# If you add a caching layer (e.g. Caddy's cache plugin or a CDN) later, keep
+# this split: static assets may be cached, but /warden* and /api* must never be.
+#
+# Alternatively, if you would rather give the versioned static assets a longer
+# cache lifetime (the app appends ?v= to css/js to bust it), you can be more
+# aggressive with those exact paths:
+#
+#   @static path /admin.css* /admin/* /css/* /js/* /images/* /favicon*
+#   header @static Cache-Control "public, max-age=86400"
+#
+# and leave everything else at the "no-cache" (revalidate) default above.
