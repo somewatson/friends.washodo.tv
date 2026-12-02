@@ -6,7 +6,9 @@
     <title>Washodo Ward Admin</title>
     <link rel="stylesheet" href="/admin.css">
 </head>
-<body>
+<body<%= bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+
     <div class="sidebar">
         <div class="sidebar-header">
             <h1 id="sidebar-title">⚙️ Washodo Ward</h1>
@@ -31,7 +33,7 @@
 
     <div class="main-content">
         <div id="notification-toast"></div>
-        
+
         <div class="container">
             <div class="page-header">
                 <h2 id="page-title">Loading...</h2>

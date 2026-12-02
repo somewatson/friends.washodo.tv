@@ -3,5 +3,6 @@ dist
 .env
 state.json
 data/
+logs/
 visual-loop/screenshots/
 *.log

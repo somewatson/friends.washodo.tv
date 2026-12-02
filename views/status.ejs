@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body<%= bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <section class="hero-section">
+            <div class="hero-badge">Washodo Stream Status</div>
+            <h1 class="hero-title">Who's Live?</h1>
+            <p class="hero-description">
+                Track the live status of the Washodo community in one place. See who's streaming and jump straight into the action.
+            </p>
+        </section>
+
+        <%- include('partials/stats-bar', { stats, updatedNote }) %>
+
+        <div class="container">
+            <div class="tier-section">
+                <div class="tier-title">Washodo Members</div>
+                <div class="streamer-grid">
+                    <% if (members && members.length) { %>
+                        <% members.forEach(function (m) { %><%- include('partials/streamer-card', m) %><% }) %>
+                    <% } else { %>
+                        <p>No streamers in this tier.</p>
+                    <% } %>
+                </div>
+            </div>
+
+            <div class="tier-section">
+                <div class="tier-title">Washodo Friends</div>
+                <div class="streamer-grid">
+                    <% if (friends && friends.length) { %>
+                        <% friends.forEach(function (f) { %><%- include('partials/streamer-card', f) %><% }) %>
+                    <% } else { %>
+                        <p>No streamers in this tier.</p>
+                    <% } %>
+                </div>
+            </div>
+
+            <div class="join-section">
+                <div class="join-text">Want to be included here?</div>
+                <a href="https://washodo.tv" target="_blank" class="join-button">Apply to join at washodo.tv</a>
+            </div>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

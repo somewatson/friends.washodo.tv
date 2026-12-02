@@ -1,29 +1,18 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Discord Authorization | Washodo Ward</title>
-    <script defer src="https://beancounter.somewatson.com/script.js" data-website-id="UMAMI_WEBSITE_ID_PLACEHOLDER"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=Source+Serif+4:wght@600&amp;display=swap" rel="stylesheet">
+    <%- include('partials/head', { title: 'Discord Authorization | Washodo Ward', description: 'Authorize the Washodo Ward bot to post stream notifications in your Discord server.', umamiWebsiteId }) %>
     <style>
         body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background-color: #fbf9f4;
-            color: #1b1c19;
-            margin: 0;
-            padding: 40px 20px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
+            font-family: var(--font-body);
+            padding-top: 40px !important;
         }
         .container {
             max-width: 800px;
-            width: 100%;
         }
-        h1 { 
-            color: #1b1c19; 
-            font-family: 'Source Serif 4', Georgia, serif;
+        h1 {
+            font-family: var(--font-headline);
+            color: #1b1c19;
             font-weight: 600;
             text-align: center;
             margin-bottom: 40px;
@@ -35,7 +24,7 @@
             border-radius: 24px;
             padding: 40px;
             border: 1px solid #e4e2dd;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.06);
+            box-shadow: 0 10px 30px rgb(0 0 0 / 6%);
             margin-bottom: 40px;
         }
         .section-title {
@@ -46,7 +35,7 @@
             display: flex;
             align-items: center;
             gap: 10px;
-            font-family: 'Source Serif 4', Georgia, serif;
+            font-family: var(--font-headline);
         }
         .step-list {
             list-style: none;
@@ -96,8 +85,8 @@
             font-weight: 600;
         }
         .privacy-box {
-            background-color: rgba(253, 78, 174, 0.06);
-            border: 1px solid rgba(182, 0, 118, 0.2);
+            background-color: rgb(253 78 174 / 6%);
+            border: 1px solid rgb(182 0 118 / 20%);
             border-radius: 16px;
             padding: 20px;
             margin-top: 30px;
@@ -118,7 +107,7 @@
             font-weight: 700;
             font-size: 1.2rem;
             transition: transform 0.2s ease, background-color 0.2s ease;
-            box-shadow: 0 4px 15px rgba(182, 0, 118, 0.3);
+            box-shadow: 0 4px 15px rgb(182 0 118 / 30%);
             cursor: pointer;
             border: none;
         }
@@ -144,11 +133,12 @@
         }
     </style>
 </head>
-<body>
+<body<%= bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
     <div class="container">
         <a href="/" class="back-link" style="text-align: left; margin-bottom: 20px; display: inline-block;">← Back to Home</a>
         <h1>Authorize Washodo Ward</h1>
-        
+
         <div class="auth-container">
             <div id="authError" class="error-message" style="display: none;"></div>
             <button id="authBtn" class="auth-button">Authorize for My Server</button>
@@ -219,31 +209,26 @@
     </div>
 
     <script>
-        // Check for errors in the URL on page load
         window.addEventListener('DOMContentLoaded', () => {
             const params = new URLSearchParams(window.location.search);
             const error = params.get('error');
             const errorDiv = document.getElementById('authError');
-            
             if (errorDiv) {
                 if (error === 'access_denied') {
                     errorDiv.innerText = 'You denied authorization. The bot cannot be added to your server without your permission.';
                     errorDiv.style.display = 'block';
                 } else if (error) {
-                    errorDiv.innerText = `An error occurred during authorization: ${error}`;
+                    errorDiv.innerText = 'An error occurred during authorization: ' + error;
                     errorDiv.style.display = 'block';
                 }
             }
         });
 
         document.getElementById('authBtn').addEventListener('click', async () => {
-            if (window.umami) {
-                window.umami.track('Discord Auth Start');
-            }
+            if (window.umami) window.umami.track('Discord Auth Start');
             const btn = document.getElementById('authBtn');
             btn.disabled = true;
             btn.innerText = 'Generating Link...';
-            
             try {
                 const response = await fetch('/api/discord/invite');
                 if (!response.ok) {
@@ -255,7 +240,7 @@
             } catch (err) {
                 const errorDiv = document.getElementById('authError');
                 if (errorDiv) {
-                    errorDiv.innerText = `Error: ${err.message}`;
+                    errorDiv.innerText = 'Error: ' + err.message;
                     errorDiv.style.display = 'block';
                 }
                 btn.disabled = false;

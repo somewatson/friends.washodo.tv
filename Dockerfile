@@ -21,6 +21,7 @@ RUN --mount=type=cache,target=/root/.npm \
 
 COPY --from=build /app/dist ./dist
 COPY public ./public
+COPY views ./views
 
 # Create a non-root user for security
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup

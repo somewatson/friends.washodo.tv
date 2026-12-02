@@ -52,6 +52,16 @@ const pinoLogger = pino({
     level: process.env.LOG_LEVEL || 'info',
 }, transport);
 
+// In-memory log history so the admin panel can show recent logs without
+// reading files (containers log to stdout; there is no guaranteed file).
+const LOG_HISTORY_LIMIT = 500;
+const logHistory: Array<{ timestamp: string, type: string, level: string, message: string }> = [];
+
+function record(level: string, type: string, message: string) {
+    logHistory.push({ timestamp: new Date().toISOString(), type, level, message });
+    if (logHistory.length > LOG_HISTORY_LIMIT) logHistory.shift();
+}
+
 
 
 export class Logger {
@@ -59,23 +69,32 @@ export class Logger {
         // No longer needs the repo for DB logging
     }
 
+    static getLogs(type?: string, limit = 200): Array<{ timestamp: string, type: string, level: string, message: string }> {
+        const filtered = type ? logHistory.filter(l => l.type === type) : logHistory.slice();
+        return filtered.slice(-limit).reverse();
+    }
+
     static info(type: string, message: string) {
         const prefix = isProd ? '' : `[${getEnvPrefix()}] `;
+        record('INFO', type, `${prefix}${message}`);
         pinoLogger.info({ type }, `${prefix}${message}`);
     }
 
     static warn(type: string, message: string) {
         const prefix = isProd ? '' : `[${getEnvPrefix()}] `;
+        record('WARN', type, `${prefix}${message}`);
         pinoLogger.warn({ type }, `${prefix}${message}`);
     }
 
     static error(type: string, message: string, err?: any) {
         const prefix = isProd ? '' : `[${getEnvPrefix()}] `;
+        record('ERROR', type, `${prefix}${message}`);
         pinoLogger.error({ type, err }, `${prefix}${message}`);
     }
 
     static debug(type: string, message: string) {
         const prefix = isProd ? '' : `[${getEnvPrefix()}] `;
+        record('DEBUG', type, `${prefix}${message}`);
         pinoLogger.debug({ type }, `${prefix}${message}`);
     }
 

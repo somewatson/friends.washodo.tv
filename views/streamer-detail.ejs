@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title: pageTitle, description, umamiWebsiteId }) %>
+</head>
+<body<%= bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <%- include('partials/stats-bar', { stats, updatedNote }) %>
+
+        <div class="streamer-detail">
+            <div class="detail-header">
+                <img src="<%= profilePic %>" class="detail-profile-pic" alt="<%= username %>'s avatar">
+                <div class="detail-user-info">
+                    <div class="detail-username"><%= username %></div>
+                    <div class="detail-status-label <%= isLive ? 'live' : 'offline' %>"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></div>
+                </div>
+            </div>
+
+            <% if (isLive) { %>
+                <img src="<%= thumbnail %>" class="detail-thumbnail" alt="Live stream thumbnail">
+            <% } else { %>
+                <div class="detail-offline-placeholder">Streamer is currently offline</div>
+            <% } %>
+
+            <div class="detail-body">
+                <div class="detail-title"><%= streamTitle %></div>
+                <% if (tagline) { %><div class="detail-tagline"><%= tagline %></div><% } %>
+                <a href="<%= twitchUrl %>" target="_blank" class="detail-watch-button">Watch on Twitch</a>
+            </div>
+
+            <% if ((youtubeChannels && youtubeChannels.length) || (links && links.length)) { %>
+                <div class="detail-links">
+                    <% if (youtubeChannels && youtubeChannels.length) { %>
+                        <div class="links-section">
+                            <h3 class="links-title">📺 YouTube Channels</h3>
+                            <div class="links-grid">
+                                <% youtubeChannels.forEach(function (ch) { %>
+                                    <a href="<%= ch.url %>" target="_blank" class="link-card">
+                                        <div class="link-icon">&#xF16A;</div>
+                                        <span class="link-name"><%= ch.channel_name %></span>
+                                    </a>
+                                <% }) %>
+                            </div>
+                        </div>
+                    <% } %>
+                    <% if (links && links.length) { %>
+                        <div class="links-section">
+                            <h3 class="links-title">🔗 Other Links</h3>
+                            <div class="links-grid">
+                                <% links.forEach(function (l) { %>
+                                    <a href="<%= l.url %>" target="_blank" class="link-card">
+                                        <div class="link-icon">🌐</div>
+                                        <span class="link-name"><%= l.label %></span>
+                                    </a>
+                                <% }) %>
+                            </div>
+                        </div>
+                    <% } %>
+                </div>
+            <% } %>
+
+            <div class="detail-footer">
+                <a href="/" class="detail-back-link">← Back to all streamers</a>
+            </div>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

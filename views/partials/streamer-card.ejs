@@ -1,0 +1,15 @@
+<a href="/streamer/<%= username %>" class="streamer-card">
+    <% if (isLive) { %><img src="<%= thumbnail %>" class="stream-thumbnail" alt="Live stream thumbnail"><% } %>
+    <div class="streamer-info">
+        <div class="user-meta">
+            <img src="<%= profilePic %>" class="profile-pic" alt="<%= username %>'s avatar">
+            <span class="username"><%= username %></span>
+        </div>
+        <% if (isLive) { %><span class="stream-title"><%= title %></span><% } %>
+        <% if (tagline) { %><div class="user-tagline"><%= tagline %></div><% } %>
+    </div>
+    <div class="status-box">
+        <span class="status-indicator <%= isLive ? 'live' : 'offline' %>"></span>
+        <span class="status-label"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></span>
+    </div>
+</a>

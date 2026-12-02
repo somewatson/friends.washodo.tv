@@ -1,7 +1,5 @@
 import cron from 'node-cron';
 import cronParser from 'cron-parser';
-// @ts-ignore
-const parser = cronParser;
 import { TwitchClient } from './clients/twitch.client';
 import { TwitchChatClient } from './clients/twitch_chat.client';
 import { MattermostNotifier } from './services/mattermost.notifier';
@@ -101,7 +99,8 @@ class WashodoWardApp {
                         this.broadcastJobs.set(ann.id, job);
     
                         
-                        const nextDate = (parser as any).parseExpression(ann.cron_schedule).next().toDate();
+                        // cron-parser v5 exports CronExpressionParser.parse() (there is no parseExpression)
+                        const nextDate = cronParser.parse(ann.cron_schedule).next().toDate();
                         const diffMs = nextDate.getTime() - Date.now();
                         const diffHrs = Math.floor(diffMs / 3600000);
                         const diffMins = Math.floor((diffMs % 3600000) / 60000);

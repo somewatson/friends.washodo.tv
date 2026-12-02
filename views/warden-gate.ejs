@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Washodo Ward Login</title>
+    <style>
+        body { background: #f5f3ee; color: #1b1c19; font-family: 'Inter', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+        .login-box { background: #ffffff; padding: 30px; border-radius: 16px; box-shadow: 0 4px 15px rgb(0 0 0 / 10%); text-align: center; width: 320px; border: 1px solid #e4e2dd; }
+        h2 { color: #b60076; margin-bottom: 20px; font-family: 'Source Serif 4', serif; }
+        input { width: 100%; padding: 10px; margin: 10px 0; box-sizing: border-box; background: #fbf9f4; border: 1px solid #c4c7c7; color: #1b1c19; border-radius: 8px; }
+        input:focus { outline: none; border-color: #b60076; }
+        button { width: 100%; padding: 10px; background: #b60076; border: none; color: white; font-weight: bold; cursor: pointer; border-radius: 100px; }
+        button:hover { opacity: 0.85; }
+        .error { color: #dc2626; margin-bottom: 10px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <%- include('partials/env-banner', { env }) %>
+    <div class="login-box">
+        <h2>Warden Login</h2>
+        <div id="error" class="error"></div>
+        <form action="/api/admin/login" method="POST">
+            <input type="text" name="username" placeholder="Username" required>
+            <input type="password" name="password" placeholder="Password" required>
+            <button type="submit">Login</button>
+        </form>
+    </div>
+</body>
+</html>

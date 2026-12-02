@@ -6,9 +6,9 @@ import { WebhookNotifier } from './webhookNotifier';
 import { StreamerStateRepository } from './streamerStateRepository';
 import { Logger } from './services/logger.service';
 import axios from 'axios';
-import fs from 'fs';
 import cookieParser from 'cookie-parser';
 import cronParser from 'cron-parser';
+import path from 'path';
 import { createAnalyticsRouter } from './routes/analytics.routes';
 
 dotenv.config();
@@ -49,6 +49,9 @@ export class ApiServer {
     private setupMiddleware() {
         this.app.use(express.urlencoded({ extended: true }));
         this.app.use(cookieParser());
+        // EJS templating: views live in ../views (relative to dist/src at runtime).
+        this.app.set('views', path.join(__dirname, '../views'));
+        this.app.set('view engine', 'ejs');
         this.app.use(cors({
             origin: ['https://www.washodo.tv', 'http://localhost:3000']
         }));
@@ -106,48 +109,12 @@ export class ApiServer {
         });
     }
 
-    private injectEnvBanner(template: string, route?: string): string {
-        const env = process.env.APP_ENV;
-        const umamiId = process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75';
-        if (!env || env === 'production') {
-            // Still replace Umami ID even in production
-            return template.replace('UMAMI_WEBSITE_ID_PLACEHOLDER', umamiId);
-        }
+    private getUmamiId(): string {
+        return process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75';
+    }
 
-        const bannerHtml = `
-            <div id="env-banner" style="position: fixed; top: 0; left: 0; width: 100%; background: #a970ff; color: white; text-align: center; padding: 5px 0; font-size: 0.75rem; font-weight: bold; z-index: 1000; text-transform: uppercase; letter-spacing: 0.1em; box-shadow: 0 2px 10px rgba(0,0,0,0.3);">
-                Running in ${env.toUpperCase()} mode
-            </div>
-            <style>
-                body { padding-top: 25px !important; }
-            </style>
-        `;
-
-        let processedTemplate = template;
-        
-        // Replace Umami ID placeholder
-        processedTemplate = processedTemplate.replace('UMAMI_WEBSITE_ID_PLACEHOLDER', umamiId);
-        
-        // Route Handshake: Inject current route + data-loaded into body tag for visual loop verification.
-        // Regex-based so it works regardless of what attributes/classes the body tag carries.
-        if (route) {
-            const bodyTagMatch = processedTemplate.match(/<body[^>]*>/);
-            if (bodyTagMatch && bodyTagMatch[0]) {
-                const newBodyTag = bodyTagMatch[0].replace(/>\s*$/, ` data-loaded="true" data-route="${route}">`);
-                processedTemplate = processedTemplate.replace(bodyTagMatch[0], newBodyTag);
-            }
-        }
-
-        // Inject env banner (non-production only) right after the opening body tag
-        if (env && env !== 'production' && bannerHtml) {
-            const bodyTagMatch = processedTemplate.match(/<body[^>]*>/);
-            if (bodyTagMatch && bodyTagMatch[0]) {
-                const newBodyTag = bodyTagMatch[0].replace(/>\s*$/, `>${bannerHtml}`);
-                processedTemplate = processedTemplate.replace(bodyTagMatch[0], newBodyTag);
-            }
-        }
-        
-        return processedTemplate;
+    private getEnv(): string {
+        return process.env.APP_ENV || 'development';
     }
 
     private formatUptime(startTime: string | null): string {
@@ -192,53 +159,66 @@ export class ApiServer {
         return (n || 0).toLocaleString();
     }
 
-    private async buildStatsBar(): Promise<string> {
+    /**
+     * Compute the stats-bar data (labels + formatted values). Zero-value boxes
+     * are dropped, and the order is deliberate: Streamers, Twitch (biggest, in
+     * the middle), Discord, YouTube. Rendering happens in views/partials/stats-bar.ejs.
+     */
+    private async computeStats(): Promise<{ stats: Array<{ label: string, metric: string, value: string }>, updatedNote: string }> {
         try {
             const summary = await this.stateRepo.getReachSummary();
-
-            // Order is deliberate: the lead-in count (Streamers), then the biggest
-            // reach number (Twitch) front-and-center, then the smaller platform
-            // metrics. The order stays fixed regardless of magnitude so boxes never
-            // reshuffle as values change. Zero-value boxes are hidden.
             const discordSub = summary.servers > 0
                 ? ` · ${summary.servers} ${summary.servers === 1 ? 'server' : 'servers'}`
                 : '';
             const stats = [
-                { label: 'Streamers Tracked', metric: 'streamers', value: summary.streamers },
-                { label: 'Twitch Followers', metric: 'twitchFollowers', value: summary.twitchFollowers },
-                { label: `Discord Members${discordSub}`, metric: 'discordMembers', value: summary.discordMembers },
-                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', value: summary.youtubeSubscribers },
-            ].filter(s => Number(s.value) > 0);
+                { label: 'Streamers Tracked', metric: 'streamers', display: this.formatNumber(summary.streamers), value: summary.streamers },
+                { label: 'Twitch Followers', metric: 'twitchFollowers', display: this.formatNumber(summary.twitchFollowers), value: summary.twitchFollowers },
+                { label: `Discord Members${discordSub}`, metric: 'discordMembers', display: this.formatNumber(summary.discordMembers), value: summary.discordMembers },
+                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', display: this.formatNumber(summary.youtubeSubscribers), value: summary.youtubeSubscribers },
+            ].filter(s => Number(s.value) > 0).map(s => ({ label: s.label, metric: s.metric, value: s.display }));
 
-            if (stats.length === 0) return '';
-
-            const items = stats.map(s => `
-                <div class="stat-item">
-                    <div class="stat-value" data-metric="${s.metric}">${this.formatNumber(s.value)}</div>
-                    <div class="stat-label">${s.label}</div>
-                </div>
-            `).join('');
-
-            let updatedNote = '';
+            let updatedNote = 'Reach data not collected yet';
             if (summary.lastUpdated) {
                 const ts = new Date(summary.lastUpdated);
                 if (!isNaN(ts.getTime())) {
                     updatedNote = `Reach data updated ${ts.toLocaleDateString()} at ${ts.toLocaleTimeString()}`;
                 }
             }
-
-            // Stats are server-rendered from the cached summary; refreshing the
-            // data itself is an admin action (POST /api/admin/analytics/refresh).
-            return `
-                <div class="stats-bar" id="impact-stats">${items}</div>
-                <div class="stats-updated" id="stats-updated">
-                    <span id="stats-updated-line">${updatedNote || 'Reach data not collected yet'}</span>
-                </div>
-            `;
+            return { stats, updatedNote };
         } catch (err: any) {
-            Logger.error('Status Page', 'Failed to build stats bar', err);
-            return '';
+            Logger.error('Status Page', 'Failed to build stats', err);
+            return { stats: [], updatedNote: 'Reach data not collected yet' };
         }
+    }
+
+    /**
+     * Build the data objects consumed by views/partials/streamer-card.ejs for a
+     * list of tracked entities (live status resolved from Twitch).
+     */
+    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>): Promise<any[]> {
+        return Promise.all((list || []).map(async (s: any) => {
+            const username = String(s.username || '');
+            const lowerUser = username.toLowerCase();
+            const stream = (liveList || []).find((st: any) => String(st.user_login || '').toLowerCase() === lowerUser);
+            const user = userMap[lowerUser];
+            const isLive = !!stream;
+
+            let uptimeText = '';
+            if (isLive) {
+                const actualStartTime = stream?.started_at || await this.stateRepo.getLiveSince(lowerUser);
+                uptimeText = ` (Live for ${this.formatUptime(actualStartTime)})`;
+            }
+
+            return {
+                username,
+                isLive,
+                uptimeText,
+                profilePic: user?.profile_image_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${username}`,
+                thumbnail: stream?.thumbnail_url ? stream.thumbnail_url.replace('{width}', '400').replace('{height}', '225') : '',
+                title: stream?.title || '',
+                tagline: user?.description || '',
+            };
+        }));
     }
 
     private setupRoutes(interactiveApp?: express.Application) {
@@ -392,35 +372,7 @@ export class ApiServer {
 
         // Warden Login
         this.app.get('/warden-gate', (req, res) => {
-            res.send(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <title>Washodo Ward Login</title>
-                    <style>
-                        body { background: #f5f3ee; color: #1b1c19; font-family: 'Inter', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-                        .login-box { background: #ffffff; padding: 30px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); text-align: center; width: 320px; border: 1px solid #e4e2dd; }
-                        h2 { color: #b60076; margin-bottom: 20px; font-family: 'Source Serif 4', serif; }
-                        input { width: 100%; padding: 10px; margin: 10px 0; box-sizing: border-box; background: #fbf9f4; border: 1px solid #c4c7c7; color: #1b1c19; border-radius: 8px; }
-                        input:focus { outline: none; border-color: #b60076; }
-                        button { width: 100%; padding: 10px; background: #b60076; border: none; color: white; font-weight: bold; cursor: pointer; border-radius: 100px; }
-                        button:hover { opacity: 0.85; }
-                        .error { color: #dc2626; margin-bottom: 10px; font-size: 0.9em; }
-                    </style>
-                </head>
-                <body>
-                    <div class="login-box">
-                        <h2>Warden Login</h2>
-                        <div id="error" class="error"></div>
-                        <form action="/api/admin/login" method="POST">
-                            <input type="text" name="username" placeholder="Username" required>
-                            <input type="password" name="password" placeholder="Password" required>
-                            <button type="submit">Login</button>
-                        </form>
-                    </div>
-                </body>
-                </html>
-            `);
+            res.render('warden-gate', { env: this.getEnv() });
         });
 
         this.app.post('/api/admin/login', (req, res) => {
@@ -429,7 +381,14 @@ export class ApiServer {
                 res.cookie('warden_auth', 'true', { httpOnly: true, secure: process.env.NODE_ENV === 'production' });
                 res.redirect('/warden-access');
             } else {
-                res.send('Invalid credentials. <a href="/warden-gate">Try again</a>');
+                res.render('message', {
+                    title: 'Login Failed',
+                    description: 'Sign in to the admin panel.',
+                    body: 'Invalid credentials. <a href="/warden-gate">Try again</a>',
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                    bodyAttrs: '',
+                });
             }
         });
 
@@ -442,13 +401,11 @@ export class ApiServer {
         this.app.get(['/warden-access', ...Object.values(this.WARDEN_ROUTES)], (req, res) => {
             const auth = req.cookies['warden_auth'];
             if (!auth) return res.redirect('/warden-gate');
-            
-            let template = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');
-            
-            // Extract route name from path for the handshake
-            const route = Object.entries(this.WARDEN_ROUTES).find(([_, path]) => path === req.path)?.[0] || 'warden-unknown';
-            
-            res.send(this.injectEnvBanner(template));
+
+            // Extract route name from path for the visual-loop handshake
+            const route = Object.entries(this.WARDEN_ROUTES).find(([_, p]) => p === req.path)?.[0] || 'warden-unknown';
+
+            res.render('admin', { env: this.getEnv(), bodyAttrs: ` data-route="${route}"` });
         });
 
         // Catch-all for any /warden/* route to support client-side routing (deep linking)
@@ -456,12 +413,10 @@ export class ApiServer {
             const auth = req.cookies['warden_auth'];
             if (!auth) return res.redirect('/warden-gate');
 
-            let template = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');
-
             // For deep links, we use the current path as the route name for the handshake
             const route = req.path.replace('/warden/', 'warden-');
 
-            res.send(this.injectEnvBanner(template, route));
+            res.render('admin', { env: this.getEnv(), bodyAttrs: ` data-route="${route}"` });
         });
 
         // Admin APIs
@@ -889,6 +844,17 @@ export class ApiServer {
             }
         });
 
+        this.app.get('/api/admin/logs', async (req, res) => {
+            try {
+                const type = typeof req.query.type === 'string' ? req.query.type : undefined;
+                const logs = Logger.getLogs(type);
+                res.json(logs);
+            } catch (error: any) {
+                Logger.error('Admin API', 'Failed to fetch logs:', error);
+                res.status(500).json({ error: 'Failed to fetch logs', details: error.message });
+            }
+        });
+
 
         this.app.get('/api/admin/cron-next', async (req, res) => {
             const { schedule } = req.query;
@@ -1045,37 +1011,22 @@ export class ApiServer {
         this.app.get('/api/discord/callback', async (req, res) => {
             const { code, state, error } = req.query as { code?: string, state?: string, error?: string };
 
-            const layout = (title: string, content: string, isError: boolean = false) => `
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <title>${title}</title>
-                    <script defer src="https://beancounter.somewatson.com/script.js" data-website-id="${process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75'}"></script>
-                    <style>
-                        body { background: #f5f3ee; color: #1b1c19; font-family: 'Inter', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-                        .card { background: #ffffff; padding: 40px; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); text-align: center; max-width: 500px; width: 90%; border: 1px solid #e4e2dd; }
-                        h1 { color: ${isError ? '#dc2626' : '#b60076'}; margin-bottom: 20px; font-size: 2em; font-family: 'Source Serif 4', serif; }
-                        p { font-size: 1.1em; line-height: 1.6; color: #444748; margin-bottom: 30px; }
-                        .btn { display: inline-block; padding: 12px 24px; background: #b60076; color: white; text-decoration: none; font-weight: bold; border-radius: 100px; transition: opacity 0.2s; }
-                        .btn:hover { opacity: 0.85; }
-                    </style>
-                </head>
-                <body>
-                    <div class="card">
-                        <h1>${title}</h1>
-                        <p>${content}</p>
-                        <a href="/discord-setup" class="btn">Return to Setup</a>
-                    </div>
-                </body>
-                </html>
-            `;
+            const renderFlow = (title: string, content: string, isError: boolean = false, status = 200) => {
+                res.status(status).render('oauth-callback', {
+                    title,
+                    content,
+                    isError,
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                });
+            };
 
             if (error === 'access_denied') {
-                return res.send(layout('❌ Access Denied', 'You declined the authorization request. The bot cannot be set up without the necessary permissions.'));
+                return renderFlow('❌ Access Denied', 'You declined the authorization request. The bot cannot be set up without the necessary permissions.');
             }
 
             if (!code) {
-                return res.status(400).send(layout('❌ Setup Error', 'Missing authorization code from Discord. Please try again.'));
+                return renderFlow('❌ Setup Error', 'Missing authorization code from Discord. Please try again.', false, 400);
             }
 
             try {
@@ -1125,7 +1076,7 @@ export class ApiServer {
                 }
                 
                 if (!authorizedGuild) {
-                    return res.status(400).send(layout('❌ Setup Failed', 'You do not have "Manage Server" permissions for any of the servers you authorized the bot for.'));
+                    return renderFlow('❌ Setup Failed', 'You do not have "Manage Server" permissions for any of the servers you authorized the bot for.', true, 400);
                 }
                 
                 const guild_id = authorizedGuild.id;
@@ -1133,10 +1084,10 @@ export class ApiServer {
                 const channelId = await discordNotifier.createNotificationChannel(guild_id);
                 await this.stateRepo.saveDiscordIntegration(guild_id, channelId);
     
-                res.send(layout('✅ Setup Complete!', 'The announcement channel has been created or linked successfully. You can now close this window or return to the dashboard.'));
+                renderFlow('✅ Setup Complete!', 'The announcement channel has been created or linked successfully. You can now close this window or return to the dashboard.');
             } catch (error: any) {
                 Logger.error('Discord OAuth', 'Setup error:', error.response?.data || error.message);
-                res.status(500).send(layout('❌ Setup Failed', `An unexpected error occurred: ${error.message}`));
+                renderFlow('❌ Setup Failed', `An unexpected error occurred: ${error.message}`, true, 500);
             }
         });
 
@@ -1149,7 +1100,14 @@ export class ApiServer {
             ).filter(Boolean).map(u => u.toLowerCase());
 
             if (!allStreamers.includes(username)) {
-                return res.status(404).send('<h1 style="color:#1b1c19; background:#fbf9f4; padding:20px;">Streamer Not Found</h1><p style="color:#444748; background:#fbf9f4; padding:20px;">The requested streamer is not part of the Washodo community list.</p>');
+                return res.status(404).render('message', {
+                    title: 'Streamer Not Found',
+                    description: 'The requested streamer is not part of the Washodo community list.',
+                    body: `The requested streamer "${username}" is not part of the Washodo community list.`,
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                    bodyAttrs: '',
+                });
             }
 
             try {
@@ -1221,16 +1179,36 @@ export class ApiServer {
                     </div>
                 `;
 
-                const fs = require('fs');
-                const path = require('path');
-                let template = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-                template = template.replace('<!-- CONTENT_PLACEHOLDER -->', html);
-                template = template.replace('<!-- STATS_PLACEHOLDER -->', await this.buildStatsBar());
-                
-                res.send(this.injectEnvBanner(template));
+                const { stats, updatedNote } = await this.computeStats();
+                res.render('streamer-detail', {
+                    pageTitle: `${username} | Washodo Stream Status`,
+                    description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                    bodyAttrs: ' data-loaded="true" data-route="streamer-detail"',
+                    stats,
+                    updatedNote,
+                    username,
+                    profilePic,
+                    isLive,
+                    uptimeText,
+                    thumbnail,
+                    streamTitle: title,
+                    tagline,
+                    twitchUrl,
+                    youtubeChannels,
+                    links,
+                });
             } catch (error) {
                 Logger.error('Status Page', `Error rendering status page for ${username}:`, error);
-                res.status(500).send('<h1 style="color:#1b1c19; background:#fbf9f4; padding:20px;">Internal Server Error</h1>');
+                res.status(500).render('message', {
+                    title: 'Internal Server Error',
+                    description: 'Something went wrong while rendering this page.',
+                    body: 'An unexpected error occurred while loading this streamer.',
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                    bodyAttrs: '',
+                });
             }
         });
 
@@ -1251,72 +1229,28 @@ export class ApiServer {
                     userMap[u.login.toLowerCase()] = u;
                 });
 
-                const renderGrid = async (list: any[]) => {
-                    if (list.length === 0) return '<p>No streamers in this tier.</p>';
-                    const gridItems = await Promise.all(list.map(async (s) => {
-                        const username = s.username;
-                        const lowerUser = username.toLowerCase();
-                        const stream = liveList.find(st => st.user_login.toLowerCase() === lowerUser);
-                        const user = userMap[lowerUser];
-                        const isLive = !!stream;
-                        
-                        const profilePic = user?.profile_image_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${username}`;
-                        const thumbnail = stream?.thumbnail_url ? stream.thumbnail_url.replace('{width}', '400').replace('{height}', '225') : '';
-                        const title = stream?.title || '';
-                        const tagline = user?.description || '';
-                        const twitchUrl = `https://twitch.tv/${username}`;
-                        
-                        let uptimeText = '';
-                        if (isLive) {
-                            const actualStartTime = stream?.started_at || await this.stateRepo.getLiveSince(lowerUser);
-                            uptimeText = ` (Live for ${this.formatUptime(actualStartTime)})`;
-                        }
-                        
-                        return `
-                            <a href="/streamer/${username}" class="streamer-card">
-                                ${isLive ? `<img src="${thumbnail}" class="stream-thumbnail" alt="Live stream thumbnail">` : ''}
-                                <div class="streamer-info">
-                                    <div class="user-meta">
-                                        <img src="${profilePic}" class="profile-pic" alt="${username}'s avatar">
-                                        <span class="username">${username}</span>
-                                    </div>
-                                    ${isLive ? `<span class="stream-title">${title}</span>` : ''}
-                                    ${tagline ? `<div class="user-tagline">${tagline}</div>` : ''}
-                                </div>
-                                <div class="status-box">
-                                    <span class="status-indicator ${isLive ? 'live' : 'offline'}"></span>
-                                    <span class="status-label">${isLive ? 'LIVE' + uptimeText : 'Offline'}</span>
-                                </div>
-                            </a>`;
-                    }));
-                    return gridItems.join('');
-                };
-                
-                const html = `
-                    <div class="tier-section">
-                        <div class="tier-title">Washodo Members</div>
-                        <div class="streamer-grid">${await renderGrid(filteredMembers)}</div>
-                    </div>
-                    <div class="tier-section">
-                        <div class="tier-title">Washodo Friends</div>
-                        <div class="streamer-grid">${await renderGrid(filteredFriends)}</div>
-                    </div>
-                    <div class="join-section">
-                        <div class="join-text">Want to be included here?</div>
-                        <a href="https://washodo.tv" target="_blank" class="join-button">Apply to join at washodo.tv</a>
-                    </div>
-                `;
-                
-                const fs = require('fs');
-                const path = require('path');
-                let template = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-                template = template.replace('<!-- CONTENT_PLACEHOLDER -->', html);
-                template = template.replace('<!-- STATS_PLACEHOLDER -->', await this.buildStatsBar());
-                
-                res.send(this.injectEnvBanner(template));
+                const { stats, updatedNote } = await this.computeStats();
+                res.render('status', {
+                    title: 'Washodo Stream Status | Who\'s Live?',
+                    description: 'Track the live status of your favorite Washodo community streamers in one place.',
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                    bodyAttrs: ' data-loaded="true" data-route="status"',
+                    stats,
+                    updatedNote,
+                    members: await this.buildCardData(filteredMembers, liveList, userMap),
+                    friends: await this.buildCardData(filteredFriends, liveList, userMap),
+                });
             } catch (error) {
                 Logger.error('Status Page', 'Error rendering status page:', error);
-                res.status(500).send('<h1 style="color:#1b1c19; background:#fbf9f4; padding:20px;">Internal Server Error</h1><p style="color:#444748; background:#fbf9f4; padding:20px;">Failed to fetch streamer status.</p>');
+                res.status(500).render('message', {
+                    title: 'Internal Server Error',
+                    description: 'Failed to fetch streamer status.',
+                    body: 'An unexpected error occurred while loading the status page.',
+                    env: this.getEnv(),
+                    umamiWebsiteId: this.getUmamiId(),
+                    bodyAttrs: '',
+                });
             }
         });
 
@@ -1384,12 +1318,13 @@ export class ApiServer {
             }
         });
 
-        // Add a simple redirect from /discord-setup to the HTML file for convenience
+        // Discord authorization setup page
         this.app.get('/discord-setup', async (req, res) => {
-            const path = require('path');
-            const fs = require('fs');
-            let template = fs.readFileSync(path.join(__dirname, '../public/discord-setup.html'), 'utf8');
-            res.send(this.injectEnvBanner(template));
+            res.render('discord-setup', {
+                env: this.getEnv(),
+                umamiWebsiteId: this.getUmamiId(),
+                bodyAttrs: '',
+            });
         });
 
         this.app.get('/api/thumbnail/:username', async (req, res) => {
