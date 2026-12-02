@@ -7,14 +7,11 @@ async function api(path, method = 'GET', body = null) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-        const options = {
-            method,
-            headers: {
-                'X-API-KEY': API_KEY,
-                'Content-Type': 'application/json'
-            },
-            signal: controller.signal
-        };
+        const headers = { 'Content-Type': 'application/json' };
+        // The admin panel authenticates via the warden_auth cookie, so the
+        // API key header is only sent if this page actually sets one.
+        if (API_KEY) headers['X-API-KEY'] = API_KEY;
+        const options = { method, headers, signal: controller.signal };
         if (body) options.body = JSON.stringify(body);
         const res = await fetch(`${BASE_URL}${path}`, options);
         if (!res.ok) throw new Error(await res.text());

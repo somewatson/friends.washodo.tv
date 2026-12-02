@@ -444,7 +444,6 @@ export class ApiServer {
             if (!auth) return res.redirect('/warden-gate');
             
             let template = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');
-            template = template.replace('{{API_KEY}}', this.apiKey || '');
             
             // Extract route name from path for the handshake
             const route = Object.entries(this.WARDEN_ROUTES).find(([_, path]) => path === req.path)?.[0] || 'warden-unknown';
@@ -458,7 +457,6 @@ export class ApiServer {
             if (!auth) return res.redirect('/warden-gate');
 
             let template = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');
-            template = template.replace('{{API_KEY}}', this.apiKey || '');
 
             // For deep links, we use the current path as the route name for the handshake
             const route = req.path.replace('/warden/', 'warden-');
@@ -1442,6 +1440,12 @@ export class ApiServer {
             }
         });
 
+        // Browsers request /favicon.ico by default even when the page links an
+        // explicit icon; serve the app's actual icon (favicon.png) there.
+        this.app.get('/favicon.ico', (req, res) => {
+            res.redirect('/favicon.png');
+        });
+
         // Analytics / Network-Impact API (kept in a separate module to keep this file manageable)
         try {
             this.app.use(createAnalyticsRouter({ stateRepo: this.stateRepo, mainApp: this.mainApp, twitch: this.twitch }));
@@ -1449,7 +1453,17 @@ export class ApiServer {
             Logger.error('API Server', 'Failed to mount analytics routes:', error);
         }
 
-        this.app.use(express.static('public'));
+        this.app.use(express.static('public', {
+            // Static assets (css/js/images) are served with ETags and
+            // Cache-Control: no-cache, so browsers revalidate on every load:
+            // unchanged files get a fast 304, changed files arrive immediately.
+            // This removes the need for ?v= cache-busting queries entirely.
+            etag: true,
+            index: false,
+            setHeaders: (res) => {
+                res.setHeader('Cache-Control', 'no-cache');
+            }
+        }));
     }
 
     public async start() {
