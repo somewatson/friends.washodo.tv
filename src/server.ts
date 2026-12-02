@@ -884,6 +884,7 @@ export class ApiServer {
                 const logs = await this.stateRepo.getDiscordLogs();
                 res.json(logs);
             } catch (error: any) {
+                Logger.error('Admin API', 'Failed to fetch Discord logs:', error);
                 res.status(500).json({ error: 'Failed to fetch Discord logs', details: error.message });
             }
         });

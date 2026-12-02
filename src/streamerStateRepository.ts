@@ -754,7 +754,10 @@ export class StreamerStateRepository {
 
     async getDiscordLogs() {
         if (!this.db) throw new Error('Database not initialized');
-        return this.db.prepare('SELECT * FROM notification_log WHERE platform = "discord" ORDER BY sent_at DESC LIMIT 100').all() as any;
+        // NOTE: platform must be a bound parameter. Double-quoted "discord"
+        // would parse as a column identifier (no column named discord) and
+        // throw on SQLite >= 3.41 where double-quoted string literals are off.
+        return this.db.prepare('SELECT * FROM notification_log WHERE platform = ? ORDER BY sent_at DESC LIMIT 100').all('discord') as any;
     }
 
     async importData(data: any) {
