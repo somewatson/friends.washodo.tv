@@ -21,6 +21,7 @@ export default tseslint.config(
                 setTimeout: "readonly",
                 clearTimeout: "readonly",
                 confirm: "readonly",
+                sessionStorage: "readonly",
                 notify: "readonly",
                 api: "readonly",
                 BASE_URL: "readonly",

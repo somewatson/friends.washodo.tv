@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { Logger } from '../services/logger.service';
+import { analyticsReport } from '../services/warden-data';
 
 /**
  * Analytics / Network-Impact API routes.
@@ -33,80 +34,32 @@ export function createAnalyticsRouter(deps: {
     /** Detailed impact report for the Warden admin: aggregates + breakouts. */
     router.get('/api/admin/analytics/impact', async (req, res) => {
         try {
-            const [summary, metrics, streamers, integrations, snapshots, youtubeChannels] = await Promise.all([
-                stateRepo.getReachSummary(),
-                stateRepo.getReachMetrics(),
-                stateRepo.getStreamers(),
-                stateRepo.getDiscordIntegrations(),
-                stateRepo.getReachSnapshots(30),
-                (mainApp?.ytRepo?.getEnabledChannels?.() || Promise.resolve([])),
-            ]);
+            const report = await analyticsReport({ stateRepo, mainApp, twitch: null, ytRepo: mainApp?.ytRepo });
 
-            const metricBySource: Record<string, any> = {};
-            for (const m of metrics || []) {
-                metricBySource[String(m.source)] = m;
-            }
-
-            // Per-streamer follower counts (join reach_metrics with tracked entities)
-            // Only shown streamers are included so this matches the public totals.
-            const followers = (streamers || []).filter((s: any) => s.show_on_page).map((s: any) => {
-                const username = (s && typeof s === 'object' && s.username) ? String(s.username) : String(s);
-                const metric = metricBySource[`twitch:${username.toLowerCase()}`];
-                return {
-                    username,
-                    category: s?.category || 'streamer',
-                    followers: metric ? Number(metric.value) || 0 : 0,
-                    lastUpdated: metric?.updated_at || null
-                };
-            }).sort((a: any, b: any) => b.followers - a.followers);
-
-            // Per-guild member counts (best-effort name enrichment from the bot runner)
-            const discord: any[] = [];
+            // Best-effort: enrich Discord server names from the bot runner (the
+            // shared report uses guild IDs; the runner provides human names).
             const rateLimited = await mainApp?.discordNotifier?.isRateLimited?.().catch(() => false) || false;
-            for (const integration of integrations || []) {
-                const guildId = String(integration.guild_id || '');
-                if (!guildId) continue;
-                const metric = metricBySource[`discord:${guildId}`];
-                let serverName = integration.server_name || null;
-                if (!serverName && !rateLimited && mainApp?.discordNotifier) {
+            const discord = [];
+            for (const d of (report.discord || [])) {
+                const entry = { ...d, serverName: 'Unknown Server' };
+                if (!rateLimited && mainApp?.discordNotifier) {
                     try {
+                        const integration = await stateRepo.getDiscordIntegration(d.guildId);
                         const details = await mainApp.discordNotifier.getGuildDetails(
-                            guildId, integration.bot_token || process.env.DISCORD_BOT_TOKEN
+                            d.guildId, integration?.bot_token || process.env.DISCORD_BOT_TOKEN
                         );
-                        serverName = details.name || null;
-                    } catch {
-                        serverName = null;
-                    }
+                        entry.serverName = details.name || 'Unknown Server';
+                    } catch { /* keep Unknown Server */ }
                 }
-                discord.push({
-                    guildId,
-                    serverName: serverName || 'Unknown Server',
-                    isActive: Boolean(integration.is_active),
-                    members: metric ? Number(metric.value) || 0 : 0,
-                    lastUpdated: metric?.updated_at || null
-                });
+                discord.push(entry);
             }
-            discord.sort((a: any, b: any) => b.members - a.members);
-
-            // Per-channel subscriber counts
-            const youtube = (youtubeChannels || []).map((c: any) => {
-                const channelId = (c && typeof c === 'object' && c.channel_id) ? String(c.channel_id) : String(c);
-                const metric = metricBySource[`youtube:${channelId}`];
-                return {
-                    channelId,
-                    channelName: c?.channel_name || channelId,
-                    streamerId: c?.streamer_id || null,
-                    subscribers: metric ? Number(metric.value) || 0 : 0,
-                    lastUpdated: metric?.updated_at || null
-                };
-            }).sort((a: any, b: any) => b.subscribers - a.subscribers);
 
             res.json({
-                summary,
-                followers,
+                summary: report.summary,
+                followers: report.followers,
                 discord,
-                youtube,
-                snapshots: (snapshots || []).slice(0, 30),
+                youtube: report.youtube,
+                snapshots: report.snapshots,
                 refreshedAt: new Date().toISOString()
             });
         } catch (error: any) {

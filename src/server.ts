@@ -10,6 +10,7 @@ import cookieParser from 'cookie-parser';
 import cronParser from 'cron-parser';
 import path from 'path';
 import { createAnalyticsRouter } from './routes/analytics.routes';
+import { prepStreamers, prepStreamer, prepDiscord, analyticsReport, buildTrendSvg } from './services/warden-data';
 
 dotenv.config();
 
@@ -222,137 +223,20 @@ export class ApiServer {
 
     // ---- Server-rendered admin helpers --------------------------------------
 
-    private async prepStreamers(): Promise<any[]> {
-        const streamers = await this.stateRepo.getStreamers();
-        const usernames = (streamers || []).map((s: any) => String(s.username || '')).filter(Boolean);
-        const userMap = new Map<string, any>();
-        if (usernames.length) {
-            const users = await this.twitch.getUsers(usernames);
-            for (const u of users) userMap.set(String(u.login || '').toLowerCase(), u);
-        }
-        const metrics = await this.stateRepo.getReachMetrics();
-        const metricBySource: Record<string, any> = {};
-        for (const m of metrics || []) metricBySource[String(m.source)] = m;
-        return (streamers || []).map((s: any) => {
-            const lowerUser = String(s.username || '').toLowerCase();
-            const user = userMap.get(lowerUser);
-            const cached = metricBySource[`twitch:${lowerUser}`];
-            return {
-                username: s.username,
-                category: s.category || 'streamer',
-                notify_enabled: Boolean(s.notify_enabled),
-                show_on_page: Boolean(s.show_on_page),
-                followerCount: cached ? Number(cached.value) || 0 : 0,
-                profileImage: user?.profile_image_url || null,
-                profileUrl: `https://twitch.tv/${lowerUser}`,
-            };
-        });
-    }
-
-    private async prepStreamer(username: string): Promise<any> {
-        const lowerUser = username.toLowerCase();
-        const metrics = await this.stateRepo.getReachMetrics();
-        const cached = (metrics || []).find((m: any) => m.source === `twitch:${lowerUser}`);
-        const users = await this.twitch.getUsers([username]);
-        const user = users[0];
-        const youtube = await ((this.mainApp as any)?.ytRepo?.getChannelsByStreamer?.(lowerUser) || Promise.resolve([]));
-        const links = await ((this.mainApp as any)?.ytRepo?.getLinksByStreamer?.(lowerUser) || Promise.resolve([]));
+    private wardenDeps(): any {
         return {
-            username,
-            profile: {
-                displayName: user?.display_name || username,
-                profileImage: user?.profile_image_url || null,
-                followerCount: cached ? Number(cached.value) || 0 : 0,
-                profileUrl: `https://twitch.tv/${lowerUser}`,
-            },
-            youtube,
-            links,
+            stateRepo: this.stateRepo,
+            twitch: this.twitch,
+            mainApp: (this.mainApp as any),
+            ytRepo: (this.mainApp as any)?.ytRepo,
         };
     }
 
-    private async prepDiscord(): Promise<{ status: any, integrations: any[] }> {
-        const status = await (this.mainApp as any).discordNotifier.getStatus();
-        const integrations = await this.stateRepo.getDiscordIntegrations();
-        const rateLimited = await (this.mainApp as any).discordNotifier.isRateLimited().catch(() => false);
-        const hydrated = await Promise.all((integrations || []).map(async (integration: any) => {
-            try {
-                if (rateLimited) throw new Error('Rate limited');
-                const details = await (this.mainApp as any).discordNotifier.getGuildDetails(
-                    integration.guild_id, integration.bot_token || process.env.DISCORD_BOT_TOKEN
-                );
-                return { ...integration, serverName: details.name, memberCount: details.memberCount, serverIcon: details.icon };
-            } catch {
-                return { ...integration, serverName: 'Unknown Server', memberCount: 0, serverIcon: null };
-            }
-        }));
-        return { status, integrations: hydrated };
-    }
-
-    private async analyticsReport(): Promise<any> {
-        const summary = await this.stateRepo.getReachSummary();
-        const metrics = await this.stateRepo.getReachMetrics();
-        const streamers = await this.stateRepo.getStreamers();
-        const integrations = await this.stateRepo.getDiscordIntegrations();
-        const snapshots = await this.stateRepo.getReachSnapshots(30);
-        const youtubeChannels = await ((this.mainApp as any)?.ytRepo?.getEnabledChannels?.() || Promise.resolve([]));
-
-        const metricBySource: Record<string, any> = {};
-        for (const m of metrics || []) metricBySource[String(m.source)] = m;
-
-        const followers = (streamers || []).filter((s: any) => s.show_on_page).map((s: any) => {
-            const username = String(s.username || '');
-            const metric = metricBySource[`twitch:${username.toLowerCase()}`];
-            return { username, followers: metric ? Number(metric.value) || 0 : 0 };
-        }).sort((a: any, b: any) => b.followers - a.followers);
-
-        const discord = (integrations || []).map((integration: any) => {
-            const metric = metricBySource[`discord:${integration.guild_id}`];
-            return {
-                guildId: integration.guild_id,
-                serverName: 'Server ' + integration.guild_id,
-                isActive: Boolean(integration.is_active),
-                members: metric ? Number(metric.value) || 0 : 0,
-            };
-        }).sort((a: any, b: any) => b.members - a.members);
-
-        const youtube = (youtubeChannels || []).map((c: any) => {
-            const id = String(c.channel_id || '');
-            const metric = metricBySource[`youtube:${id}`];
-            return { channelId: id, channelName: c.channel_name || id, subscribers: metric ? Number(metric.value) || 0 : 0 };
-        }).sort((a: any, b: any) => b.subscribers - a.subscribers);
-
-        return { summary, followers, discord, youtube, snapshots: (snapshots || []).slice(0, 30) };
-    }
-
-    private buildTrendSvg(snapshots: any[]): string {
-        const data = (snapshots || []).slice().sort((a: any, b: any) => (String(a.date) < String(b.date) ? -1 : 1));
-        const series = [
-            { key: 'twitch_followers', color: '#b60076' },
-            { key: 'discord_members', color: '#3c86d9' },
-            { key: 'youtube_subscribers', color: '#a16207' },
-        ].filter(m => data.some(d => Number(d[m.key]) > 0));
-        if (data.length < 2 || series.length === 0) return '';
-
-        const W = 640, H = 200, padL = 10, padR = 10, padT = 16, padB = 26;
-        const iw = W - padL - padR, ih = H - padT - padB;
-        const x = (i: number) => padL + (i / (data.length - 1)) * iw;
-        const y = (v: number, min: number, max: number) => padT + ih - (max === min ? 0.5 : ((v - min) / (max - min)) * ih);
-
-        const parts: string[] = [];
-        for (const m of series) {
-            const vals = data.map(d => Number(d[m.key]) || 0);
-            const min = Math.min(...vals), max = Math.max(...vals);
-            const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v, min, max).toFixed(1)}`);
-            const line = `M${pts.join(' L')}`;
-            parts.push(`<path d="${line} L${x(data.length - 1).toFixed(1)},${padT + ih} L${x(0).toFixed(1)},${padT + ih} Z" fill="${m.color}" opacity="0.08"></path>`);
-            parts.push(`<path d="${line}" fill="none" stroke="${m.color}" stroke-width="2"></path>`);
-        }
-        const mid = Math.floor((data.length - 1) / 2);
-        [0, mid, data.length - 1].forEach((i, idx) => {
-            parts.push(`<text x="${x(i).toFixed(1)}" y="${H - 7}" text-anchor="${idx === 0 ? 'start' : idx === 2 ? 'end' : 'middle'}" font-size="10" fill="#6b7280">${String(data[i].date).slice(5)}</text>`);
-        });
-        return `<svg viewBox="0 0 ${W} ${H}" style="width:100%; min-width:460px; display:block;" role="img" aria-label="Reach trend chart">${parts.join('')}</svg>`;
-    }
+    private async prepStreamers(): Promise<any[]> { return prepStreamers(this.wardenDeps()); }
+    private async prepStreamer(username: string): Promise<any> { return prepStreamer(this.wardenDeps(), username); }
+    private async prepDiscord(): Promise<{ status: any, integrations: any[] }> { return prepDiscord(this.wardenDeps()); }
+    private async analyticsReport(): Promise<any> { return analyticsReport(this.wardenDeps()); }
+    private buildTrendSvg(snapshots: any[]): string { return buildTrendSvg(snapshots); }
 
     private setupRoutes(interactiveApp?: express.Application) {
         const path = require('path');
@@ -363,6 +247,16 @@ export class ApiServer {
         // Inject dependencies for API access
         const ytRepo = (this.mainApp as any).ytRepo;
         const ytClient = (this.mainApp as any).ytNotificationService?.ytClient || new (require('./clients/youtube.client').YouTubeClient)();
+
+        // Guard every admin API route with the warden login cookie. Registered before
+        // ANY other /api/admin handler. /api/admin/login and /logout must remain
+        // accessible (login is the entry point; logout clears the cookie).
+        this.app.use('/api/admin', (req, res, next) => {
+            if (req.path === '/login' || req.path === '/logout') return next();
+            if (req.cookies['warden_auth']) return next();
+            Logger.warn('Warden Auth', `Rejected ${req.method} ${req.path} (missing warden_auth cookie).`);
+            return res.status(401).json({ error: 'Unauthorized: Please login via /admin-login' });
+        });
 
         this.app.get('/api/streamer/:username/profile', async (req, res) => {
             const username = req.params.username.toLowerCase();
@@ -668,76 +562,11 @@ export class ApiServer {
         this.app.get(/^\/warden\/.*/, requireAuth((req, res) => res.redirect('/warden/streamers')));
 
         // Admin APIs
-        this.app.use('/api/admin', (req, res, next) => {
-            const auth = req.cookies['warden_auth'];
-            if (!auth) {
-                Logger.warn('Warden Auth', `Rejected ${req.method} ${req.path} (missing warden_auth cookie).`);
-                return res.status(401).json({ error: 'Unauthorized: Please login via /admin-login' });
-            }
-            next();
-        });
-
+        // Admin APIs (all protected by the /api/admin warden guard above)
         this.app.get('/api/admin/streamers', async (req, res) => {
             try {
-                const streamers = await this.stateRepo.getStreamers();
-                const usernames = streamers.map(s => s.username);
-                
-                // Bulk fetch user data from Twitch
-                const twitchUsers = await this.twitch.getUsers(usernames);
-                const userMap = new Map(twitchUsers.map(u => [u.login.toLowerCase(), u]));
-
-                // Use cached reach metrics for follower counts wherever possible.
-                // This avoids N sequential Twitch calls on every page load (rate-limit risk).
-                const cachedMetrics = await this.stateRepo.getReachMetrics();
-                const metricBySource: Record<string, any> = {};
-                for (const m of cachedMetrics || []) {
-                    metricBySource[String(m.source)] = m;
-                }
-
-                const hydratedStreamers = await Promise.all(streamers.map(async (s) => {
-                    try {
-                        const lowerUser = String(s.username || '').toLowerCase();
-                        const user = userMap.get(lowerUser);
-                        const cached = metricBySource[`twitch:${lowerUser}`];
-
-                        let followerCount = cached ? Number(cached.value) || 0 : 0;
-                        const isFresh = cached && cached.updated_at &&
-                            (Date.now() - new Date(cached.updated_at).getTime()) < 24 * 60 * 60 * 1000;
-
-                        // Fallback: fetch live follower count when we have no fresh cached value
-                        if (!cached || !isFresh) {
-                            if (user) {
-                                try {
-                                    // Follower counts must be fetched individually as there is no bulk endpoint
-                                    const followers = await axios.get('https://api.twitch.tv/helix/channels/followers', {
-                                        params: { broadcaster_id: user.id },
-                                        headers: {
-                                            'Client-ID': process.env.TWITCH_CLIENT_ID || 'dummy-id',
-                                            'Authorization': `Bearer ${await this.twitch.getAccessToken()}`,
-                                        },
-                                        timeout: 10000,
-                                    });
-                                    followerCount = Number(followers.data?.total) || 0;
-                                    await this.stateRepo.saveReachMetric(`twitch:${lowerUser}`, 'twitch', 'followers', followerCount);
-                                } catch (e) {
-                                    Logger.warn('Admin API', `Live follower fetch failed for ${s.username}; using cached value.`);
-                                }
-                            }
-                        }
-                        
-                        return {
-                            ...s,
-                            followerCount,
-                            profileImage: user?.profile_image_url || null,
-                            profileUrl: user ? `https://twitch.tv/${user.login}` : `https://twitch.tv/${s.username}`
-                        };
-                    } catch (e) {
-                        Logger.error('Admin API', `Failed to hydrate streamer ${s.username}:`, e);
-                        return { ...s, followerCount: 0, profileImage: null, profileUrl: `https://twitch.tv/${s.username}` };
-                    }
-                }));
-                
-                res.json(hydratedStreamers);
+                // Shared with the server-rendered page: same hydrated shape, cached follower counts.
+                res.json(await this.prepStreamers());
             } catch (error: any) {
                 res.status(500).json({ error: 'Failed to fetch streamers', details: error.message });
             }
@@ -826,38 +655,10 @@ export class ApiServer {
 
         this.app.get('/api/admin/discord', async (req, res) => {
             try {
-                const integrations = await this.stateRepo.getDiscordIntegrations();
-                Logger.info('Admin API', `Discord integrations query returned ${integrations.length} row(s).`);
-
-                const hydratedIntegrations = await Promise.all(integrations.map(async (integration) => {
-                    try {
-                        // Prevent pinging Discord if we know we are rate limited or not logged in
-                        if (await (this.mainApp as any).discordNotifier.isRateLimited()) {
-                            throw new Error('Rate limited');
-                        }
-                        
-                        // Use the DiscordNotifier to get the logged-in client and guild details
-                        const details = await (this.mainApp as any).discordNotifier.getGuildDetails(integration.guild_id, integration.bot_token || process.env.DISCORD_BOT_TOKEN);
-                        Logger.info('Admin API', `Guild ${integration.guild_id} details fetched: name=${details.name ?? null}, members=${details.memberCount ?? null}.`);
-                        return {
-                            ...integration,
-                            serverName: details.name,
-                            memberCount: details.memberCount,
-                            serverIcon: details.icon
-                        };
-                    } catch (e) {
-                        Logger.error('Admin API', `Failed to fetch details for guild ${integration.guild_id}:`, e);
-                        return {
-                            ...integration,
-                            serverName: 'Unknown Server',
-                            memberCount: 0,
-                            serverIcon: null
-                        };
-                    }
-                }));
-                
-                Logger.info('Admin API', `Returning ${hydratedIntegrations.length} hydrated Discord integration(s).`);
-                res.json(hydratedIntegrations);
+                // Shared with the server-rendered page (same hydration behavior).
+                const { integrations } = await this.prepDiscord();
+                Logger.info('Admin API', `Returning ${integrations.length} hydrated Discord integration(s).`);
+                res.json(integrations);
             } catch (error: any) {
                 Logger.error('Admin API', 'Failed to fetch Discord integrations:', error);
                 res.status(500).json({ error: 'Failed to fetch Discord integrations', details: error.message });

@@ -31,6 +31,10 @@ function redirectTo(url) {
     else window.location.reload();
 }
 
+function rememberFlash(msg) {
+    try { sessionStorage.setItem('admin-flash', msg); } catch { /* ignore */ }
+}
+
 function parseParams(el) {
     try { return JSON.parse(el.getAttribute('data-params') || '{}'); }
     catch { return {}; }
@@ -54,7 +58,9 @@ document.addEventListener('click', async (e) => {
     const params = resolveChecked(parseParams(el), true);
     try {
         await api(el.getAttribute('data-url'), method, params);
-        notify(method === 'POST' ? 'Saved' : 'Removed');
+        const flash = method === 'POST' ? 'Saved' : 'Removed';
+        rememberFlash(flash);
+        notify(flash);
         redirectTo(el.getAttribute('data-redirect'));
     } catch (err) {
         notify(err.message, 'error');
@@ -90,6 +96,7 @@ document.addEventListener('submit', async (e) => {
 
     try {
         await api(form.getAttribute('action'), 'POST', data);
+        rememberFlash('Saved');
         notify('Saved');
         redirectTo(form.getAttribute('data-redirect'));
     } catch (err) {
@@ -108,6 +115,7 @@ document.addEventListener('click', async (e) => {
     catch { return notify('Invalid JSON in the import box', 'error'); }
     try {
         await api(el.getAttribute('data-url'), 'POST', json);
+        rememberFlash('Database imported');
         notify('Database imported');
         redirectTo(el.getAttribute('data-redirect'));
     } catch (err) {
@@ -122,3 +130,12 @@ window.addEventListener('unhandledrejection', (event) => {
 window.addEventListener('error', (event) => {
     if (event.message) notify('Script error: ' + event.message, 'error');
 });
+
+// Replay a flash message left by a redirect (e.g. "Saved" after a toggle reload).
+try {
+    const flash = sessionStorage.getItem('admin-flash');
+    if (flash) {
+        sessionStorage.removeItem('admin-flash');
+        setTimeout(() => notify(flash), 50);
+    }
+} catch { /* ignore */ }
