@@ -195,15 +195,18 @@ export class ApiServer {
         try {
             const summary = await this.stateRepo.getReachSummary();
 
-            // Only render stat boxes that have actual data, so a "0" for an
-            // unconfigured platform (e.g. no YouTube channels yet) doesn't
-            // make the whole bar look broken. Zero-value boxes also get
-            // hidden client-side if a value later drops to 0.
+            // Order is deliberate: the lead-in count (Streamers), then the biggest
+            // reach number (Twitch) front-and-center, then the smaller platform
+            // metrics. The order stays fixed regardless of magnitude so boxes never
+            // reshuffle as values change. Zero-value boxes are hidden.
+            const discordSub = summary.servers > 0
+                ? ` · ${summary.servers} ${summary.servers === 1 ? 'server' : 'servers'}`
+                : '';
             const stats = [
-                { label: 'Twitch Followers', metric: 'twitchFollowers', value: summary.twitchFollowers },
-                { label: 'Discord Members', metric: 'discordMembers', value: summary.discordMembers },
-                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', value: summary.youtubeSubscribers },
                 { label: 'Streamers Tracked', metric: 'streamers', value: summary.streamers },
+                { label: 'Twitch Followers', metric: 'twitchFollowers', value: summary.twitchFollowers },
+                { label: `Discord Members${discordSub}`, metric: 'discordMembers', value: summary.discordMembers },
+                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', value: summary.youtubeSubscribers },
             ].filter(s => Number(s.value) > 0);
 
             if (stats.length === 0) return '';
@@ -597,13 +600,8 @@ export class ApiServer {
         this.app.get('/api/admin/discord', async (req, res) => {
             try {
                 const integrations = await this.stateRepo.getDiscordIntegrations();
-                // We want to get ALL integrations to show their status, 
-                // but getDiscordIntegrations only returns active ones.
-                // I should probably add a getDiscordIntegrationsAll() method.
-                
-                // For now, I'll just use what's there but I'll need to modify getDiscordIntegrations
-                // in stateRepo to return all.
-                
+                Logger.info('Admin API', `Discord integrations query returned ${integrations.length} row(s).`);
+
                 const hydratedIntegrations = await Promise.all(integrations.map(async (integration) => {
                     try {
                         // Prevent pinging Discord if we know we are rate limited or not logged in
@@ -613,6 +611,7 @@ export class ApiServer {
                         
                         // Use the DiscordNotifier to get the logged-in client and guild details
                         const details = await (this.mainApp as any).discordNotifier.getGuildDetails(integration.guild_id, integration.bot_token || process.env.DISCORD_BOT_TOKEN);
+                        Logger.info('Admin API', `Guild ${integration.guild_id} details fetched: name=${details.name ?? null}, members=${details.memberCount ?? null}.`);
                         return {
                             ...integration,
                             serverName: details.name,
@@ -630,8 +629,10 @@ export class ApiServer {
                     }
                 }));
                 
+                Logger.info('Admin API', `Returning ${hydratedIntegrations.length} hydrated Discord integration(s).`);
                 res.json(hydratedIntegrations);
             } catch (error: any) {
+                Logger.error('Admin API', 'Failed to fetch Discord integrations:', error);
                 res.status(500).json({ error: 'Failed to fetch Discord integrations', details: error.message });
             }
         });

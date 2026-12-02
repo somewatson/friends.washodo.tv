@@ -2,17 +2,26 @@ const API_KEY = window.WARDEN_API_KEY || '';
 const BASE_URL = window.location.origin;
 
 async function api(path, method = 'GET', body = null) {
-    const options = {
-        method,
-        headers: { 
-            'X-API-KEY': API_KEY,
-            'Content-Type': 'application/json'
-        }
-    };
-    if (body) options.body = JSON.stringify(body);
-    const res = await fetch(`${BASE_URL}${path}`, options);
-    if (!res.ok) throw new Error(await res.text());
-    return res.json();
+    // Abort after 15s so a hung upstream call surfaces a visible error
+    // instead of leaving the panel on an eternal loading state.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+        const options = {
+            method,
+            headers: {
+                'X-API-KEY': API_KEY,
+                'Content-Type': 'application/json'
+            },
+            signal: controller.signal
+        };
+        if (body) options.body = JSON.stringify(body);
+        const res = await fetch(`${BASE_URL}${path}`, options);
+        if (!res.ok) throw new Error(await res.text());
+        return res.json();
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 function toggleSidebar() {
