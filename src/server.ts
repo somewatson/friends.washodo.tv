@@ -223,13 +223,12 @@ export class ApiServer {
                 }
             }
 
-            // Stats are refreshed client-side from /api/analytics/summary; the
-            // refresh button + interval just re-pull the same cached endpoint.
+            // Stats are server-rendered from the cached summary; refreshing the
+            // data itself is an admin action (POST /api/admin/analytics/refresh).
             return `
                 <div class="stats-bar" id="impact-stats">${items}</div>
                 <div class="stats-updated" id="stats-updated">
                     <span id="stats-updated-line">${updatedNote || 'Reach data not collected yet'}</span>
-                    <button type="button" class="stats-refresh" id="stats-refresh-btn" title="Refresh numbers from the cache">↻ Refresh</button>
                 </div>
             `;
         } catch (err: any) {
