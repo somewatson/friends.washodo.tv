@@ -96,6 +96,7 @@ export class ApiServer {
             if (!this.apiKey || providedKey === this.apiKey) {
                 next();
             } else {
+                Logger.warn('API Key Auth', `Rejected ${req.method} ${req.path} (missing or invalid X-API-KEY).`);
                 res.status(401).json({ error: 'Unauthorized: Invalid or missing API key' });
             }
         });
@@ -468,7 +469,10 @@ export class ApiServer {
         // Admin APIs
         this.app.use('/api/admin', (req, res, next) => {
             const auth = req.cookies['warden_auth'];
-            if (!auth) return res.status(401).json({ error: 'Unauthorized: Please login via /admin-login' });
+            if (!auth) {
+                Logger.warn('Warden Auth', `Rejected ${req.method} ${req.path} (missing warden_auth cookie).`);
+                return res.status(401).json({ error: 'Unauthorized: Please login via /admin-login' });
+            }
             next();
         });
 
