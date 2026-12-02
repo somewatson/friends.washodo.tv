@@ -148,23 +148,25 @@ async function renderStreamers(container) {
         window.addEventListener("resize", updateView);
         updateView();
         
-        new Sortable(tbody, {
-            animation: 150,
-            ghostClass: 'sortable-ghost',
-            onEnd: async function() {
-                const rows = Array.from(tbody.querySelectorAll('.draggable-row'));
-                const order = rows.map((row, index) => ({
-                    username: row.getAttribute('data-username'),
-                    orderIndex: index
-                }));
-                try {
-                    await api('/api/admin/streamers/reorder', 'POST', { order });
-                    notify('Order saved successfully!');
-                } catch (e) {
-                    notify('Failed to save order: ' + e.message, 'error');
+        if (typeof Sortable !== 'undefined') {
+            new Sortable(tbody, {
+                animation: 150,
+                ghostClass: 'sortable-ghost',
+                onEnd: async function() {
+                    const rows = Array.from(tbody.querySelectorAll('.draggable-row'));
+                    const order = rows.map((row, index) => ({
+                        username: row.getAttribute('data-username'),
+                        orderIndex: index
+                    }));
+                    try {
+                        await api('/api/admin/streamers/reorder', 'POST', { order });
+                        notify('Order saved successfully!');
+                    } catch (e) {
+                        notify('Failed to save order: ' + e.message, 'error');
+                    }
                 }
-            }
-        });
+            });
+        }
     } catch (e) {
         notify('Error loading streamers: ' + e.message, 'error');
     }
@@ -444,13 +446,15 @@ async function refreshYouTubeList(username) {
         </tr>
     `).join('');
     
-    new Sortable(list, {
-        handle: '.drag-handle',
-        onEnd: async () => {
-            const order = Array.from(list.children).map(row => parseInt(row.dataset.id)).filter(id => !isNaN(id));
-            await api(`/api/admin/streamers/${username}/youtube/reorder`, 'POST', { order });
-        }
-    });
+    if (typeof Sortable !== 'undefined') {
+        new Sortable(list, {
+            handle: '.drag-handle',
+            onEnd: async () => {
+                const order = Array.from(list.children).map(row => parseInt(row.dataset.id)).filter(id => !isNaN(id));
+                await api(`/api/admin/streamers/${username}/youtube/reorder`, 'POST', { order });
+            }
+        });
+    }
 }
 
 async function saveLink(username) {
@@ -495,12 +499,14 @@ async function refreshLinksList(username) {
         </tr>
     `).join('');
 
-    new Sortable(list, {
-        handle: '.drag-handle',
-        onEnd: async () => {
-            const order = Array.from(list.children).map(row => parseInt(row.dataset.id)).filter(id => !isNaN(id));
-            await api(`/api/admin/streamers/${username}/links/reorder`, 'POST', { order });
-        }
-    });
+    if (typeof Sortable !== 'undefined') {
+        new Sortable(list, {
+            handle: '.drag-handle',
+            onEnd: async () => {
+                const order = Array.from(list.children).map(row => parseInt(row.dataset.id)).filter(id => !isNaN(id));
+                await api(`/api/admin/streamers/${username}/links/reorder`, 'POST', { order });
+            }
+        });
+    }
 }
 

@@ -58,49 +58,58 @@ async function handlePageLoad() {
     document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
     
     let loadPromise;
-    
-    if (path === '/warden/streamers') {
-        document.getElementById('nav-streamers').classList.add('active');
-        titleEl.textContent = 'Manage Streamers';
-        descEl.textContent = 'Add and organize tracked community members and friends.';
-        loadPromise = renderStreamers(contentArea);
-    } else if (path === '/warden/discord') {
-        document.getElementById('nav-discord').classList.add('active');
-        titleEl.textContent = 'Discord Integrations';
-        descEl.textContent = 'Configure announcement channels for Discord servers.';
-        loadPromise = Promise.all([renderDiscord(contentArea), updateDiscordGlobalStatus()]);
-    } else if (path === '/warden/mattermost') {
-        document.getElementById('nav-mattermost').classList.add('active');
-        titleEl.textContent = 'Mattermost Configs';
-        descEl.textContent = 'Configure webhooks for Mattermost servers.';
-        loadPromise = renderMattermost(contentArea);
-    } else if (path === '/warden/broadcasts') {
-        document.getElementById('nav-broadcasts').classList.add('active');
-        titleEl.textContent = 'Community Broadcasts';
-        descEl.textContent = 'Manage global settings and scheduled announcements.';
-        loadPromise = renderBroadcasts(contentArea);
-    } else if (path === '/warden/analytics') {
-        document.getElementById('nav-analytics').classList.add('active');
-        titleEl.textContent = 'Network Analytics';
-        descEl.textContent = 'Aggregate reach and impact across Twitch, Discord, and YouTube.';
-        loadPromise = renderAnalytics(contentArea);
-    } else if (path === '/warden/system') {
-        document.getElementById('nav-system').classList.add('active');
-        titleEl.textContent = 'System Tools';
-        descEl.textContent = 'Database maintenance and portability tools.';
-        loadPromise = renderSystem(contentArea);
-    } else if (path === '/warden/logs') {
-        document.getElementById('nav-logs').classList.add('active');
-        titleEl.textContent = 'Application Logs';
-        descEl.textContent = 'Review system events grouped by type.';
-        loadPromise = renderLogs(contentArea);
-    } else if (path === '/warden/discord-logs') {
-        document.getElementById('nav-discord-logs').classList.add('active');
-        titleEl.textContent = 'Discord Interaction Logs';
-        descEl.textContent = 'Review messages and commands received by the Discord bot.';
-        loadPromise = renderDiscordLogs(contentArea);
-    } else {
-        window.location.href = '/warden/streamers';
+    try {
+        if (path === '/warden/streamers') {
+            document.getElementById('nav-streamers').classList.add('active');
+            titleEl.textContent = 'Manage Streamers';
+            descEl.textContent = 'Add and organize tracked community members and friends.';
+            loadPromise = renderStreamers(contentArea);
+        } else if (path === '/warden/discord') {
+            document.getElementById('nav-discord').classList.add('active');
+            titleEl.textContent = 'Discord Integrations';
+            descEl.textContent = 'Configure announcement channels for Discord servers.';
+            loadPromise = Promise.all([renderDiscord(contentArea), updateDiscordGlobalStatus()]);
+        } else if (path === '/warden/mattermost') {
+            document.getElementById('nav-mattermost').classList.add('active');
+            titleEl.textContent = 'Mattermost Configs';
+            descEl.textContent = 'Configure webhooks for Mattermost servers.';
+            loadPromise = renderMattermost(contentArea);
+        } else if (path === '/warden/broadcasts') {
+            document.getElementById('nav-broadcasts').classList.add('active');
+            titleEl.textContent = 'Community Broadcasts';
+            descEl.textContent = 'Manage global settings and scheduled announcements.';
+            loadPromise = renderBroadcasts(contentArea);
+        } else if (path === '/warden/analytics') {
+            document.getElementById('nav-analytics').classList.add('active');
+            titleEl.textContent = 'Network Analytics';
+            descEl.textContent = 'Aggregate reach and impact across Twitch, Discord, and YouTube.';
+            loadPromise = renderAnalytics(contentArea);
+        } else if (path === '/warden/system') {
+            document.getElementById('nav-system').classList.add('active');
+            titleEl.textContent = 'System Tools';
+            descEl.textContent = 'Database maintenance and portability tools.';
+            loadPromise = renderSystem(contentArea);
+        } else if (path === '/warden/logs') {
+            document.getElementById('nav-logs').classList.add('active');
+            titleEl.textContent = 'Application Logs';
+            descEl.textContent = 'Review system events grouped by type.';
+            loadPromise = renderLogs(contentArea);
+        } else if (path === '/warden/discord-logs') {
+            document.getElementById('nav-discord-logs').classList.add('active');
+            titleEl.textContent = 'Discord Interaction Logs';
+            descEl.textContent = 'Review messages and commands received by the Discord bot.';
+            loadPromise = renderDiscordLogs(contentArea);
+        } else {
+            window.location.href = '/warden/streamers';
+            return;
+        }
+    } catch (e) {
+        // A missing/invalid page script must never leave a blank panel: show the
+        // actual error on the page so it can't fail silently.
+        const message = (e && e.message) ? e.message : String(e);
+        showPageError(contentArea, message);
+        notify('Page error: ' + message, 'error');
+        document.body.dataset.loaded = 'true';
         return;
     }
     
@@ -111,6 +120,17 @@ async function handlePageLoad() {
         notify('Page error: ' + (e && e.message ? e.message : String(e)), 'error');
     }
     document.body.dataset.loaded = 'true';
+}
+
+function showPageError(container, message) {
+    if (!container) return;
+    container.innerHTML = `
+        <div class="card empty-state">
+            <div class="icon">⚠️</div>
+            <h3>Page failed to load</h3>
+            <p>${message} — a script probably failed to load. Try reloading.</p>
+            <button class="btn-action" onclick="location.reload()">Reload</button>
+        </div>`;
 }
 
 function setTheme(theme) {
