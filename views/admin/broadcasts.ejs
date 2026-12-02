@@ -39,8 +39,8 @@
                                 </div>
                                 <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
                                     <div>
-                                        <button class="btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'up' }) %>' data-redirect="/warden/broadcasts" <%= index === 0 ? 'disabled' : '' %>>↑</button>
-                                        <button class="btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'down' }) %>' data-redirect="/warden/broadcasts" <%= index === announcements.length - 1 ? 'disabled' : '' %>>↓</button>
+                                        <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'up' }) %>' data-redirect="/warden/broadcasts" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                        <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'down' }) %>' data-redirect="/warden/broadcasts" <%= index === announcements.length - 1 ? 'disabled' : '' %>>↓</button>
                                     </div>
                                     <div>
                                         <a class="btn-primary" href="/warden/broadcasts/<%= a.id %>/edit">Edit</a>

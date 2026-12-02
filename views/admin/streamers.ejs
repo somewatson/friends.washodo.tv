@@ -53,8 +53,8 @@
                                 <% streamers.forEach(function (s, index) { %>
                                     <tr data-username="<%= s.username %>">
                                         <td class="text-center">
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/move" data-params='<%- JSON.stringify({ username: s.username, direction: 'up' }) %>' data-redirect="/warden/streamers" <%= index === 0 ? 'disabled' : '' %>>↑</button>
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/move" data-params='<%- JSON.stringify({ username: s.username, direction: 'down' }) %>' data-redirect="/warden/streamers" <%= index === streamers.length - 1 ? 'disabled' : '' %>>↓</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/move" data-params='<%- JSON.stringify({ username: s.username, direction: 'up' }) %>' data-redirect="/warden/streamers" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/move" data-params='<%- JSON.stringify({ username: s.username, direction: 'down' }) %>' data-redirect="/warden/streamers" <%= index === streamers.length - 1 ? 'disabled' : '' %>>↓</button>
                                         </td>
                                         <td>
                                             <a href="<%= s.profileUrl %>" target="_blank" style="color:#111; font-weight:bold; text-decoration:none;">

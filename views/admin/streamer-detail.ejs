@@ -45,8 +45,8 @@
                                 <% youtube.forEach(function (c, index) { %>
                                     <tr>
                                         <td class="text-center">
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === youtube.length - 1 ? 'disabled' : '' %>>↓</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === youtube.length - 1 ? 'disabled' : '' %>>↓</button>
                                         </td>
                                         <td>
                                             <a href="<%= c.url %>" target="_blank" style="color:#111; font-weight:bold;"><%= c.channel_name %></a>
@@ -95,8 +95,8 @@
                                 <% links.forEach(function (l, index) { %>
                                     <tr>
                                         <td class="text-center">
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === links.length - 1 ? 'disabled' : '' %>>↓</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === links.length - 1 ? 'disabled' : '' %>>↓</button>
                                         </td>
                                         <td style="font-weight:600;"><%= l.label %></td>
                                         <td><a href="<%= l.url %>" target="_blank"><%= l.url %></a></td>
