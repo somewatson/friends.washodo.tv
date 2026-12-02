@@ -194,15 +194,23 @@ export class ApiServer {
     private async buildStatsBar(): Promise<string> {
         try {
             const summary = await this.stateRepo.getReachSummary();
+
+            // Only render stat boxes that have actual data, so a "0" for an
+            // unconfigured platform (e.g. no YouTube channels yet) doesn't
+            // make the whole bar look broken. Zero-value boxes also get
+            // hidden client-side if a value later drops to 0.
             const stats = [
-                { label: 'Twitch Followers', metric: 'twitchFollowers', value: this.formatNumber(summary.twitchFollowers) },
-                { label: 'Discord Members', metric: 'discordMembers', value: this.formatNumber(summary.discordMembers) },
-                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', value: this.formatNumber(summary.youtubeSubscribers) },
-                { label: 'Streamers Tracked', metric: 'streamers', value: this.formatNumber(summary.streamers) },
-            ];
+                { label: 'Twitch Followers', metric: 'twitchFollowers', value: summary.twitchFollowers },
+                { label: 'Discord Members', metric: 'discordMembers', value: summary.discordMembers },
+                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', value: summary.youtubeSubscribers },
+                { label: 'Streamers Tracked', metric: 'streamers', value: summary.streamers },
+            ].filter(s => Number(s.value) > 0);
+
+            if (stats.length === 0) return '';
+
             const items = stats.map(s => `
                 <div class="stat-item">
-                    <div class="stat-value" data-metric="${s.metric}">${s.value}</div>
+                    <div class="stat-value" data-metric="${s.metric}">${this.formatNumber(s.value)}</div>
                     <div class="stat-label">${s.label}</div>
                 </div>
             `).join('');

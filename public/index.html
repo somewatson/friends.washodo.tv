@@ -117,6 +117,13 @@
                         lineEl.textContent = 'Reach data updated ' + t.toLocaleDateString() + ' at ' + t.toLocaleTimeString();
                     }
                 }
+                // Hide any stat box whose value is 0 (e.g. no YouTube channels yet).
+                document.querySelectorAll('#impact-stats .stat-item').forEach(function (item) {
+                    const valueEl = item.querySelector('.stat-value');
+                    if (!valueEl) return;
+                    const bare = (valueEl.textContent || '').replace(/,/g, '').trim();
+                    item.style.display = (bare === '0' || bare === '') ? 'none' : '';
+                });
             } catch (e) {
                 // Keep the previously rendered values; stats are best-effort.
             }
