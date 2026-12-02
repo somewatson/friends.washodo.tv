@@ -37,22 +37,28 @@ async function renderDiscord(container) {
             <div id="discord-mobile-list" class="mobile-streamers-list" style="display: none;"></div>
         </div>
     `;
+    // Show a loading state immediately so the page never appears dead.
+    const loadingHtml = '<div style="padding: 24px; text-align: center; color: #6b7280;">Loading Discord integrations…</div>';
+    const loadingTbody = document.getElementById('discord-tbody');
+    const loadingMobile = document.getElementById('discord-mobile-list');
+    if (loadingTbody) loadingTbody.innerHTML = `<tr><td colspan="7">${loadingHtml}</td></tr>`;
+    if (loadingMobile) loadingMobile.innerHTML = loadingHtml;
+
     try {
         const data = await api('/api/admin/discord');
         const tbody = document.getElementById('discord-tbody');
         if (!tbody) return;
         if (data.length === 0) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="6">
-                        <div class="empty-state">
-                            <div class="icon">💬</div>
-                            <h3>No Discord Integrations</h3>
-                            <p>Connect your Discord servers to start sending automated live notifications.</p>
-                            <button class="btn-action" onclick="document.getElementById('discord-guild').focus()">Add First Server</button>
-                        </div>
-                    </td>
-                </tr>`;
+            const emptyMessage = `
+                <div class="empty-state">
+                    <div class="icon">💬</div>
+                    <h3>No Discord Integrations</h3>
+                    <p>Connect your Discord servers to start sending automated live notifications.</p>
+                    <button class="btn-action" onclick="document.getElementById('discord-guild').focus()">Add First Server</button>
+                </div>`;
+            tbody.innerHTML = `<tr><td colspan="7">${emptyMessage}</td></tr>`;
+            const mobileList = document.getElementById('discord-mobile-list');
+            if (mobileList) mobileList.innerHTML = emptyMessage;
             return;
         }
         tbody.innerHTML = data.map(d => `
@@ -123,6 +129,18 @@ async function renderDiscord(container) {
         }
     } catch (e) {
         notify('Error loading Discord: ' + e.message, 'error');
+        // Always leave a visible message + retry in the table (not just a toast).
+        const errorMessage = `
+            <div class="empty-state">
+                <div class="icon">💬</div>
+                <h3>Couldn't load Discord integrations</h3>
+                <p>${e.message}</p>
+                <button class="btn-action" onclick="renderDiscord(document.getElementById('content-area'))">Retry</button>
+            </div>`;
+        const tbody = document.getElementById('discord-tbody');
+        if (tbody) tbody.innerHTML = `<tr><td colspan="7">${errorMessage}</td></tr>`;
+        const mobileList = document.getElementById('discord-mobile-list');
+        if (mobileList) mobileList.innerHTML = errorMessage;
     }
 }
 
