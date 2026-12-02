@@ -63,6 +63,29 @@ docker-compose up -d
 ```
 *This will build the image, persist the streamer state in a local `./data` volume, and start the service.*
 
+### Host directory permissions (important before first deploy)
+
+The containers run as `user: "${UID}:${GID}"` from your `.env` (defaults `1000:1000`). The bind-mounted host directories — `./data` (SQLite database) and `./logs` (persisted log files) — must be **owned by that same UID:GID**, or the app cannot write to them (the logger will then fall back to stdout only).
+
+```bash
+# 1. Create the bind-mount directories
+mkdir -p data logs
+
+# 2. Set their owner to match UID/GID in .env (change 1000:1000 if yours differ)
+sudo chown -R 1000:1000 data logs
+
+# 3. Deploy
+docker compose up -d --build
+```
+
+Alternatively, use your current user's ids (only if they match what's in `.env`):
+```bash
+sudo chown -R "$(id -u):$(id -g)" data logs
+```
+
+> [!TIP]
+> Get this right before the first `docker compose up -d`. Wrong ownership on `data/` breaks database writes; wrong ownership on `logs/` just disables file logging (the app still logs to stdout and the in-memory ring that powers the Warden "Logs" tab).
+
 > [!IMPORTANT]
 > **Avoid Double-Messaging**: If you run multiple environments (e.g., Staging and Production), **do not use the same Discord Bot Token** for both. Discord will deliver events to all active connections, causing the bot to respond twice to every command. Create a separate Bot Application in the [Discord Developer Portal](https://discord.com/developers/applications) for each environment.
 
