@@ -107,7 +107,12 @@ async function handlePageLoad() {
         return;
     }
     
-    await (loadPromise || Promise.resolve());
+    try {
+        await (loadPromise || Promise.resolve());
+    } catch (e) {
+        // A broken page should never fail silently - show what went wrong.
+        notify('Page error: ' + (e && e.message ? e.message : String(e)), 'error');
+    }
     document.body.dataset.loaded = 'true';
 }
 
@@ -126,5 +131,14 @@ document.addEventListener('click', e => {
     if (searchInput && searchResults && !searchInput.contains(e.target) && !searchResults.contains(e.target)) {
         searchResults.style.display = 'none';
     }
+});
+
+// Surface any unexpected JS error so a broken tab never fails silently.
+window.addEventListener('unhandledrejection', function (event) {
+    const reason = event.reason;
+    notify('Unhandled error: ' + (reason && reason.message ? reason.message : String(reason)), 'error');
+});
+window.addEventListener('error', function (event) {
+    if (event.message) notify('Script error: ' + event.message, 'error');
 });
 
