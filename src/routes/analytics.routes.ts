@@ -48,7 +48,8 @@ export function createAnalyticsRouter(deps: {
             }
 
             // Per-streamer follower counts (join reach_metrics with tracked entities)
-            const followers = (streamers || []).map((s: any) => {
+            // Only shown streamers are included so this matches the public totals.
+            const followers = (streamers || []).filter((s: any) => s.show_on_page).map((s: any) => {
                 const username = (s && typeof s === 'object' && s.username) ? String(s.username) : String(s);
                 const metric = metricBySource[`twitch:${username.toLowerCase()}`];
                 return {

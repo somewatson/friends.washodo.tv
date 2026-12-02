@@ -629,6 +629,15 @@ export class StreamerStateRepository {
         if (!this.db) throw new Error('Database not initialized');
         const rows = this.db.prepare('SELECT * FROM reach_metrics').all() as any[];
 
+        // Only count streamers that are shown on the public page. A tracked
+        // streamer with show_on_page = 0 (hidden in the Warden) must not inflate
+        // the "impact" totals. We still collect metrics for them, just exclude
+        // them from displayed aggregates.
+        const shownStreamers = this.db.prepare(
+            "SELECT username FROM tracked_entities WHERE is_active = 1 AND show_on_page = 1 AND category IN ('member', 'friend')"
+        ).all() as any[];
+        const shownUsernames = new Set(shownStreamers.map((r: any) => String(r.username).toLowerCase()));
+
         let twitchFollowers = 0;
         let discordMembers = 0;
         let youtubeSubscribers = 0;
@@ -636,7 +645,11 @@ export class StreamerStateRepository {
 
         for (const row of rows) {
             const value = Number(row.value) || 0;
-            if (row.source_type === 'twitch') twitchFollowers += value;
+            if (row.source_type === 'twitch') {
+                const username = String(row.source || '').replace(/^twitch:/, '').toLowerCase();
+                if (!shownUsernames.has(username)) continue;
+                twitchFollowers += value;
+            }
             else if (row.source_type === 'discord') discordMembers += value;
             else if (row.source_type === 'youtube') youtubeSubscribers += value;
             if (row.updated_at && (!latestUpdated || row.updated_at > latestUpdated)) {
@@ -645,7 +658,7 @@ export class StreamerStateRepository {
         }
 
         const streamersRow = this.db.prepare(
-            "SELECT COUNT(*) as count FROM tracked_entities WHERE is_active = 1 AND category IN ('member', 'friend')"
+            "SELECT COUNT(*) as count FROM tracked_entities WHERE is_active = 1 AND show_on_page = 1 AND category IN ('member', 'friend')"
         ).get() as { count: number } | undefined;
         const serversRow = this.db.prepare(
             'SELECT COUNT(*) as count FROM discord_integrations WHERE is_active = 1'
