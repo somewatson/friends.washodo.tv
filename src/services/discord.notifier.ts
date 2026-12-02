@@ -87,7 +87,7 @@ export class DiscordNotifier {
 
     public async findOrCreateAnnouncementChannel(guildId: string): Promise<string> {
         try {
-            const response = await axios.post(`${BOT_RUNNER_URL}/create-channel`, { guildId });
+            const response = await axios.post(`${BOT_RUNNER_URL}/create-channel`, { guildId }, { timeout: 10000 });
             return response.data.channelId;
         } catch (error: any) {
             Logger.error('DiscordNotifier', 'Error in findOrCreateAnnouncementChannel:', error);
@@ -109,7 +109,7 @@ export class DiscordNotifier {
                     description: `${getEnvPrefix()}Test message from Washodo Ward Admin Panel!`,
                     color: 0x00FF00
                 }
-            });
+            }, { timeout: 10000 });
             return response.data.success;
         } catch (error: any) {
             throw new Error(`Discord test failed: ${error.message}`);
@@ -119,7 +119,8 @@ export class DiscordNotifier {
     public async getGuildDetails(guildId: string, token: string): Promise<{ name: string, memberCount: number, icon: string | null }> {
         try {
             const response = await axios.get(`${BOT_RUNNER_URL}/guild/${guildId}`, {
-                params: { token }
+                params: { token },
+                timeout: 10000
             });
             return response.data;
         } catch (error: any) {
@@ -328,7 +329,8 @@ export class DiscordNotifier {
             if (config.isActive) {
                 try {
                     const response = await axios.get(`${BOT_RUNNER_URL}/channel/${config.channelId}`, {
-                        params: { token: config.token }
+                        params: { token: config.token },
+                        timeout: 10000
                     });
                     targets.push({
                         ...response.data,

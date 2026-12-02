@@ -16,6 +16,15 @@ const PORT = process.env.DISCORD_BOT_PORT || 3001;
 const app = express();
 app.use(express.json());
 
+// Bound Discord API calls so a stalled gateway request can't hang the
+// container healthcheck or the admin panel's guild/channel lookups.
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+    return Promise.race([
+        p,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error('Discord API request timed out')), ms))
+    ]);
+}
+
 const stateRepo = new StreamerStateRepository();
 const twitchClient = new TwitchClient({ 
     clientId: process.env.TWITCH_CLIENT_ID || '', 
@@ -38,7 +47,7 @@ app.post('/send', async (req, res) => {
     }
 
     try {
-        const channel = await client.channels.fetch(channelId);
+        const channel = await withTimeout(client.channels.fetch(channelId), 10000);
         if (!channel || !channel.isTextBased()) {
             throw new Error('Channel not found or not text-based');
         }
@@ -66,7 +75,7 @@ app.get('/channel/:channelId', async (req, res) => {
     if (!client) return res.status(404).json({ error: 'Bot not found' });
 
     try {
-        const channel = await client.channels.fetch(channelId);
+        const channel = await withTimeout(client.channels.fetch(channelId), 10000);
         if (!channel) throw new Error('Channel not found');
         
         const guild = (channel as any).guild;
@@ -89,7 +98,7 @@ app.get('/guild/:guildId', async (req, res) => {
     if (!client) return res.status(404).json({ error: 'Bot not found' });
 
     try {
-        const guild = await client.guilds.fetch(guildId);
+        const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
         if (!guild) throw new Error('Guild not found');
 
         res.json({
@@ -109,28 +118,28 @@ app.post('/create-channel', async (req, res) => {
     if (!client) return res.status(500).json({ error: 'No bots online to create channel' });
 
     try {
-        const guild = await client.guilds.fetch(guildId);
+        const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
         if (!guild) throw new Error('Guild not found');
 
-        const channels = await guild.channels.fetch();
+        const channels = await withTimeout(guild.channels.fetch(), 10000);
         const existing = channels.find((c: any) => c?.name === '📯-ward-bot' && (c?.type === 0 || c?.type === 5));
 
         if (existing) return res.json({ channelId: existing.id });
 
         let channel;
         try {
-            channel = await guild.channels.create({
+            channel = await withTimeout(guild.channels.create({
                 name: '📯-ward-bot',
                 type: 5, // Announcement channel
                 topic: 'Official Twitch notifications for the Washodo community.',
-            });
+            }), 10000);
         } catch (e) {
             // Fallback to text channel if announcement channels aren't supported
-            channel = await guild.channels.create({
+            channel = await withTimeout(guild.channels.create({
                 name: '📯-ward-bot',
                 type: 0,
                 topic: 'Official Twitch notifications for the Washodo community.',
-            });
+            }), 10000);
         }
 
         res.json({ channelId: channel.id });
