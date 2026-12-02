@@ -1,7 +1,23 @@
 import pino from 'pino';
+import fs from 'fs';
+import path from 'path';
 import { getEnvPrefix } from '../utils/env';
 
 const isProd = process.env.APP_ENV === 'production';
+
+// Log directory can be overridden (e.g. LOG_DIR=/app/data/logs). If the
+// directory can't be created/written (e.g. non-root containers where /app is
+// root-owned), fall back to stdout-only logging instead of letting the pino
+// file transport crash the process with an unhandled 'error' event.
+const logDir = process.env.LOG_DIR || './logs';
+let fileLoggingEnabled = false;
+try {
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.accessSync(logDir, fs.constants.W_OK);
+    fileLoggingEnabled = true;
+} catch (err) {
+    console.warn(`[Logger] Disabling file logging: cannot write to "${logDir}" (${(err as Error).message})`);
+}
 
 const transport = pino.transport({
     targets: [
@@ -14,15 +30,22 @@ const transport = pino.transport({
                 ignore: 'pid,hostname',
             }
         },
-        {
-            target: 'pino/file',
-            level: 'debug',
-            options: { 
-                destination: './logs/app.log', 
-                mkdir: true 
-            }
-        }
+        ...(fileLoggingEnabled
+            ? [{
+                target: 'pino/file',
+                level: 'debug',
+                options: {
+                    destination: path.join(logDir, 'app.log'),
+                    mkdir: true
+                }
+            }]
+            : []),
     ]
+});
+
+// Never let a transport failure (disk I/O, permissions) take the process down.
+(transport as any).on('error', (err: any) => {
+    console.error(`[Logger] Log transport error: ${err?.message || err}`);
 });
 
 const pinoLogger = pino({

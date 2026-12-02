@@ -24,6 +24,8 @@ COPY public ./public
 
 # Create a non-root user for security
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+# Give the app user writable runtime directories (file logging + the mounted data volume)
+RUN mkdir -p /app/logs /app/data && chown -R appuser:appgroup /app/logs /app/data
 USER appuser
 
 CMD ["node", "dist/index.js"]
