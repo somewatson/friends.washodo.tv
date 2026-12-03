@@ -429,7 +429,7 @@ export class ApiServer {
                             if (!cached || Date.now() - cached.at > 10 * 60 * 1000) {
                                 const details = await ytClient.fetchChannelDetails(ch.channel_id);
                                 const data = details.uploadsPlaylistId
-                                    ? await ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId)
+                                    ? await ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId, ch.url)
                                     : { latest: null, shorts: [] };
                                 cached = { at: Date.now(), details, data };
                                 ytProfileCache.set(ch.channel_id, cached);

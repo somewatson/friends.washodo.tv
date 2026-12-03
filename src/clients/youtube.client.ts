@@ -92,7 +92,7 @@ export class YouTubeClient {
      * channel, from the uploads playlist. Two calls: playlistItems (recent 50)
      * + one batched videos.list for durations/live detection.
      */
-    async getLatestVideoAndShorts(uploadsPlaylistId: string): Promise<{ latest: any, shorts: any[] }> {
+    async getLatestVideoAndShorts(uploadsPlaylistId: string, shortsSourceUrl?: string): Promise<{ latest: any, shorts: any[] }> {
         const playlist = await axios.get(`${this.baseUrl}/playlistItems`, {
             params: { part: 'snippet,contentDetails', playlistId: uploadsPlaylistId, maxResults: 50, key: this.apiKey }
         });
@@ -127,7 +127,62 @@ export class YouTubeClient {
         };
 
         const all = items.map(make).filter((r: any) => r.videoId);
-        return { latest: all[0] ?? null, shorts: all.filter((r: any) => r.isShort).slice(0, 5) };
+        // 'Newest upload' should be a real video (shorts live in the shorts
+        // shelf); fall back to the newest item if everything is a short.
+        const latest = all.find((r: any) => !r.isShort) ?? all[0] ?? null;
+
+        // Shorts: prefer the channel's /shorts tab (the real shorts source),
+        // fall back to the uploads-playlist heuristic (<= 3 min) if the scrape
+        // fails or the channel has no /shorts tab.
+        let shorts: any[] = [];
+        if (shortsSourceUrl) {
+            const shortIds = await this.scrapeShortsTab(shortsSourceUrl).catch(() => [] as string[]);
+            if (shortIds.length) shorts = await this.fetchVideoSummaries(shortIds.slice(0, 5));
+        }
+        if (!shorts.length) shorts = all.filter((r: any) => r.isShort).slice(0, 5);
+
+        return { latest, shorts };
+    }
+
+    /** Scrape a channel's /shorts tab for the real short video ids (no API key). */
+    private async scrapeShortsTab(channelUrl: string): Promise<string[]> {
+        const mHandle = channelUrl.match(/youtube\.com\/@([A-Za-z0-9._-]+)/);
+        const mCid = channelUrl.match(/youtube\.com\/channel\/(UC[-_A-Za-z0-9]+)/);
+        let tabUrl: string | null = null;
+        if (mHandle) tabUrl = `https://www.youtube.com/@${mHandle[1]}/shorts`;
+        else if (mCid) tabUrl = `https://www.youtube.com/channel/${mCid[1]}/shorts`;
+        else if (/^UC[-_A-Za-z0-9]{20,}$/.test(channelUrl)) tabUrl = `https://www.youtube.com/channel/${channelUrl}/shorts`;
+        if (!tabUrl) return [];
+
+        const res = await fetch(tabUrl, {
+            headers: { 'Accept-Language': 'en', 'User-Agent': 'Mozilla/5.0 (compatible; WashodoWard-Bot/1.0)' },
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) return [];
+        const html = await res.text();
+        const ids = new Set<string>();
+        for (const m of html.matchAll(/\/shorts\/([A-Za-z0-9_-]{11})/g)) {
+            if (m[1]) ids.add(m[1]);
+        }
+        return [...ids];
+    }
+
+    /** Batch metadata for known video ids (used for the /shorts tab results). */
+    private async fetchVideoSummaries(videoIds: string[]): Promise<any[]> {
+        if (!videoIds.length) return [];
+        const videos = await axios.get(`${this.baseUrl}/videos`, {
+            params: { part: 'snippet,contentDetails,statistics', id: videoIds.join(','), key: this.apiKey }
+        });
+        return (videos.data.items || []).map((v: any) => ({
+            videoId: v.id,
+            title: v.snippet.title,
+            publishedAt: v.snippet.publishedAt,
+            url: `https://www.youtube.com/watch?v=${v.id}`,
+            thumbnail: v.snippet.thumbnails.high?.url || v.snippet.thumbnails.default?.url,
+            isLive: !!v.liveStreamingDetails,
+            isShort: true,
+            viewCount: Number(v.statistics?.viewCount) || 0,
+        }));
     }
 
     async batchFetchChannelDetails(channelIds: string[]) {

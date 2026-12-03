@@ -577,17 +577,6 @@ img {
     border: 1px solid var(--color-outline-variant);
 }
 
-.detail-stats {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: var(--spacing-md);
-    width: 100%;
-    max-width: var(--container-max);
-    margin: var(--spacing-lg) auto var(--spacing-xl);
-    padding: 0 var(--spacing-gutter);
-}
-
 .profile-stat-pills {
     display: flex;
     flex-wrap: wrap;
@@ -617,23 +606,6 @@ img {
     background: #ffe4f6;
     border-color: #f6c9e5;
     color: var(--color-secondary);
-}
-
-.detail-stats .stat-item {
-    flex: 1 1 240px;
-    max-width: 340px;
-}
-
-.detail-stats .stat-label {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-}
-
-.detail-stats .stat-item-yt {
-    background: #ffe4f6;
-    border-color: #f6c9e5;
 }
 
 .detail-thumbnail {
@@ -836,8 +808,9 @@ img {
 }
 
 .yt-latest-row img {
-    width: 96px;
-    height: 54px;
+    width: 420px;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
     object-fit: cover;
     border-radius: 8px;
     flex-shrink: 0;
@@ -1196,9 +1169,5 @@ img {
     .streamer-detail {
         padding-left: var(--spacing-md);
         padding-right: var(--spacing-md);
-    }
-
-    .detail-stats {
-        flex-wrap: wrap;
     }
 }

@@ -24,18 +24,6 @@
                     <% } %>
                 </div>
             </div>
-            <% var hasStats = (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0); if (hasStats) { %>
-            <div class="detail-stats">
-                <% if (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) { %><div class="stat-item">
-                    <div class="stat-value"><%= Number(twitchFollowers).toLocaleString() %></div>
-                    <div class="stat-label"><%- include('partials/twitch-icon', { size: 14 }) %> Twitch followers</div>
-                </div><% } %>
-                <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><div class="stat-item stat-item-yt">
-                    <div class="stat-value"><%= Number(youtubeSubscribers).toLocaleString() %></div>
-                    <div class="stat-label"><%- include('partials/youtube-icon', { size: 14 }) %> YouTube subscribers</div>
-                </div><% } %>
-            </div>
-            <% } %>
 
             <% if (isLive) { %>
                 <img src="<%= thumbnail %>" class="detail-thumbnail" alt="Live stream thumbnail">
