@@ -33,7 +33,9 @@ const ok = (msg) => console.log(`  ✅ ${msg}`);
 const no = (msg) => console.log(`  ❌ ${msg}`);
 
 function browserlessWs() {
-  return BROWSERLESS_URL.replace(/^https?:\/\//, 'wss://') + `?token=${BROWSERLESS_TOKEN}`;
+  // Scheme matches the broker: https -> wss (ngrok terminates TLS), http -> ws
+  // (plain browserless over the LAN has no TLS on its own port).
+  return BROWSERLESS_URL.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://') + `?token=${BROWSERLESS_TOKEN}`;
 }
 
 (async () => {

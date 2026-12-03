@@ -53,7 +53,9 @@ const CORE_ROUTES = [
 const SCREENSHOT_ROOT = path.join(__dirname, 'screenshots');
 
 function browserlessWs() {
-  return BROWSERLESS_URL.replace(/^https?:\/\//, 'wss://') + `?token=${BROWSERLESS_TOKEN}`;
+  // Scheme matches the broker: https -> wss (ngrok terminates TLS), http -> ws
+  // (plain browserless over the LAN has no TLS on its own port).
+  return BROWSERLESS_URL.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://') + `?token=${BROWSERLESS_TOKEN}`;
 }
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
