@@ -579,25 +579,30 @@ img {
 
 .detail-stats {
     display: flex;
-    flex-wrap: nowrap;
-    gap: 8px;
-    margin: 12px 0;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--spacing-md);
+    width: 100%;
+    max-width: var(--container-max);
+    margin: var(--spacing-lg) auto var(--spacing-xl);
+    padding: 0 var(--spacing-gutter);
 }
 
-.stat {
-    font-size: 0.85rem;
-    color: var(--color-on-surface-variant);
-    font-weight: 600;
-    white-space: nowrap;
+.detail-stats .stat-item {
+    flex: 1 1 240px;
+    max-width: 340px;
 }
 
-.stat-youtube {
+.detail-stats .stat-label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.detail-stats .stat-item-yt {
     background: #ffe4f6;
-    color: var(--color-secondary);
-    padding: 3px 10px;
-    border-radius: 100px;
-    font-weight: 700;
-    white-space: nowrap;
+    border-color: #f6c9e5;
 }
 
 .detail-thumbnail {

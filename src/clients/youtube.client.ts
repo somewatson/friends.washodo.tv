@@ -108,6 +108,9 @@ export class YouTubeClient {
 
         const make = (it: any) => {
             const v = byId.get(it.snippet.resourceId.videoId);
+            const th = v?.snippet?.thumbnails?.medium || v?.snippet?.thumbnails?.default || v?.snippet?.thumbnails?.high;
+            let portrait: boolean | null = null;
+            if (th && th.width && th.height) portrait = th.height > th.width * 1.2;
             const secs = v ? YouTubeClient.durationSeconds(v.contentDetails?.duration) : null;
             return {
                 videoId: it.snippet.resourceId.videoId,
@@ -116,7 +119,7 @@ export class YouTubeClient {
                 url: `https://www.youtube.com/watch?v=${it.snippet.resourceId.videoId}`,
                 thumbnail: it.snippet.thumbnails.high?.url || it.snippet.thumbnails.default?.url,
                 isLive: !!v?.liveStreamingDetails,
-                isShort: secs !== null && secs <= 60,
+                isShort: portrait === true || (portrait !== false && secs !== null && secs <= 60),
             };
         };
 
