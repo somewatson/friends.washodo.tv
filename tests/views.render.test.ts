@@ -23,8 +23,10 @@ describe('EJS views render without error', () => {
             updatedNote: 'updated today',
             members: [{ username: 'a', isLive: false, uptimeText: '', profilePic: '', thumbnail: '', title: '', tagline: '' }],
             friends: [],
+            alwaysOn: [],
         });
         expect(html).toContain('Washodo Friends');
+        expect(html).toContain('24/7 Streamers');
         expect(html).toContain('data-route="status"');
     });
 

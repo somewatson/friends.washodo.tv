@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
+import { resolveCooldownMinutes } from '../utils/notification';
 import { Logger } from './logger.service';
 import { DiscordConfig, DISCORD_COOLDOWNS } from './discord/types';
 import { UmamiAnalytics } from './umami.service';
@@ -189,7 +190,7 @@ export class DiscordNotifier {
         }
     }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE'): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
         if (this.configs.length === 0) {
             Logger.warn('DiscordNotifier', 'No servers configured in database or DISCORD_BOTS');
             return;
@@ -213,9 +214,7 @@ export class DiscordNotifier {
             if (eventType === 'YOUTUBE_VIDEO' && !config.notifyYoutube) continue;
 
             try {
-                const cooldown = isRecurring
-                    ? (parseInt(process.env.RECURRING_NOTIFICATION_MINUTES || '180'))
-                    : 0;
+                const cooldown = resolveCooldownMinutes(category, isRecurring);
 
                 const shouldNotify = await this.stateRepo.shouldNotify(
                     streamer.user_login,

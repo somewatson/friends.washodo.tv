@@ -41,6 +41,17 @@
                 </div>
             </div>
 
+            <div class="tier-section">
+                <div class="tier-title">24/7 Streamers</div>
+                <div class="streamer-grid">
+                    <% if (alwaysOn && alwaysOn.length) { %>
+                        <% alwaysOn.forEach(function (s) { %><%- include('partials/streamer-card', s) %><% }) %>
+                    <% } else { %>
+                        <p>No streamers in this tier.</p>
+                    <% } %>
+                </div>
+            </div>
+
             <div class="join-section">
                 <div class="join-text">Want to be included here?</div>
                 <a href="https://washodo.tv" target="_blank" class="join-button">Apply to join at washodo.tv</a>

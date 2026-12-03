@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
+import { resolveCooldownMinutes } from '../utils/notification';
 import { Logger } from './logger.service';
 
 interface ServerConfig {
@@ -57,7 +58,7 @@ export class MattermostNotifier {
     }).filter((s): s is ServerConfig => s !== null);
   }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE'): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
       await this.initializeServers();
       Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length}`);
       if (this.servers.length === 0) {
@@ -87,9 +88,7 @@ export class MattermostNotifier {
       if (eventType === 'YOUTUBE_VIDEO' && !server.notifyYoutube) continue;
 
       try {
-        const cooldown = isRecurring 
-          ? (parseInt(process.env.RECURRING_NOTIFICATION_MINUTES || '180')) 
-          : 0;
+        const cooldown = resolveCooldownMinutes(category, isRecurring);
     
         const shouldNotify = await this.stateRepo.shouldNotify(
           streamer.user_login, 

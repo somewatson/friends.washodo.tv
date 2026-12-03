@@ -111,6 +111,19 @@ docker compose exec app npx ts-node scripts/import-env-to-db.ts
 ```
 *(Ensure your `.env` file is present and the database volume is mounted)*.
 
+### 🗂 Streamer Categories
+
+Tracked streamers are grouped by `category` (stored in `tracked_entities`):
+
+| Category | Meaning |
+| --- | --- |
+| `member` | Washodo Members tier (public homepage) |
+| `friend` | Washodo Friends tier (public homepage) |
+| `247` | 24/7 / always-on streamer — own row on the public homepage |
+| `streamer` | Other tracked streamer (not shown in a public row) |
+
+**24/7 streamers** (`247`) are effectively always live, so their notifications are capped at **once per 24h** instead of the regular recurring interval (`RECURRING_NOTIFICATION_MINUTES`, default 3h). The cap applies to the first ping too. Tunable via `ALWAYS_ON_NOTIFY_MINUTES` (default `1440`). You can add/manage them from the Warden admin panel at **Warden → Manage Streamers** (category "24/7 Streamer").
+
 ## 🔌 API & Status Page
 
 Washodo Ward provides a status page and a secure API to check if a user is live.

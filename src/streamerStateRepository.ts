@@ -634,7 +634,7 @@ export class StreamerStateRepository {
         // the "impact" totals. We still collect metrics for them, just exclude
         // them from displayed aggregates.
         const shownStreamers = this.db.prepare(
-            "SELECT username FROM tracked_entities WHERE is_active = 1 AND show_on_page = 1 AND category IN ('member', 'friend')"
+            "SELECT username FROM tracked_entities WHERE is_active = 1 AND show_on_page = 1 AND category IN ('member', 'friend', '247')"
         ).all() as any[];
         const shownUsernames = new Set(shownStreamers.map((r: any) => String(r.username).toLowerCase()));
 
@@ -658,7 +658,7 @@ export class StreamerStateRepository {
         }
 
         const streamersRow = this.db.prepare(
-            "SELECT COUNT(*) as count FROM tracked_entities WHERE is_active = 1 AND show_on_page = 1 AND category IN ('member', 'friend')"
+            "SELECT COUNT(*) as count FROM tracked_entities WHERE is_active = 1 AND show_on_page = 1 AND category IN ('member', 'friend', '247')"
         ).get() as { count: number } | undefined;
         const serversRow = this.db.prepare(
             'SELECT COUNT(*) as count FROM discord_integrations WHERE is_active = 1'

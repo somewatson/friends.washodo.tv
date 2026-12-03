@@ -336,7 +336,8 @@ export class ApiServer {
             const username = req.params.username.toLowerCase();
             const members = await this.stateRepo.getEntitiesByCategory('member');
             const friends = await this.stateRepo.getEntitiesByCategory('friend');
-            const allStreamers = [...members, ...friends].map((u: any) =>
+            const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
+            const allStreamers = [...members, ...friends, ...alwaysOn].map((u: any) =>
                 (u && typeof u === 'object' && u.username) ? String(u.username) : String(u)
             ).filter(Boolean).map(u => u.toLowerCase());
 
@@ -408,12 +409,14 @@ export class ApiServer {
         this.app.get('/', async (req, res) => {
             const members = await this.stateRepo.getEntitiesByCategory('member');
             const friends = await this.stateRepo.getEntitiesByCategory('friend');
+            const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
             
             const filteredMembers = members.filter(m => m.show_on_page);
             const filteredFriends = friends.filter(f => f.show_on_page);
+            const filteredAlwaysOn = alwaysOn.filter(a => a.show_on_page);
             
             try {
-                const usernames = [...filteredMembers, ...filteredFriends].map(s => s.username);
+                const usernames = [...filteredMembers, ...filteredFriends, ...filteredAlwaysOn].map(s => s.username);
                 const liveList = await this.twitch.getLiveStreamers(usernames);
                 const userList = await this.twitch.getUsers(usernames);
                 
@@ -433,6 +436,7 @@ export class ApiServer {
                     updatedNote,
                     members: await this.buildCardData(filteredMembers, liveList, userMap),
                     friends: await this.buildCardData(filteredFriends, liveList, userMap),
+                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap),
                 });
             } catch (error) {
                 Logger.error('Status Page', 'Error rendering status page:', error);
@@ -461,7 +465,8 @@ export class ApiServer {
         this.app.get('/api/streamers', async (req, res) => {
             res.json({
                 members: await this.stateRepo.getEntitiesByCategory('member'),
-                friends: await this.stateRepo.getEntitiesByCategory('friend')
+                friends: await this.stateRepo.getEntitiesByCategory('friend'),
+                alwaysOn: await this.stateRepo.getEntitiesByCategory('247')
             });
         });
 
@@ -469,7 +474,8 @@ export class ApiServer {
             try {
                 const members = await this.stateRepo.getEntitiesByCategory('member');
                 const friends = await this.stateRepo.getEntitiesByCategory('friend');
-                const allStreamers = [...members, ...friends].map((e: any) =>
+                const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
+                const allStreamers = [...members, ...friends, ...alwaysOn].map((e: any) =>
                     (e && typeof e === 'object' && e.username) ? String(e.username) : String(e)
                 ).filter(Boolean);
 

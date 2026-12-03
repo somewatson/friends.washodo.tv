@@ -23,6 +23,7 @@
                         <select name="category">
                             <option value="member">Member</option>
                             <option value="friend">Friend</option>
+                            <option value="247">24/7 Streamer</option>
                             <option value="streamer">Other Streamer</option>
                         </select>
                     </div>
@@ -62,7 +63,7 @@
                                                 <%= s.username %> ↗
                                             </a>
                                         </td>
-                                        <td><span class="status-pill pill-category" style="--pill-color: #b60076"><%= s.category %></span></td>
+                                        <td><span class="status-pill pill-category" style="--pill-color: #b60076"><%= s.category === '247' ? '24/7' : s.category %></span></td>
                                         <td><%= Number(s.followerCount || 0).toLocaleString() %></td>
                                         <td class="col-toggle text-center">
                                             <label class="switch">
