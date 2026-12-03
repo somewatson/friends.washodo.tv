@@ -34,7 +34,7 @@
                 <% if (tagline) { %><div class="detail-tagline"><%= tagline %></div><% } %>
                 <div class="detail-actions">
                     <a href="<%= twitchUrl %>" target="_blank" class="detail-watch-button">Watch on Twitch</a>
-                    <a href="<%= twitchUrl %>" target="_blank" class="detail-follow-button"><%- include('partials/twitch-icon', { size: 16 }) %> Follow on Twitch</a>
+                    <a href="<%= twitchUrl %>" target="_blank" class="detail-follow-button"><%- include('partials/twitch-icon', { size: 18, color: '#fff' }) %> Follow on Twitch</a>
                 </div>
             </div>
 
@@ -56,7 +56,7 @@
                                                 </div>
                                                 <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
                                             </div>
-                                            <a href="<%= ch.url %>?sub_confirmation=1" target="_blank" class="yt-subscribe"><%- include('partials/youtube-icon', { size: 14 }) %> Subscribe</a>
+                                            <a href="<%= ch.url %>?sub_confirmation=1" target="_blank" class="yt-subscribe"><%- include('partials/youtube-icon', { size: 15, color: '#fff' }) %> Subscribe</a>
                                         </div>
                                         <% if (ch.latestVideo) { %>
                                         <div class="yt-latest">
