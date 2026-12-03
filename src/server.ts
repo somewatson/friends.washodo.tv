@@ -14,6 +14,10 @@ import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 
 dotenv.config();
 
+// Short-TTL cache for public-profile YouTube enrichment (description, video
+// count, newest upload). Keeps profile renders from hammering the YouTube API.
+const ytProfileCache = new Map<string, { at: number, details: any, latest: any }>();
+
 export class ApiServer {
     private app = express();
     private port = process.env.PORT || 3000;
@@ -208,7 +212,7 @@ export class ApiServer {
      * Build the data objects consumed by views/partials/streamer-card.ejs for a
      * list of tracked entities (live status resolved from Twitch).
      */
-    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>, countVisibleYoutube?: (username: string) => Promise<number>): Promise<any[]> {
+    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>, countVisibleYoutube?: (username: string) => Promise<number>, countVisibleLinks?: (username: string) => Promise<number>): Promise<any[]> {
         return Promise.all((list || []).map(async (s: any) => {
             const username = String(s.username || '');
             const lowerUser = username.toLowerCase();
@@ -223,6 +227,7 @@ export class ApiServer {
             }
 
             const hasYoutube = countVisibleYoutube ? (await countVisibleYoutube(lowerUser)) > 0 : false;
+            const hasLinks = countVisibleLinks ? (await countVisibleLinks(lowerUser)) > 0 : false;
 
             return {
                 username,
@@ -233,6 +238,7 @@ export class ApiServer {
                 title: stream?.title || '',
                 tagline: user?.description || '',
                 hasYoutube,
+                hasLinks,
             };
         }));
     }
@@ -386,6 +392,31 @@ export class ApiServer {
                 const twitchFollowers = metricBySource[`twitch:${username}`] ? Number(metricBySource[`twitch:${username}`].value) || 0 : 0;
                 const youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
 
+                // Enrich with live YouTube API data (about/description, video
+                // count, newest upload). Best-effort: failures keep what we have.
+                const ytClient = (this.mainApp as any)?.ytNotificationService?.ytClient || null;
+                if (ytClient) {
+                    await Promise.all((youtubeChannels || []).map(async (ch: any) => {
+                        try {
+                            let cached = ytProfileCache.get(ch.channel_id);
+                            if (!cached || Date.now() - cached.at > 10 * 60 * 1000) {
+                                const details = await ytClient.fetchChannelDetails(ch.channel_id);
+                                cached = {
+                                    at: Date.now(),
+                                    details,
+                                    latest: details.uploadsPlaylistId ? await ytClient.getLatestVideo(details.uploadsPlaylistId) : null,
+                                };
+                                ytProfileCache.set(ch.channel_id, cached);
+                                if (ytProfileCache.size > 100) ytProfileCache.clear();
+                            }
+                            ch.description = cached.details.description || '';
+                            ch.videoCount = cached.details.videoCount || 0;
+                            ch.subscriberCount = cached.details.subscriberCount || 0;
+                            ch.latestVideo = cached.latest;
+                        } catch { /* keep static data */ }
+                    }));
+                }
+
                 const stream = liveList[0];
                 const user = userList[0];
                 const isLive = !!stream;
@@ -446,11 +477,17 @@ export class ApiServer {
             const filteredFriends = friends.filter(f => f.show_on_page);
             const filteredAlwaysOn = alwaysOn.filter(a => a.show_on_page);
 
-            // Homepage YouTube badge: count a streamer's visible YouTube channels.
+            // Homepage CTA icons: count a streamer's visible YouTube channels and links.
             const countVisibleYoutube = async (lowerUser: string): Promise<number> => {
                 try {
                     const channels = await ytRepo.getChannelsByStreamer(lowerUser);
                     return (channels || []).filter((c: any) => c.is_visible).length;
+                } catch { return 0; }
+            };
+            const countVisibleLinks = async (lowerUser: string): Promise<number> => {
+                try {
+                    const links = await ytRepo.getLinksByStreamer(lowerUser);
+                    return (links || []).length;
                 } catch { return 0; }
             };
             
@@ -473,9 +510,9 @@ export class ApiServer {
                     bodyAttrs: ' data-loaded="true" data-route="status"',
                     stats,
                     updatedNote,
-                    members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube),
-                    friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube),
-                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube),
+                    members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                    friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                 });
             } catch (error) {
                 Logger.error('Status Page', 'Error rendering status page:', error);

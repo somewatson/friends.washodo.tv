@@ -12,7 +12,10 @@
         <span class="status-indicator <%= isLive ? 'live' : 'offline' %>"></span>
         <span class="status-label"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></span>
     </div>
-    <% if (typeof hasYoutube !== 'undefined' && hasYoutube) { %>
-    <div class="youtube-hint"><%- include('youtube-icon', { size: 13 }) %> Also on YouTube — open profile for details</div>
-    <% } %>
+    <div class="card-cta">
+        <span class="cta-pill" title="Watch on Twitch"><%- include('twitch-icon', { size: 14 }) %></span>
+        <% if (typeof hasYoutube !== 'undefined' && hasYoutube) { %><span class="cta-pill" title="Also on YouTube"><%- include('youtube-icon', { size: 14 }) %></span><% } %>
+        <% if (typeof hasLinks !== 'undefined' && hasLinks) { %><span class="cta-pill" title="More links on profile"><%- include('link-icon', { size: 14 }) %></span><% } %>
+        <span class="cta-arrow" aria-hidden="true">→</span>
+    </div>
 </a>

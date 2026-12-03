@@ -212,7 +212,7 @@ class WashodoWardApp {
             const twitchChatClient = new TwitchChatClient(stateRepo, twitchClient);
             
             // Initialize YouTube Notification Service
-            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier);
+            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, twitchChatClient);
 
             // Store them for the API server/forced broadcast
             (this as any).mattermostNotifier = mattermostNotifier;
@@ -245,8 +245,9 @@ class WashodoWardApp {
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
             cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo));
             
-            // Schedule YouTube check every 30 minutes
-            cron.schedule('*/30 * * * *', () => ytNotificationService.checkAllChannels());
+            // Schedule YouTube check (env-configurable interval, default every 30 min)
+            const ytCheckInterval = process.env.YOUTUBE_CHECK_INTERVAL || '*/30 * * * *';
+            cron.schedule(ytCheckInterval, () => ytNotificationService.checkAllChannels());
 
             // Collect reach metrics on startup (background so it doesn't block boot), then on an interval
             const metricsInterval = process.env.METRICS_COLLECT_INTERVAL || '0 * * * *';

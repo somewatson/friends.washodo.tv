@@ -410,6 +410,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         } catch (error: any) { res.status(500).json({ error: 'Failed to move channel', details: error.message }); }
     });
 
+    router.post('/api/admin/youtube/check', async (req, res) => {
+        try {
+            const service = mainApp?.ytNotificationService;
+            if (!service) return res.status(501).json({ error: 'YouTube notification service is not available on this instance.' });
+            // Fire-and-forget: the scan is sequential over channels and can
+            // exceed the client's request timeout; it logs as it goes.
+            service.checkAllChannels().catch((e: any) => Logger.error('Admin API', `YouTube check failed: ${e.message}`, e));
+            res.json({ success: true, message: 'YouTube channel check started' });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to start YouTube check', details: error.message });
+        }
+    });
+
     router.post('/api/admin/youtube/resolve', async (req, res) => {
         try {
             const result = await resolveYoutubeChannel((req.body as any)?.url);

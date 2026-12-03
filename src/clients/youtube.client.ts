@@ -33,8 +33,10 @@ export class YouTubeClient {
         return {
             title: item.snippet.title,
             thumbnail: item.snippet.thumbnails.high?.url || item.snippet.thumbnails.default?.url,
+            description: item.snippet.description || '',
             uploadsPlaylistId: item.contentDetails.relatedPlaylists.uploads,
-            subscriberCount: Number(item.statistics?.subscriberCount) || 0
+            subscriberCount: Number(item.statistics?.subscriberCount) || 0,
+            videoCount: Number(item.statistics?.videoCount) || 0
         };
     }
 

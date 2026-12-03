@@ -579,7 +579,7 @@ img {
 
 .detail-stats {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 8px;
     margin-top: 6px;
 }
@@ -588,6 +588,7 @@ img {
     font-size: 0.85rem;
     color: var(--color-on-surface-variant);
     font-weight: 600;
+    white-space: nowrap;
 }
 
 .stat-youtube {
@@ -596,6 +597,7 @@ img {
     padding: 3px 10px;
     border-radius: 100px;
     font-weight: 700;
+    white-space: nowrap;
 }
 
 .detail-thumbnail {
@@ -665,19 +667,19 @@ img {
 
 .detail-links {
     margin-top: var(--spacing-lg);
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    display: flex;
+    flex-direction: column;
     gap: var(--spacing-lg);
-    padding: var(--spacing-lg);
-    background: var(--color-surface-container);
-    border-radius: 24px;
-    border: 1px solid var(--color-outline-variant);
 }
 
 .links-section {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
+    background: var(--color-surface-container);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 24px;
+    padding: var(--spacing-lg);
 }
 
 .links-title {
@@ -737,13 +739,30 @@ img {
     font-size: 0.9em;
 }
 
-.youtube-hint {
+.card-cta {
     margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 10px 16px;
     border-top: 1px solid var(--color-outline-variant);
-    font-size: 0.8rem;
+}
+
+.cta-pill {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--color-surface-container-low);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.cta-arrow {
+    margin-left: auto;
     color: var(--color-secondary);
-    font-weight: 600;
+    font-weight: 800;
+    font-size: 1.05rem;
 }
 
 .detail-footer {
@@ -911,5 +930,9 @@ img {
     .streamer-detail {
         padding-left: var(--spacing-md);
         padding-right: var(--spacing-md);
+    }
+
+    .detail-stats {
+        flex-wrap: wrap;
     }
 }

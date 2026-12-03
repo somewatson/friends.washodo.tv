@@ -44,10 +44,23 @@
                             <h3 class="links-title">📺 YouTube Channels</h3>
                             <div class="links-grid">
                                 <% youtubeChannels.forEach(function (ch) { %>
-                                    <a href="<%= ch.url %>" target="_blank" class="link-card" data-link-type="youtube">
-                                        <div class="link-icon"><%- include('partials/youtube-icon', { size: 18 }) %></div>
-                                        <span class="link-name"><%= ch.channel_name %><% if (ch.subscriberCount) { %> <span class="link-subs">· <%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %></span>
-                                    </a>
+                                    <div class="link-card yt-link-card" data-link-type="youtube">
+                                        <a href="<%= ch.url %>" target="_blank" class="link-icon" aria-label="Open YouTube channel"><%- include('partials/youtube-icon', { size: 18 }) %></a>
+                                        <div style="min-width:0; flex:1;">
+                                            <a href="<%= ch.url %>" target="_blank" class="yt-channel-link"><%= ch.channel_name %></a>
+                                            <div class="yt-meta">
+                                                <% if (ch.subscriberCount) { %><span><%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %>
+                                                <% if (ch.videoCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
+                                            </div>
+                                            <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
+                                            <% if (ch.latestVideo) { %>
+                                            <a href="<%= ch.latestVideo.url %>" target="_blank" class="yt-latest">
+                                                <% if (ch.latestVideo.thumbnail) { %><img src="<%= ch.latestVideo.thumbnail %>" alt="" loading="lazy"><% } %>
+                                                <span><%= ch.latestVideo.isLive ? '🔴 ' : '' %><%= ch.latestVideo.title %></span>
+                                            </a>
+                                            <% } %>
+                                        </div>
+                                    </div>
                                 <% }) %>
                             </div>
                         </div>

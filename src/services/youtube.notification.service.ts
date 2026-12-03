@@ -9,15 +9,18 @@ export class YouTubeNotificationService {
     private ytRepo: YouTubeStateRepository;
     private discordNotifier: DiscordNotifier;
     private mattermostNotifier: MattermostNotifier;
+    private twitchChatClient: any;
 
     constructor(
         ytRepo: YouTubeStateRepository,
         discordNotifier: DiscordNotifier,
-        mattermostNotifier: MattermostNotifier
+        mattermostNotifier: MattermostNotifier,
+        twitchChatClient?: any
     ) {
         this.ytRepo = ytRepo;
         this.discordNotifier = discordNotifier;
         this.mattermostNotifier = mattermostNotifier;
+        this.twitchChatClient = twitchChatClient;
         this.ytClient = new YouTubeClient();
     }
 
@@ -77,9 +80,16 @@ export class YouTubeNotificationService {
             thumbnail_url: video.thumbnail
         };
 
-        await Promise.allSettled([
+        const tasks: any[] = [
             this.discordNotifier.notify(streamerData, false, '', 'YOUTUBE_VIDEO'),
             this.mattermostNotifier.notify(streamerData, false, '', 'YOUTUBE_VIDEO')
-        ]);
+        ];
+
+        // Echo YouTube lives to the streamer's Twitch chat (if connected).
+        if (video.isLive && this.twitchChatClient?.sendMessage) {
+            tasks.push(this.twitchChatClient.sendMessage(channel.streamer_id, `🔴 ${video.title} — ${video.url}`));
+        }
+
+        await Promise.allSettled(tasks);
     }
 }
