@@ -30,6 +30,7 @@ export class ApiServer {
         'warden-dashboard': '/warden-access',
         'warden-streamers': '/warden/streamers',
         'warden-discord': '/warden/discord',
+        'warden-discord-logs': '/warden/discord-logs',
         'warden-mattermost': '/warden/mattermost',
         'warden-broadcasts': '/warden/broadcasts',
         'warden-system': '/warden/system',

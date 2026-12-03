@@ -871,6 +871,29 @@ input:checked + .slider::before {
     justify-content: center;
 }
 
+/* Anchor-as-button: plain `button {}` padding doesn't apply to <a>, so
+   btn-* anchors (Refresh, Export, Edit, gear, ...) were collapsing to ~18px. */
+a.btn-primary,
+a.btn-danger,
+a.btn-success {
+    padding: 10px 20px;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+}
+
+a.btn-icon {
+    padding: 5px 10px;
+    min-width: 34px;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+}
+
 .modal-footer {
     display: flex;
     justify-content: flex-end;
