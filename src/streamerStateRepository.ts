@@ -761,6 +761,12 @@ export class StreamerStateRepository {
         return this.db.prepare('SELECT * FROM discord_logs ORDER BY timestamp DESC LIMIT 100').all() as any;
     }
 
+    async getJournalMode(): Promise<string> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined;
+        return row?.journal_mode || 'unknown';
+    }
+
     async importData(data: any) {
         if (!this.db) throw new Error("Database not initialized");
 

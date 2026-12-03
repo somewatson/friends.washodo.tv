@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import cronParser from 'cron-parser';
+import fs from 'fs';
+import path from 'path';
 import { Logger } from '../services/logger.service';
 import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg } from '../services/warden-data';
 import { YouTubeClient } from '../clients/youtube.client';
@@ -72,6 +74,35 @@ async function youtubeApiStatus(): Promise<{ configured: boolean, active: boolea
         ytApiCheckCache = { at: Date.now(), result };
         return result;
     }
+}
+
+/**
+ * Database health for the System page: resolved file path, existence,
+ * host writability, journal mode, sizes. Never throws. A non-writable DB is
+ * the classic 'data disappears on redeploy' failure, so the UI flags it loudly.
+ */
+async function dbHealth(stateRepo: any): Promise<{ path: string, exists: boolean, writable: boolean, sizeMb: number | null, modified: string | null, walMb: number | null, journalMode: string | null }> {
+    const dbPath = process.env.DATABASE_PATH || './data/streamers.db';
+    const abs = path.resolve(dbPath);
+    let exists: boolean;
+    let writable: boolean;
+    let sizeMb: number | null = null;
+    let modified: string | null = null;
+    let walMb: number | null = null;
+    let journalMode: string | null;
+    try { exists = fs.existsSync(abs); } catch { exists = false; }
+    if (exists) {
+        try {
+            const st = fs.statSync(abs);
+            sizeMb = +(st.size / 1048576).toFixed(2);
+            modified = st.mtime.toISOString();
+            const wal = abs + '-wal';
+            if (fs.existsSync(wal)) walMb = +(fs.statSync(wal).size / 1048576).toFixed(2);
+        } catch { /* stat failed */ }
+    }
+    try { fs.accessSync(exists ? abs : path.dirname(abs), fs.constants.W_OK); writable = true; } catch { writable = false; }
+    try { journalMode = (await stateRepo.getJournalMode?.()) || null; } catch { journalMode = null; }
+    return { path: abs, exists, writable, sizeMb, modified, walMb, journalMode };
 }
 
 /**
@@ -226,7 +257,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             'Metrics Interval': process.env.METRICS_COLLECT_INTERVAL || '0 * * * *',
             'Base URL': process.env.BASE_URL || '—',
         };
-        res.render('admin/system', { env: getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime });
+        res.render('admin/system', { env: getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime, db: await dbHealth(stateRepo) });
     }));
 
     router.get('/warden/logs', requireAuth((req, res) => {
