@@ -33,7 +33,7 @@
                         <span class="status-pill" style="--pill-color:<%= db.exists && db.writable ? '#16a34a' : (db.exists ? '#b45309' : '#dc2626') %>;"><%= db.exists && db.writable ? 'OK' : (db.exists ? 'Not writable' : 'Missing') %></span>
                         <span style="font-size:0.85rem; color:#374151;">
                             <%= db.exists && db.writable
-                                ? 'Writes land in the host-mounted file - data survives redeploys.'
+                                ? 'File is writable. In Docker, confirm this path is inside the mounted volume (e.g. /app/data) so data survives redeploys.'
                                 : 'WARNING: data will be LOST when the container is recreated (e.g. on redeploy). Fix on the host: chown the data dir to the app user, then redeploy.' %>
                         </span>
                     </div>
