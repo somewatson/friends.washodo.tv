@@ -704,21 +704,29 @@ img {
 .yt-subscribe {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-top: 8px;
+    gap: 7px;
+    margin-left: auto;
+    align-self: center;
     background-color: #f00;
     color: #fff;
-    padding: 6px 14px;
+    padding: 8px 18px;
     border-radius: 100px;
-    font-size: 0.8rem;
+    font-size: 0.85rem;
     font-weight: 700;
     text-decoration: none;
     width: fit-content;
-    transition: opacity 0.2s;
+    white-space: nowrap;
+    transition: background-color 0.2s, transform 0.2s;
 }
 
 .yt-subscribe:hover {
-    opacity: 0.9;
+    background-color: #d90000;
+    transform: translateY(-1px);
+}
+
+.yt-subscribe:focus-visible {
+    outline: 3px solid rgb(255 0 0 / 35%);
+    outline-offset: 2px;
 }
 
 .detail-links {
@@ -804,6 +812,7 @@ img {
     display: flex;
     gap: 12px;
     align-items: flex-start;
+    flex-wrap: wrap;
 }
 
 .yt-channel-link {

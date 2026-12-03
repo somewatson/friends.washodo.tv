@@ -54,9 +54,9 @@
                                                     <% if (ch.subscriberCount) { %><span><%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %>
                                                     <% if (ch.videoCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
                                                 </div>
-                                                <a href="<%= ch.url %>?sub_confirmation=1" target="_blank" class="yt-subscribe"><%- include('partials/youtube-icon', { size: 14 }) %> Subscribe</a>
                                                 <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
                                             </div>
+                                            <a href="<%= ch.url %>?sub_confirmation=1" target="_blank" class="yt-subscribe"><%- include('partials/youtube-icon', { size: 14 }) %> Subscribe</a>
                                         </div>
                                         <% if (ch.latestVideo) { %>
                                         <div class="yt-latest">
