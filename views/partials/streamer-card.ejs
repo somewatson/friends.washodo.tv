@@ -13,6 +13,6 @@
         <span class="status-label"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></span>
     </div>
     <% if (typeof hasYoutube !== 'undefined' && hasYoutube) { %>
-    <div class="youtube-hint">📺 Also on YouTube — open profile for details</div>
+    <div class="youtube-hint"><%- include('youtube-icon', { size: 13 }) %> Also on YouTube — open profile for details</div>
     <% } %>
 </a>

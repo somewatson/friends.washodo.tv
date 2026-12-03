@@ -18,8 +18,8 @@
                     <div class="detail-status-label <%= isLive ? 'live' : 'offline' %>"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></div>
                     <% var hasStats = (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0); if (hasStats) { %>
                     <div class="detail-stats">
-                        <% if (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) { %><span class="stat">▶ <%= Number(twitchFollowers).toLocaleString() %> Twitch followers</span><% } %>
-                        <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><span class="stat stat-youtube">📺 <%= Number(youtubeSubscribers).toLocaleString() %> YouTube subscribers</span><% } %>
+                        <% if (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) { %><span class="stat"><%- include('partials/twitch-icon', { size: 16 }) %> <%= Number(twitchFollowers).toLocaleString() %> Twitch followers</span><% } %>
+                        <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><span class="stat stat-youtube"><%- include('partials/youtube-icon', { size: 16 }) %> <%= Number(youtubeSubscribers).toLocaleString() %> YouTube subscribers</span><% } %>
                     </div>
                     <% } %>
                 </div>
@@ -45,7 +45,7 @@
                             <div class="links-grid">
                                 <% youtubeChannels.forEach(function (ch) { %>
                                     <a href="<%= ch.url %>" target="_blank" class="link-card" data-link-type="youtube">
-                                        <div class="link-icon">📺</div>
+                                        <div class="link-icon"><%- include('partials/youtube-icon', { size: 18 }) %></div>
                                         <span class="link-name"><%= ch.channel_name %><% if (ch.subscriberCount) { %> <span class="link-subs">· <%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %></span>
                                     </a>
                                 <% }) %>
