@@ -1,5 +1,22 @@
+# Anything not needed to compile the app or run the image should stay OUT of the
+# build context. A bloated context makes every build slower AND invalidates the
+# COPY . . layer (and the npm run build layer after it) when unrelated files
+# change - e.g. every screenshot saved by the visual loop.
+
 node_modules
 dist
 .env
 state.json
 *.log
+
+.git
+.github
+visual-loop
+data
+logs
+tests
+docs
+*.md
+Dockerfile
+docker-compose*.yml
+.dockerignore
