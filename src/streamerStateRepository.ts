@@ -754,10 +754,11 @@ export class StreamerStateRepository {
 
     async getDiscordLogs() {
         if (!this.db) throw new Error('Database not initialized');
-        // NOTE: platform must be a bound parameter. Double-quoted "discord"
-        // would parse as a column identifier (no column named discord) and
-        // throw on SQLite >= 3.41 where double-quoted string literals are off.
-        return this.db.prepare('SELECT * FROM notification_log WHERE platform = ? ORDER BY sent_at DESC LIMIT 100').all('discord') as any;
+        // Read from discord_logs (written by saveDiscordLog from the bot command
+        // handler). It used to query notification_log, which lacks the
+        // content/guild/channel/timestamp fields this page displays - every row
+        // rendered username » Unknown.
+        return this.db.prepare('SELECT * FROM discord_logs ORDER BY timestamp DESC LIMIT 100').all() as any;
     }
 
     async importData(data: any) {
