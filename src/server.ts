@@ -74,6 +74,7 @@ export class ApiServer {
 
             const PUBLIC_PREFIXES = [
                 '/status/',
+                '/streamer/',
                 '/api/status/',
                 '/api/streamers',
                 '/api/thumbnail/',

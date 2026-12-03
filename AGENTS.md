@@ -3,7 +3,8 @@
 Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly in this repository.
 
 ## 🛠 Developer Commands
-- **Dev Server**: `npm run dev` (uses `nodemon` on `src/index.ts`)
+- **Dev Server**: `npm run dev` (uses `nodemon` on `src/index.ts`).
+- **Dev Server (resilient)**: `npm run dev:pm2` — runs the app + Discord bot-runner under **pm2** (`ecosystem.config.cjs`): auto-reloads on `src/` changes, restarts on crash, survives terminal close. Plain `npm run dev` can leave an **orphaned `ts-node src/index.ts`** (bare ts-node does NOT auto-reload) if the `concurrently`/`nodemon` parents die — if the app ignores changes, check for that orphan (`ps \| grep ts-node`) and restart.
 - **Build**: `npm run build` (compiles TS to `dist/`)
 - **Start**: `npm start` (runs `node dist/index.js`)
 - **Test**: `npm test` (runs `jest`)
