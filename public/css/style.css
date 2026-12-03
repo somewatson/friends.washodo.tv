@@ -159,6 +159,9 @@ img {
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
+    padding: 8px 12px;
+    display: inline-flex;
+    align-items: center;
 }
 
 :where(.main-nav) a:hover,
@@ -366,6 +369,7 @@ img {
     position: relative;
     transition: all 0.3s ease;
     box-shadow: 0 6px 20px rgb(0 0 0 / 4%);
+    min-width: 0;
 }
 
 .streamer-card:hover {
@@ -387,12 +391,14 @@ img {
     flex-direction: column;
     gap: 12px;
     flex: 1;
+    min-width: 0;
 }
 
 .user-meta {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-width: 0;
 }
 
 .profile-pic {
@@ -409,6 +415,7 @@ img {
     font-weight: 600;
     font-size: 1.2rem;
     color: var(--color-on-background);
+    overflow-wrap: anywhere;
 }
 
 .stream-title {
@@ -427,6 +434,8 @@ img {
     color: var(--color-outline);
     font-style: italic;
     margin-top: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .status-box {
@@ -792,6 +801,8 @@ img {
     text-decoration: none;
     transition: color 0.2s ease;
     font-weight: 600;
+    padding: 6px 8px;
+    display: inline-block;
 }
 
 .footer-link:hover {
@@ -811,4 +822,32 @@ img {
     0% { opacity: 1; }
     50% { opacity: 0.5; }
     100% { opacity: 1; }
+}
+
+/* ---- Mobile fine-tuning ---- */
+@media (width <= 768px) {
+    :where(.main-nav) a {
+        padding: 11px 14px;
+    }
+
+    .btn-primary {
+        padding: 12px 22px;
+    }
+
+    .link-card {
+        padding: 14px;
+    }
+
+    a.footer-link {
+        padding: 9px 8px;
+    }
+
+    .detail-username {
+        font-size: 1.7rem;
+    }
+
+    .streamer-detail {
+        padding-left: var(--spacing-md);
+        padding-right: var(--spacing-md);
+    }
 }

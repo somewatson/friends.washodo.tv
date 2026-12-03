@@ -155,6 +155,7 @@ body {
     align-items: center;
     box-sizing: border-box;
     width: calc(100% - var(--sidebar-width));
+    overflow-x: clip;
     transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -377,10 +378,8 @@ body {
 }
 
 @media (width <= 768px) {
-    .table-responsive {
-        display: none;
-    }
-
+    /* Tables stay visible on small screens: .table-responsive scrolls
+       horizontally instead of being hidden (no mobile-card list is rendered). */
     .mobile-streamers-list {
         display: flex;
     }
