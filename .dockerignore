@@ -20,3 +20,18 @@ docs
 Dockerfile
 docker-compose*.yml
 .dockerignore
+
+# Local-only / debug cruft that would otherwise bloat the build context and
+# invalidate the COPY . . layer (and the npm run build layer after it) whenever
+# they change. Nothing in src/ or the runtime image references these.
+tmp
+bin
+*.tgz
+test_*.ts
+test-mm-bots.ts
+test-mm-auth.ts
+test-webhook.sh
+check-live.sh
+get_profile_pic_debug.ts
+verify_svg_image.ts
+legitkorea_profile.png

@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 
-git pull
+git pull --ff-only
 docker compose up -d --build
