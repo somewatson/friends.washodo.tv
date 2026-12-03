@@ -94,7 +94,7 @@ const MEASURE = () => {
       if (out.widest.length >= 6) break;
     }
   }
-  for (const s of ['body', '.page-header h2', 'th', '.table-responsive td', '.nav-item', '.nav-item.active', '.sidebar-header h1', '.btn-primary', '.btn-success', '.btn-danger', '.status-pill', '.switch > .slider', 'input', '.card', '.main-header', '.logo', '.main-nav a', '.link-card', '.link-icon', '.link-name', '.link-subs', '.stat', '.stat-youtube', '.youtube-hint', '.detail-username', '.detail-tagline', '.streamer-card', '.user-tagline']) {
+  for (const s of ['body', '.page-header h2', 'th', '.table-responsive td', '.nav-item', '.nav-item.active', '.sidebar-header h1', '.btn-primary', '.btn-success', '.btn-danger', '.status-pill', '.switch > .slider', 'input', '.card', '.main-header', '.logo', '.main-nav a', '.link-card', '.link-icon', '.link-name', '.link-subs', '.stat', '.stat-youtube', '.youtube-hint', '.detail-username', '.detail-tagline', '.detail-status-label', '.streamer-card', '.user-tagline']) {
     const el = document.querySelector(s);
     if (!el) continue;
     const cs = getComputedStyle(el);
@@ -186,6 +186,7 @@ function grade(r) { return r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'LARGE-OK
         overflowX: m.overflowX,
         realOverflow: m.overflowX > 0 && uncontained.length > 0,
         widest: uncontained,
+        allWide: m.widest,
         contrastFails: fails.map((f) => `${f.sel} ${f.color} on ${f.effectiveBg || f.bg} = ${f.ratio}`),
         smallTargets: m.smallTargets.length,
         smallTargetSample: m.smallTargets.slice(0, 3),
@@ -199,7 +200,8 @@ function grade(r) { return r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'LARGE-OK
       if (r.contrastFails.length) flags.push(`CONTRAST(${r.contrastFails.length})`);
       if (r.smallTargets > 0) flags.push(`TAPS(${r.smallTargets})`);
       console.log(`  [${r.vp}] ${flags.length ? '⚠️ ' + flags.join(' ') : '✓'}`);
-      for (const w of r.widest) console.log(`      wide: <${w.tag} class="${w.cls}"> right=${w.right} width=${w.width}`);
+      for (const w of r.widest) console.log(`      ⚠️ wide: <${w.tag} class="${w.cls}"> right=${w.right} width=${w.width}`);
+      for (const w of r.allWide) console.log(`      wide: <${w.tag} class="${w.cls}"> right=${w.right} width=${w.width}${w.contained ? ' (contained)' : ''}`);
       for (const f of r.contrastFails) console.log(`      contrast: ${f}`);
       if (r.smallTargets) console.log(`      small taps: ${JSON.stringify(r.smallTargetSample)}`);
     }

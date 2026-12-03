@@ -557,10 +557,25 @@ img {
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    padding: 4px 12px;
+    border-radius: 100px;
 }
 
-.detail-status-label.live { color: #ff4b4b; }
-.detail-status-label.offline { color: var(--color-outline); }
+.detail-status-label.live {
+    color: #ff4b4b;
+    background: rgb(255 75 75 / 12%);
+    border: 1px solid rgb(255 75 75 / 35%);
+}
+
+.detail-status-label.offline {
+    color: var(--color-on-surface-variant);
+    background: rgb(27 28 25 / 5%);
+    border: 1px solid var(--color-outline-variant);
+}
 
 .detail-stats {
     display: flex;
