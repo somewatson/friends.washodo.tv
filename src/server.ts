@@ -445,6 +445,9 @@ export class ApiServer {
                                     v.publishedLabel = new Date(v.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
                                     v.publishedRelative = relativeTime(v.publishedAt);
                                 }
+                                v.viewsLabel = Number(v?.viewCount) > 0
+                                    ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(Number(v.viewCount))
+                                    : '';
                             };
                             stamp(ch.latestVideo);
                             for (const s of ch.shorts) stamp(s);

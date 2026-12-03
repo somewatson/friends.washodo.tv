@@ -101,17 +101,16 @@ export class YouTubeClient {
 
         const ids = items.map((it: any) => it.snippet.resourceId.videoId).filter(Boolean).slice(0, 50);
         const videos = await axios.get(`${this.baseUrl}/videos`, {
-            params: { part: 'snippet,contentDetails,liveStreamingDetails', id: ids.join(','), key: this.apiKey }
+            params: { part: 'snippet,contentDetails,liveStreamingDetails,statistics', id: ids.join(','), key: this.apiKey }
         }).catch(() => null);
         const byId = new Map<string, any>();
         for (const v of ((videos?.data?.items || []) as any[])) byId.set(v.id, v);
 
         const make = (it: any) => {
             const v = byId.get(it.snippet.resourceId.videoId);
-            // CAUTION: the API returns 16:9 (e.g. 320x180) thumbnails even for
-            // shorts, so a landscape ratio does NOT rule a video out. Duration
-            // <= 60s is the reliable short signal; portrait ratio is only a
-            // fallback when the duration is unavailable.
+            // The Data API returns 16:9 thumbnails even for vertical shorts, so
+            // there is no reliable ratio signal. Use YouTube's short-form window
+            // (<= 3 min) as the classifier, no time ratio needed.
             const th = v?.snippet?.thumbnails?.medium || v?.snippet?.thumbnails?.default || v?.snippet?.thumbnails?.high;
             const portrait = th && th.width && th.height ? th.height > th.width * 1.2 : null;
             const secs = v ? YouTubeClient.durationSeconds(v.contentDetails?.duration) : null;
@@ -122,7 +121,8 @@ export class YouTubeClient {
                 url: `https://www.youtube.com/watch?v=${it.snippet.resourceId.videoId}`,
                 thumbnail: it.snippet.thumbnails.high?.url || it.snippet.thumbnails.default?.url,
                 isLive: !!v?.liveStreamingDetails,
-                isShort: (secs !== null && secs <= 60) || (secs === null && portrait === true),
+                isShort: (secs !== null && secs <= 180) || (secs === null && portrait === true),
+                viewCount: Number(v?.statistics?.viewCount) || 0,
             };
         };
 

@@ -75,21 +75,24 @@
                                                 <% if (ch.latestVideo.thumbnail) { %><img src="<%= ch.latestVideo.thumbnail %>" alt="" loading="lazy"><% } %>
                                                 <span class="yt-latest-info">
                                                     <span class="yt-latest-title"><%= ch.latestVideo.isLive ? '🔴 ' : '' %><%= ch.latestVideo.title %></span>
-                                                    <span class="yt-latest-date"><%= ch.latestVideo.publishedLabel || '' %><% if (ch.latestVideo.publishedRelative) { %> · <%= ch.latestVideo.publishedRelative %><% } %></span>
+                                                    <span class="yt-latest-date"><%= ch.latestVideo.publishedLabel || '' %><% if (ch.latestVideo.publishedRelative) { %> · <%= ch.latestVideo.publishedRelative %><% } %><% if (ch.latestVideo.viewsLabel) { %> · <%= ch.latestVideo.viewsLabel %> views<% } %></span>
                                                 </span>
                                             </a>
                                             <% if (ch.shorts && ch.shorts.length) { %>
                                             <div class="yt-shorts">
                                                 <span class="yt-shorts-label">Latest shorts</span>
+                                                <div class="yt-shorts-grid">
                                                 <% ch.shorts.forEach(function (s) { %>
                                                 <a href="<%= s.url %>" target="_blank" class="yt-short">
-                                                    <% if (s.thumbnail) { %><img src="<%= s.thumbnail %>" alt="" loading="lazy"><% } %>
+                                                    <span class="yt-short-thumb"><% if (s.thumbnail) { %><img src="<%= s.thumbnail %>" alt="" loading="lazy"><% } %></span>
                                                     <span class="yt-short-info">
                                                         <span class="yt-short-title"><%= s.title %></span>
                                                         <span class="yt-short-date"><%= s.publishedLabel || '' %><% if (s.publishedRelative) { %> · <%= s.publishedRelative %><% } %></span>
+                                                        <% if (s.viewsLabel) { %><span class="yt-short-views"><%= s.viewsLabel %> views</span><% } %>
                                                     </span>
                                                 </a>
                                                 <% }) %>
+                                                </div>
                                             </div>
                                             <% } %>
                                         </div>
