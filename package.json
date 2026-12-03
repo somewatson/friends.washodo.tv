@@ -15,6 +15,7 @@
     "dev:visual": "node visual-loop/local-capture.js",
     "test": "jest",
     "verify": "ts-node scripts/verify-deploy.ts",
+    "env:check": "node scripts/check-env.js",
     "lint": "npm run lint:js && npm run lint:css && npm run lint:html && npm run lint:ts",
     "lint:js": "eslint \"public/**/*.js\"",
     "lint:css": "stylelint \"public/**/*.css\"",
