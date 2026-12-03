@@ -1,304 +1,239 @@
+/**
+ * Visual-loop orchestrator (current architecture).
+ *
+ * No local tunnel needed: the target app is the deployed (public) instance and
+ * the browser is the remote Browserless instance. The script:
+ *   1. Discovers admin pages from GET /api/visual-loop/routes.
+ *   2. Connects to Browserless over CDP.
+ *   3. Logs into the warden admin once per viewport context.
+ *   4. For every route x viewport: navigates, waits for body[data-loaded="true"],
+ *      verifies body[data-route] matches the expected route (handshake), and
+ *      saves a full-page PNG, a viewport PNG and the rendered HTML.
+ *
+ * Storage: visual-loop/screenshots/audit-<ts>/<route>/<viewport>/* plus a
+ * `latest/` mirror of the last successful run.
+ *
+ * Env (root .env):
+ *   APP_URL            public base URL (default: https://washodofriends.somewatson.com)
+ *   BROWSERLESS_URL    browserless base URL (default: http://192.168.1.166:3500)
+ *   BROWSERLESS_TOKEN  browserless API token (required)
+ *   ADMIN_USERNAME     warden admin username (required for warden routes)
+ *   ADMIN_PASSWORD     warden admin password
+ *   TEST_USERNAME      a tracked streamer used for the public profile capture
+ *
+ * Usage:
+ *   node visual-loop/local-capture.js                 # full audit
+ *   node visual-loop/local-capture.js streamers       # single route (name from manifest)
+ */
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
-const { Tunnel } = require('cloudflared');
 require('dotenv').config();
 
-async function getPublicIp() {
-  try {
-    const response = await axios.get('https://api.ipify.org?format=json');
-    return response.data.ip;
-  } catch (e) {
-    console.error('❌ Failed to fetch public IP');
-    return null;
+const APP_URL = (process.env.APP_URL || 'https://washodofriends.somewatson.com').replace(/\/$/, '');
+const BROWSERLESS_URL = process.env.BROWSERLESS_URL || 'http://192.168.1.166:3500';
+const BROWSERLESS_TOKEN = process.env.BROWSERLESS_TOKEN || '';
+const ADMIN_USER = process.env.ADMIN_USERNAME || 'admin';
+const ADMIN_PASS = process.env.ADMIN_PASSWORD || 'password';
+const TEST_USERNAME = process.env.TEST_USERNAME || 'washodo';
+
+const VIEWPORTS = [
+  { name: 'desktop', width: 1920, height: 1080 },
+  { name: 'productivity', width: 1280, height: 1440 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'mobile', width: 375, height: 667 },
+];
+
+// Public (non-warden) pages, captured without auth.
+const CORE_ROUTES = [
+  { name: 'home', path: '/', dataRoute: 'status' },
+  { name: 'public-profile', path: `/streamer/${TEST_USERNAME}`, dataRoute: 'streamer-detail' },
+];
+
+const SCREENSHOT_ROOT = path.join(__dirname, 'screenshots');
+
+function browserlessWs() {
+  return BROWSERLESS_URL.replace(/^https?:\/\//, 'wss://') + `?token=${BROWSERLESS_TOKEN}`;
+}
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+async function discoverWardenRoutes() {
+  const res = await fetch(`${APP_URL}/api/visual-loop/routes`);
+  if (!res.ok) throw new Error(`Route manifest returned HTTP ${res.status}`);
+  const manifest = await res.json();
+  // 'warden-dashboard' is a redirect alias for /warden/streamers; skip it to
+  // avoid a duplicate capture (its data-route would be warden-streamers).
+  return Object.entries(manifest || {})
+    .filter(([name]) => name !== 'warden-dashboard')
+    .map(([name, routePath]) => ({
+      name,
+      path: String(routePath),
+      dataRoute: name,
+      requireAuth: true,
+    }));
+}
+
+async function login(page) {
+  await page.goto(`${APP_URL}/warden-gate`, { waitUntil: 'domcontentloaded' });
+  await page.fill('input[name="username"]', ADMIN_USER);
+  await page.fill('input[name="password"]', ADMIN_PASS);
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: 'domcontentloaded' }).catch(() => {}),
+    page.click('button[type="submit"]'),
+  ]);
+  if (page.url().includes('warden-gate')) {
+    throw new Error(`Login failed for ${APP_URL} (check ADMIN_USERNAME/ADMIN_PASSWORD in .env)`);
   }
 }
 
-async function waitForApp(url, timeoutMs = 30000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      await axios.get(url);
-      return true;
-    } catch (e) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
-  }
-  return false;
-}
-
-async function checkTunnelHealth(url) {
-  try {
-    const response = await axios.get(url, { timeout: 5000 });
-    return response.status === 200 || response.status === 401 || response.status === 404;
-  } catch (e) {
-    console.error(`❌ Tunnel Health Check Failed: ${url} is unreachable.`);
-    return false;
+// Wait for the server-rendered page to be ready, then verify the route handshake.
+async function ensureLoaded(page, expectedDataRoute) {
+  await page.waitForSelector('body[data-loaded="true"]', { timeout: 20000 });
+  await sleep(400); // let images/fonts settle
+  const actual = await page.evaluate(() => document.body.getAttribute('data-route'));
+  if (expectedDataRoute && actual !== expectedDataRoute) {
+    throw new Error(`Route handshake mismatch: expected data-route="${expectedDataRoute}", got "${actual}"`);
   }
 }
 
-async function createBrowser(browserlessUrl, token) {
-  const finalWsUrl = browserlessUrl.replace('http://', 'wss://').replace('https://', 'wss://') + `?token=${token}`;
-  return await chromium.connectOverCDP(finalWsUrl);
+async function applyViewport(page, vp) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: vp.width,
+    height: vp.height,
+    deviceScaleFactor: 1,
+    mobile: vp.name === 'mobile',
+  });
+}
+
+function saveArtifacts(baseDir, routeName, vpName, page) {
+  const dir = path.join(baseDir, routeName, vpName);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const base = `${routeName}-${vpName}`;
+  const fullPage = path.join(dir, `${base}.png`);
+  const viewportShot = path.join(dir, `${base}-viewport.png`);
+  const html = path.join(dir, `${base}.html`);
+
+  return Promise.all([
+    page.screenshot({ path: fullPage, fullPage: true }),
+    page.screenshot({ path: viewportShot, fullPage: false }),
+    page.content().then((c) => fs.writeFileSync(html, c)),
+  ]).then(() => ({ fullPage, viewportShot, html }));
+}
+
+function mirrorLatest(dir, routeName, vpName) {
+  const src = path.join(dir, routeName, vpName);
+  const latest = path.join(SCREENSHOT_ROOT, 'latest', routeName, vpName);
+  fs.mkdirSync(latest, { recursive: true });
+  for (const f of fs.readdirSync(src)) {
+    fs.copyFileSync(path.join(src, f), path.join(latest, f));
+  }
 }
 
 (async () => {
-  const PORT = 4000;
-  const localUrl = `http://localhost:${PORT}`;
-  const browserlessUrl = process.env.BROWSERLESS_URL;
-  const browserlessToken = process.env.BROWSERLESS_TOKEN;
-  
-  const TUNNEL_MODE = process.env.TUNNEL_MODE || 'AUTO'; 
-  const suppliedTunnelUrl = process.env.TUNNEL_URL;
-
-  if (!browserlessUrl || !browserlessToken) {
-    console.error('❌ Missing BROWSERLESS_URL or BROWSERLESS_TOKEN in .env');
+  if (!BROWSERLESS_TOKEN) {
+    console.error('❌ BROWSERLESS_TOKEN is not set in .env');
     process.exit(1);
   }
 
-  const now = new Date();
-  const timestamp = now.toISOString().replace(/T/, '_').replace(/\\..+Z$/, '').replace(/:/g, '-');
-  const screenshotBaseDir = `visual-loop/screenshots/audit-${timestamp}`;
-  
-  console.log(`🚀 Starting RESILIENT Visual Audit with Cloudflare...`);
-  
-  if (!(await waitForApp(localUrl))) {
-    console.error(`❌ App not found on port ${PORT}. Please run \"npm run dev\".`);
-    process.exit(1);
+  const wardenRoutes = await discoverWardenRoutes();
+  let routes = [...CORE_ROUTES, ...wardenRoutes];
+
+  const targetArg = process.argv[2];
+  if (targetArg) {
+    routes = routes.filter((r) => r.name === targetArg);
+    if (routes.length === 0) {
+      console.error(`❌ Unknown route "${targetArg}". Options: ${['home', 'public-profile', ...wardenRoutes.map((r) => r.name)].join(', ')}`);
+      process.exit(1);
+    }
+    console.log(`🎯 Targeted audit: ${targetArg}`);
   }
 
-  let tunnel = null;
-  let targetUrl = null;
+  console.log(`🚀 Visual audit -> ${APP_URL}`);
+  console.log(`   Routes: ${routes.map((r) => r.name).join(', ')}`);
 
-  if (TUNNEL_MODE === 'MANUAL' || (TUNNEL_MODE === 'AUTO' && suppliedTunnelUrl)) {
-    if (!suppliedTunnelUrl) {
-      console.error('❌ TUNNEL_MODE is MANUAL but no TUNNEL_URL provided in .env');
-      process.exit(1);
-    }
-    targetUrl = suppliedTunnelUrl.replace(/\/$/, '');
-    
-    console.log(`🌐 Checking health of provided TUNNEL_URL: ${targetUrl}...`);
-    if (!(await checkTunnelHealth(targetUrl))) {
-      console.error('❌ Provided tunnel is down. Please run \"npm run tunnel\" or check your URL.');
-      process.exit(1);
-    }
-    console.log(`✅ Tunnel is healthy.`);
-    } else {
-      console.log(`🌐 Spinning up a programmatic Cloudflare tunnel on port ${PORT}...`);
-      try {
-        tunnel = Tunnel.quick(`http://localhost:${PORT}`);
-        targetUrl = await new Promise((resolve) => tunnel.once("url", resolve));
-        targetUrl = targetUrl.replace(/\/$/, "");
-        console.log(`✅ Cloudflare Tunnel active: ${targetUrl}`);
-        
-        await new Promise((resolve) => tunnel.once("connected", resolve));
-        console.log(`✅ Tunnel connection established.`);
-        
-        console.log(`⏳ Waiting 10s for DNS propagation...`);
-        await new Promise(resolve => setTimeout(resolve, 10000));
-        console.log(`✅ DNS warm-up complete.`);
-      } catch (err) {
-        console.error(`❌ Failed to create tunnel: ${err.message}`);
-        process.exit(1);
-      }
-    }
-
-  const viewports = [
-    { name: 'desktop', width: 1920, height: 1080 },
-    { name: 'productivity', width: 1280, height: 1440 },
-    { name: 'tablet', width: 768, height: 1024 },
-    { name: 'mobile', width: 375, height: 667 },
-  ];
-
-  const routes = [
-    { path: '/warden/streamers', name: 'streamers', waitSelector: '.streamer-card, #streamers-table, .mobile-streamers-list, .card', auth: true },
-    { path: '/warden/streamer-details', name: 'streamer-details', waitSelector: '.section', auth: true },
-    { path: '/warden/discord', name: 'discord', waitSelector: '.card', auth: true },
-    { path: '/warden/discord-logs', name: 'discord-logs', waitSelector: '.card, #discord-logs-container', auth: true },
-    { path: '/warden/mattermost', name: 'mattermost', waitSelector: '.card', auth: true },
-    { path: '/warden/broadcasts', name: 'broadcasts', waitSelector: '.card, #broadcasts-container', auth: true },
-    { path: '/warden/system', name: 'system', waitSelector: '.card', auth: true },
-    { path: '/warden/analytics', name: 'analytics', waitSelector: '.card', auth: true },
-    { path: '/streamer/:username', name: 'public-profile', waitSelector: '.streamer-detail', auth: false },
-  ];
-
-  // Check for target route in command line arguments
-  const targetRouteArg = process.argv[2];
-  let routesToAudit = routes;
-
-  if (targetRouteArg) {
-    routesToAudit = routes.filter(r => r.name === targetRouteArg);
-    if (routesToAudit.length === 0) {
-      console.error(`❌ Target route "${targetRouteArg}" not found in configuration.`);
-      console.log(`Available routes: ${routes.map(r => r.name).join(', ')}`);
-      process.exit(1);
-    }
-    console.log(`🎯 Targeted Audit: Only auditing ${targetRouteArg}`);
-  }
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const baseDir = path.join(SCREENSHOT_ROOT, `audit-${ts}`);
 
   let browser = null;
+  let failed = 0;
+  let captured = 0;
 
-  async function ensureBrowser() {
-    if (!browser) {
-      console.log('🌐 Connecting to Browserless...');
-      browser = await createBrowser(browserlessUrl, browserlessToken);
-    }
-    return browser;
-  }
+  const connect = () => chromium.connectOverCDP(browserlessWs());
 
-  try {
-    for (const route of routesToAudit) {
-      console.log(`\\n🗺️ Auditing Route: ${route.path}`);
-      
-      for (const vp of viewports) {
-        console.log(`📸 Capturing [${vp.name}] (${vp.width}x${vp.height})...`);
-        
-        let success = false;
-        let retries = 0;
-        const maxRetries = 3;
+  for (const vp of VIEWPORTS) {
+    console.log(`\n📐 Viewport: ${vp.name} (${vp.width}x${vp.height})`);
+    let context = null;
+    try {
+      if (!browser) browser = await connect();
+      context = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        userAgent: 'WashodoWard-VisualLoop-Bot/1.0',
+      });
+      await context.setExtraHTTPHeaders({ 'Cache-Control': 'no-cache' });
+      let page = await context.newPage();
+      await applyViewport(page, vp);
 
-        while (!success && retries < maxRetries) {
-          let context = null;
-          let page = null;
+      const hasWarden = routes.some((r) => r.requireAuth);
+      if (hasWarden) await login(page);
 
+      for (const route of routes) {
+        let attempts = 0;
+        const maxAttempts = 3;
+        for (;;) {
+          attempts += 1;
           try {
-            const b = await ensureBrowser();
-            context = await b.newContext({
-              viewport: { width: vp.width, height: vp.height },
-              userAgent: 'WashodoWard-VisualLoop-Bot/1.0'
-            });
-            
-            await context.setExtraHTTPHeaders({ 
-              'Bypass-Tunnel-Reminder': 'true',
-              'ngrok-skip-browser-warning': 'true',
-              'Cache-Control': 'no-cache',
-              'Pragma': 'no-cache',
-              'Expires': '0'
-            });
-            
-            page = await context.newPage();
-
-            const client = await page.context().newCDPSession(page);
-            await client.send('Network.setCacheDisabled', { cacheDisabled: true });
-            await client.send('Emulation.setDeviceMetricsOverride', {
-              width: vp.width,
-              height: vp.height,
-              deviceScaleFactor: 1,
-              mobile: vp.name === 'mobile'
-            });
-
-            const ip = await getPublicIp();
-            if (ip && targetUrl.includes('localtunnel.me')) {
-              await page.goto(`https://localtunnel.me/tunnel-password?password=${ip}`, { waitUntil: 'networkidle' });
-            }
-
-            const finalPath = route.path.includes(':username') 
-                ? `/streamer/${process.env.TEST_USERNAME || 'washodo'}` 
-                : route.path;
-
-            if (route.auth) {
-                await page.goto(`${targetUrl}/warden-gate`, { waitUntil: 'domcontentloaded' });
-                await page.fill('input[name=\"username\"]', process.env.ADMIN_USERNAME || 'admin');
-                await page.fill('input[name=\"password\"]', process.env.ADMIN_PASSWORD || 'password');
-                await Promise.all([
-                    page.click('button[type=\"submit\"]'),
-                    page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-                ]);
-            } else {
-                await page.goto(`${targetUrl}${finalPath}`, { waitUntil: 'domcontentloaded' });
-            }
-
-            try {
-              if (route.auth && (vp.name === 'tablet' || vp.name === 'mobile')) {
-                const menuBtn = page.locator('.collapse-btn');
-                if (await menuBtn.isVisible()) {
-                  await menuBtn.click();
-                  await page.waitForTimeout(500);
-                }
-              }
-
-
-                if (route.name === "streamer-details") {
-                  // To capture details, we must first go to streamers list and click a detail button
-                  try {
-                    await page.goto(`${targetUrl}/warden/streamers`, { waitUntil: "domcontentloaded", timeout: 15000 });
-                  } catch (e) {
-                    if (!e.message.includes("interrupted")) throw e;
-                  }
-                  
-                  const gearBtn = page.locator('button[title="Manage Profile"]').filter({ visible: true }).first();
-                  await gearBtn.waitFor({ state: "visible", timeout: 10000 });
-                  await gearBtn.click();
-                  
-                  await page.waitForSelector(".section", { timeout: 15000 });
-                } else {
-                await page.waitForLoadState('domcontentloaded');
-              }
-            } catch (clickErr) {
-              // Only attempt direct navigation if it's NOT the detail view (which is dynamic)
-              if (route.name !== 'streamer-details') {
-                await page.goto(`${targetUrl}${route.path}`, { waitUntil: 'domcontentloaded' });
-              } else {
-                console.error(`❌ Detail view navigation failed: ${clickErr.message}`);
-                throw clickErr;
-              }
-            }
-
-            try {
-              await page.waitForSelector(route.waitSelector, { timeout: 10000 });
-              await page.waitForTimeout(1000);
-            } catch (waitErr) {
-              console.log(`⚠️ Selector ${route.waitSelector} not found within 10s for ${route.name} [${vp.name}]`);
-            }
-
-            const dir = path.join(screenshotBaseDir, route.name, vp.name);
-            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-            const fileName = `${route.name}-${vp.name}.png`;
-            const htmlName = `${route.name}-${vp.name}.html`;
-            const filePath = path.join(dir, fileName);
-            const htmlPath = path.join(dir, htmlName);
-
-            await page.screenshot({ path: filePath, fullPage: true });
-            
-            // Also capture the actual viewport to verify sticky/fixed elements
-            const viewportPath = filePath.replace('.png', '-viewport.png');
-            await page.screenshot({ path: viewportPath, fullPage: false });
-            
-            fs.writeFileSync(htmlPath, await page.content());
-            
-            // Mirror to latest folder
-            const latestDir = path.join('visual-loop/screenshots/latest', route.name, vp.name);
-            if (!fs.existsSync(latestDir)) fs.mkdirSync(latestDir, { recursive: true });
-            fs.copyFileSync(filePath, path.join(latestDir, fileName));
-            fs.copyFileSync(htmlPath, path.join(latestDir, htmlName));
-            fs.copyFileSync(viewportPath, path.join(latestDir, fileName.replace('.png', '-viewport.png')));
-
-            console.log(`✅ Saved ${route.name} [${vp.name}].`);
-            success = true;
+            await page.goto(`${APP_URL}${route.path}`, { waitUntil: 'domcontentloaded' });
+            await ensureLoaded(page, route.dataRoute);
+            const saved = await saveArtifacts(baseDir, route.name, vp.name, page);
+            mirrorLatest(baseDir, route.name, vp.name);
+            captured += 1;
+            console.log(`   ✅ ${route.name} [${vp.name}] (${saved.fullPage.split('/').slice(-3).join('/')})`);
+            break;
           } catch (err) {
-            retries++;
-            console.error(`❌ Error capturing ${route.name} [${vp.name}] (Attempt ${retries}/${maxRetries}): ${err.message}`);
-            if (err.message.includes('closed') || err.message.includes('Target closed')) {
-              console.log('♻️ Browser session lost. Resetting browser connection for retry...');
-              browser = null; 
+            const msg = String(err && err.message || err);
+            console.error(`   ❌ ${route.name} [${vp.name}] attempt ${attempts}/${maxAttempts}: ${msg.slice(0, 200)}`);
+            if (msg.includes('closed') || msg.includes('Target')) {
+              console.log('   ♻️ Browser session lost — reconnecting...');
+              try { if (browser) await browser.close().catch(() => { /* already gone */ }); } catch {}
+              browser = null;
+              context = null;
+              try {
+                browser = await connect();
+                context = await browser.newContext({
+                  viewport: { width: vp.width, height: vp.height },
+                  userAgent: 'WashodoWard-VisualLoop-Bot/1.0',
+                });
+                const newPage = await context.newPage();
+                await applyViewport(newPage, vp);
+                if (route.requireAuth) await login(newPage);
+                page = newPage;
+              } catch (re) {
+                console.error(`   ♻️ Reconnect failed: ${re.message}`);
+                break;
+              }
             }
-            if (retries === maxRetries) {
-              console.error(`🛑 Failed to capture ${route.name} [${vp.name}] after ${maxRetries} attempts.`);
+            if (attempts >= maxAttempts) {
+              failed += 1;
+              break;
             }
-          } finally {
-            if (context) await context.close();
+            await sleep(1500);
           }
         }
       }
+    } catch (err) {
+      failed += 1;
+      console.error(`   ❌ Viewport ${vp.name} failed: ${(err && err.message) || err}`);
+    } finally {
+      if (context) await context.close().catch(() => {});
     }
-
-  } catch (err) {
-    console.error(`❌ Orchestrator fatal error: ${err.message}`);
-  } finally {
-    if (browser) await browser.close();
-    if (tunnel) tunnel.stop();
   }
-  console.log('🏁 Full Route Visual Audit Complete.');
-})();
+
+  if (browser) await browser.close().catch(() => {});
+  console.log(`\n🏁 Done. ${captured} captures saved to visual-loop/screenshots/audit-${ts}/ (${failed} failed).`);
+})().catch((err) => {
+  console.error(`❌ Fatal: ${err.message}`);
+  process.exit(1);
+});
