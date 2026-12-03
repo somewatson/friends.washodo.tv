@@ -695,6 +695,21 @@ img {
     font-size: 1rem;
 }
 
+.link-subs {
+    color: var(--color-outline);
+    font-weight: 400;
+    font-size: 0.9em;
+}
+
+.youtube-hint {
+    margin-top: auto;
+    padding: 10px 16px;
+    border-top: 1px solid var(--color-outline-variant);
+    font-size: 0.8rem;
+    color: var(--color-secondary);
+    font-weight: 600;
+}
+
 .detail-footer {
     margin-top: var(--spacing-lg);
     border-top: 1px solid var(--color-outline-variant);

@@ -12,4 +12,7 @@
         <span class="status-indicator <%= isLive ? 'live' : 'offline' %>"></span>
         <span class="status-label"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></span>
     </div>
+    <% if (typeof hasYoutube !== 'undefined' && hasYoutube) { %>
+    <div class="youtube-hint">📺 Also on YouTube — open profile for details</div>
+    <% } %>
 </a>

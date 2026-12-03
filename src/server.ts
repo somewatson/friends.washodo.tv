@@ -208,7 +208,7 @@ export class ApiServer {
      * Build the data objects consumed by views/partials/streamer-card.ejs for a
      * list of tracked entities (live status resolved from Twitch).
      */
-    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>): Promise<any[]> {
+    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>, countVisibleYoutube?: (username: string) => Promise<number>): Promise<any[]> {
         return Promise.all((list || []).map(async (s: any) => {
             const username = String(s.username || '');
             const lowerUser = username.toLowerCase();
@@ -222,6 +222,8 @@ export class ApiServer {
                 uptimeText = ` (Live for ${this.formatUptime(actualStartTime)})`;
             }
 
+            const hasYoutube = countVisibleYoutube ? (await countVisibleYoutube(lowerUser)) > 0 : false;
+
             return {
                 username,
                 isLive,
@@ -230,6 +232,7 @@ export class ApiServer {
                 thumbnail: stream?.thumbnail_url ? stream.thumbnail_url.replace('{width}', '400').replace('{height}', '225') : '',
                 title: stream?.title || '',
                 tagline: user?.description || '',
+                hasYoutube,
             };
         }));
     }
@@ -368,7 +371,16 @@ export class ApiServer {
             try {
                 const liveList = await this.twitch.getLiveStreamers([username]);
                 const userList = await this.twitch.getUsers([username]);
-                const youtubeChannels = (await ytRepo.getChannelsByStreamer(username)).filter((c: any) => c.is_visible);
+                // Visible channels + subscriber counts from the reach-metrics cache.
+                const metrics = await this.stateRepo.getReachMetrics();
+                const metricBySource: Record<string, any> = {};
+                for (const m of metrics || []) metricBySource[String(m.source)] = m;
+                const youtubeChannels = (await ytRepo.getChannelsByStreamer(username))
+                    .filter((c: any) => c.is_visible)
+                    .map((ch: any) => ({
+                        ...ch,
+                        subscriberCount: metricBySource[`youtube:${ch.channel_id}`] ? Number(metricBySource[`youtube:${ch.channel_id}`].value) || 0 : 0,
+                    }));
                 const links = await ytRepo.getLinksByStreamer(username);
                 const stream = liveList[0];
                 const user = userList[0];
@@ -427,6 +439,14 @@ export class ApiServer {
             const filteredMembers = members.filter(m => m.show_on_page);
             const filteredFriends = friends.filter(f => f.show_on_page);
             const filteredAlwaysOn = alwaysOn.filter(a => a.show_on_page);
+
+            // Homepage YouTube badge: count a streamer's visible YouTube channels.
+            const countVisibleYoutube = async (lowerUser: string): Promise<number> => {
+                try {
+                    const channels = await ytRepo.getChannelsByStreamer(lowerUser);
+                    return (channels || []).filter((c: any) => c.is_visible).length;
+                } catch { return 0; }
+            };
             
             try {
                 const usernames = [...filteredMembers, ...filteredFriends, ...filteredAlwaysOn].map(s => s.username);
@@ -447,9 +467,9 @@ export class ApiServer {
                     bodyAttrs: ' data-loaded="true" data-route="status"',
                     stats,
                     updatedNote,
-                    members: await this.buildCardData(filteredMembers, liveList, userMap),
-                    friends: await this.buildCardData(filteredFriends, liveList, userMap),
-                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap),
+                    members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube),
+                    friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube),
+                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube),
                 });
             } catch (error) {
                 Logger.error('Status Page', 'Error rendering status page:', error);
