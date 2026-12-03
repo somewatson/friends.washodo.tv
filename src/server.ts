@@ -174,8 +174,8 @@ export class ApiServer {
 
     /**
      * Compute the stats-bar data (labels + formatted values). Zero-value boxes
-     * are dropped, and the order is deliberate: Streamers, Twitch (biggest, in
-     * the middle), Discord, YouTube. Rendering happens in views/partials/stats-bar.ejs.
+     * are dropped. Order: Streamers, Twitch, YouTube, Discord - YouTube sits
+     * right after Twitch followers. Rendering: views/partials/stats-bar.ejs.
      */
     private async computeStats(): Promise<{ stats: Array<{ label: string, metric: string, value: string }>, updatedNote: string }> {
         try {
@@ -186,8 +186,8 @@ export class ApiServer {
             const stats = [
                 { label: 'Streamers Tracked', metric: 'streamers', display: this.formatNumber(summary.streamers), value: summary.streamers },
                 { label: 'Twitch Followers', metric: 'twitchFollowers', display: this.formatNumber(summary.twitchFollowers), value: summary.twitchFollowers },
-                { label: `Discord Members${discordSub}`, metric: 'discordMembers', display: this.formatNumber(summary.discordMembers), value: summary.discordMembers },
                 { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', display: this.formatNumber(summary.youtubeSubscribers), value: summary.youtubeSubscribers },
+                { label: `Discord Members${discordSub}`, metric: 'discordMembers', display: this.formatNumber(summary.discordMembers), value: summary.discordMembers },
             ].filter(s => Number(s.value) > 0).map(s => ({ label: s.label, metric: s.metric, value: s.display }));
 
             let updatedNote = 'Reach data not collected yet';

@@ -94,7 +94,7 @@ const MEASURE = () => {
       if (out.widest.length >= 6) break;
     }
   }
-  for (const s of ['body', '.page-header h2', 'th', '.table-responsive td', '.nav-item', '.nav-item.active', '.sidebar-header h1', '.btn-primary', '.btn-success', '.btn-danger', '.status-pill', '.switch > .slider', 'input', '.card']) {
+  for (const s of ['body', '.page-header h2', 'th', '.table-responsive td', '.nav-item', '.nav-item.active', '.sidebar-header h1', '.btn-primary', '.btn-success', '.btn-danger', '.status-pill', '.switch > .slider', 'input', '.card', '.main-header', '.logo', '.main-nav a', '.link-card', '.link-icon', '.link-name', '.link-subs', '.stat', '.stat-youtube', '.youtube-hint', '.detail-username', '.detail-tagline', '.streamer-card', '.user-tagline']) {
     const el = document.querySelector(s);
     if (!el) continue;
     const cs = getComputedStyle(el);
