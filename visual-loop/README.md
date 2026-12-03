@@ -33,6 +33,14 @@ https://<your-tunnel>.ngrok-free.dev                ← public entry to the loca
 | `verify-connection.js` | Stepwise connectivity probe: route manifest → browserless → page load → (`--login`) warden login + `data-route` check. |
 | `local-capture.js` | Full audit: discover routes from `/api/visual-loop/routes`, log in once per viewport, capture every route × viewport into `screenshots/audit-<ts>/` (+ `latest/` mirror). `node local-capture.js <route>` for one route. |
 
+## 👁 Vision reviews (image size)
+
+For agent-side visual checks, send the **`*-viewport.png`** captures (one screen,
+small). The vision subagent has an image token cap (~2048), so full-page PNGs
+(hundreds/thousands of px tall) get truncated or rejected. Full-page files stay
+in the archive and are meant for human review. `layout-audit.js` covers the
+objective fallback (overflow, contrast, tap targets) when vision is unavailable.
+
 ## 🔐 Login checks — the redirect gotcha
 
 The warden login **works**; on success it returns a **302 + `Set-Cookie: warden_auth=true`**
