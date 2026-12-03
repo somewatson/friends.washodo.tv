@@ -10,9 +10,24 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import { createAnalyticsRouter } from './routes/analytics.routes';
 import { createWardenRouter } from './routes/warden.routes';
+import { fetchLinkMetadata } from './services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 
 dotenv.config();
+
+function relativeTime(iso: string): string {
+    const diff = Date.now() - new Date(iso).getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 30) return `${days}d ago`;
+    const months = Math.floor(days / 30);
+    if (months < 12) return `${months}mo ago`;
+    return `${Math.floor(months / 12)}y ago`;
+}
 
 // Short-TTL cache for public-profile YouTube enrichment (description, video
 // count, newest upload). Keeps profile renders from hammering the YouTube API.
@@ -389,6 +404,18 @@ export class ApiServer {
                     }));
                 const links = await ytRepo.getLinksByStreamer(username);
 
+                // Link preview metadata: display host, and refresh stale cache in
+                // the background (never blocks the page).
+                (links || []).forEach((l: any) => {
+                    try { l.host = new URL(l.url).hostname; } catch { l.host = l.url; }
+                    const fresh = l.fetched_at && (Date.now() - new Date(l.fetched_at).getTime()) < 24 * 60 * 60 * 1000;
+                    if (!fresh) {
+                        void fetchLinkMetadata(l.url)
+                            .then((meta) => { if (meta) return ytRepo.updateLinkMetadata(l.id, { title: meta.title, description: meta.description, icon_url: meta.iconUrl, image_url: meta.imageUrl }); })
+                            .catch(() => { /* keep previous metadata */ });
+                    }
+                });
+
                 const twitchFollowers = metricBySource[`twitch:${username}`] ? Number(metricBySource[`twitch:${username}`].value) || 0 : 0;
                 const youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
 
@@ -413,6 +440,10 @@ export class ApiServer {
                             ch.videoCount = cached.details.videoCount || 0;
                             ch.subscriberCount = cached.details.subscriberCount || 0;
                             ch.latestVideo = cached.latest;
+                            if (ch.latestVideo?.publishedAt) {
+                                ch.latestVideo.publishedLabel = new Date(ch.latestVideo.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+                                ch.latestVideo.publishedRelative = relativeTime(ch.latestVideo.publishedAt);
+                            }
                         } catch { /* keep static data */ }
                     }));
                 }

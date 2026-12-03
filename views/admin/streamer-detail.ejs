@@ -139,7 +139,10 @@
                                         </td>
                                         <td style="font-weight:600;"><%= l.label %></td>
                                         <td><a href="<%= l.url %>" target="_blank"><%= l.url %></a></td>
-                                        <td><button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>" data-confirm="Remove this link?" data-redirect="/warden/streamers/<%= username %>">Remove</button></td>
+                                        <td>
+                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/refresh" data-redirect="/warden/streamers/<%= username %>" title="Refresh link preview metadata">↻ Refresh</button>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>" data-confirm="Remove this link?" data-redirect="/warden/streamers/<%= username %>">Remove</button>
+                                        </td>
                                     </tr>
                                 <% }) %>
                             </tbody>

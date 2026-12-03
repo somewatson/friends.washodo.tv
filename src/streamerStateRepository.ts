@@ -130,9 +130,19 @@ export class StreamerStateRepository {
                 label TEXT,
                 url TEXT,
                 order_index INTEGER DEFAULT 0,
+                title TEXT,
+                description TEXT,
+                icon_url TEXT,
+                image_url TEXT,
+                fetched_at TEXT,
                 FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
             )
         `);
+
+        // Migration for databases created before the metadata columns existed.
+        for (const [col, decl] of [['title', 'TEXT'], ['description', 'TEXT'], ['icon_url', 'TEXT'], ['image_url', 'TEXT'], ['fetched_at', 'TEXT']]) {
+            try { this.db.exec(`ALTER TABLE streamer_links ADD COLUMN ${col} ${decl}`); } catch { /* column already exists */ }
+        }
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS discord_sessions (

@@ -20,6 +20,11 @@ export interface StreamerLink {
     label: string;
     url: string;
     order_index: number;
+    title?: string;
+    description?: string;
+    icon_url?: string;
+    image_url?: string;
+    fetched_at?: string;
 }
 
 // Normalize a boolean/numeric flag field for storage in SQLite (no native booleans).
@@ -148,6 +153,12 @@ export class YouTubeStateRepository {
                 VALUES (?, ?, ?, ?)
             `).run(link.streamer_id?.toLowerCase() ?? '', link.label ?? '', link.url ?? '', nextOrder);
         }
+    }
+
+    async updateLinkMetadata(id: number, meta: { title: string | null, description: string | null, icon_url: string | null, image_url: string | null }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE streamer_links SET title = ?, description = ?, icon_url = ?, image_url = ?, fetched_at = ? WHERE id = ?')
+            .run(meta.title, meta.description, meta.icon_url, meta.image_url, new Date().toISOString(), id);
     }
 
     async removeLink(id: number) {

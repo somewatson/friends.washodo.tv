@@ -5,6 +5,7 @@ import path from 'path';
 import { Logger } from '../services/logger.service';
 import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg } from '../services/warden-data';
 import { YouTubeClient } from '../clients/youtube.client';
+import { fetchLinkMetadata } from '../services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 
 /**
@@ -467,6 +468,20 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             await ytRepo.removeLink(parseInt(String(req.params.id), 10));
             res.json({ success: true });
         } catch (error: any) { res.status(500).json({ error: 'Failed to remove link', details: error.message }); }
+    });
+
+    router.post('/api/admin/streamers/:username/links/:id/refresh', async (req, res) => {
+        try {
+            const id = parseInt(String(req.params.id), 10);
+            const link = (await ytRepo.getLinksByStreamer(req.params.username.toLowerCase())).find((l: any) => l.id === id);
+            if (!link) return res.status(404).json({ error: 'Link not found' });
+            const meta = await fetchLinkMetadata(link.url);
+            if (!meta) return res.status(502).json({ error: 'Could not fetch metadata for this link' });
+            await ytRepo.updateLinkMetadata(id, { title: meta.title, description: meta.description, icon_url: meta.iconUrl, image_url: meta.imageUrl });
+            res.json({ success: true, metadata: { title: meta.title, description: meta.description } });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to refresh link metadata', details: error.message });
+        }
     });
 
     router.post('/api/admin/streamers/:username/links/reorder', async (req, res) => {

@@ -16,14 +16,14 @@
                 <div class="detail-user-info">
                     <div class="detail-username"><%= username %></div>
                     <div class="detail-status-label <%= isLive ? 'live' : 'offline' %>"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></div>
-                    <% var hasStats = (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0); if (hasStats) { %>
-                    <div class="detail-stats">
-                        <% if (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) { %><span class="stat"><%- include('partials/twitch-icon', { size: 16 }) %> <%= Number(twitchFollowers).toLocaleString() %> Twitch followers</span><% } %>
-                        <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><span class="stat stat-youtube"><%- include('partials/youtube-icon', { size: 16 }) %> <%= Number(youtubeSubscribers).toLocaleString() %> YouTube subscribers</span><% } %>
-                    </div>
-                    <% } %>
                 </div>
             </div>
+            <% var hasStats = (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0); if (hasStats) { %>
+            <div class="detail-stats">
+                <% if (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) { %><span class="stat"><%- include('partials/twitch-icon', { size: 16 }) %> <%= Number(twitchFollowers).toLocaleString() %> Twitch followers</span><% } %>
+                <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><span class="stat stat-youtube"><%- include('partials/youtube-icon', { size: 16 }) %> <%= Number(youtubeSubscribers).toLocaleString() %> YouTube subscribers</span><% } %>
+            </div>
+            <% } %>
 
             <% if (isLive) { %>
                 <img src="<%= thumbnail %>" class="detail-thumbnail" alt="Live stream thumbnail">
@@ -41,25 +41,33 @@
                 <div class="detail-links">
                     <% if (youtubeChannels && youtubeChannels.length) { %>
                         <div class="links-section">
-                            <h3 class="links-title">📺 YouTube Channels</h3>
+                            <h3 class="links-title">YouTube Channels</h3>
                             <div class="links-grid">
                                 <% youtubeChannels.forEach(function (ch) { %>
                                     <div class="link-card yt-link-card" data-link-type="youtube">
-                                        <a href="<%= ch.url %>" target="_blank" class="link-icon" aria-label="Open YouTube channel"><%- include('partials/youtube-icon', { size: 18 }) %></a>
-                                        <div style="min-width:0; flex:1;">
-                                            <a href="<%= ch.url %>" target="_blank" class="yt-channel-link"><%= ch.channel_name %></a>
-                                            <div class="yt-meta">
-                                                <% if (ch.subscriberCount) { %><span><%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %>
-                                                <% if (ch.videoCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
+                                        <div class="yt-channel-row">
+                                            <a href="<%= ch.url %>" target="_blank" class="link-icon" aria-label="Open YouTube channel"><%- include('partials/youtube-icon', { size: 18 }) %></a>
+                                            <div style="min-width:0; flex:1;">
+                                                <a href="<%= ch.url %>" target="_blank" class="yt-channel-link"><%= ch.channel_name %></a>
+                                                <div class="yt-meta">
+                                                    <% if (ch.subscriberCount) { %><span><%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %>
+                                                    <% if (ch.videoCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
+                                                </div>
+                                                <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
                                             </div>
-                                            <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
-                                            <% if (ch.latestVideo) { %>
-                                            <a href="<%= ch.latestVideo.url %>" target="_blank" class="yt-latest">
-                                                <% if (ch.latestVideo.thumbnail) { %><img src="<%= ch.latestVideo.thumbnail %>" alt="" loading="lazy"><% } %>
-                                                <span><%= ch.latestVideo.isLive ? '🔴 ' : '' %><%= ch.latestVideo.title %></span>
-                                            </a>
-                                            <% } %>
                                         </div>
+                                        <% if (ch.latestVideo) { %>
+                                        <div class="yt-latest">
+                                            <span class="yt-latest-label">Newest upload</span>
+                                            <a href="<%= ch.latestVideo.url %>" target="_blank" class="yt-latest-row">
+                                                <% if (ch.latestVideo.thumbnail) { %><img src="<%= ch.latestVideo.thumbnail %>" alt="" loading="lazy"><% } %>
+                                                <span class="yt-latest-info">
+                                                    <span class="yt-latest-title"><%= ch.latestVideo.isLive ? '🔴 ' : '' %><%= ch.latestVideo.title %></span>
+                                                    <span class="yt-latest-date"><%= ch.latestVideo.publishedLabel || '' %><% if (ch.latestVideo.publishedRelative) { %> · <%= ch.latestVideo.publishedRelative %><% } %></span>
+                                                </span>
+                                            </a>
+                                        </div>
+                                        <% } %>
                                     </div>
                                 <% }) %>
                             </div>
@@ -70,9 +78,13 @@
                             <h3 class="links-title">🔗 Other Links</h3>
                             <div class="links-grid">
                                 <% links.forEach(function (l) { %>
-                                    <a href="<%= l.url %>" target="_blank" class="link-card" data-link-type="other">
-                                        <div class="link-icon">🌐</div>
-                                        <span class="link-name"><%= l.label %></span>
+                                    <a href="<%= l.url %>" target="_blank" rel="noopener" class="social-link-card" data-link-type="other">
+                                        <% if (l.icon_url) { %><img src="<%= l.icon_url %>" alt="" class="social-link-icon" loading="lazy"><% } else { %><span class="social-link-icon social-link-fallback" aria-hidden="true">🔗</span><% } %>
+                                        <span class="social-link-body">
+                                            <span class="social-link-title"><%= l.title || l.label %></span>
+                                            <% if (l.description) { %><span class="social-link-desc"><%= l.description %></span><% } %>
+                                            <span class="social-link-host"><%= l.host || l.url %></span>
+                                        </span>
                                     </a>
                                 <% }) %>
                             </div>
