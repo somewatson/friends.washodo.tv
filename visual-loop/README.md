@@ -33,6 +33,29 @@ https://waving-refinance-seltzer.ngrok-free.dev   ← public entry to the local 
 | `verify-connection.js` | Stepwise connectivity probe: route manifest → browserless → page load → (`--login`) warden login + `data-route` check. |
 | `local-capture.js` | Full audit: discover routes from `/api/visual-loop/routes`, log in once per viewport, capture every route × viewport into `screenshots/audit-<ts>/` (+ `latest/` mirror). `node local-capture.js <route>` for one route. |
 
+## 🔐 Login checks — the redirect gotcha
+
+The warden login **works**; on success it returns a **302 + `Set-Cookie: warden_auth=true`**
+and redirects to `/warden/streamers` (`src/routes/warden.routes.ts`). There is **no
+code path that renders `warden-gate` for a POST** — the login page is only ever a GET.
+
+⚠️ If you verify the login with a plain HTTP client (fetch/curl) that **follows
+redirects without a cookie jar**, you will see this: the POST *succeeds* (302 + cookie),
+gets followed to `/warden/streamers`, the follow carries **no `warden_auth` cookie**,
+`requireAuth` bounces it to `/warden-gate`, and the final response is **200 + the
+login page**. That looks like "login failed" but is actually **success followed
+without cookies**. Do not debug the app from that — check:
+
+- `response.redirected === true` and the final URL ends in `/warden-gate` → success (no cookie jar).
+- Or inspect the **raw 302** (don't follow): it carries `Location` + `Set-Cookie: warden_auth`.
+- The reliable end-to-end check is the real browser (Playwright context keeps its cookie
+  jar): `verify-connection.js --login` asserts the app *lands on* `/warden/...` after login.
+
+Also: a fresh dev process can *look* half-stale because `express.static` reads assets
+(public/, views/) from disk per request while route code loads once at boot — if you
+see current CSS but old route behavior, the process is old; restart it (`npm run dev`).
+
+
 ## Env (root `.env`)
 
 - `APP_URL` — target base URL (default: deployed staging).

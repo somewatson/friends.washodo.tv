@@ -94,6 +94,7 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
   - Reuse **one long-lived tunnel** (ideally a stable reserved domain) instead of spinning one up per run; tear it down when done.
   - Always send `ngrok-skip-browser-warning: true` so captures hit the app, not ngrok's interstitial (also avoids loading its assets).
 - **Audits**: `node visual-loop/verify-connection.js [--login]` to probe the chain; `node visual-loop/local-capture.js [route]` for captures (route discovery via `/api/visual-loop/routes`). Full details + current env keys in `visual-loop/README.md`.
+- **Login gotcha (don't re-debug a working login)**: `POST /api/admin/login` succeeds with a 302 + `warden_auth` cookie. A plain HTTP probe that follows redirects without a cookie jar lands back on `/warden-gate` (200) — that looks like failure but is success. Verify with `_redirected`/raw 302 headers, or the real browser scripts. No code path renders `warden-gate` for a POST. See `visual-loop/README.md`.
 
 ## 🎨 Style & Conventions
 - **Environment Variables**: Do not inject environment variables directly into shell commands (e.g., `VAR=value node script.js`). This is an anti-pattern. Rely on `.env` files or system-level environment configuration.
