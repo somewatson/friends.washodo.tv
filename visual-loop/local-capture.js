@@ -157,6 +157,22 @@ function mirrorLatest(dir, routeName, vpName) {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const baseDir = path.join(SCREENSHOT_ROOT, `audit-${ts}`);
 
+  // Rolling retention: keep the newest MAX_SESSIONS audit sessions and prune the
+  // rest, so screenshots never pile up unbounded on disk. MAX_SESSIONS is
+  // configurable via env (default 12).
+  const MAX_SESSIONS = parseInt(process.env.MAX_SESSIONS || '12', 10);
+  (function pruneSessions() {
+    if (!fs.existsSync(SCREENSHOT_ROOT)) return;
+    const sessions = fs.readdirSync(SCREENSHOT_ROOT)
+      .filter((d) => /^audit-/.test(d))
+      .sort()
+      .reverse(); // newest first (timestamps sort lexically = chronologically)
+    for (const old of sessions.slice(MAX_SESSIONS)) {
+      fs.rmSync(path.join(SCREENSHOT_ROOT, old), { recursive: true, force: true });
+      console.log(`   🧹 Pruned old session: ${old}`);
+    }
+  })();
+
   let browser = null;
   let failed = 0;
   let captured = 0;
