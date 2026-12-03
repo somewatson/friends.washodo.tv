@@ -88,7 +88,7 @@ export class InteractiveReceiver {
       
       // Log the chat event and track in Umami
       await Logger.info('MATTERMOST_CHAT', `Message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
-      UmamiAnalytics.trackEvent('Mattermost Chat', { user: user_name, server: serverConfig.serverUrl })
+      UmamiAnalytics.trackEvent('Mattermost Chat', { user: user_name, server: serverConfig.serverUrl }, { url: '/mattermost/chat' })
         .catch(err => Logger.error('Umami', `Tracking failed for ${user_name}: ${err.message}`));
 
       try {

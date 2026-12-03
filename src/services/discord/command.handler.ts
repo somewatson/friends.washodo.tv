@@ -14,14 +14,6 @@ export class DiscordCommandHandler {
 
             if (!text) return;
 
-            // Track Discord interaction in Umami
-            UmamiAnalytics.trackEvent('Discord Chat', {
-                user: message.author.tag,
-                guild: message.guild?.name || 'DM',
-                channel: message.channel?.name || 'DM',
-                content: text.length > 100 ? text.slice(0, 97) + '...' : text
-            }).catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
-
             // Log Discord interaction to Database
             await this.stateRepo.saveDiscordLog({
                 username: message.author.tag,
@@ -41,6 +33,19 @@ export class DiscordCommandHandler {
 
             const parts = text.split(/\s+/);
             const lowerParts = parts.map((p: string) => p.toLowerCase());
+
+            // Track bot-directed interactions in Umami (after the trigger
+            // guard, aligning with the privacy note on /discord-setup: the bot
+            // does not monitor general conversations). Only the trigger word is
+            // reported — never the full message content.
+            const triggerWord = parts[0] || '';
+            UmamiAnalytics.trackEvent('Discord Chat', {
+                user: message.author.tag,
+                guild: message.guild?.name || 'DM',
+                channel: message.channel?.name || 'DM',
+                command: triggerWord.startsWith('<@') ? 'mention' : triggerWord || 'unknown',
+            }, { url: '/discord/chat' })
+                .catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
 
             const commandKeywords = ['help', 'status', 'streamers', 'check', 'schedule', 'setup'];
             let commandIndex = -1;

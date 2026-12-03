@@ -11,6 +11,7 @@ describe('EJS views render without error', () => {
     const base = {
         env: 'development',
         umamiWebsiteId: 'test-id',
+        umamiScriptUrl: 'https://test.local/script.js',
         bodyAttrs: ' data-loaded="true" data-route="status"',
         title: 'Test Title',
         description: 'Test description',
@@ -28,6 +29,9 @@ describe('EJS views render without error', () => {
         expect(html).toContain('Washodo Friends');
         expect(html).toContain('24/7 Streamers');
         expect(html).toContain('data-route="status"');
+        // Umami tracker wired through the shared head partial
+        expect(html).toContain('src="https://test.local/script.js"');
+        expect(html).toContain('data-website-id="test-id"');
     });
 
     it('streamer-detail.ejs', async () => {
@@ -51,7 +55,7 @@ describe('EJS views render without error', () => {
     });
 
     it('discord-setup.ejs', async () => {
-        const html = await render('discord-setup.ejs', { env: base.env, umamiWebsiteId: base.umamiWebsiteId, bodyAttrs: '' });
+        const html = await render('discord-setup.ejs', { ...base, bodyAttrs: '' });
         expect(html).toContain('Authorize Washodo Ward');
     });
 
@@ -109,7 +113,7 @@ describe('EJS views render without error', () => {
     });
 
     it('oauth-callback.ejs', async () => {
-        const html = await render('oauth-callback.ejs', { env: base.env, umamiWebsiteId: base.umamiWebsiteId, title: '✅ OK', content: 'Done', isError: false });
+        const html = await render('oauth-callback.ejs', { env: base.env, umamiWebsiteId: base.umamiWebsiteId, umamiScriptUrl: base.umamiScriptUrl, title: '✅ OK', content: 'Done', isError: false });
         expect(html).toContain('Return to Setup');
     });
 

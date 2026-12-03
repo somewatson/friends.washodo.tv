@@ -254,7 +254,7 @@ export class DiscordNotifier {
                     (err, attempt) => Logger.info('DiscordNotifier', `Retry ${attempt} for ${config.channelId} due to: ${err.message}`)
                 );
 
-                UmamiAnalytics.trackEvent('Discord Notification Sent', { streamer: streamer.user_name, channelId: config.channelId })
+                UmamiAnalytics.trackEvent('Discord Notification Sent', { streamer: streamer.user_name, channelId: config.channelId }, { url: '/discord/notifications' })
                     .catch(err => Logger.error('Umami', `Tracking failed for ${streamer.user_name}: ${err.message}`));
 
                 await this.stateRepo.recordNotification(streamer.user_login, 'discord', config.channelId);
@@ -313,7 +313,7 @@ export class DiscordNotifier {
                     (err, attempt) => Logger.info('DiscordNotifier', `Broadcast retry ${attempt} for ${config.channelId}: ${err.message}`)
                 );
 
-                UmamiAnalytics.trackEvent('Discord Broadcast Sent', { channelId: config.channelId })
+                UmamiAnalytics.trackEvent('Discord Broadcast Sent', { channelId: config.channelId }, { url: '/discord/broadcasts' })
                     .catch(err => Logger.error('Umami', `Broadcast tracking failed for ${config.channelId}: ${err.message}`));
             } catch (error: any) {
                 Logger.error('DiscordNotifier', `Broadcast failed for ${config.channelId}:`, error);

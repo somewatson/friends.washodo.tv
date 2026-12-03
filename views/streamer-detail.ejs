@@ -38,7 +38,7 @@
                             <h3 class="links-title">📺 YouTube Channels</h3>
                             <div class="links-grid">
                                 <% youtubeChannels.forEach(function (ch) { %>
-                                    <a href="<%= ch.url %>" target="_blank" class="link-card">
+                                    <a href="<%= ch.url %>" target="_blank" class="link-card" data-link-type="youtube">
                                         <div class="link-icon">📺</div>
                                         <span class="link-name"><%= ch.channel_name %></span>
                                     </a>
@@ -51,7 +51,7 @@
                             <h3 class="links-title">🔗 Other Links</h3>
                             <div class="links-grid">
                                 <% links.forEach(function (l) { %>
-                                    <a href="<%= l.url %>" target="_blank" class="link-card">
+                                    <a href="<%= l.url %>" target="_blank" class="link-card" data-link-type="other">
                                         <div class="link-icon">🌐</div>
                                         <span class="link-name"><%= l.label %></span>
                                     </a>

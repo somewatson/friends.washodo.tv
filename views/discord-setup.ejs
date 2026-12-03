@@ -221,6 +221,7 @@
                     errorDiv.innerText = 'An error occurred during authorization: ' + error;
                     errorDiv.style.display = 'block';
                 }
+                if (window.umami) window.umami.track('Discord Auth Failed', { reason: error || 'unknown' });
             }
         });
 

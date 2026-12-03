@@ -3,6 +3,7 @@ import cronParser from 'cron-parser';
 import { Logger } from '../services/logger.service';
 import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg } from '../services/warden-data';
 import { YouTubeClient } from '../clients/youtube.client';
+import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 
 /**
  * Resolve a YouTube link/@handle to a channel. Accepts:
@@ -83,7 +84,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 description: 'Sign in to the admin panel.',
                 body: 'Invalid credentials. <a href="/warden-gate">Try again</a>',
                 env: getEnv(),
-                umamiWebsiteId: process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75',
+                umamiWebsiteId: UMAMI_WEBSITE_ID,
+                umamiScriptUrl: UMAMI_SCRIPT_URL,
                 bodyAttrs: '',
             });
         }

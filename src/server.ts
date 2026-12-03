@@ -10,6 +10,7 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import { createAnalyticsRouter } from './routes/analytics.routes';
 import { createWardenRouter } from './routes/warden.routes';
+import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 
 dotenv.config();
 
@@ -110,7 +111,19 @@ export class ApiServer {
     }
 
     private getUmamiId(): string {
-        return process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75';
+        return UMAMI_WEBSITE_ID;
+    }
+
+    private getUmamiScriptUrl(): string {
+        return UMAMI_SCRIPT_URL;
+    }
+
+    /** Locals shared by every public view that includes partials/head.ejs. */
+    private umamiLocals(): { umamiWebsiteId: string, umamiScriptUrl: string } {
+        return {
+            umamiWebsiteId: this.getUmamiId(),
+            umamiScriptUrl: this.getUmamiScriptUrl(),
+        };
     }
 
     private getEnv(): string {
@@ -258,7 +271,7 @@ export class ApiServer {
                     content,
                     isError,
                     env: this.getEnv(),
-                    umamiWebsiteId: this.getUmamiId(),
+                    ...this.umamiLocals(),
                 });
             };
 
@@ -347,7 +360,7 @@ export class ApiServer {
                     description: 'The requested streamer is not part of the Washodo community list.',
                     body: `The requested streamer "${username}" is not part of the Washodo community list.`,
                     env: this.getEnv(),
-                    umamiWebsiteId: this.getUmamiId(),
+                    ...this.umamiLocals(),
                     bodyAttrs: '',
                 });
             }
@@ -378,7 +391,7 @@ export class ApiServer {
                     pageTitle: `${username} | Washodo Stream Status`,
                     description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
                     env: this.getEnv(),
-                    umamiWebsiteId: this.getUmamiId(),
+                    ...this.umamiLocals(),
                     bodyAttrs: ' data-loaded="true" data-route="streamer-detail"',
                     stats,
                     updatedNote,
@@ -400,7 +413,7 @@ export class ApiServer {
                     description: 'Something went wrong while rendering this page.',
                     body: 'An unexpected error occurred while loading this streamer.',
                     env: this.getEnv(),
-                    umamiWebsiteId: this.getUmamiId(),
+                    ...this.umamiLocals(),
                     bodyAttrs: '',
                 });
             }
@@ -430,7 +443,7 @@ export class ApiServer {
                     title: 'Washodo Stream Status | Who\'s Live?',
                     description: 'Track the live status of your favorite Washodo community streamers in one place.',
                     env: this.getEnv(),
-                    umamiWebsiteId: this.getUmamiId(),
+                    ...this.umamiLocals(),
                     bodyAttrs: ' data-loaded="true" data-route="status"',
                     stats,
                     updatedNote,
@@ -445,7 +458,7 @@ export class ApiServer {
                     description: 'Failed to fetch streamer status.',
                     body: 'An unexpected error occurred while loading the status page.',
                     env: this.getEnv(),
-                    umamiWebsiteId: this.getUmamiId(),
+                    ...this.umamiLocals(),
                     bodyAttrs: '',
                 });
             }
@@ -521,7 +534,7 @@ export class ApiServer {
         this.app.get('/discord-setup', async (req, res) => {
             res.render('discord-setup', {
                 env: this.getEnv(),
-                umamiWebsiteId: this.getUmamiId(),
+                ...this.umamiLocals(),
                 bodyAttrs: '',
             });
         });

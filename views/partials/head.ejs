@@ -3,7 +3,7 @@
 <title><%= title %></title>
 <meta name="description" content="<%= description %>">
 <link rel="icon" type="image/png" href="/favicon.png">
-<script defer src="https://beancounter.somewatson.com/script.js" data-website-id="<%= umamiWebsiteId %>"></script>
+<script defer src="<%= typeof umamiScriptUrl !== 'undefined' ? umamiScriptUrl : 'https://beancounter.somewatson.com/script.js' %>" data-website-id="<%= umamiWebsiteId %>"></script>
 
 <!-- Open Graph / Facebook -->
 <meta property="og:type" content="website">
