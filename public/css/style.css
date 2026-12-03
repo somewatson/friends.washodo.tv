@@ -883,11 +883,12 @@ img {
 
 .yt-shorts-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    grid-template-columns: repeat(5, 1fr);
     gap: 10px;
 }
 
 .yt-short {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 5px;

@@ -127,7 +127,7 @@ export class YouTubeClient {
         };
 
         const all = items.map(make).filter((r: any) => r.videoId);
-        return { latest: all[0] ?? null, shorts: all.filter((r: any) => r.isShort).slice(0, 3) };
+        return { latest: all[0] ?? null, shorts: all.filter((r: any) => r.isShort).slice(0, 5) };
     }
 
     async batchFetchChannelDetails(channelIds: string[]) {
