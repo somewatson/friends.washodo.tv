@@ -79,6 +79,51 @@ export class YouTubeClient {
         };
     }
 
+    /** ISO-8601 duration (PT#H#M#S) in total seconds, or null if unparseable. */
+    private static durationSeconds(iso?: string): number | null {
+        if (!iso) return null;
+        const m = iso.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+        if (!m) return null;
+        return (parseInt(m[1] || '0', 10) * 3600) + (parseInt(m[2] || '0', 10) * 60) + parseInt(m[3] || '0', 10);
+    }
+
+    /**
+     * The latest upload plus the most recent shorts (duration <= 60s) for a
+     * channel, from the uploads playlist. Two calls: playlistItems (recent 50)
+     * + one batched videos.list for durations/live detection.
+     */
+    async getLatestVideoAndShorts(uploadsPlaylistId: string): Promise<{ latest: any, shorts: any[] }> {
+        const playlist = await axios.get(`${this.baseUrl}/playlistItems`, {
+            params: { part: 'snippet,contentDetails', playlistId: uploadsPlaylistId, maxResults: 50, key: this.apiKey }
+        });
+        const items: any[] = playlist.data.items || [];
+        if (!items.length) return { latest: null, shorts: [] };
+
+        const ids = items.map((it: any) => it.snippet.resourceId.videoId).filter(Boolean).slice(0, 50);
+        const videos = await axios.get(`${this.baseUrl}/videos`, {
+            params: { part: 'snippet,contentDetails,liveStreamingDetails', id: ids.join(','), key: this.apiKey }
+        }).catch(() => null);
+        const byId = new Map<string, any>();
+        for (const v of ((videos?.data?.items || []) as any[])) byId.set(v.id, v);
+
+        const make = (it: any) => {
+            const v = byId.get(it.snippet.resourceId.videoId);
+            const secs = v ? YouTubeClient.durationSeconds(v.contentDetails?.duration) : null;
+            return {
+                videoId: it.snippet.resourceId.videoId,
+                title: it.snippet.title,
+                publishedAt: it.snippet.publishedAt,
+                url: `https://www.youtube.com/watch?v=${it.snippet.resourceId.videoId}`,
+                thumbnail: it.snippet.thumbnails.high?.url || it.snippet.thumbnails.default?.url,
+                isLive: !!v?.liveStreamingDetails,
+                isShort: secs !== null && secs <= 60,
+            };
+        };
+
+        const all = items.map(make).filter((r: any) => r.videoId);
+        return { latest: all[0] ?? null, shorts: all.filter((r: any) => r.isShort).slice(0, 3) };
+    }
+
     async batchFetchChannelDetails(channelIds: string[]) {
         // API allows up to 50 IDs per request
         const results = [];

@@ -30,8 +30,8 @@ function relativeTime(iso: string): string {
 }
 
 // Short-TTL cache for public-profile YouTube enrichment (description, video
-// count, newest upload). Keeps profile renders from hammering the YouTube API.
-const ytProfileCache = new Map<string, { at: number, details: any, latest: any }>();
+// count, newest upload, latest shorts). Keeps profile renders from hammering the YouTube API.
+const ytProfileCache = new Map<string, { at: number, details: any, data: { latest: any, shorts: any[] } }>();
 
 export class ApiServer {
     private app = express();
@@ -428,22 +428,26 @@ export class ApiServer {
                             let cached = ytProfileCache.get(ch.channel_id);
                             if (!cached || Date.now() - cached.at > 10 * 60 * 1000) {
                                 const details = await ytClient.fetchChannelDetails(ch.channel_id);
-                                cached = {
-                                    at: Date.now(),
-                                    details,
-                                    latest: details.uploadsPlaylistId ? await ytClient.getLatestVideo(details.uploadsPlaylistId) : null,
-                                };
+                                const data = details.uploadsPlaylistId
+                                    ? await ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId)
+                                    : { latest: null, shorts: [] };
+                                cached = { at: Date.now(), details, data };
                                 ytProfileCache.set(ch.channel_id, cached);
                                 if (ytProfileCache.size > 100) ytProfileCache.clear();
                             }
                             ch.description = cached.details.description || '';
                             ch.videoCount = cached.details.videoCount || 0;
                             ch.subscriberCount = cached.details.subscriberCount || 0;
-                            ch.latestVideo = cached.latest;
-                            if (ch.latestVideo?.publishedAt) {
-                                ch.latestVideo.publishedLabel = new Date(ch.latestVideo.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-                                ch.latestVideo.publishedRelative = relativeTime(ch.latestVideo.publishedAt);
-                            }
+                            ch.latestVideo = cached.data.latest;
+                            ch.shorts = cached.data.shorts || [];
+                            const stamp = (v: any) => {
+                                if (v?.publishedAt) {
+                                    v.publishedLabel = new Date(v.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+                                    v.publishedRelative = relativeTime(v.publishedAt);
+                                }
+                            };
+                            stamp(ch.latestVideo);
+                            for (const s of ch.shorts) stamp(s);
                         } catch { /* keep static data */ }
                     }));
                 }

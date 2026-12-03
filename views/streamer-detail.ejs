@@ -66,6 +66,20 @@
                                                     <span class="yt-latest-date"><%= ch.latestVideo.publishedLabel || '' %><% if (ch.latestVideo.publishedRelative) { %> · <%= ch.latestVideo.publishedRelative %><% } %></span>
                                                 </span>
                                             </a>
+                                            <% if (ch.shorts && ch.shorts.length) { %>
+                                            <div class="yt-shorts">
+                                                <span class="yt-shorts-label">Latest shorts</span>
+                                                <% ch.shorts.forEach(function (s) { %>
+                                                <a href="<%= s.url %>" target="_blank" class="yt-short">
+                                                    <% if (s.thumbnail) { %><img src="<%= s.thumbnail %>" alt="" loading="lazy"><% } %>
+                                                    <span class="yt-short-info">
+                                                        <span class="yt-short-title"><%= s.title %></span>
+                                                        <span class="yt-short-date"><%= s.publishedLabel || '' %><% if (s.publishedRelative) { %> · <%= s.publishedRelative %><% } %></span>
+                                                    </span>
+                                                </a>
+                                                <% }) %>
+                                            </div>
+                                            <% } %>
                                         </div>
                                         <% } %>
                                     </div>
@@ -79,7 +93,10 @@
                             <div class="links-grid">
                                 <% links.forEach(function (l) { %>
                                     <a href="<%= l.url %>" target="_blank" rel="noopener" class="social-link-card" data-link-type="other">
-                                        <% if (l.icon_url) { %><img src="<%= l.icon_url %>" alt="" class="social-link-icon" loading="lazy"><% } else { %><span class="social-link-icon social-link-fallback" aria-hidden="true">🔗</span><% } %>
+                                        <span class="social-link-icon-wrap">
+                                            <% if (l.icon_url) { %><img src="<%= l.icon_url %>" alt="" class="social-link-icon" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';"><% } %>
+                                            <span class="social-link-icon social-link-fallback" aria-hidden="true">🔗</span>
+                                        </span>
                                         <span class="social-link-body">
                                             <span class="social-link-title"><%= l.title || l.label %></span>
                                             <% if (l.description) { %><span class="social-link-desc"><%= l.description %></span><% } %>

@@ -40,9 +40,14 @@ export async function fetchLinkMetadata(rawUrl: string): Promise<LinkMetadata | 
 
         const metaContent = (names: string[]): string | undefined => {
             for (const name of names) {
-                const re = new RegExp(`<meta[^>]+(?:property|name)=["']${name}["'][^>]*content=["']([^"']*)["']`, 'i');
-                const m = html.match(re);
-                if (m && m[1]) return decodeEntities(m[1]).trim();
+                const find = new RegExp(`<meta[^>]*\\b(?:property|name)\\s*=\\s*["']${name}["'][^>]*>`, 'i');
+                const tag = html.match(find)?.[0]
+                    || html.match(new RegExp(`<meta[^>]*\\bcontent\\s*=\\s*["'][^"]*["'][^>]*\\b(?:property|name)\\s*=\\s*["']${name}["'][^>]*>`, 'i'))?.[0];
+                if (!tag) continue;
+                // Quote-tolerant: only exclude the SAME quote char that opens the value.
+                const cm = tag.match(/content\s*=\s*("([^"]*)"|'([^']*)')/i);
+                const value = cm ? (cm[2] !== undefined ? cm[2] : cm[3]) : undefined;
+                if (value && value.trim()) return decodeEntities(value).trim();
             }
             return undefined;
         };
@@ -57,10 +62,20 @@ export async function fetchLinkMetadata(rawUrl: string): Promise<LinkMetadata | 
             try { imageUrl = new URL(image, url).toString(); } catch { imageUrl = null; }
         }
 
+        // Favicon: prefer the site's own <link rel="icon"> (resolved), else
+        // the conventional /favicon.ico. No third-party favicon service.
+        const iconMatch = html.match(/<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]*href=["']([^"']+)["']/i)
+            || html.match(/<link[^>]+href=["']([^"']+)["'][^>]*rel=["'][^"']*icon[^"']*["']/i);
+        let iconUrl: string | null = null;
+        if (iconMatch && iconMatch[1]) {
+            try { iconUrl = new URL(iconMatch[1], url).toString(); } catch { iconUrl = null; }
+        }
+        if (!iconUrl) iconUrl = `${url.origin}/favicon.ico`;
+
         return {
             title: title || null,
             description: description || null,
-            iconUrl: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=64`,
+            iconUrl,
             imageUrl,
         };
     } catch {
