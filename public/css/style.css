@@ -588,6 +588,37 @@ img {
     padding: 0 var(--spacing-gutter);
 }
 
+.profile-stat-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.profile-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.78rem;
+    color: var(--color-on-surface-variant);
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    padding: 3px 10px;
+    border-radius: 100px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.profile-pill b {
+    font-weight: 700;
+}
+
+.profile-pill-yt {
+    background: #ffe4f6;
+    border-color: #f6c9e5;
+    color: var(--color-secondary);
+}
+
 .detail-stats .stat-item {
     flex: 1 1 240px;
     max-width: 340px;
