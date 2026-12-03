@@ -33,7 +33,6 @@
                 <div class="detail-title"><%= streamTitle %></div>
                 <% if (tagline) { %><div class="detail-tagline"><%= tagline %></div><% } %>
                 <div class="detail-actions">
-                    <a href="<%= twitchUrl %>" target="_blank" class="detail-watch-button">Watch on Twitch</a>
                     <a href="<%= twitchUrl %>" target="_blank" class="detail-follow-button"><%- include('partials/twitch-icon', { size: 18, color: '#fff' }) %> Follow on Twitch</a>
                 </div>
             </div>
