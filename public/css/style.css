@@ -651,7 +651,7 @@ img {
 .detail-links {
     margin-top: var(--spacing-lg);
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
     gap: var(--spacing-lg);
     padding: var(--spacing-lg);
     background: var(--color-surface-container);
@@ -882,6 +882,15 @@ img {
 
     .detail-username {
         font-size: 1.7rem;
+    }
+
+    .stat,
+    .stat-youtube {
+        font-size: 0.78rem;
+    }
+
+    .stat-youtube {
+        padding: 2px 8px;
     }
 
     .streamer-detail {

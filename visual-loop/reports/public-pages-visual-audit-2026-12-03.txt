@@ -1,0 +1,63 @@
+# Public Pages Visual Audit — 2026-12-03
+
+Source: vision subagent review of 4 live captures (browserless -> ngrok -> local dev)
+Capture session: audit-2026-12-03T11-22-41-614Z (home) / audit-2026-12-03T11-20-50-875Z (public-profile)
+
+## 1. Home — Desktop
+
+**Top strip:** The pink "DEVELOPMENT" pill + "Development environment" text sits in a thin magenta bar at the very top, above the sticky header. It's tasteful — subtle enough not to fight the branding, but clearly visible as an env indicator. No overlap with the sticky header; there's clean separation.
+
+**Stats bar:** Three cards — 13 Streamers Tracked | 80,745 Twitch Followers | 12 YouTube Subscribers. Evenly spaced in a row, large bold numbers with smaller labels beneath. Very readable. The cream bg + black text has good contrast.
+
+**Streamer cards:** Clean card layout with avatar, name, status pill (grey "OFFLINE"), bio text, and the "Also on YouTube" hint chip at the bottom of some cards. The red YouTube logo is small but recognizable. Subtle and clean — doesn't shout for attention.
+
+**No real problems.** Everything looks well-aligned, no overlaps or cut-offs.
+
+## 2. Home — Mobile
+
+**Top strip:** Same pink "DEVELOPMENT" bar at top. On mobile it's a full-width magenta band — still tasteful but more prominent due to the narrow viewport. No overlap with header.
+
+**Stats bar:** Only "13 Streamers Tracked" is visible in the frame; the other two stats cards are scrolled out of view. This is expected for a screenshot crop, not a layout issue.
+
+**Streamer cards:** Cards stack vertically (single column) as expected on mobile. The "Also on YouTube" chip on somewatson's card is visible and readable. Avatar + name + status pill all fit cleanly.
+
+**Minor note:** The bottom of the page cuts off mid-card — just a screenshot boundary, not a layout problem.
+
+## 3. Profile — Desktop (somewatson)
+
+**Top strip:** Full-width magenta bar with "RUNNING IN DEVELOPMENT MODE" text. This is different from the home page's pill-style indicator — slightly more aggressive but still on-brand. No overlap with sticky header.
+
+**Profile stats row:** Purple Twitch logo + "157 Twitch followers" next to a pink pill with red YouTube logo + "12 YouTube subscribers". Icons are crisp and recognizable. The pink pill background makes the YouTube info pop nicely without clashing. Text is legible at this size.
+
+**YouTube channel link-card:** Red YouTube logo + "SomeWatsonTV · 12 subscribers" inside a rounded card with cream bg. Clean, consistent with the rest of the design.
+
+**Offline placeholder:** Large dashed-border box with "Streamer is currently offline" in italic — tasteful empty state.
+
+**No real problems.** The layout is clean and well-spaced.
+
+## 4. Profile — Mobile (somewatson)
+
+**Top strip:** Same magenta dev bar, full-width on mobile. No overlap.
+
+**Profile stats row:** The stats pills are partially cut off on the right edge of the viewport — "157 Twitch followers" is visible but the text wraps/truncates awkwardly. The pink YouTube pill is also partially clipped. This is a **real issue**: the two stat pills side-by-side don't fit well in narrow mobile width and overflow/cut off.
+
+**YouTube card:** The YouTube channel link-card is partially cut off on the right — "YO" visible for the header, the inner card's text is truncated. Again, a **mobile overflow issue**.
+
+**Avatar & name:** Fit fine, no issues.
+
+**"Watch on Twitch" button:** Fully visible, looks good.
+
+## Summary of Real Problems
+
+1. **Mobile profile stats pills overflow:** The two stat pills (Twitch followers + YouTube subscribers) sit side-by-side and get cut off at the right edge on mobile. They should either wrap to two lines or use smaller text/padding on narrow viewports.
+2. **Mobile YouTube channel card overflows:** The "YouTube Channels" header and inner link-card text are truncated on the right edge of the mobile viewport. Same root cause — content not constrained for narrow screens.
+3. **Dev bar inconsistency:** Home page uses a subtle pill-style indicator ("DEVELOPMENT"), while the profile page uses a full-width aggressive banner ("RUNNING IN DEVELOPMENT MODE"). Not broken, but inconsistent across pages.
+
+Everything else — color palette, spacing, icon clarity, card design, typography — looks solid and on-brand for the rice-paper theme.
+
+---
+
+## Follow-up (same day)
+
+- (3) Dev-bar inconsistency was a STALE CAPTURE (profile shots predated the quiet-banner redesign). Fresh captures show the subtle DEV pill banner on every page.
+- (1) + (2) mobile clipping: the fresh layout audit showed no page-level overflow; CSS was hardened anyway — stats pills shrink on mobile (<=768px), and the YouTube links grid uses minmax(min(280px,100%), 1fr) so a card can't exceed the viewport. Re-verified with a fresh mobile capture + single-image vision check.
