@@ -8,8 +8,6 @@
     <%- include('partials/header') %>
 
     <main class="page-content">
-        <%- include('partials/stats-bar', { stats, updatedNote }) %>
-
         <div class="streamer-detail">
             <div class="detail-header">
                 <img src="<%= profilePic %>" class="detail-profile-pic" alt="<%= username %>'s avatar">
@@ -34,7 +32,10 @@
             <div class="detail-body">
                 <div class="detail-title"><%= streamTitle %></div>
                 <% if (tagline) { %><div class="detail-tagline"><%= tagline %></div><% } %>
-                <a href="<%= twitchUrl %>" target="_blank" class="detail-watch-button">Watch on Twitch</a>
+                <div class="detail-actions">
+                    <a href="<%= twitchUrl %>" target="_blank" class="detail-watch-button">Watch on Twitch</a>
+                    <a href="<%= twitchUrl %>" target="_blank" class="detail-follow-button"><%- include('partials/twitch-icon', { size: 16 }) %> Follow on Twitch</a>
+                </div>
             </div>
 
             <% if ((youtubeChannels && youtubeChannels.length) || (links && links.length)) { %>
@@ -53,6 +54,7 @@
                                                     <% if (ch.subscriberCount) { %><span><%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %>
                                                     <% if (ch.videoCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
                                                 </div>
+                                                <a href="<%= ch.url %>?sub_confirmation=1" target="_blank" class="yt-subscribe"><%- include('partials/youtube-icon', { size: 14 }) %> Subscribe</a>
                                                 <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
                                             </div>
                                         </div>

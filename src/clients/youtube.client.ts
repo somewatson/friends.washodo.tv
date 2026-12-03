@@ -123,13 +123,15 @@ export class YouTubeClient {
                 isLive: !!v?.liveStreamingDetails,
                 isShort: (secs !== null && secs <= 180) || (secs === null && portrait === true),
                 viewCount: Number(v?.statistics?.viewCount) || 0,
+                available: !!v,
             };
         };
 
-        const all = items.map(make).filter((r: any) => r.videoId);
-        // 'Newest upload' should be a real video (shorts live in the shorts
-        // shelf); fall back to the newest item if everything is a short.
-        const latest = all.find((r: any) => !r.isShort) ?? all[0] ?? null;
+        // Only consider videos the API actually returned (unlisted/removed ones
+        // never confirm here). 'Newest upload' = a real video: skip shorts AND
+        // lives (an ended live isn't a profile video), else hide the card.
+        const all = items.map(make).filter((r: any) => r.videoId && r.available);
+        const latest = all.find((r: any) => !r.isShort && !r.isLive) ?? all.find((r: any) => !r.isShort) ?? null;
 
         // Shorts: prefer the channel's /shorts tab (the real shorts source),
         // fall back to the uploads-playlist heuristic (<= 3 min) if the scrape
