@@ -1,29 +1,25 @@
 /**
  * Visual-loop orchestrator (current architecture).
  *
- * No local tunnel needed: the target app is the deployed (public) instance and
- * the browser is the remote Browserless instance. The script:
- *   1. Discovers admin pages from GET /api/visual-loop/routes.
- *   2. Connects to Browserless over CDP.
- *   3. Logs into the warden admin once per viewport context.
- *   4. For every route x viewport: navigates, waits for body[data-loaded="true"],
- *      verifies body[data-route] matches the expected route (handshake), and
- *      saves a full-page PNG, a viewport PNG and the rendered HTML.
+ * Browserless (remote Chrome) -> the deployed/published app (via APP_URL;
+ * commonly the ngrok tunnel to the local dev instance). No local tunnel.
  *
- * Storage: visual-loop/screenshots/audit-<ts>/<route>/<viewport>/* plus a
- * `latest/` mirror of the last successful run.
+ * Perf notes (kept on purpose):
+ * - ONE browser session + ONE warden login per audit, with a page per viewport
+ *   sharing the same authenticated context (CDP metrics override per page).
+ * - Viewports are captured in PARALLEL for each route.
+ * - ensureLoaded() polls body[data-loaded="true"] on a SHORT interval and
+ *   fails fast (~6s), including a page-state reason (title/URL/text) so a bad
+ *   render is diagnosed instead of waiting 20s and killing the browserless
+ *   session (which causes the 'Target page closed' reconnect churn).
+ * - Rolling retention: newest MAX_SESSIONS audit sessions are kept (default 12).
  *
- * Env (root .env):
- *   APP_URL            public base URL (default: https://washodofriends.somewatson.com)
- *   BROWSERLESS_URL    browserless base URL (default: http://192.168.1.166:3500)
- *   BROWSERLESS_TOKEN  browserless API token (required)
- *   ADMIN_USERNAME     warden admin username (required for warden routes)
- *   ADMIN_PASSWORD     warden admin password
- *   TEST_USERNAME      a tracked streamer used for the public profile capture
+ * Env (root .env): APP_URL, BROWSERLESS_URL, BROWSERLESS_TOKEN, ADMIN_USERNAME,
+ * ADMIN_PASSWORD, TEST_USERNAME, MAX_SESSIONS (optional).
  *
  * Usage:
  *   node visual-loop/local-capture.js                 # full audit
- *   node visual-loop/local-capture.js streamers       # single route (name from manifest)
+ *   node visual-loop/local-capture.js warden-streamers  # single route (manifest name)
  */
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -36,6 +32,9 @@ const BROWSERLESS_TOKEN = process.env.BROWSERLESS_TOKEN || '';
 const ADMIN_USER = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASSWORD || 'password';
 const TEST_USERNAME = process.env.TEST_USERNAME || 'washodo';
+const MAX_SESSIONS = parseInt(process.env.MAX_SESSIONS || '12', 10);
+const LOAD_TIMEOUT_MS = 6000;
+const MAX_ATTEMPTS = 3;
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1920, height: 1080 },
@@ -44,7 +43,6 @@ const VIEWPORTS = [
   { name: 'mobile', width: 375, height: 667 },
 ];
 
-// Public (non-warden) pages, captured without auth.
 const CORE_ROUTES = [
   { name: 'home', path: '/', dataRoute: 'status' },
   { name: 'public-profile', path: `/streamer/${TEST_USERNAME}`, dataRoute: 'streamer-detail' },
@@ -53,21 +51,18 @@ const CORE_ROUTES = [
 const SCREENSHOT_ROOT = path.join(__dirname, 'screenshots');
 
 function browserlessWs() {
-  // Scheme matches the broker: https -> wss (ngrok terminates TLS), http -> ws
-  // (plain browserless over the LAN has no TLS on its own port).
+  // https -> wss (ngrok terminates TLS), http -> ws (LAN has no TLS of its own).
   return BROWSERLESS_URL.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://') + `?token=${BROWSERLESS_TOKEN}`;
 }
 
-function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function discoverWardenRoutes() {
   const res = await fetch(`${APP_URL}/api/visual-loop/routes`);
   if (!res.ok) throw new Error(`Route manifest returned HTTP ${res.status}`);
   const manifest = await res.json();
-  // 'warden-dashboard' is a redirect alias for /warden/streamers; skip it to
-  // avoid a duplicate capture (its data-route would be warden-streamers).
   return Object.entries(manifest || {})
-    .filter(([name]) => name !== 'warden-dashboard')
+    .filter(([name]) => name !== 'warden-dashboard') // redirect alias for /warden/streamers
     .map(([name, routePath]) => ({
       name,
       path: String(routePath),
@@ -89,10 +84,23 @@ async function login(page) {
   }
 }
 
-// Wait for the server-rendered page to be ready, then verify the route handshake.
+// Fast, diagnostic load check: poll for body[data-loaded="true"] on a short
+// interval; on timeout, report the actual page state instead of a bare timeout.
 async function ensureLoaded(page, expectedDataRoute) {
-  await page.waitForSelector('body[data-loaded="true"]', { timeout: 20000 });
-  await sleep(400); // let images/fonts settle
+  const deadline = Date.now() + LOAD_TIMEOUT_MS;
+  for (;;) {
+    const ready = await page.evaluate(() => Boolean(document.body && document.body.getAttribute('data-loaded') === 'true')).catch(() => false);
+    if (ready) break;
+    if (Date.now() > deadline) {
+      const state = await page.evaluate(() => ({
+        title: document.title,
+        url: location.pathname,
+        text: (document.body && document.body.innerText || '').slice(0, 90).replace(/\s+/g, ' '),
+      })).catch(() => ({ title: '?', url: '?', text: 'page unavailable' }));
+      throw new Error(`not loaded (${LOAD_TIMEOUT_MS}ms); url=${state.url}, title=${state.title}, text="${state.text}"`);
+    }
+    await sleep(300);
+  }
   const actual = await page.evaluate(() => document.body.getAttribute('data-route'));
   if (expectedDataRoute && actual !== expectedDataRoute) {
     throw new Error(`Route handshake mismatch: expected data-route="${expectedDataRoute}", got "${actual}"`);
@@ -109,28 +117,34 @@ async function applyViewport(page, vp) {
   });
 }
 
-function saveArtifacts(baseDir, routeName, vpName, page) {
+async function saveArtifacts(baseDir, routeName, vpName, page) {
   const dir = path.join(baseDir, routeName, vpName);
   fs.mkdirSync(dir, { recursive: true });
-
   const base = `${routeName}-${vpName}`;
-  const fullPage = path.join(dir, `${base}.png`);
-  const viewportShot = path.join(dir, `${base}-viewport.png`);
-  const html = path.join(dir, `${base}.html`);
-
-  return Promise.all([
-    page.screenshot({ path: fullPage, fullPage: true }),
-    page.screenshot({ path: viewportShot, fullPage: false }),
-    page.content().then((c) => fs.writeFileSync(html, c)),
-  ]).then(() => ({ fullPage, viewportShot, html }));
+  await Promise.all([
+    page.screenshot({ path: path.join(dir, `${base}.png`), fullPage: true }),
+    page.screenshot({ path: path.join(dir, `${base}-viewport.png`), fullPage: false }),
+    page.content().then((c) => fs.writeFileSync(path.join(dir, `${base}.html`), c)),
+  ]);
+  return path.join(dir, `${base}.png`);
 }
 
 function mirrorLatest(dir, routeName, vpName) {
   const src = path.join(dir, routeName, vpName);
   const latest = path.join(SCREENSHOT_ROOT, 'latest', routeName, vpName);
   fs.mkdirSync(latest, { recursive: true });
-  for (const f of fs.readdirSync(src)) {
-    fs.copyFileSync(path.join(src, f), path.join(latest, f));
+  for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(latest, f));
+}
+
+function pruneSessions() {
+  if (!fs.existsSync(SCREENSHOT_ROOT)) return;
+  const sessions = fs.readdirSync(SCREENSHOT_ROOT)
+    .filter((d) => /^audit-/.test(d))
+    .sort()
+    .reverse();
+  for (const old of sessions.slice(MAX_SESSIONS)) {
+    fs.rmSync(path.join(SCREENSHOT_ROOT, old), { recursive: true, force: true });
+    console.log(`   🧹 Pruned old session: ${old}`);
   }
 }
 
@@ -146,116 +160,111 @@ function mirrorLatest(dir, routeName, vpName) {
   const targetArg = process.argv[2];
   if (targetArg) {
     routes = routes.filter((r) => r.name === targetArg);
-    if (routes.length === 0) {
+    if (!routes.length) {
       console.error(`❌ Unknown route "${targetArg}". Options: ${['home', 'public-profile', ...wardenRoutes.map((r) => r.name)].join(', ')}`);
       process.exit(1);
     }
     console.log(`🎯 Targeted audit: ${targetArg}`);
   }
-
   console.log(`🚀 Visual audit -> ${APP_URL}`);
-  console.log(`   Routes: ${routes.map((r) => r.name).join(', ')}`);
+  console.log(`   Routes: ${routes.map((r) => r.name).join(', ')} · viewports: ${VIEWPORTS.map((v) => v.name).join('+')} (parallel)`);
 
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const baseDir = path.join(SCREENSHOT_ROOT, `audit-${ts}`);
+  pruneSessions();
 
-  // Rolling retention: keep the newest MAX_SESSIONS audit sessions and prune the
-  // rest, so screenshots never pile up unbounded on disk. MAX_SESSIONS is
-  // configurable via env (default 12).
-  const MAX_SESSIONS = parseInt(process.env.MAX_SESSIONS || '12', 10);
-  (function pruneSessions() {
-    if (!fs.existsSync(SCREENSHOT_ROOT)) return;
-    const sessions = fs.readdirSync(SCREENSHOT_ROOT)
-      .filter((d) => /^audit-/.test(d))
-      .sort()
-      .reverse(); // newest first (timestamps sort lexically = chronologically)
-    for (const old of sessions.slice(MAX_SESSIONS)) {
-      fs.rmSync(path.join(SCREENSHOT_ROOT, old), { recursive: true, force: true });
-      console.log(`   🧹 Pruned old session: ${old}`);
-    }
-  })();
-
+  // ---- session management: one browser, one authenticated context, page per viewport ----
   let browser = null;
+  let context = null;
+  const pages = new Map(); // vp.name -> page
+
+  async function buildSession() {
+    if (browser) await browser.close().catch(() => {});
+    browser = await chromium.connectOverCDP(browserlessWs());
+    context = await browser.newContext({ userAgent: 'WashodoWard-VisualLoop-Bot/1.0' });
+    await context.setExtraHTTPHeaders({
+      'Cache-Control': 'no-cache',
+      'ngrok-skip-browser-warning': 'true',
+    });
+    const hasWarden = routes.some((r) => r.requireAuth);
+    if (hasWarden) {
+      const p = await context.newPage();
+      await login(p);
+      await p.close();
+    }
+    pages.clear();
+    await Promise.all(VIEWPORTS.map(async (vp) => {
+      const page = await context.newPage();
+      await applyViewport(page, vp);
+      pages.set(vp.name, page);
+    }));
+  }
+
   let failed = 0;
   let captured = 0;
 
-  const connect = () => chromium.connectOverCDP(browserlessWs());
+  async function captureAttempt(route, vp) {
+    const page = pages.get(vp.name);
+    await page.goto(`${APP_URL}${route.path}`, { waitUntil: 'domcontentloaded' });
+    await ensureLoaded(page, route.dataRoute);
+    const file = await saveArtifacts(baseDir, route.name, vp.name, page);
+    mirrorLatest(baseDir, route.name, vp.name);
+    captured += 1;
+    console.log(`   ✅ ${route.name} [${vp.name}] (${file.split('/').slice(-3).join('/')})`);
+  }
 
-  for (const vp of VIEWPORTS) {
-    console.log(`\n📐 Viewport: ${vp.name} (${vp.width}x${vp.height})`);
-    let context = null;
-    try {
-      if (!browser) browser = await connect();
-      context = await browser.newContext({
-        viewport: { width: vp.width, height: vp.height },
-        userAgent: 'WashodoWard-VisualLoop-Bot/1.0',
-      });
-      await context.setExtraHTTPHeaders({
-        'Cache-Control': 'no-cache',
-        // Lets the browser through ngrok's interstitial so captures hit the app
-        // (also avoids loading ngrok's interstitial assets - saves bandwidth).
-        'ngrok-skip-browser-warning': 'true',
-      });
-      let page = await context.newPage();
-      await applyViewport(page, vp);
+  const isSessionGone = (err) => /closed|Target|connection/i.test(String((err && err.message) || err));
 
-      const hasWarden = routes.some((r) => r.requireAuth);
-      if (hasWarden) await login(page);
+  console.log('   🔌 Connecting to browserless and logging in...');
+  await buildSession();
 
-      for (const route of routes) {
-        let attempts = 0;
-        const maxAttempts = 3;
-        for (;;) {
-          attempts += 1;
+  // A route rendered across all viewports, with per-(route,vp) retries and a
+  // single session rebuild on connection loss.
+  for (const route of routes) {
+    const vps = VIEWPORTS.map((vp) => ({ vp, failedReasons: [] }));
+    let rebuilt = false;
+
+    for (let round = 0; round < 2; round++) {
+      const pending = vps.filter((x) => !x.done);
+      if (!pending.length) break;
+
+      await Promise.all(pending.map(async (x) => {
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
           try {
-            await page.goto(`${APP_URL}${route.path}`, { waitUntil: 'domcontentloaded' });
-            await ensureLoaded(page, route.dataRoute);
-            const saved = await saveArtifacts(baseDir, route.name, vp.name, page);
-            mirrorLatest(baseDir, route.name, vp.name);
-            captured += 1;
-            console.log(`   ✅ ${route.name} [${vp.name}] (${saved.fullPage.split('/').slice(-3).join('/')})`);
-            break;
+            await captureAttempt(route, x.vp);
+            x.done = true;
+            return;
           } catch (err) {
-            const msg = String(err && err.message || err);
-            console.error(`   ❌ ${route.name} [${vp.name}] attempt ${attempts}/${maxAttempts}: ${msg.slice(0, 200)}`);
-            if (msg.includes('closed') || msg.includes('Target')) {
-              console.log('   ♻️ Browser session lost — reconnecting...');
-              try { if (browser) await browser.close().catch(() => { /* already gone */ }); } catch {}
-              browser = null;
-              context = null;
-              try {
-                browser = await connect();
-                context = await browser.newContext({
-                  viewport: { width: vp.width, height: vp.height },
-                  userAgent: 'WashodoWard-VisualLoop-Bot/1.0',
-                });
-                const newPage = await context.newPage();
-                await context.setExtraHTTPHeaders({
-                  'Cache-Control': 'no-cache',
-                  'ngrok-skip-browser-warning': 'true',
-                });
-                await applyViewport(newPage, vp);
-                if (route.requireAuth) await login(newPage);
-                page = newPage;
-              } catch (re) {
-                console.error(`   ♻️ Reconnect failed: ${re.message}`);
-                break;
-              }
+            const msg = String((err && err.message) || err).slice(0, 160);
+            if (!isSessionGone(err)) {
+              // Hard failure (render/handshake problem) - retry same session.
+              console.log(`   ⚠️ ${route.name} [${x.vp.name}] attempt ${attempt}/${MAX_ATTEMPTS}: ${msg}`);
+              if (attempt < MAX_ATTEMPTS) await sleep(1200);
+              continue;
             }
-            if (attempts >= maxAttempts) {
-              failed += 1;
-              break;
-            }
-            await sleep(1500);
+            x.sessionLost = true;
+            console.log(`   ♻️ ${route.name} [${x.vp.name}] session lost: ${msg}`);
+            return; // handled at the round level (rebuild once)
           }
         }
+        x.failedReasons.push('max attempts');
+      }));
+
+      if (!pending.some((x) => x.sessionLost) || rebuilt) break;
+
+      console.log('   ♻️ Rebuilding browser session (one login) and retrying...');
+      try {
+        await buildSession();
+        rebuilt = true;
+      } catch (err) {
+        console.error(`   ♻️ Session rebuild failed: ${err.message}`);
+        break;
       }
-    } catch (err) {
-      failed += 1;
-      console.error(`   ❌ Viewport ${vp.name} failed: ${(err && err.message) || err}`);
-    } finally {
-      if (context) await context.close().catch(() => {});
+      // Reset the pending items' states for a clean retry round.
+      for (const x of pending) x.sessionLost = undefined;
     }
+
+    for (const x of vps) if (!x.done) { failed += 1; }
   }
 
   if (browser) await browser.close().catch(() => {});
