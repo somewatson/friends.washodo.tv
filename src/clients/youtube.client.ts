@@ -108,9 +108,12 @@ export class YouTubeClient {
 
         const make = (it: any) => {
             const v = byId.get(it.snippet.resourceId.videoId);
+            // CAUTION: the API returns 16:9 (e.g. 320x180) thumbnails even for
+            // shorts, so a landscape ratio does NOT rule a video out. Duration
+            // <= 60s is the reliable short signal; portrait ratio is only a
+            // fallback when the duration is unavailable.
             const th = v?.snippet?.thumbnails?.medium || v?.snippet?.thumbnails?.default || v?.snippet?.thumbnails?.high;
-            let portrait: boolean | null = null;
-            if (th && th.width && th.height) portrait = th.height > th.width * 1.2;
+            const portrait = th && th.width && th.height ? th.height > th.width * 1.2 : null;
             const secs = v ? YouTubeClient.durationSeconds(v.contentDetails?.duration) : null;
             return {
                 videoId: it.snippet.resourceId.videoId,
@@ -119,7 +122,7 @@ export class YouTubeClient {
                 url: `https://www.youtube.com/watch?v=${it.snippet.resourceId.videoId}`,
                 thumbnail: it.snippet.thumbnails.high?.url || it.snippet.thumbnails.default?.url,
                 isLive: !!v?.liveStreamingDetails,
-                isShort: portrait === true || (portrait !== false && secs !== null && secs <= 60),
+                isShort: (secs !== null && secs <= 60) || (secs === null && portrait === true),
             };
         };
 
