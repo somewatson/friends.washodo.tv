@@ -10,7 +10,7 @@ HTML, and the agent audits them.
 [ dev machine: npm run dev on :4000 ]
         │  (optionally)
         ▼ ngrok tunnel
-https://waving-refinance-seltzer.ngrok-free.dev   ← public entry to the local instance
+https://<your-tunnel>.ngrok-free.dev                ← public entry to the local instance (APP_URL env)
         ▲
 [ browserless 192.168.1.166:3500 ] ──(CDP wss)── [ local-capture.js / verify-connection.js ]
         ▲
