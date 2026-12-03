@@ -76,6 +76,7 @@ function browserlessWs() {
   try {
     browser = await chromium.connectOverCDP(browserlessWs());
     const context = await browser.newContext({ userAgent: 'WashodoWard-VisualLoop-Verify/1.0' });
+    await context.setExtraHTTPHeaders({ 'ngrok-skip-browser-warning': 'true' });
     const page = await context.newPage();
 
     const cdp = await context.newCDPSession(page);
@@ -92,6 +93,7 @@ function browserlessWs() {
         no('ADMIN_USERNAME/ADMIN_PASSWORD not set in .env (needed for --login)');
       } else {
         const ctx = await browser.newContext({ userAgent: 'WashodoWard-VisualLoop-Verify/1.0' });
+        await ctx.setExtraHTTPHeaders({ 'ngrok-skip-browser-warning': 'true' });
         const pg = await ctx.newPage();
         await pg.goto(`${APP_URL}/warden-gate`, { waitUntil: 'domcontentloaded' });
         await pg.fill('input[name="username"]', ADMIN_USER);

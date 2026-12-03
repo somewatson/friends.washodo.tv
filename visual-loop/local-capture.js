@@ -172,7 +172,12 @@ function mirrorLatest(dir, routeName, vpName) {
         viewport: { width: vp.width, height: vp.height },
         userAgent: 'WashodoWard-VisualLoop-Bot/1.0',
       });
-      await context.setExtraHTTPHeaders({ 'Cache-Control': 'no-cache' });
+      await context.setExtraHTTPHeaders({
+        'Cache-Control': 'no-cache',
+        // Lets the browser through ngrok's interstitial so captures hit the app
+        // (also avoids loading ngrok's interstitial assets - saves bandwidth).
+        'ngrok-skip-browser-warning': 'true',
+      });
       let page = await context.newPage();
       await applyViewport(page, vp);
 
@@ -207,6 +212,10 @@ function mirrorLatest(dir, routeName, vpName) {
                   userAgent: 'WashodoWard-VisualLoop-Bot/1.0',
                 });
                 const newPage = await context.newPage();
+                await context.setExtraHTTPHeaders({
+                  'Cache-Control': 'no-cache',
+                  'ngrok-skip-browser-warning': 'true',
+                });
                 await applyViewport(newPage, vp);
                 if (route.requireAuth) await login(newPage);
                 page = newPage;

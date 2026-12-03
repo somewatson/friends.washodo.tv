@@ -86,6 +86,15 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
 - **Suite is currently green**: `npm test` (full suite) should pass 47/47. Note: console ERROR/stack lines during the run are *expected* — several tests deliberately trigger error paths (unauthorized webhooks, rate limits, failed YouTube fetches) to assert handling. If a test fails, read the test + its target source to diagnose; don't run `npx jest <file>` (not allow-listed in the permission config).
 - **Mocking note**: `TwitchClient.request()` calls axios **functionally** (`axios({ url, ... })`), not `axios.get()`/`axios.post()` — mock the callable `mockedAxios.mockResolvedValueOnce(...)` for endpoint responses and `mockedAxios.post` only for the OAuth token call. Also remember `getLiveStreamers()` issues *two* requests: `/helix/streams` then `/helix/users`.
 
+## 🌐 Visual Loop — Browserless & ngrok (best practices)
+- **Browserless** = `http://192.168.1.166:3500` (Docker on the LAN server, token in `.env`). Reach it **directly over the LAN — never through ngrok**.
+- **ngrok is metered** (bandwidth + connection caps on free plans). Treat tunnel traffic as precious:
+  - Prefer non-tunnel targets: deployed staging (`https://washodofriends.somewatson.com`) or browserless→app over the LAN. Only use the ngrok tunnel when the target is a local-only instance unreachable any other way.
+  - Batch audits into a single run; **never poll or loop** screenshots/requests. Keep the visual-loop's retry caps low.
+  - Reuse **one long-lived tunnel** (ideally a stable reserved domain) instead of spinning one up per run; tear it down when done.
+  - Always send `ngrok-skip-browser-warning: true` so captures hit the app, not ngrok's interstitial (also avoids loading its assets).
+- **Audits**: `node visual-loop/verify-connection.js [--login]` to probe the chain; `node visual-loop/local-capture.js [route]` for captures (route discovery via `/api/visual-loop/routes`). Full details + current env keys in `visual-loop/README.md`.
+
 ## 🎨 Style & Conventions
 - **Environment Variables**: Do not inject environment variables directly into shell commands (e.g., `VAR=value node script.js`). This is an anti-pattern. Rely on `.env` files or system-level environment configuration.
 - **UI Controls**: Prefer toggle switches over standard checkboxes for boolean settings to ensure a modern, consistent look and feel across the Admin Panel.

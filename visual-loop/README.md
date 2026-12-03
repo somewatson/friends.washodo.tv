@@ -1,23 +1,65 @@
 # Visual Feedback Loop
 
-This folder contains the automation tools used to provide the AI agent with "eyes" on the application. By connecting a remote Browserless instance to a local tunnel of the app, the agent can interact with the frontend, take screenshots, and verify fixes in real-time.
+Tools that give the agent "eyes" on the app: a remote **Browserless** instance
+drives a real headless Chrome against the app, captures screenshots + rendered
+HTML, and the agent audits them.
 
-## 🛠 How it Works
-1. **Tunnelling**: An `ngrok` tunnel is established from the local application (port 3000) to a public URL.
-2. **Remote Browser**: The agent connects to a `Browserless` instance via WebSockets.
-3. **Interaction**: The Browserless instance navigates to the ngrok URL, allowing the agent to execute Playwright scripts to audit the UI and test functionality.
-4. **Verification**: After making code changes in the main project, the agent runs a verification script to visually confirm the fix.
+## Current architecture (2026-12)
 
-## 📁 Folder Structure
-- `bin/`: Contains the `ngrok` binary.
-- `.env`: Configuration for tokens and URLs.
-- `connect-test.js`: Connectivity diagnostic script.
-- `audit-pages.js`: (Planned) Script to scan all pages for UI bugs.
-- `verify-fix.js`: (Planned) Targeted script for verifying specific changes.
-- `screenshots/`: Directory where visual audits are saved.
+```
+[ dev machine: npm run dev on :4000 ]
+        │  (optionally)
+        ▼ ngrok tunnel
+https://waving-refinance-seltzer.ngrok-free.dev   ← public entry to the local instance
+        ▲
+[ browserless 192.168.1.166:3500 ] ──(CDP wss)── [ local-capture.js / verify-connection.js ]
+        ▲
+     navigates to a target URL
+```
 
-## 🚀 Getting Started
-Ensure your `.env` is configured with:
-- `NGROK_AUTHTOKEN`
-- `BROWSERLESS_TOKEN`
-- `BROWSERLESS_URL`
+- **Browserless**: `http://192.168.1.166:3500` (Docker on the LAN server). Reach
+  it **directly over the LAN** — never through ngrok.
+- **App targets**:
+  - Deployed staging: `https://washodofriends.somewatson.com` (public; no tunnel).
+  - Local dev instance: `http://localhost:4000` here — public only via the
+    **ngrok tunnel** URL when the browser (browserless) can't reach the LAN IP.
+- **Auth**: warden admin pages need the `warden_auth` cookie; both scripts log in
+  through `/warden-gate` (ADMIN_USERNAME / ADMIN_PASSWORD).
+
+## Scripts
+
+| Script | What it does |
+| --- | --- |
+| `verify-connection.js` | Stepwise connectivity probe: route manifest → browserless → page load → (`--login`) warden login + `data-route` check. |
+| `local-capture.js` | Full audit: discover routes from `/api/visual-loop/routes`, log in once per viewport, capture every route × viewport into `screenshots/audit-<ts>/` (+ `latest/` mirror). `node local-capture.js <route>` for one route. |
+
+## Env (root `.env`)
+
+- `APP_URL` — target base URL (default: deployed staging).
+- `BROWSERLESS_URL` — `http://192.168.1.166:3500`.
+- `BROWSERLESS_TOKEN`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `TEST_USERNAME`.
+
+## ⚠️ ngrok usage policy (read before using the tunnel)
+
+ngrok is a shared, metered resource (bandwidth + connection caps on free plans).
+Treat tunnel traffic as precious:
+
+1. **Prefer non-tunnel paths.** Browserless→app **over the LAN** (or the public
+   staging URL) is free of ngrok entirely. Only route through ngrok when the
+   target is a local-only instance that browserless can't reach otherwise.
+2. **One tunnel, reused.** Keep a single long-lived tunnel (preferably with a
+   stable reserved domain) instead of spinning one up per run.
+3. **Batch, don't poll.** Run the audit in one pass; never loop/screenshot in a
+   tight loop. The visual-loop's retry logic caps retries; don't raise them.
+4. **Skip the interstitial.** Always send `ngrok-skip-browser-warning: true`
+   (the scripts already do) so sessions don't load ngrok's interstitial assets.
+5. **Tear down when done.** Stop the tunnel when you're finished auditing; an
+   idle tunnel still consumes session/connection quota.
+6. **Cache aggressively.** `Cache-Control: no-cache` is set so pages revalidate,
+   but rely on the server's ETags — don't force repeated full downloads.
+
+## Out of date (archived by history)
+
+The older docs (`OPERATIONS.md`, `CONNECTIVITY.md`, `EVOLUTION.md`, `PLAN.md`,
+`the tunnel.js`/`run-audit.js`/`audit-pages.js` scripts) describe the older
+localtunnel/cloudflared/SPA-era flows and are kept only for reference.
