@@ -139,9 +139,9 @@ export class YouTubeClient {
         let shorts: any[] = [];
         if (shortsSourceUrl) {
             const shortIds = await this.scrapeShortsTab(shortsSourceUrl).catch(() => [] as string[]);
-            if (shortIds.length) shorts = await this.fetchVideoSummaries(shortIds.slice(0, 5));
+            if (shortIds.length) shorts = (await this.fetchVideoSummaries(shortIds.slice(0, 5))).filter((s: any) => !s.isLive);
         }
-        if (!shorts.length) shorts = all.filter((r: any) => r.isShort).slice(0, 5);
+        if (!shorts.length) shorts = all.filter((r: any) => r.isShort && !r.isLive).slice(0, 5);
 
         return { latest, shorts };
     }
@@ -182,7 +182,7 @@ export class YouTubeClient {
             url: `https://www.youtube.com/watch?v=${v.id}`,
             thumbnail: v.snippet.thumbnails.high?.url || v.snippet.thumbnails.default?.url,
             isLive: !!v.liveStreamingDetails,
-            isShort: true,
+            isShort: !v.liveStreamingDetails,
             viewCount: Number(v.statistics?.viewCount) || 0,
         }));
     }

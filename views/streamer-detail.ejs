@@ -99,7 +99,7 @@
                                 <% links.forEach(function (l) { %>
                                     <a href="<%= l.url %>" target="_blank" rel="noopener" class="social-link-card" data-link-type="other">
                                         <span class="social-link-icon-wrap">
-                                            <% if (l.icon_url) { %><img src="<%= l.icon_url %>" alt="" class="social-link-icon" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';"><% } %>
+                                            <% if (l.image_url || l.icon_url) { %><img src="<%= l.image_url || l.icon_url %>" alt="" class="social-link-icon" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';"><% } %>
                                             <span class="social-link-icon social-link-fallback" aria-hidden="true">🔗</span>
                                         </span>
                                         <span class="social-link-body">
