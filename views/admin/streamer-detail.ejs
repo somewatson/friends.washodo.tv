@@ -43,6 +43,13 @@
                 <h3 style="margin:0 0 4px;">📺 YouTube Channels</h3>
                 <p style="color:#6b7280; margin:0 0 16px;">Channels where live video notifications are published.</p>
 
+                <% if (ytApiStatus) { %>
+                <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-bottom:16px; border:1px solid #e4e2dd; background: <%= ytApiStatus.active ? 'rgba(22,163,74,0.08)' : 'rgba(27,28,25,0.04)' %>;">
+                    <span class="status-pill" style="--pill-color:<%= ytApiStatus.active ? '#16a34a' : (ytApiStatus.configured ? '#b45309' : '#dc2626') %>;"><%= ytApiStatus.active ? 'API OK' : (ytApiStatus.configured ? 'API ERROR' : 'No API Key') %></span>
+                    <span style="font-size:0.85rem; color:#374151;"><%= ytApiStatus.message %></span>
+                </div>
+                <% } %>
+
                 <form class="form-group" action="/api/admin/streamers/<%= username %>/youtube" method="post" data-form="record">
                     <div class="input-wrapper" style="grid-column:1/-1;">
                         <div style="display:flex; gap:8px; align-items:stretch;">

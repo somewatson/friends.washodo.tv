@@ -40,6 +40,41 @@ async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string,
 }
 
 /**
+ * Live status of the YouTube API key: configured + a cheap API probe so the UI
+ * can show whether it actually works. Cached 60s. Never throws.
+ */
+let ytApiCheckCache: { at: number, result: any } | null = null;
+async function youtubeApiStatus(): Promise<{ configured: boolean, active: boolean, message: string }> {
+    const key = process.env.YOUTUBE_API_KEY;
+    if (!key) {
+        return { configured: false, active: false, message: 'YOUTUBE_API_KEY is not set — live notifications and subscriber stats are disabled.' };
+    }
+    if (ytApiCheckCache && Date.now() - ytApiCheckCache.at < 60_000) return ytApiCheckCache.result;
+
+    const probe = async () => {
+        const res = await fetch(
+            'https://www.googleapis.com/youtube/v3/channels?part=id&id=UCI84Rjz6e1SPH_oTp5Q8hHg&key=' + encodeURIComponent(key),
+            { signal: AbortSignal.timeout(10000) }
+        );
+        if (res.status === 200) {
+            return { configured: true, active: true, message: 'YouTube API key is active – notifications and subscriber stats enabled.' };
+        }
+        const reason = (await res.text().catch(() => '')).match(/"reason"\s*:\s*"([^"]+)"/)?.[1] || `HTTP ${res.status}`;
+        return { configured: true, active: false, message: `YouTube API key rejected (${reason}) – live notifications and subscriber stats are disabled.` };
+    };
+
+    try {
+        const result = await probe();
+        ytApiCheckCache = { at: Date.now(), result };
+        return result;
+    } catch (error: any) {
+        const result = { configured: true, active: false, message: `Could not reach the YouTube API: ${error.message}` };
+        ytApiCheckCache = { at: Date.now(), result };
+        return result;
+    }
+}
+
+/**
  * Warden admin surface (server-rendered pages + admin JSON APIs), kept as one
  * self-contained router so server.ts stays small. Everything under /api/admin
  * (except /login and /logout) requires the warden_auth cookie.
@@ -122,6 +157,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             username: data.username, profile: data.profile,
             youtube: data.youtube, links: data.links,
             prev, next, position: idx >= 0 ? idx + 1 : 0, total: list.length,
+            ytApiStatus: await youtubeApiStatus(),
         });
     }));
 
