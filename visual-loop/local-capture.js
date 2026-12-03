@@ -155,6 +155,15 @@ function pruneSessions() {
   }
 
   const wardenRoutes = await discoverWardenRoutes();
+  // Admin per-streamer detail (/warden/streamers/:username) is a dynamic route
+  // the manifest can't express - add it using a real tracked streamer so the
+  // audit covers it too.
+  wardenRoutes.push({
+    name: 'warden-streamer-detail',
+    path: `/warden/streamers/${TEST_USERNAME}`,
+    dataRoute: 'warden-streamer-detail',
+    requireAuth: true,
+  });
   let routes = [...CORE_ROUTES, ...wardenRoutes];
 
   const targetArg = process.argv[2];

@@ -139,6 +139,14 @@ function grade(r) { return r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'LARGE-OK
 (async () => {
   if (!BROWSERLESS_TOKEN) { console.error('❌ BROWSERLESS_TOKEN missing'); process.exit(1); }
   let routes = [...CORE_ROUTES, ...(await discoverWardenRoutes())];
+  // Admin per-streamer detail (/warden/streamers/:username): dynamic route the
+  // manifest can't express - audit it with a real tracked streamer.
+  routes.push({
+    name: 'warden-streamer-detail',
+    path: `/warden/streamers/${TEST_USERNAME}`,
+    dataRoute: 'warden-streamer-detail',
+    requireAuth: true,
+  });
   const targetArg = process.argv[2];
   if (targetArg) routes = routes.filter((r) => r.name === targetArg);
 
