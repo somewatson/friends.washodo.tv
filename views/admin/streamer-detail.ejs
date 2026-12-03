@@ -10,8 +10,23 @@
     <div class="main-content">
         <div class="container">
             <div class="page-header">
-                <h2><%= username %></h2>
-                <p><a href="/warden/streamers">← Back to streamers</a></p>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <h2 style="margin:0;"><%= username %></h2>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <% if (prev) { %>
+                            <a class="btn-icon btn-primary" href="/warden/streamers/<%= prev %>" title="Previous: <%= prev %>">←</a>
+                        <% } else { %>
+                            <span class="btn-icon btn-primary" style="opacity:.35; cursor:not-allowed;" title="No previous streamer">←</span>
+                        <% } %>
+                        <span style="color:#6b7280; font-size:0.9em; white-space:nowrap;"><%= position || 0 %> of <%= total || 0 %></span>
+                        <% if (next) { %>
+                            <a class="btn-icon btn-primary" href="/warden/streamers/<%= next %>" title="Next: <%= next %>">→</a>
+                        <% } else { %>
+                            <span class="btn-icon btn-primary" style="opacity:.35; cursor:not-allowed;" title="No next streamer">→</span>
+                        <% } %>
+                        <a class="btn-primary" href="/warden/streamers" style="text-decoration:none;">Back to Streamers</a>
+                    </div>
+                </div>
             </div>
 
             <div class="card">

@@ -72,11 +72,20 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden/streamers/:username', requireAuth(async (req, res) => {
         const username = String(req.params.username || '').toLowerCase();
         const data = await prepStreamer(wd(), username);
+
+        // Ordered neighbors for prev/next navigation through the streamer list.
+        const streamers = await stateRepo.getStreamers();
+        const list = (streamers || []).map((s: any) => String(s.username || ''));
+        const idx = list.findIndex((u: string) => u.toLowerCase() === username);
+        const prev = idx > 0 ? list[idx - 1] : null;
+        const next = (idx >= 0 && idx < list.length - 1) ? list[idx + 1] : null;
+
         res.render('admin/streamer-detail', {
             env: getEnv(), active: 'streamers',
             pageTitle: `${data.username} | Streamer Profile`,
             username: data.username, profile: data.profile,
             youtube: data.youtube, links: data.links,
+            prev, next, position: idx >= 0 ? idx + 1 : 0, total: list.length,
         });
     }));
 
