@@ -40,10 +40,10 @@
             <div class="card">
                 <p>Integrated servers creating the #📯-ward-bot channel.</p>
                 <form class="form-group" action="/api/admin/discord/manual" method="post" data-form="record">
-                    <input type="text" name="guild_id" placeholder="Guild ID" required>
-                    <input type="text" name="channel_id" placeholder="Channel ID" required>
-                    <input type="text" name="bot_token" placeholder="Bot Token" required>
-                    <input type="text" name="owner_id" placeholder="Owner ID (Optional)">
+                    <div><label for="dg-guild">Guild ID</label><input id="dg-guild" type="text" name="guild_id" placeholder="Guild ID" required></div>
+                    <div><label for="dg-channel">Channel ID</label><input id="dg-channel" type="text" name="channel_id" placeholder="Channel ID" required></div>
+                    <div><label for="dg-bot">Bot Token</label><input id="dg-bot" type="text" name="bot_token" placeholder="Bot token" required></div>
+                    <div><label for="dg-owner">Owner ID (optional)</label><input id="dg-owner" type="text" name="owner_id" placeholder="Owner ID"></div>
                     <button class="btn-primary" type="submit">Add Integration</button>
                 </form>
 

@@ -108,13 +108,11 @@ async function ensureLoaded(page, expectedDataRoute) {
 }
 
 async function applyViewport(page, vp) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: vp.width,
-    height: vp.height,
-    deviceScaleFactor: 1,
-    mobile: vp.name === 'mobile',
-  });
+  // Native Playwright viewport so screenshots (viewport + fullPage) honor the
+  // target size. The older CDP Emulation.setDeviceMetricsOverride changed the
+  // CSS size but screenshots still used the context viewport (1280x720), so
+  // every *-viewport.png came out as a desktop-size crop.
+  await page.setViewportSize({ width: vp.width, height: vp.height });
 }
 
 async function saveArtifacts(baseDir, routeName, vpName, page) {

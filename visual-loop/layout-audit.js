@@ -69,8 +69,10 @@ async function ensureLoaded(page) {
 }
 
 async function applyViewport(page, vp) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.name === 'mobile' });
+  // See local-capture.js: setViewportSize keeps screenshots at the target size
+  // (CDP Emulation made CSS size change but Playwright screenshots still used
+  // the context viewport).
+  await page.setViewportSize({ width: vp.width, height: vp.height });
 }
 
 const MEASURE = () => {

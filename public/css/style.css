@@ -1206,4 +1206,16 @@ img {
         padding-left: var(--spacing-md);
         padding-right: var(--spacing-md);
     }
+
+    /* Latest upload: stack the thumbnail above the info text on narrow cards.
+       Side-by-side clips the info column when the 16:9 thumb claims the row
+       (it used to run past the card edge on mobile). */
+    .yt-latest-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .yt-latest-row img {
+        width: 100%;
+    }
 }

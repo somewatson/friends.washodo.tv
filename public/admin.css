@@ -205,7 +205,7 @@ body {
         margin: 0 auto;
     }
 
-    .sidebar-footer .btn-home::before {
+    .sidebar-footer .btn-home:first-child::before {
         content: '🏠';
         font-size: 1.4rem;
     }
@@ -383,11 +383,35 @@ body {
     .mobile-streamers-list {
         display: flex;
     }
+
+    /* Bigger touch targets for the toggle switches on mobile. */
+    .switch {
+        transform: scale(1.15);
+    }
+
+    .switch .slider::before {
+        transform-origin: center;
+    }
+
+    /* Right-edge fade on scrollable tables: hints there is more content to
+       the right (touch scrollbars are invisible until you swipe). */
+    .table-responsive {
+        box-shadow: inset -14px 0 12px -12px rgb(0 0 0 / 14%);
+    }
+
+    /* Icon buttons (order arrows, prev/next) get proper touch targets. */
+    .btn-icon {
+        min-width: 44px;
+        min-height: 44px;
+    }
 }
 
 .table-responsive table {
     width: 100%;
     border-collapse: collapse;
+
+    /* On mobile, keep columns from crushing: min width + horizontal scroll. */
+    min-width: 720px;
 }
 
 .table-responsive th {
@@ -441,6 +465,14 @@ body {
     border: 1px solid var(--border-color);
 }
 
+.form-group label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted-color);
+}
+
 @media (width <= 768px) {
     .form-group {
         padding: 12px;
@@ -460,6 +492,10 @@ body {
     display: flex;
     flex-direction: column;
     gap: 8px;
+
+    /* Grid items default to min-width:auto; an input's intrinsic size can
+       then blow the track out past the container on narrow screens. */
+    min-width: 0;
 }
 
 input, select {
@@ -486,7 +522,7 @@ button {
     padding: 10px 20px;
     cursor: pointer;
     border: none;
-    border-radius: 6px;
+    border-radius: 8px;
     font-weight: 600;
     transition: all 0.2s;
 }
@@ -518,7 +554,7 @@ button:active {
 }
 
 button:disabled {
-    opacity: 0.35;
+    opacity: 0.5;
     cursor: not-allowed;
     transform: none;
     box-shadow: none;
@@ -864,7 +900,7 @@ input:checked + .slider::before {
 .btn-icon {
     padding: 5px 10px;
     min-width: 34px;
-    font-size: 1.05rem;
+    font-size: 1.15rem;
     line-height: 1;
     display: inline-flex;
     align-items: center;

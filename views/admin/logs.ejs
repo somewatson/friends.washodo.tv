@@ -15,8 +15,8 @@
             </div>
 
             <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
-                    <form method="get" action="/warden/logs" style="display:flex; gap:12px; align-items:center;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:20px;">
+                    <form method="get" action="/warden/logs" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
                         <label>Filter by Type:</label>
                         <select name="type" onchange="this.form.submit()">
                             <option value="">All Logs</option>

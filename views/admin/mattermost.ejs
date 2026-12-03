@@ -16,11 +16,11 @@
 
             <div class="card">
                 <form class="form-group" action="/api/admin/mattermost" method="post" data-form="record">
-                    <input type="text" name="label" placeholder="Label (e.g. Main Server)">
-                    <input type="text" name="server_url" placeholder="Server URL" required>
-                    <input type="text" name="webhook_token" placeholder="Webhook Token" required>
-                    <input type="text" name="bot_token" placeholder="Bot Token">
-                    <input type="text" name="channel_id" placeholder="Channel ID" required>
+                    <div><label for="mm-label">Label</label><input id="mm-label" type="text" name="label" placeholder="e.g. Main Server"></div>
+                    <div><label for="mm-url">Server URL</label><input id="mm-url" type="text" name="server_url" placeholder="https://..." required></div>
+                    <div><label for="mm-webhook">Webhook Token</label><input id="mm-webhook" type="text" name="webhook_token" placeholder="Webhook token" required></div>
+                    <div><label for="mm-bot">Bot Token</label><input id="mm-bot" type="text" name="bot_token" placeholder="Bot token"></div>
+                    <div><label for="mm-channel">Channel ID</label><input id="mm-channel" type="text" name="channel_id" placeholder="Channel ID" required></div>
                     <button class="btn-primary" type="submit">Add Config</button>
                 </form>
 

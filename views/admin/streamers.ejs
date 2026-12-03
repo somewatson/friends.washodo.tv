@@ -17,10 +17,12 @@
             <div class="card">
                 <form class="form-group streamers-form" action="/api/admin/streamers" method="post" data-form="record">
                     <div class="input-wrapper">
-                        <input type="text" name="username" placeholder="Username" required>
+                        <label for="st-username">Username</label>
+                        <input id="st-username" type="text" name="username" placeholder="Username" required>
                     </div>
                     <div class="input-wrapper">
-                        <select name="category">
+                        <label for="st-category">Category</label>
+                        <select id="st-category" name="category">
                             <option value="member">Member</option>
                             <option value="friend">Friend</option>
                             <option value="247">24/7 Streamer</option>
