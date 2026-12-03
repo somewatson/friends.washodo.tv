@@ -5,6 +5,40 @@ import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSv
 import { YouTubeClient } from '../clients/youtube.client';
 
 /**
+ * Resolve a YouTube link/@handle to a channel. Accepts:
+ *   - a bare channel id (UC...)
+ *   - https://youtube.com/channel/UC...
+ *   - https://youtube.com/@handle  (or the bare @handle)
+ * Scrapes the channel page for the canonical id + title (no API key needed).
+ * Returns null when the input is not something we can interpret.
+ */
+async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string, channel_name: string | null, url: string } | null> {
+    const input = String(raw || '').trim();
+    if (!input) return null;
+
+    // Already a channel id.
+    if (/^UC[-_A-Za-z0-9]{20,}$/.test(input)) {
+        return { channel_id: input, channel_name: null, url: `https://www.youtube.com/channel/${input}` };
+    }
+
+    const mCid = input.match(/youtube\.com\/channel\/(UC[-_A-Za-z0-9]+)/);
+    const mHandle = input.match(/(?:youtube\.com\/|^)@([A-Za-z0-9._-]{3,})/);
+    const cid = mCid ? mCid[1] : null;
+    const handle = mHandle ? mHandle[1] : null;
+    if (!cid && !handle) return null;
+
+    const pageUrl = cid ? `https://www.youtube.com/channel/${cid}` : `https://www.youtube.com/@${handle}`;
+    const res = await fetch(pageUrl, { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`YouTube returned HTTP ${res.status}`);
+    const html = await res.text();
+
+    const found = (html.match(/"channelId"\s*:\s*"([^"]+)"/) ?? html.match(/"externalId"\s*:\s*"([^"]+)"/))?.[1] ?? cid;
+    const title = (html.match(/<meta property="og:title" content="([^"]+)"/) || [])[1] || null;
+    if (!found) return null;
+    return { channel_id: found, channel_name: title, url: pageUrl };
+}
+
+/**
  * Warden admin surface (server-rendered pages + admin JSON APIs), kept as one
  * self-contained router so server.ts stays small. Everything under /api/admin
  * (except /login and /logout) requires the warden_auth cookie.
@@ -305,6 +339,22 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             await ytRepo.updateChannelOrder(list[to].id, list[idx].order_index);
             res.json({ success: true });
         } catch (error: any) { res.status(500).json({ error: 'Failed to move channel', details: error.message }); }
+    });
+
+    router.post('/api/admin/youtube/resolve', async (req, res) => {
+        try {
+            const result = await resolveYoutubeChannel((req.body as any)?.url);
+            if (!result) {
+                return res.status(400).json({ error: 'Could not parse that as a YouTube link or @handle' });
+            }
+            if (!result.channel_id) {
+                return res.status(502).json({ error: 'Channel not found - check the link' });
+            }
+            res.json(result);
+        } catch (error: any) {
+            Logger.warn('Admin API', `YouTube resolve failed: ${error.message || error}`);
+            res.status(502).json({ error: `Channel lookup failed: ${error.message || error}` });
+        }
     });
 
     router.post('/api/admin/streamers/:username/youtube/fetch', async (req, res) => {

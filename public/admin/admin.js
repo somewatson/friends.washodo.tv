@@ -104,6 +104,32 @@ document.addEventListener('submit', async (e) => {
     }
 });
 
+// YouTube channel lookup: paste a link/@handle, the server resolves it to a
+// channel id + name, and the add-channel form fields are filled in.
+document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-resolve-channel]');
+    if (!btn) return;
+    e.preventDefault();
+    const lookup = document.getElementById(btn.getAttribute('data-lookup') || 'yt-channel-lookup');
+    if (!lookup || !lookup.value.trim()) return notify('Paste a YouTube link or @handle first', 'error');
+
+    btn.disabled = true;
+    try {
+        const data = await api('/api/admin/youtube/resolve', 'POST', { url: lookup.value.trim() });
+        let fill = {};
+        try { fill = JSON.parse(btn.getAttribute('data-fill') || '{}'); } catch { /* ignore */ }
+        for (const [id, key] of Object.entries(fill)) {
+            const el = document.getElementById(id);
+            if (el && data[key] !== undefined && data[key] !== null) el.value = data[key];
+        }
+        notify('Channel found: ' + (data.channel_name || data.channel_id));
+    } catch (err) {
+        notify(err.message, 'error');
+    } finally {
+        btn.disabled = false;
+    }
+});
+
 // Raw-JSON actions (e.g. database import from a textarea).
 document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-raw-action="import"]');

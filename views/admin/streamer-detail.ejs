@@ -44,9 +44,21 @@
                 <p style="color:#6b7280; margin:0 0 16px;">Channels where live video notifications are published.</p>
 
                 <form class="form-group" action="/api/admin/streamers/<%= username %>/youtube" method="post" data-form="record">
-                    <input type="text" name="channel_id" placeholder="Channel ID" required>
-                    <input type="text" name="channel_name" placeholder="Channel Name" required>
-                    <input type="text" name="url" placeholder="Channel URL" required>
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; gap:8px; align-items:stretch;">
+                            <input id="yt-channel-lookup" placeholder="YouTube link or @handle — e.g. https://youtube.com/@Name" style="flex:1;" autocomplete="off">
+                            <button class="btn-primary" type="button" data-resolve-channel data-lookup="yt-channel-lookup" data-fill='{"yt-channel-id":"channel_id","yt-channel-name":"channel_name","yt-channel-url":"url"}'>🔍 Look up</button>
+                        </div>
+                    </div>
+                    <div class="input-wrapper">
+                        <input id="yt-channel-id" name="channel_id" placeholder="Channel ID (auto-filled)" required autocomplete="off">
+                    </div>
+                    <div class="input-wrapper">
+                        <input id="yt-channel-name" name="channel_name" placeholder="Channel Name" required autocomplete="off">
+                    </div>
+                    <div class="input-wrapper">
+                        <input id="yt-channel-url" name="url" placeholder="Channel URL" required autocomplete="off">
+                    </div>
                     <button class="btn-primary" type="submit">Add Channel</button>
                 </form>
 
