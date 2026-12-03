@@ -382,6 +382,10 @@ export class ApiServer {
                         subscriberCount: metricBySource[`youtube:${ch.channel_id}`] ? Number(metricBySource[`youtube:${ch.channel_id}`].value) || 0 : 0,
                     }));
                 const links = await ytRepo.getLinksByStreamer(username);
+
+                const twitchFollowers = metricBySource[`twitch:${username}`] ? Number(metricBySource[`twitch:${username}`].value) || 0 : 0;
+                const youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
+
                 const stream = liveList[0];
                 const user = userList[0];
                 const isLive = !!stream;
@@ -415,6 +419,8 @@ export class ApiServer {
                     streamTitle: title,
                     tagline,
                     twitchUrl,
+                    twitchFollowers,
+                    youtubeSubscribers,
                     youtubeChannels,
                     links,
                 });

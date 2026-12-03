@@ -16,6 +16,12 @@
                 <div class="detail-user-info">
                     <div class="detail-username"><%= username %></div>
                     <div class="detail-status-label <%= isLive ? 'live' : 'offline' %>"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></div>
+                    <% var hasStats = (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0); if (hasStats) { %>
+                    <div class="detail-stats">
+                        <% if (typeof twitchFollowers !== 'undefined' && Number(twitchFollowers) > 0) { %><span class="stat">▶ <%= Number(twitchFollowers).toLocaleString() %> Twitch followers</span><% } %>
+                        <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><span class="stat stat-youtube">📺 <%= Number(youtubeSubscribers).toLocaleString() %> YouTube subscribers</span><% } %>
+                    </div>
+                    <% } %>
                 </div>
             </div>
 
