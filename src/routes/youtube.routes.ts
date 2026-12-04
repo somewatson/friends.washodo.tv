@@ -12,6 +12,26 @@ import { prepYoutube, prepTargets } from '../services/warden-data';
  * Scrapes the channel page for the canonical id + title (no API key needed).
  * Returns null when the input is not something we can interpret.
  */
+
+/**
+ * Extract the canonical channel id + title from a channel page's HTML.
+ * YouTube pages embed SEVERAL different "channelId" strings (linked/related
+ * channels, embedded modules), so the FIRST one is not the channel's own.
+ * We therefore prefer, in order: the canonical `og:url` channel id, then the
+ * `"externalId"` field, and only fall back to the first `"channelId"` if
+ * neither is present.
+ */
+export function parseChannelPage(html: string, fallbackCid: string | null): { channel_id: string | null, channel_name: string | null } {
+    const ogChannel = html.match(/<meta property="og:url" content="https:\/\/(?:www\.)?youtube\.com\/channel\/(UC[-_A-Za-z0-9]+)"/);
+    const external = html.match(/"externalId"\s*:\s*"([^"]+)"/);
+    const anyChannelId = html.match(/"channelId"\s*:\s*"([^"]+)"/);
+    const metaTitle = html.match(/<meta property="og:title" content="([^"]+)"/);
+
+    const found = ogChannel?.[1] || external?.[1] || anyChannelId?.[1];
+    const channel_id = found ?? fallbackCid;
+    return { channel_id, channel_name: metaTitle?.[1] || null };
+}
+
 async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string, channel_name: string | null, url: string } | null> {
     const input = String(raw || '').trim();
     if (!input) return null;
@@ -32,8 +52,7 @@ async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string,
     if (!res.ok) throw new Error(`YouTube returned HTTP ${res.status}`);
     const html = await res.text();
 
-    const found = (html.match(/"channelId"\s*:\s*"([^"]+)"/) ?? html.match(/"externalId"\s*:\s*"([^"]+)"/))?.[1] ?? cid;
-    const title = (html.match(/<meta property="og:title" content="([^"]+)"/) || [])[1] || null;
+    const { channel_id: found, channel_name: title } = parseChannelPage(html, cid ?? null);
     if (!found) return null;
     return { channel_id: found, channel_name: title, url: pageUrl };
 }
