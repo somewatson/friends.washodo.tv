@@ -8,13 +8,16 @@ function makeService(opts: { apiKey?: string } = {}) {
     }
     process.env.DEBUG = 'false';
 
-    const discordNotifier = { notify: jest.fn(), sendYoutubeDigest: jest.fn() } as any;
-    const mattermostNotifier = { notify: jest.fn(), sendYoutubeDigest: jest.fn() } as any;
+    const discordNotifier = { notify: jest.fn(), sendYoutubeDigest: jest.fn().mockResolvedValue(undefined) } as any;
+    const mattermostNotifier = { notify: jest.fn(), sendYoutubeDigest: jest.fn().mockResolvedValue(undefined) } as any;
     const ytRepo = {
         getEnabledChannels: jest.fn(),
         updateChannelVideoId: jest.fn(),
-        queuePendingVideo: jest.fn(),
-        prunePending: jest.fn().mockResolvedValue(undefined)
+        upsertPendingVideo: jest.fn(),
+        clearPendingForChannel: jest.fn(),
+        updateChannelLastDigestVideoByChannelId: jest.fn(),
+        getPendingItems: jest.fn(),
+        setDigestLastRun: jest.fn(),
     } as any;
 
     const service = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier);
@@ -29,95 +32,80 @@ function stubClient(service: any, newest: { videoId: string; isLive: boolean; ti
             isLive: newest.isLive,
             title: newest.title || 'A video',
             url: `https://www.youtube.com/watch?v=${newest.videoId}`,
-            thumbnail: 'http://thumb.example/x.jpg'
+            thumbnail: 'http://thumb.example/x.jpg',
         },
         shorts,
-        latest: null
+        latest: null,
     });
 }
 
-describe('YouTubeNotificationService', () => {
-    beforeEach(() => {
-        jest.clearAllMocks();
-    });
+const baseChannel = (over: any) => ({
+    id: 1,
+    streamer_id: 'chan',
+    channel_id: 'UCc',
+    channel_name: 'Chan',
+    notification_type: 'live',
+    last_notified_video_id: null,
+    last_digest_video_id: null,
+    ...over,
+});
+
+describe('YouTubeNotificationService — scanning', () => {
+    beforeEach(() => { jest.clearAllMocks(); });
 
     it('does not scan when the API key is missing', async () => {
         const { service, ytRepo, discordNotifier } = makeService({ apiKey: undefined });
         await service.checkAllChannels();
-
         expect(ytRepo.getEnabledChannels).not.toHaveBeenCalled();
         expect(discordNotifier.notify).not.toHaveBeenCalled();
     });
 
-    it('queues a non-live video for the digest instead of notifying (live-only channel)', async () => {
+    it('makes the newest video this channel\'s digest candidate', async () => {
         const { service, ytRepo, discordNotifier, mattermostNotifier } = makeService({ apiKey: 'key' });
         stubClient(service, { videoId: 'v1', isLive: false });
-        ytRepo.getEnabledChannels.mockResolvedValue([
-            { id: 1, streamer_id: 'chan', channel_name: 'Chan', notification_type: 'live', last_notified_video_id: null }
-        ]);
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({})]);
 
         await service.checkAllChannels();
 
+        expect(ytRepo.upsertPendingVideo).toHaveBeenCalledWith(expect.objectContaining({ channel_id: 'UCc', video_id: 'v1' }));
         expect(discordNotifier.notify).not.toHaveBeenCalled();
         expect(mattermostNotifier.notify).not.toHaveBeenCalled();
-        expect(ytRepo.queuePendingVideo).toHaveBeenCalled();
-        // Non-live content never advances the live-dedup pointer.
         expect(ytRepo.updateChannelVideoId).not.toHaveBeenCalled();
     });
 
-    it('queues a non-live video even on an "all uploads" channel (no immediate notify)', async () => {
-        const { service, ytRepo, discordNotifier, mattermostNotifier } = makeService({ apiKey: 'key' });
+    it('does not re-offer a video that was already shown in a digest', async () => {
+        const { service, ytRepo } = makeService({ apiKey: 'key' });
         stubClient(service, { videoId: 'v1', isLive: false });
-        ytRepo.getEnabledChannels.mockResolvedValue([
-            { id: 1, streamer_id: 'chan', channel_name: 'Chan', notification_type: 'all', last_notified_video_id: null }
-        ]);
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({ last_digest_video_id: 'v1' })]);
 
         await service.checkAllChannels();
 
-        expect(discordNotifier.notify).not.toHaveBeenCalled();
-        expect(mattermostNotifier.notify).not.toHaveBeenCalled();
-        expect(ytRepo.queuePendingVideo).toHaveBeenCalledWith(expect.objectContaining({ video_id: 'v1' }));
+        expect(ytRepo.upsertPendingVideo).not.toHaveBeenCalled();
+        expect(ytRepo.clearPendingForChannel).toHaveBeenCalledWith('UCc');
     });
 
-    it('notifies immediately for a live and advances the dedup pointer', async () => {
+    it('frames a live on an "all" channel as the digest candidate (no immediate alert)', async () => {
+        const { service, ytRepo, discordNotifier, mattermostNotifier } = makeService({ apiKey: 'key' });
+        stubClient(service, { videoId: 'v9', isLive: true });
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({ notification_type: 'all' })]);
+
+        await service.checkAllChannels();
+
+        expect(ytRepo.upsertPendingVideo).toHaveBeenCalledWith(expect.objectContaining({ video_id: 'v9' }));
+        expect(discordNotifier.notify).not.toHaveBeenCalled();
+        expect(mattermostNotifier.notify).not.toHaveBeenCalled();
+    });
+
+    it('notifies immediately for a live on a "live" channel and advances the pointer', async () => {
         const { service, ytRepo, discordNotifier } = makeService({ apiKey: 'key' });
         stubClient(service, { videoId: 'v2', isLive: true });
-        ytRepo.getEnabledChannels.mockResolvedValue([
-            { id: 2, streamer_id: 'chan', channel_name: 'Chan', notification_type: 'live', last_notified_video_id: null }
-        ]);
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({})]);
 
         await service.checkAllChannels();
 
         expect(discordNotifier.notify).toHaveBeenCalledTimes(1);
-        expect(ytRepo.updateChannelVideoId).toHaveBeenCalledWith(2, 'v2');
-    });
-
-    it('queues a live for the digest on an "all uploads" channel (no immediate alert)', async () => {
-        const { service, ytRepo, discordNotifier, mattermostNotifier } = makeService({ apiKey: 'key' });
-        stubClient(service, { videoId: 'v9', isLive: true });
-        ytRepo.getEnabledChannels.mockResolvedValue([
-            { id: 9, streamer_id: 'chan', channel_name: 'Chan', notification_type: 'all', last_notified_video_id: null }
-        ]);
-
-        await service.checkAllChannels();
-
-        expect(discordNotifier.notify).not.toHaveBeenCalled();
-        expect(mattermostNotifier.notify).not.toHaveBeenCalled();
-        expect(ytRepo.queuePendingVideo).toHaveBeenCalledWith(expect.objectContaining({ video_id: 'v9' }));
-        expect(ytRepo.updateChannelVideoId).not.toHaveBeenCalled();
-    });
-
-    it('skips a live whose id already matches last_notified_video_id', async () => {
-        const { service, ytRepo, discordNotifier } = makeService({ apiKey: 'key' });
-        stubClient(service, { videoId: 'v2', isLive: true });
-        ytRepo.getEnabledChannels.mockResolvedValue([
-            { id: 2, streamer_id: 'chan', channel_name: 'Chan', notification_type: 'live', last_notified_video_id: 'v2' }
-        ]);
-
-        await service.checkAllChannels();
-
-        expect(discordNotifier.notify).not.toHaveBeenCalled();
-        expect(ytRepo.updateChannelVideoId).not.toHaveBeenCalled();
+        expect(ytRepo.updateChannelVideoId).toHaveBeenCalledWith(1, 'v2');
+        expect(ytRepo.upsertPendingVideo).not.toHaveBeenCalled();
     });
 
     it('isolates a failing channel from the rest of the scan', async () => {
@@ -126,51 +114,73 @@ describe('YouTubeNotificationService', () => {
             .mockRejectedValueOnce(new Error('boom'))
             .mockResolvedValueOnce({ uploadsPlaylistId: 'PL_2' });
         service.ytClient.getLatestVideoAndShorts = jest.fn().mockResolvedValue({
-            newest: { videoId: 'v3', isLive: true, title: 'Live 3' },
-            shorts: [],
-            latest: null
+            newest: { videoId: 'v3', isLive: false }, shorts: [], latest: null,
         });
         ytRepo.getEnabledChannels.mockResolvedValue([
-            { id: 1, streamer_id: 'a', channel_name: 'A', notification_type: 'live', last_notified_video_id: null },
-            { id: 2, streamer_id: 'b', channel_name: 'B', notification_type: 'live', last_notified_video_id: null }
+            { ...baseChannel({ id: 1, channel_id: 'UCa', channel_name: 'A' }) },
+            { ...baseChannel({ id: 2, channel_id: 'UCb', channel_name: 'B' }) },
         ]);
 
         await service.checkAllChannels();
 
-        // one channel failed, but the other still dispatched its live alert
-        expect(discordNotifier.notify).toHaveBeenCalledTimes(1);
+        // one channel failed, but the other still produced a candidate
+        expect(ytRepo.upsertPendingVideo).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('YouTubeNotificationService — digest', () => {
+    beforeEach(() => { jest.clearAllMocks(); });
+
+    const pendingItem = (channelId: string, name: string, videoId: string) => ({
+        id: channelId, streamer_id: 'chan', channel_id: channelId, channel_name: name,
+        video_id: videoId, title: `Vid ${videoId}`, url: `https://www.youtube.com/watch?v=${videoId}`,
+        thumbnail: null, published_at: null, detected_at: '2026-12-04T00:00:00.000Z',
     });
 
-    it('bundles a streamer backlog into a single digest and consumes it', async () => {
+    it('sends ONE digest message per notifier with one item per channel, then advances pointers', async () => {
         const { service, ytRepo, discordNotifier, mattermostNotifier } = makeService({ apiKey: 'key' });
-        ytRepo.getPendingGroupedByStreamer = jest.fn().mockResolvedValue({
-            chan: [
-                { streamer_id: 'chan', video_id: 'v1', title: 'One', url: 'u1', channel_name: 'Chan' },
-                { streamer_id: 'chan', video_id: 'v2', title: 'Two', url: 'u2', channel_name: 'Chan' }
-            ]
-        });
-        ytRepo.consumePendingForStreamer = jest.fn();
-        ytRepo.setDigestLastRun = jest.fn();
+        ytRepo.getPendingItems.mockResolvedValue([pendingItem('UCa', 'Alpha', 'v1'), pendingItem('UCb', 'Beta', 'v2')]);
 
         const result = await service.sendDigest();
 
-        expect(result.sent).toBe(1);
-        expect(result.totalItems).toBe(2);
-        expect(discordNotifier.sendYoutubeDigest).toHaveBeenCalledWith('chan', expect.any(Array));
-        expect(mattermostNotifier.sendYoutubeDigest).toHaveBeenCalledWith('chan', expect.any(Array));
-        expect(ytRepo.consumePendingForStreamer).toHaveBeenCalledWith('chan', ['v1', 'v2']);
+        expect(result).toEqual({ sent: 1, totalItems: 2 });
+        expect(discordNotifier.sendYoutubeDigest).toHaveBeenCalledTimes(1);
+        expect(discordNotifier.sendYoutubeDigest).toHaveBeenCalledWith(expect.arrayContaining([
+            expect.objectContaining({ channel_id: 'UCa', video_id: 'v1' }),
+            expect.objectContaining({ channel_id: 'UCb', video_id: 'v2' }),
+        ]));
+        expect(mattermostNotifier.sendYoutubeDigest).toHaveBeenCalledTimes(1);
+        // Included channels get their pointer advanced + candidate cleared.
+        expect(ytRepo.clearPendingForChannel).toHaveBeenCalledWith('UCa');
+        expect(ytRepo.clearPendingForChannel).toHaveBeenCalledWith('UCb');
+        expect(ytRepo.updateChannelLastDigestVideoByChannelId).toHaveBeenCalledWith('UCa', 'v1');
+        expect(ytRepo.updateChannelLastDigestVideoByChannelId).toHaveBeenCalledWith('UCb', 'v2');
         expect(ytRepo.setDigestLastRun).toHaveBeenCalled();
     });
 
-    it('skips the digest entirely when nothing is pending', async () => {
-        const { service, ytRepo, discordNotifier } = makeService({ apiKey: 'key' });
-        ytRepo.getPendingGroupedByStreamer = jest.fn().mockResolvedValue({});
-        ytRepo.setDigestLastRun = jest.fn();
+    it('sends nothing when no channel has a new video', async () => {
+        const { service, ytRepo, discordNotifier, mattermostNotifier } = makeService({ apiKey: 'key' });
+        ytRepo.getPendingItems.mockResolvedValue([]);
 
         const result = await service.sendDigest();
 
-        expect(result.sent).toBe(0);
+        expect(result).toEqual({ sent: 0, totalItems: 0 });
         expect(discordNotifier.sendYoutubeDigest).not.toHaveBeenCalled();
+        expect(mattermostNotifier.sendYoutubeDigest).not.toHaveBeenCalled();
         expect(ytRepo.setDigestLastRun).toHaveBeenCalled();
+    });
+
+    it('buildDigestPayload sorts by channel name and applies the cap', async () => {
+        const { service, ytRepo } = makeService({ apiKey: 'key' });
+        const items = [
+            pendingItem('UCz', 'Zed', 'vz'),
+            pendingItem('UCa', 'Alpha', 'va'),
+            pendingItem('UCm', 'Mike', 'vm'),
+        ];
+        ytRepo.getPendingItems.mockResolvedValue(items);
+
+        const payload = await service.buildDigestPayload(2);
+
+        expect(payload.map((i: any) => i.channel_name)).toEqual(['Alpha', 'Mike']);
     });
 });

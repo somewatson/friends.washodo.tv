@@ -211,35 +211,43 @@ describe('YouTubeStateRepository', () => {
         expect(after.channel_id).toBe('UCdflt2');
     });
 
-    // ----- daily digest queue --------------------------------------------------
+    // ----- daily digest --------------------------------------------------------
 
-    it('queues pending uploads idempotently and groups them by streamer', async () => {
-        const item = { streamer_id: 'shodesu', channel_id: 'UC123abc', channel_name: 'Chan', video_id: 'v1', title: 'One', url: 'u1' };
-        await repo.queuePendingVideo(item);
-        // Same (channel_id, video_id) twice must not double-queue.
-        await repo.queuePendingVideo({ ...item, title: 'One (dup)' });
-        await repo.queuePendingVideo({ streamer_id: 'person-a', channel_id: 'UCaaa', video_id: 'v2', title: 'Two', url: 'u2' });
+    it('keeps exactly one newest candidate per channel (upsert replaces)', async () => {
+        await repo.upsertPendingVideo({ streamer_id: 'shodesu', channel_id: 'UCc', channel_name: 'Chan', video_id: 'v1', title: 'First', url: 'u1' });
+        await repo.upsertPendingVideo({ streamer_id: 'shodesu', channel_id: 'UCc', channel_name: 'Chan', video_id: 'v2', title: 'Second', url: 'u2' });
+        await repo.upsertPendingVideo({ streamer_id: 'person-a', channel_id: 'UCa', video_id: 'v3', title: 'Third', url: 'u3' });
 
-        const grouped = await repo.getPendingGroupedByStreamer();
-        expect(grouped['shodesu']).toHaveLength(1);
-        expect(grouped['person-a']).toHaveLength(1);
+        const pending = await repo.getPendingItems();
+        expect(pending).toHaveLength(2);
+        const chan = pending.find((p) => p.channel_id === 'UCc');
+        expect(chan?.video_id).toBe('v2');
 
         const counts = await repo.getPendingCountsByStreamer();
         expect(counts['shodesu']).toBe(1);
         expect(counts['person-a']).toBe(1);
     });
 
-    it('consumes only the provided video ids for a streamer', async () => {
-        await repo.queuePendingVideo({ streamer_id: 'shodesu', channel_id: 'UC123abc', video_id: 'old', title: 'Old', url: 'u-old' });
-        await repo.queuePendingVideo({ streamer_id: 'shodesu', channel_id: 'UC123abc', video_id: 'new', title: 'New', url: 'u-new' });
-        await repo.queuePendingVideo({ streamer_id: 'person-a', channel_id: 'UCaaa', video_id: 'p1', title: 'P1', url: 'u-p1' });
+    it('clears the candidate for just one channel', async () => {
+        await repo.upsertPendingVideo({ streamer_id: 'shodesu', channel_id: 'UCc', video_id: 'v1', title: 'One', url: 'u1' });
+        await repo.upsertPendingVideo({ streamer_id: 'person-a', channel_id: 'UCa', video_id: 'v2', title: 'Two', url: 'u2' });
 
-        await repo.consumePendingForStreamer('shodesu', ['new']);
+        await repo.clearPendingForChannel('UCc');
 
         const remaining = await repo.getPendingItems();
-        expect(remaining).toHaveLength(2);
-        expect(remaining.some(i => i.video_id === 'old')).toBe(true);
-        expect(remaining.some(i => i.video_id === 'new')).toBe(false);
+        expect(remaining).toHaveLength(1);
+        expect(remaining[0].channel_id).toBe('UCa');
+    });
+
+    it('records the digest-shown pointer per channel', async () => {
+        await repo.saveChannel({ streamer_id: 'shodesu', channel_id: 'UCptr', channel_name: 'Ptr', url: 'https://example.com/p' });
+        const [saved] = await repo.getChannelsByStreamer('shodesu');
+        expect(saved.last_digest_video_id).toBeNull();
+
+        await repo.updateChannelLastDigestVideoByChannelId('UCptr', 'v9');
+
+        const [after] = await repo.getChannelsByStreamer('shodesu');
+        expect(after.last_digest_video_id).toBe('v9');
     });
 
     it('persists digest settings (cron + enabled) and the last-run stamp', async () => {

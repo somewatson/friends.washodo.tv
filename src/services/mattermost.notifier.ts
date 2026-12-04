@@ -196,28 +196,26 @@ export class MattermostNotifier {
   }
 
   /**
-   * One daily digest message per streamer (bundling all their channels' new
-   * non-live uploads). Delivered to every server with `notifyYoutube` enabled.
-   * No per-message cooldown bookkeeping — the "once per day per streamer"
-   * contract is enforced by the digest scheduler + pending-queue consumption.
+   * One daily digest message per integration target (every Mattermost server
+   * with `notifyYoutube` enabled receives the same message). `items` is the
+   * exact payload buildDigestPayload() produced — at most one newest-unseen
+   * video per channel. No per-message cooldown bookkeeping; the "new-only"
+   * contract is enforced by last_digest_video_id pointers + consumption.
    */
-  async sendYoutubeDigest(streamer: string, items: any[]): Promise<void> {
+  async sendYoutubeDigest(items: any[]): Promise<void> {
     if (!items || !items.length) return;
     await this.initializeServers();
 
     const targets = this.servers.filter(s => s.isActive && s.notifyYoutube);
     if (!targets.length) {
-      Logger.info('MattermostNotifier', `No Mattermost servers with YouTube notifications enabled; skipping digest for ${streamer}.`);
+      Logger.info('MattermostNotifier', 'No Mattermost servers with YouTube notifications enabled; skipping digest.');
       return;
     }
 
-    const distinctChannels = new Set(items.map((i: any) => String(i.channel_name || '').trim()).filter(Boolean)).size;
-    const lines = items.map((i: any) => {
-      const tag = distinctChannels > 1 && i.channel_name ? ` (${i.channel_name})` : '';
-      return `- **${i.title || 'Untitled video'}** — ${i.url}${tag}`;
-    });
+    const lines = items.map((i: any) =>
+      `- **${i.title || 'Untitled video'}** — ${i.url} (${i.channel_name || i.channel_id})`);
     const envPrefix = getEnvPrefix();
-    const message = `${envPrefix}📅 **YouTube Digest — ${streamer}**\n${lines.join('\n')}`.slice(0, 4000);
+    const message = `${envPrefix}📅 **YouTube Digest**\n${lines.join('\n')}`.slice(0, 4000);
 
     for (const server of targets) {
       try {
@@ -233,7 +231,7 @@ export class MattermostNotifier {
           1000,
           (err, attempt) => Logger.info('MattermostNotifier', `Digest retry ${attempt} for ${server.serverUrl}: ${err.message}`)
         );
-        Logger.info('MattermostNotifier', `Sent YouTube digest for ${streamer} to ${server.label || server.serverUrl}`);
+        Logger.info('MattermostNotifier', `Sent YouTube digest (${items.length} channels) to ${server.label || server.serverUrl}`);
       } catch (error: any) {
         Logger.error('MattermostNotifier', `Digest failed for ${server.serverUrl}:`, error.response?.data || error.message);
       }

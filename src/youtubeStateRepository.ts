@@ -70,9 +70,14 @@ export class YouTubeStateRepository {
         }
         this.db.exec('PRAGMA busy_timeout = 5000');
 
-        // Daily digest queue: every non-live upload (video or short) detected by
-        // the scan is queued here and consumed once per streamer per day by the
-        // digest job. UNIQUE(channel_id, video_id) makes re-scans idempotent.
+        // Daily digest queue: ONE row per channel, holding the current "newest
+        // upload we have NOT yet shown in a digest" candidate. The scan upsets
+        // it whenever a channel gets a newer upload; the digest consumes it and
+        // remembers the shown video via youtube_channels.last_digest_video_id.
+        // UNIQUE(channel_id, video_id) is a leftover from the old multi-row
+        // model; the upsert keeps exactly one row per channel, so it never
+        // trips. Migrate any legacy multi-row backlog down to the newest row
+        // per channel so the first post-rework digest is one-video-per-channel.
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS youtube_pending (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,6 +91,12 @@ export class YouTubeStateRepository {
                 published_at TEXT,
                 detected_at TEXT,
                 UNIQUE(channel_id, video_id)
+            )
+        `);
+        this.db.exec(`
+            DELETE FROM youtube_pending
+            WHERE id NOT IN (
+                SELECT MAX(id) FROM youtube_pending GROUP BY channel_id
             )
         `);
 
@@ -122,16 +133,22 @@ export class YouTubeStateRepository {
         this.db.prepare('UPDATE youtube_channels SET notification_type = ? WHERE id = ?').run(type, id);
     }
 
-    // ----- daily digest queue -------------------------------------------------
+    // ----- daily digest: one candidate per channel, newest-unseen only --------
 
-    async queuePendingVideo(item: { streamer_id: string, channel_id: string, channel_name?: string | null, video_id: string, title?: string | null, url?: string | null, thumbnail?: string | null, published_at?: string | null }) {
+    /**
+     * Replace this channel's digest candidate with the newest upload (at most
+     * one row per channel). Called on every scan; DELETE+INSERT keeps it exact.
+     */
+    async upsertPendingVideo(item: { streamer_id: string, channel_id: string, channel_name?: string | null, video_id: string, title?: string | null, url?: string | null, thumbnail?: string | null, published_at?: string | null }) {
         if (!this.db) throw new Error('Database not initialized');
+        const channelId = item.channel_id ?? '';
+        this.db.prepare('DELETE FROM youtube_pending WHERE channel_id = ?').run(channelId);
         this.db.prepare(`
-            INSERT OR IGNORE INTO youtube_pending (streamer_id, channel_id, channel_name, video_id, title, url, thumbnail, published_at, detected_at)
+            INSERT INTO youtube_pending (streamer_id, channel_id, channel_name, video_id, title, url, thumbnail, published_at, detected_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             item.streamer_id?.toLowerCase() ?? '',
-            item.channel_id ?? '',
+            channelId,
             item.channel_name ?? null,
             item.video_id ?? '',
             item.title ?? null,
@@ -147,22 +164,6 @@ export class YouTubeStateRepository {
         return this.db.prepare('SELECT * FROM youtube_pending ORDER BY detected_at ASC').all() as unknown as PendingVideoItem[];
     }
 
-    /** Pending digest items grouped by streamer (newest-detected first per group). */
-    async getPendingGroupedByStreamer(): Promise<Record<string, PendingVideoItem[]>> {
-        const rows = await this.getPendingItems();
-        const grouped: Record<string, PendingVideoItem[]> = {};
-        for (const row of rows) {
-            const key = String(row.streamer_id || '').toLowerCase();
-            if (!key) continue;
-            (grouped[key] ||= []).push(row);
-        }
-        for (const key of Object.keys(grouped)) {
-            const items = grouped[key];
-            if (items) items.sort((a, b) => String(a.detected_at) < String(b.detected_at) ? 1 : -1);
-        }
-        return grouped;
-    }
-
     async getPendingCountsByStreamer(): Promise<Record<string, number>> {
         if (!this.db) throw new Error('Database not initialized');
         const rows = this.db.prepare('SELECT streamer_id, COUNT(*) as c FROM youtube_pending GROUP BY streamer_id').all() as { streamer_id: string, c: number }[];
@@ -171,27 +172,16 @@ export class YouTubeStateRepository {
         return out;
     }
 
-    /**
-     * Remove consumed digest items. When videoIds is provided only those rows are
-     * removed (so a capped digest never silently drops older queued uploads);
-     * otherwise all pending rows for the streamer are removed.
-     */
-    async consumePendingForStreamer(streamerId: string, videoIds?: string[]) {
+    /** Remove a channel's candidate (used when its upload becomes the shown one). */
+    async clearPendingForChannel(channelId: string) {
         if (!this.db) throw new Error('Database not initialized');
-        const key = streamerId.toLowerCase();
-        if (!videoIds || !videoIds.length) {
-            this.db.prepare('DELETE FROM youtube_pending WHERE streamer_id = ?').run(key);
-            return;
-        }
-        for (const videoId of videoIds) {
-            this.db.prepare('DELETE FROM youtube_pending WHERE streamer_id = ? AND video_id = ?').run(key, videoId);
-        }
+        this.db.prepare('DELETE FROM youtube_pending WHERE channel_id = ?').run(channelId);
     }
 
-    /** Retention: drop queue rows older than `days` so a disabled digest never grows unbounded. */
-    async prunePending(days = 7) {
+    /** Mark a video as shown in a digest so the scan stops re-offering it. */
+    async updateChannelLastDigestVideoByChannelId(channelId: string, videoId: string) {
         if (!this.db) throw new Error('Database not initialized');
-        this.db.prepare(`DELETE FROM youtube_pending WHERE detected_at < datetime('now', ?)`).run(`-${days} days`);
+        this.db.prepare('UPDATE youtube_channels SET last_digest_video_id = ? WHERE channel_id = ?').run(videoId, channelId);
     }
 
     async getDigestSettings(): Promise<DigestSettingsRow | null> {

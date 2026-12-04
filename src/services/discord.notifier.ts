@@ -326,19 +326,19 @@ export class DiscordNotifier {
     }
 
     /**
-     * One daily digest message per streamer (bundling all their channels' new
-     * non-live uploads). Delivered to every config with `notifyYoutube` enabled.
-     * Unlike `notify()`, there is NO per-message cooldown bookkeeping — the
-     * "once per day per streamer" contract is enforced by the digest scheduler
-     * and by consuming the pending queue after sending.
+     * One daily digest message per integration target (every Discord server
+     * with `notifyYoutube` enabled receives the same message). `items` is the
+     * exact payload buildDigestPayload() produced — at most one newest-unseen
+     * video per channel. No per-message cooldown bookkeeping; the "new-only"
+     * contract is enforced by the last_digest_video_id pointers + consumption.
      */
-    async sendYoutubeDigest(streamer: string, items: any[]): Promise<void> {
+    async sendYoutubeDigest(items: any[]): Promise<void> {
         if (!items || !items.length) return;
         await this.syncConfigsFromDb();
 
         const targets = this.configs.filter(c => c.isActive && c.notifyYoutube);
         if (!targets.length) {
-            Logger.info('DiscordNotifier', `No Discord servers with YouTube notifications enabled; skipping digest for ${streamer}.`);
+            Logger.info('DiscordNotifier', 'No Discord servers with YouTube notifications enabled; skipping digest.');
             return;
         }
         if (await this.isRateLimited()) {
@@ -346,11 +346,8 @@ export class DiscordNotifier {
             return;
         }
 
-        const distinctChannels = new Set(items.map(i => String(i.channel_name || '').trim()).filter(Boolean)).size;
-        const lines = items.map(i => {
-            const tag = distinctChannels > 1 && i.channel_name ? ` — ${i.channel_name}` : '';
-            return `• [${i.title || 'Untitled video'}](${i.url || ''})${tag}`;
-        });
+        const lines = items.map(i =>
+            `• [${i.title || 'Untitled video'}](${i.url || ''}) — ${i.channel_name || i.channel_id}`);
         const description = lines.join('\n').slice(0, 4000);
         const thumbnail = items[0]?.thumbnail || null;
 
@@ -363,12 +360,12 @@ export class DiscordNotifier {
                             channelId: config.channelId,
                             embed: {
                                 color: 0xa970ff,
-                                title: `${getEnvPrefix()}📅 YouTube Digest — ${streamer}`,
+                                title: `${getEnvPrefix()}📅 YouTube Digest`,
                                 description,
                                 thumbnail: thumbnail || null
                             }
                         });
-                        Logger.info('DiscordNotifier', `Sent YouTube digest for ${streamer} to channel ${config.channelId}`);
+                        Logger.info('DiscordNotifier', `Sent YouTube digest (${items.length} channels) to channel ${config.channelId}`);
                     },
                     3,
                     1000,

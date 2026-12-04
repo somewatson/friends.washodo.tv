@@ -121,6 +121,7 @@ export class StreamerStateRepository {
                 notifications_enabled INTEGER DEFAULT 1,
                 notification_type TEXT DEFAULT 'live',
                 last_notified_video_id TEXT,
+                last_digest_video_id TEXT,
                 FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
             )
         `);
@@ -295,6 +296,10 @@ export class StreamerStateRepository {
         if (!youtubeColumnNames.includes('notification_type')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding notification_type column to youtube_channels...');
             this.db.exec('ALTER TABLE youtube_channels ADD COLUMN notification_type TEXT DEFAULT \'live\'');
+        }
+        if (!youtubeColumnNames.includes('last_digest_video_id')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding last_digest_video_id column to youtube_channels...');
+            this.db.exec('ALTER TABLE youtube_channels ADD COLUMN last_digest_video_id TEXT');
         }
 
         // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.

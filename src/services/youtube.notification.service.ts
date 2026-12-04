@@ -6,11 +6,15 @@ import { Logger } from './logger.service';
 
 /**
  * YouTube delivery policy:
- *  - **Lives** alert IMMEDIATELY (like Twitch go-live), deduped per channel via
- *    `last_notified_video_id`, gated by the channel's `notification_type`.
- *  - **Everything else** (regular videos + shorts) is QUEUED into
- *    `youtube_pending` and delivered as ONE daily digest per streamer by
- *    `sendDigest()` — at most one YouTube notification per streamer per day.
+ *  - **Lives** on `live` channels alert IMMEDIATELY (like Twitch go-live),
+ *    deduped per channel via `last_notified_video_id`.
+ *  - **Everything else** becomes a digest *candidate*: at most ONE row per
+ *    channel holding its NEWEST upload that has not yet been included in a
+ *    digest (`youtube_pending`, deduped against `last_digest_video_id`).
+ *  - The digest delivers ONE message per integration target (each Discord /
+ *    Mattermost server with YouTube enabled) containing at most one video per
+ *    channel, sorted by channel name. If no channel has a new video, nothing
+ *    is sent that day.
  */
 export class YouTubeNotificationService {
     private ytClient: YouTubeClient;
@@ -18,6 +22,9 @@ export class YouTubeNotificationService {
     private discordNotifier: DiscordNotifier;
     private mattermostNotifier: MattermostNotifier;
     private twitchChatClient: any;
+
+    /** Safety cap: if more channels have news than this, the rest roll over to the next digest. */
+    private static DIGEST_ITEM_CAP = 60;
 
     constructor(
         ytRepo: YouTubeStateRepository,
@@ -50,119 +57,95 @@ export class YouTubeNotificationService {
                 Logger.error('YOUTUBE', `Error checking channel ${channel.channel_name}: ${err.message}`, err);
             }
         }
-
-        // Retention: keep the queue bounded even if the digest is disabled.
-        await Promise.resolve(this.ytRepo.prunePending?.(7)).catch(() => {});
     }
 
     /**
      * Scan a single channel:
-     *  - newest upload is a LIVE stream  -> immediate notification (if the
-     *    channel's notification_type allows it) + advance the dedup pointer
-     *  - newest upload is a video/short  -> queue it (and recent shorts) into
-     *    the daily digest; never notifies immediately, never advances
-     *    `last_notified_video_id` (that stays a live-only dedup marker)
+     *  - newest upload is a LIVE on a `live` channel -> immediate notification
+     *    + advance the live dedup pointer
+     *  - otherwise (video/short, or a live on an `all` channel) -> the newest
+     *    upload becomes this channel's digest candidate IF we haven't already
+     *    shown it in a digest (`last_digest_video_id`).
      */
-    async checkChannel(channel: any): Promise<{ status: string, queued?: number }> {
+    async checkChannel(channel: any): Promise<{ status: string, queued?: boolean }> {
         const details = await this.ytClient.fetchChannelDetails(channel.channel_id);
-        const { newest, shorts } = await this.ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId, channel.url);
+        const { newest } = await this.ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId, channel.url);
         if (!newest) {
             Logger.info('YOUTUBE', `No detectable uploads for ${channel.channel_name}; skipping.`);
             return { status: 'no-content' };
         }
 
-        if (newest.isLive) {
+        // Lives alert immediately on `live` channels.
+        if (newest.isLive && channel.notification_type === 'live') {
             if (newest.videoId === channel.last_notified_video_id) {
                 return { status: 'already-notified' };
             }
-            if (channel.notification_type === 'live') {
-                // Default: live streams alert immediately (like Twitch go-live),
-                // then the dedup pointer advances so the scan stops re-detecting.
-                Logger.info('YOUTUBE', `New LIVE detected for ${channel.channel_name}: ${newest.title}`);
-                await this.notifyNewVideo(channel, newest);
-                await this.ytRepo.updateChannelVideoId(channel.id, newest.videoId);
-                return { status: 'notified-live' };
-            }
-            // notification_type === 'all': even lives wait for the daily digest,
-            // so queue the live alongside videos/shorts (UNIQUE(channel_id,
-            // video_id) keeps repeated scans idempotent).
-            await this.ytRepo.queuePendingVideo({
-                streamer_id: channel.streamer_id,
-                channel_id: channel.channel_id,
-                channel_name: channel.channel_name,
-                video_id: newest.videoId,
-                title: newest.title,
-                url: newest.url,
-                thumbnail: newest.thumbnail || null,
-                published_at: newest.publishedAt || null,
-            });
-            Logger.info('YOUTUBE', `Queued LIVE for ${channel.channel_name} into the daily digest (notification_type "all").`);
-            return { status: 'queued-live' };
+            Logger.info('YOUTUBE', `New LIVE detected for ${channel.channel_name}: ${newest.title}`);
+            await this.notifyNewVideo(channel, newest);
+            await this.ytRepo.updateChannelVideoId(channel.id, newest.videoId);
+            return { status: 'notified-live' };
         }
 
-        // Non-live upload (video or short) -> daily digest queue.
-        let queued = 0;
-        for (const v of [newest, ...(shorts || [])]) {
-            if (!v || !v.videoId || v.isLive) continue;
-            await this.ytRepo.queuePendingVideo({
-                streamer_id: channel.streamer_id,
-                channel_id: channel.channel_id,
-                channel_name: channel.channel_name,
-                video_id: v.videoId,
-                title: v.title,
-                url: v.url,
-                thumbnail: v.thumbnail || null,
-                published_at: v.publishedAt || null,
-            });
-            queued++;
+        // Digest candidate: the newest upload, only if we have not shown it.
+        if (newest.videoId === channel.last_digest_video_id) {
+            // Clean any stale candidate so the badge/preview stay accurate.
+            await Promise.resolve(this.ytRepo.clearPendingForChannel(channel.channel_id)).catch(() => {});
+            return { status: 'already-digested' };
         }
-        if (queued > 0) {
-            Logger.info('YOUTUBE', `Queued ${queued} new upload(s) for ${channel.channel_name} into the daily YouTube digest.`);
-        }
-        return { status: 'queued', queued };
+        await this.ytRepo.upsertPendingVideo({
+            streamer_id: channel.streamer_id,
+            channel_id: channel.channel_id,
+            channel_name: channel.channel_name,
+            video_id: newest.videoId,
+            title: newest.title,
+            url: newest.url,
+            thumbnail: newest.thumbnail || null,
+            published_at: newest.publishedAt || null,
+        });
+        Logger.info('YOUTUBE', `Candidate for ${channel.channel_name}: ${newest.title} (${newest.videoId})`);
+        return { status: 'queued', queued: true };
     }
 
     /**
-     * Deliver the daily YouTube digest: one message per streamer that has
-     * pending (non-live, not-yet-consumed) uploads, across all their channels.
-     * Streamers with nothing pending get no message — guaranteeing the "at most
-     * one notification per streamer per day" contract (the scheduler fires this
-     * once per day and consumption removes what was sent).
+     * Exactly what the NEXT digest would contain — one item per channel, sorted
+     * by channel name, capped. Used by both the admin preview and sendDigest so
+     * the preview always matches the sent message. Never mutates state.
+     */
+    async buildDigestPayload(limit = YouTubeNotificationService.DIGEST_ITEM_CAP): Promise<any[]> {
+        const items = await this.ytRepo.getPendingItems();
+        return (items || [])
+            .sort((a, b) => String(a.channel_name || a.channel_id).localeCompare(String(b.channel_name || b.channel_id)))
+            .slice(0, Math.max(1, limit));
+    }
+
+    /**
+     * Send ONE daily digest message per integration target. Bundles up to one
+     * (newest, not-yet-shown) video per channel; skips entirely when no channel
+     * has a new video. Only the items actually included in the message get
+     * their `last_digest_video_id` advanced — a capped-out channel simply rolls
+     * into the next digest.
      */
     async sendDigest(): Promise<{ sent: number, totalItems: number }> {
-        const grouped = await this.ytRepo.getPendingGroupedByStreamer();
-        const streamers = Object.keys(grouped);
-        if (!streamers.length) {
-            Logger.info('YOUTUBE_DIGEST', 'No pending YouTube uploads; skipping digest.');
+        const items = await this.buildDigestPayload();
+        if (!items.length) {
+            Logger.info('YOUTUBE_DIGEST', 'No new videos to digest; skipping.');
             await Promise.resolve(this.ytRepo.setDigestLastRun?.()).catch(() => {});
             return { sent: 0, totalItems: 0 };
         }
 
-        let sent = 0;
-        let totalItems = 0;
-        for (const streamer of streamers) {
-            const items = grouped[streamer] || [];
-            if (!items.length) continue;
-            totalItems += items.length;
+        Logger.info('YOUTUBE_DIGEST', `Sending digest with ${items.length} channel(s).`);
+        await Promise.allSettled([
+            this.discordNotifier.sendYoutubeDigest?.(items),
+            this.mattermostNotifier.sendYoutubeDigest?.(items),
+        ]);
 
-            // Cap the message so a long backlog doesn't blow up the embed; older
-            // queued items beyond the cap simply roll into the next digest.
-            const limited = items.slice(0, 24);
-            Logger.info('YOUTUBE_DIGEST', `Sending digest for ${streamer} (${items.length} pending upload(s), sending ${limited.length}).`);
-
-            await Promise.allSettled([
-                this.discordNotifier.sendYoutubeDigest?.(streamer, limited),
-                this.mattermostNotifier.sendYoutubeDigest?.(streamer, limited),
-            ]);
-
-            await this.ytRepo.consumePendingForStreamer(streamer, limited.map((i) => i.video_id));
-            sent++;
+        for (const item of items) {
+            await this.ytRepo.clearPendingForChannel(item.channel_id);
+            await this.ytRepo.updateChannelLastDigestVideoByChannelId(item.channel_id, item.video_id);
         }
-
         await Promise.resolve(this.ytRepo.setDigestLastRun?.()).catch(() => {});
-        await Promise.resolve(this.ytRepo.prunePending?.(7)).catch(() => {});
-        Logger.info('YOUTUBE_DIGEST', `Digest complete: sent ${sent} digest(s) covering ${totalItems} upload(s).`);
-        return { sent, totalItems };
+        Logger.info('YOUTUBE_DIGEST', `Digest complete: ${items.length} channel(s) included.`);
+        return { sent: 1, totalItems: items.length };
     }
 
     private async notifyNewVideo(channel: any, video: any) {
