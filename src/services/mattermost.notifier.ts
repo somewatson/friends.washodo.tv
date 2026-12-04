@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
+import { resolveCooldownMinutes } from '../utils/notification';
+import { Logger } from './logger.service';
 
 interface ServerConfig {
   webhookToken: string;
@@ -8,6 +10,8 @@ interface ServerConfig {
   botToken: string;
   channelId: string;
   isActive: boolean;
+  notifyTwitch?: boolean;
+  notifyYoutube?: boolean;
   label?: string;
 }
 
@@ -30,12 +34,14 @@ export class MattermostNotifier {
             botToken: cfg.bot_token,
             channelId: cfg.channel_id,
             isActive: Boolean(cfg.is_active),
+            notifyTwitch: Boolean(cfg.notify_twitch),
+            notifyYoutube: Boolean(cfg.notify_youtube),
             label: cfg.label
           }));
           return;
         }
       } catch (err) {
-        console.error(`[MattermostNotifier] Error loading configs from DB: ${err}`);
+        Logger.error('MattermostNotifier', `Error loading configs from DB: ${err}`);
       }
 
     // 2. Fallback to Environment Variable
@@ -45,59 +51,84 @@ export class MattermostNotifier {
     this.servers = serverStrings.map(str => {
       const [webhookToken, serverUrl, botToken, channelId] = str.split('|');
       if (!webhookToken || !serverUrl || !botToken || !channelId) {
-        console.warn(`[MattermostNotifier] Invalid server config found in env: ${str}`);
+        Logger.warn('MattermostNotifier', `Invalid server config found in env: ${str}`);
         return null;
       }
       return { webhookToken, serverUrl, botToken, channelId };
     }).filter((s): s is ServerConfig => s !== null);
   }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = ''): Promise<void> {
+  async sendMattermostTest(message: string, config: any): Promise<void> {
+    const serverUrl = String(config?.server_url || '').replace(/\/$/, '');
+    if (!serverUrl || !config?.channel_id || !config?.bot_token) {
+      throw new Error('Mattermost config is incomplete (server_url, channel_id and bot_token are required)');
+    }
+    try {
+      await axios.post(`${serverUrl}/api/v4/posts`, {
+        channel_id: config.channel_id,
+        message: message,
+      }, {
+        headers: {
+          'Authorization': `Bearer ${config.bot_token}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 10000,
+      });
+      Logger.info('MattermostNotifier', `Test message sent to ${config.label || serverUrl} (Channel: ${config.channel_id})`);
+    } catch (error: any) {
+      throw new Error(`Mattermost test failed: ${error.response?.data || error.message}`);
+    }
+  }
+
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
       await this.initializeServers();
-      console.log(`[MattermostNotifier] notify called for ${streamer.user_name}. Servers found: ${this.servers.length}`);
+      Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length}`);
       if (this.servers.length === 0) {
-        console.warn('[MattermostNotifier] No servers configured in database or MATTERMOST_BOTS');
+        Logger.warn('MattermostNotifier', 'No servers configured in database or MATTERMOST_BOTS');
         return;
       }
-
+    
     const statusText = isRecurring ? 'is STILL LIVE!' : 'is now LIVE!';
     const prefix = isRecurring ? '🔔 *Reminder:* ' : '';
     const envPrefix = getEnvPrefix();
-
+    
     const thumbnail = streamer.thumbnail_url 
       ? streamer.thumbnail_url.replace('{width}', '400').replace('{height}', '225') 
       : '';
-
+    
     // Process servers sequentially to avoid unbounded concurrency and DB pressure
     for (const server of this.servers) {
       if (!server.isActive) {
         if (process.env.DEBUG === 'true') {
-          console.log(`[MattermostNotifier] Skipping inactive server ${server.label || server.serverUrl}`);
+          Logger.debug('MattermostNotifier', `Skipping inactive server ${server.label || server.serverUrl}`);
         }
         continue;
       }
-      try {
-        const cooldown = isRecurring 
-          ? (parseInt(process.env.RECURRING_NOTIFICATION_MINUTES || '180')) 
-          : 0;
 
+      // Route based on event type
+      if (eventType === 'TWITCH_LIVE' && !server.notifyTwitch) continue;
+      if (eventType === 'YOUTUBE_VIDEO' && !server.notifyYoutube) continue;
+
+      try {
+        const cooldown = resolveCooldownMinutes(category, isRecurring);
+    
         const shouldNotify = await this.stateRepo.shouldNotify(
           streamer.user_login, 
           'mattermost', 
           server.channelId, 
           cooldown
         );
-        console.log(`[MattermostNotifier] shouldNotify for ${streamer.user_login} on channel ${server.channelId}: ${shouldNotify}`);
-
+        Logger.info('MattermostNotifier', `shouldNotify for ${streamer.user_login} on channel ${server.channelId}: ${shouldNotify}`);
+    
         if (!shouldNotify) {
           if (process.env.DEBUG === 'true') {
-            console.log(`[MattermostNotifier] Cooldown active for ${streamer.user_login} on ${server.label || server.serverUrl}; skipping.`);
+            Logger.debug('MattermostNotifier', `Cooldown active for ${streamer.user_login} on ${server.label || server.serverUrl}; skipping.`);
           }
           continue;
         }
-
-        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}\n${thumbnail ? `![Stream Thumbnail](${thumbnail})\n` : ''}Title: ${streamer.title || 'No title provided'}\nLink: https://twitch.tv/${streamer.user_login}${scheduleText ? `\n\n${scheduleText}` : ''}`;
-
+    
+        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}\n${thumbnail ? `![Stream Thumbnail](${thumbnail})\n` : ''}Title: ${streamer.title || 'No title provided'}\nLink: ${streamer.url || `https://twitch.tv/${streamer.user_login}`}${scheduleText ? `\n\n${scheduleText}` : ''}`;
+    
         await withRetry(
           () => axios.post(`${server.serverUrl}/api/v4/posts`, {
             channel_id: server.channelId,
@@ -108,16 +139,16 @@ export class MattermostNotifier {
           }),
           3,
           1000,
-          (err, attempt) => console.log(`[MattermostNotifier] Retry ${attempt} for ${server.serverUrl} due to: ${err.message}`)
+          (err, attempt) => Logger.info('MattermostNotifier', `Retry ${attempt} for ${server.serverUrl} due to: ${err.message}`)
         );
-        await this.stateRepo.saveLog('MATTERMOST_NOTIFY', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl}`, 'INFO', 'mattermost', server.channelId);
-
+        Logger.info('MattermostNotifier', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${server.channelId})`);
+    
         await this.stateRepo.recordNotification(streamer.user_login, 'mattermost', server.channelId);
       } catch (error: any) {
         const logKey = `mattermost_error_${server.serverUrl}`;
         if (LogThrottler.shouldLog(logKey)) {
-          console.error(`[MattermostNotifier] Persistent failure for ${server.serverUrl}:`, error.response?.data || error.message);
-          await this.stateRepo.saveLog('MATTERMOST_NOTIFY', `Failed to notify ${streamer.user_name}: ${error.response?.data || error.message}`, 'ERROR', 'mattermost', server.channelId);
+          Logger.error('MattermostNotifier', `Persistent failure for ${server.serverUrl}:`, error.response?.data || error.message);
+          Logger.error('MattermostNotifier', `Failed to notify ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${server.channelId}): ${error.response?.data || error.message}`);
         }
       }
     }
@@ -128,14 +159,14 @@ export class MattermostNotifier {
     await this.initializeServers();
 
     if (this.servers.length === 0) {
-      console.warn('[MattermostNotifier] No servers configured for broadcast');
+      Logger.warn('MattermostNotifier', 'No servers configured for broadcast');
       return;
     }
     
     // Filter active servers first to ensure we are iterating through only enabled ones
     const activeServers = this.servers.filter(s => s.isActive);
     if (activeServers.length === 0) {
-      console.warn('[MattermostNotifier] No active servers configured for broadcast');
+      Logger.warn('MattermostNotifier', 'No active servers configured for broadcast');
       return;
     }
     
@@ -154,10 +185,10 @@ export class MattermostNotifier {
           }),
           3,
           1000,
-          (err, attempt) => console.log(`[MattermostNotifier] Broadcast retry ${attempt} for ${server.serverUrl}: ${err.message}`)
+          (err, attempt) => Logger.info('MattermostNotifier', `Broadcast retry ${attempt} for ${server.serverUrl}: ${err.message}`)
         );
       } catch (error: any) {
-        console.error(`[MattermostNotifier] Broadcast failed for ${server.serverUrl}:`, error);
+        Logger.error('MattermostNotifier', `Broadcast failed for ${server.serverUrl}:`, error);
       }
     }
   }

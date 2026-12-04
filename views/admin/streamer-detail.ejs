@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-streamer-detail">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <h2 style="margin:0;"><%= username %></h2>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <% if (prev) { %>
+                            <a class="btn-icon btn-primary" href="/warden/streamers/<%= prev %>" title="Previous: <%= prev %>">←</a>
+                        <% } else { %>
+                            <span class="btn-icon btn-primary" style="opacity:.35; cursor:not-allowed;" title="No previous streamer">←</span>
+                        <% } %>
+                        <span style="color:#6b7280; font-size:0.9em; white-space:nowrap;"><%= position || 0 %> of <%= total || 0 %></span>
+                        <% if (next) { %>
+                            <a class="btn-icon btn-primary" href="/warden/streamers/<%= next %>" title="Next: <%= next %>">→</a>
+                        <% } else { %>
+                            <span class="btn-icon btn-primary" style="opacity:.35; cursor:not-allowed;" title="No next streamer">→</span>
+                        <% } %>
+                        <a class="btn-primary" href="/warden/streamers" style="text-decoration:none;">Back to Streamers</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; align-items:center; gap:16px; margin-bottom:8px;">
+                    <% if (profile.profileImage) { %><img src="<%= profile.profileImage %>" class="guild-icon" style="width:48px;height:48px;" alt=""><% } %>
+                    <div>
+                        <strong><%= profile.displayName || username %></strong>
+                        <div style="color:#6b7280; font-size:0.9em;"><%= Number(profile.followerCount || 0).toLocaleString() %> followers · <a href="<%= profile.profileUrl %>" target="_blank">twitch.tv/<%= username %> ↗</a></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
+                    <div>
+                        <h3 style="margin:0 0 4px;">📺 YouTube Channels</h3>
+                        <p style="color:#6b7280; margin:0;">Channels where live video notifications are published.</p>
+                    </div>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/youtube/check" data-redirect="/warden/streamers/<%= username %>">⚡ Check now</button>
+                </div>
+
+                <% if (ytApiStatus) { %>
+                <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-bottom:16px; border:1px solid #e4e2dd; background: <%= ytApiStatus.active ? 'rgba(22,163,74,0.08)' : 'rgba(27,28,25,0.04)' %>;">
+                    <span class="status-pill" style="--pill-color:<%= ytApiStatus.active ? '#16a34a' : (ytApiStatus.configured ? '#b45309' : '#dc2626') %>;"><%= ytApiStatus.active ? 'API OK' : (ytApiStatus.configured ? 'API ERROR' : 'No API Key') %></span>
+                    <span style="font-size:0.85rem; color:#374151;"><%= ytApiStatus.message %></span>
+                </div>
+                <% } %>
+
+                <form class="form-group" action="/api/admin/streamers/<%= username %>/youtube" method="post" data-form="record">
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; gap:8px; align-items:stretch;">
+                            <input id="yt-channel-lookup" placeholder="YouTube link or @handle — e.g. https://youtube.com/@Name" style="flex:1;" autocomplete="off">
+                            <button class="btn-primary" type="button" data-resolve-channel data-lookup="yt-channel-lookup" data-fill='{"yt-channel-id":"channel_id","yt-channel-name":"channel_name","yt-channel-url":"url"}'>🔍 Look up</button>
+                        </div>
+                    </div>
+                    <div class="input-wrapper">
+                        <input id="yt-channel-id" name="channel_id" placeholder="Channel ID (auto-filled)" required autocomplete="off">
+                    </div>
+                    <div class="input-wrapper">
+                        <input id="yt-channel-name" name="channel_name" placeholder="Channel Name" required autocomplete="off">
+                    </div>
+                    <div class="input-wrapper">
+                        <input id="yt-channel-url" name="url" placeholder="Channel URL" required autocomplete="off">
+                    </div>
+                    <button class="btn-primary" type="submit">Add Channel</button>
+                </form>
+
+                <% if (!youtube.length) { %>
+                    <div class="empty-state"><div class="icon">📺</div><h3>No YouTube Channels</h3><p>Add a channel, then enable live notifications.</p></div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table>
+                            <thead><tr><th>Order</th><th>Channel</th><th class="text-center">Visible</th><th class="text-center">Notify</th><th>Actions</th></tr></thead>
+                            <tbody>
+                                <% youtube.forEach(function (c, index) { %>
+                                    <tr>
+                                        <td class="text-center">
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === youtube.length - 1 ? 'disabled' : '' %>>↓</button>
+                                        </td>
+                                        <td>
+                                            <a href="<%= c.url %>" target="_blank" style="color:#111; font-weight:bold;"><%= c.channel_name %></a>
+                                            <div style="color:#6b7280; font-size:0.8em;"><%= c.channel_id %></div>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= c.is_visible ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/visibility" data-params='<%- JSON.stringify({ visible: '__CHECKED__' }) %>' data-redirect="/warden/streamers/<%= username %>">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= c.notifications_enabled ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/notify" data-params='<%- JSON.stringify({ enabled: '__CHECKED__' }) %>' data-redirect="/warden/streamers/<%= username %>">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>" data-confirm="Remove this YouTube channel?" data-redirect="/warden/streamers/<%= username %>">Remove</button>
+                                        </td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">🔗 Other Links</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Social profiles and links shown on the public profile page.</p>
+
+                <form class="form-group" action="/api/admin/streamers/<%= username %>/links" method="post" data-form="record">
+                    <input type="text" name="label" placeholder="Label (e.g. Twitter)" required>
+                    <input type="text" name="url" placeholder="URL" required>
+                    <button class="btn-primary" type="submit">Add Link</button>
+                </form>
+
+                <% if (!links.length) { %>
+                    <div class="empty-state"><div class="icon">🔗</div><h3>No Links</h3><p>Add social profiles to display on the profile page.</p></div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table>
+                            <thead><tr><th>Order</th><th>Label</th><th>URL</th><th>Actions</th></tr></thead>
+                            <tbody>
+                                <% links.forEach(function (l, index) { %>
+                                    <tr>
+                                        <td class="text-center">
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === links.length - 1 ? 'disabled' : '' %>>↓</button>
+                                        </td>
+                                        <td style="font-weight:600;"><%= l.label %></td>
+                                        <td><a href="<%= l.url %>" target="_blank"><%= l.url %></a></td>
+                                        <td>
+                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/refresh" data-redirect="/warden/streamers/<%= username %>" title="Refresh link preview metadata">↻ Refresh</button>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>" data-confirm="Remove this link?" data-redirect="/warden/streamers/<%= username %>">Remove</button>
+                                        </td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

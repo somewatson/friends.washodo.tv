@@ -1,0 +1,95 @@
+import { Router } from 'express';
+import { Logger } from '../services/logger.service';
+import { analyticsReport } from '../services/warden-data';
+
+/**
+ * Analytics / Network-Impact API routes.
+ *
+ * Kept in a separate module so `server.ts` (already over the 1,000-line cap)
+ * does not keep growing. Public summary endpoints are covered by the
+ * `/api/analytics` public prefix; admin endpoints rely on the existing
+ * `/api/admin` wardens-auth middleware mounted in the main server.
+ */
+export function createAnalyticsRouter(deps: {
+    stateRepo: any;
+    mainApp: any;
+    twitch: any;
+}): Router {
+    const router = Router();
+    const { stateRepo, mainApp } = deps;
+
+    let refreshInFlight = false;
+
+    /** Cached aggregate reach numbers. Fast: reads SQLite only. */
+    router.get('/api/analytics/summary', async (req, res) => {
+        try {
+            const summary = await stateRepo.getReachSummary();
+            res.json(summary);
+        } catch (error: any) {
+            Logger.error('Analytics API', 'Failed to fetch reach summary:', error);
+            res.status(500).json({ error: 'Failed to fetch reach summary', details: error.message });
+        }
+    });
+
+    /** Detailed impact report for the Warden admin: aggregates + breakouts. */
+    router.get('/api/admin/analytics/impact', async (req, res) => {
+        try {
+            const report = await analyticsReport({ stateRepo, mainApp, twitch: null, ytRepo: mainApp?.ytRepo });
+
+            // Best-effort: enrich Discord server names from the bot runner (the
+            // shared report uses guild IDs; the runner provides human names).
+            const rateLimited = await mainApp?.discordNotifier?.isRateLimited?.().catch(() => false) || false;
+            const discord = [];
+            for (const d of (report.discord || [])) {
+                const entry = { ...d, serverName: 'Unknown Server' };
+                if (!rateLimited && mainApp?.discordNotifier) {
+                    try {
+                        const integration = await stateRepo.getDiscordIntegration(d.guildId);
+                        const details = await mainApp.discordNotifier.getGuildDetails(
+                            d.guildId, integration?.bot_token || process.env.DISCORD_BOT_TOKEN
+                        );
+                        entry.serverName = details.name || 'Unknown Server';
+                    } catch { /* keep Unknown Server */ }
+                }
+                discord.push(entry);
+            }
+
+            res.json({
+                summary: report.summary,
+                followers: report.followers,
+                discord,
+                youtube: report.youtube,
+                snapshots: report.snapshots,
+                refreshedAt: new Date().toISOString()
+            });
+        } catch (error: any) {
+            Logger.error('Analytics API', 'Failed to fetch impact report:', error);
+            res.status(500).json({ error: 'Failed to fetch impact report', details: error.message });
+        }
+    });
+
+    /** Manually trigger a full metrics collection pass (admin only). */
+    router.post('/api/admin/analytics/refresh', async (req, res) => {
+        const collector = mainApp?.metricsCollector;
+        if (!collector) {
+            return res.status(501).json({ error: 'Metrics collector is not available on this instance.' });
+        }
+        if (refreshInFlight) {
+            return res.status(409).json({ error: 'A metrics refresh is already in progress.' });
+        }
+
+        refreshInFlight = true;
+        try {
+            const status = await collector.collectAll();
+            const summary = await stateRepo.getReachSummary();
+            res.json({ success: true, status, summary });
+        } catch (error: any) {
+            Logger.error('Analytics API', 'Manual metrics refresh failed:', error);
+            res.status(500).json({ error: 'Metrics refresh failed', details: error.message });
+        } finally {
+            refreshInFlight = false;
+        }
+    });
+
+    return router;
+}

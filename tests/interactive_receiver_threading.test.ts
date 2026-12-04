@@ -1,7 +1,6 @@
 import axios from 'axios';
 import { InteractiveReceiver } from '../src/services/interactive.receiver';
 import { TwitchClient } from '../src/clients/twitch.client';
-import { WebhookNotifier } from '../src/services/webhook.service';
 import request from 'supertest';
 
 jest.mock('axios');
@@ -11,19 +10,27 @@ describe('InteractiveReceiver Threading', () => {
     let receiver: InteractiveReceiver;
     let app: any;
     let mockTwitchClient: TwitchClient;
-    let mockWebhookNotifier: WebhookNotifier;
 
     beforeEach(() => {
         jest.clearAllMocks();
         
         // Mock dependencies
-        mockTwitchClient = {} as TwitchClient;
-        mockWebhookNotifier = {} as WebhookNotifier;
+        mockTwitchClient = {
+            getStreamStatus: jest.fn().mockResolvedValue([]),
+        } as TwitchClient;
 
         // Configure environment for a test server
         process.env.MATTERMOST_BOTS = 'test-token|http://test-server.com|test-bot-token';
+        process.env.TRACKED_STREAMERS = '';
+
+        // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
+        const mockStateRepo = {
+            getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
+            saveMattermostLog: jest.fn().mockResolvedValue(undefined),
+        };
         
-        receiver = new InteractiveReceiver(mockWebhookNotifier, mockTwitchClient);
+        receiver = new InteractiveReceiver(mockTwitchClient, mockStateRepo);
         app = receiver.getApp();
     });
 
@@ -65,7 +72,7 @@ describe('InteractiveReceiver Threading', () => {
         (mockTwitchClient.getStreamStatus as jest.Mock) = jest.fn().mockResolvedValue([
             { user_login: 'teststreamer', user_name: 'Test Streamer', title: 'Test Stream' }
         ]);
-        process.env.WASHODO_MEMBERS = 'teststreamer';
+        process.env.TRACKED_STREAMERS = 'teststreamer';
 
         mockedAxios.post.mockResolvedValueOnce({ data: {} });
 

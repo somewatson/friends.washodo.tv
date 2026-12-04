@@ -1,11 +1,12 @@
 import axios from 'axios';
+import { Logger } from './services/logger.service';
 
 export class MattermostNotifier {
     private webhookUrl = process.env.MATTERMOST_WEBHOOK_URL;
 
     async sendNotification(streamer: any, tier: string = 'Streamer') {
         if (!this.webhookUrl) {
-            console.error('Mattermost Webhook URL not configured');
+            Logger.error('MATTERMOST', 'Mattermost Webhook URL not configured');
             return;
         }
 
@@ -15,9 +16,10 @@ export class MattermostNotifier {
             await axios.post(this.webhookUrl, {
                 text: message,
             });
-            console.log(`Notification sent for ${streamer.user_name}`);
+            Logger.info('MATTERMOST', `Notification sent for ${streamer.user_name}`);
         } catch (error: any) {
-            console.error('Error sending Mattermost notification:', error.response?.data || error.message);
+            Logger.error('MATTERMOST', `Error sending Mattermost notification: ${error.response?.data || error.message}`);
         }
+
     }
 }

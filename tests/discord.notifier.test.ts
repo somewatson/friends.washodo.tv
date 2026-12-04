@@ -1,34 +1,38 @@
 import { DiscordNotifier } from '../src/services/discord.notifier';
-import { Client } from 'discord.js';
-import { EmbedBuilder } from 'discord.js';
+import { DiscordCommandHandler } from '../src/services/discord/command.handler';
+import axios from 'axios';
 
-jest.mock('discord.js', () => {
+jest.mock('axios');
+const mockedAxios = axios as jest.Mocked<typeof axios>;
+
+// flush the notifier's async initializeConfigs() (it awaits the DB mock at least once)
+const flushAsync = () => new Promise(resolve => setImmediate(resolve));
+
+function buildMockMessage(content: string, mentioned = false) {
     return {
-        Client: jest.fn().mockImplementation(() => ({
-            login: jest.fn().mockResolvedValue(undefined),
-            on: jest.fn(),
-            destroy: jest.fn().mockResolvedValue(undefined),
-            channels: {
-                fetch: jest.fn().mockResolvedValue({
-                    isTextBased: () => true,
-                    send: jest.fn().mockResolvedValue(undefined),
-                }),
-            },
-        })),
-        GatewayIntentBits: {
-            Guilds: 1,
-            GuildMessages: 2,
-            MessageContent: 3,
-        },
-        EmbedBuilder: jest.fn().mockImplementation(() => ({
-            setColor: jest.fn().mockReturnThis(),
-            setTitle: jest.fn().mockReturnThis(),
-            setDescription: jest.fn().mockReturnThis(),
-            setThumbnail: jest.fn().mockReturnThis(),
-            setTimestamp: jest.fn().mockReturnThis(),
-        })),
+        content,
+        author: { bot: false, tag: 'Tester#0001' },
+        guild: { name: 'Test Guild', id: 'guild-1' },
+        channel: { name: 'general' },
+        client: { user: { id: 'bot-123' } },
+        mentions: { users: { has: jest.fn(() => mentioned) } },
+        reply: jest.fn().mockResolvedValue(undefined),
     };
-});
+}
+
+function buildMockStateRepo(overrides: Record<string, any> = {}) {
+    return {
+        getDiscordIntegrations: jest.fn().mockResolvedValue([]),
+        getGlobalState: jest.fn().mockResolvedValue(null),
+        shouldNotify: jest.fn(),
+        recordNotification: jest.fn(),
+        markDiscordIntegrationInactive: jest.fn(),
+        saveDiscordLog: jest.fn().mockResolvedValue(undefined),
+        getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
+        getBotSetting: jest.fn().mockResolvedValue({ value: 'My schedule' }),
+        ...overrides,
+    };
+}
 
 describe('DiscordNotifier', () => {
     let notifier: DiscordNotifier;
@@ -37,95 +41,130 @@ describe('DiscordNotifier', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        
-        mockStateRepo = {
-            shouldNotify: jest.fn(),
-            recordNotification: jest.fn(),
-        };
-        
+        mockStateRepo = buildMockStateRepo();
         mockTwitchClient = {};
-        
-        // Set environment variables for config parsing test
+
         process.env.DISCORD_BOTS = 'token1|channel1,token2|channel2';
-        
         notifier = new DiscordNotifier(mockStateRepo, mockTwitchClient);
     });
 
-    it('should correctly parse DISCORD_BOTS environment variable', () => {
-        // Accessing private configs via casting to any
+    it('should correctly parse DISCORD_BOTS environment variable', async () => {
+        await flushAsync();
         const configs = (notifier as any).configs;
         expect(configs).toHaveLength(2);
-        expect(configs[0]).toEqual({ token: 'token1', channelId: 'channel1' });
-        expect(configs[1]).toEqual({ token: 'token2', channelId: 'channel2' });
+        expect(configs[0]).toEqual({ token: 'token1', channelId: 'channel1', isActive: true, notifyTwitch: true, notifyYoutube: false });
+        expect(configs[1]).toEqual({ token: 'token2', channelId: 'channel2', isActive: true, notifyTwitch: true, notifyYoutube: false });
     });
 
-    it('should ignore invalid server configs', () => {
+    it('should ignore invalid server configs', async () => {
         process.env.DISCORD_BOTS = 'validToken|validChannel,invalidConfig,anotherInvalid|';
         const newNotifier = new DiscordNotifier(mockStateRepo, mockTwitchClient);
+        await flushAsync();
         const configs = (newNotifier as any).configs;
         expect(configs).toHaveLength(1);
         expect(configs[0].token).toBe('validToken');
     });
+});
 
-    it('should identify commands correctly in handleCommand', async () => {
-        const mockMessage = {
-            content: '!help',
-            author: { bot: false },
-            reply: jest.fn().mockResolvedValue(undefined),
-        };
+describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
+    let handler: DiscordCommandHandler;
+    let mockStateRepo: any;
 
-        await (notifier as any).handleCommand(mockMessage);
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockStateRepo = buildMockStateRepo();
+        handler = new DiscordCommandHandler(mockStateRepo, { getStreamStatus: jest.fn().mockResolvedValue([]) });
+    });
+
+    it('should identify commands correctly', async () => {
+        const mockMessage = buildMockMessage('!help');
+        await handler.handleCommand(mockMessage);
         expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringContaining('Bot Help Menu'));
     });
 
-    it('should reply with a generic message when an unknown command is used with a trigger', async () => {
-        const mockMessage = {
-            content: '!unknownCommand',
-            author: { bot: false },
-            reply: jest.fn().mockResolvedValue(undefined),
-        };
-
-        await (notifier as any).handleCommand(mockMessage);
-        expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringContaining('I don\'t recognize a command'));
-    });
-
-    it('should not reply if no trigger is present', async () => {
-        const mockMessage = {
-            content: 'hello bot',
-            author: { bot: false },
-            reply: jest.fn().mockResolvedValue(undefined),
-        };
-
-        await (notifier as any).handleCommand(mockMessage);
+    it('should not reply for an unknown command unless the bot is mentioned', async () => {
+        const mockMessage = buildMockMessage('!unknownCommand', false);
+        await handler.handleCommand(mockMessage);
         expect(mockMessage.reply).not.toHaveBeenCalled();
     });
 
+    it('should reply with a generic message when an unknown command is used with a mention', async () => {
+        const mockMessage = buildMockMessage('!unknownCommand', true);
+        await handler.handleCommand(mockMessage);
+        expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringContaining('don\'t recognize a command'));
+    });
+
+    it('should ignore messages from bots', async () => {
+        const mockMessage = buildMockMessage('!help');
+        mockMessage.author.bot = true;
+        await handler.handleCommand(mockMessage);
+        expect(mockMessage.reply).not.toHaveBeenCalled();
+    });
+
+    it('should not reply if no trigger is present', async () => {
+        const mockMessage = buildMockMessage('hello bot');
+        await handler.handleCommand(mockMessage);
+        expect(mockMessage.reply).not.toHaveBeenCalled();
+    });
+});
+
+describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
+    let notifier: DiscordNotifier;
+    let mockStateRepo: any;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        process.env.DISCORD_BOTS = 'token1|channel1';
+        mockStateRepo = buildMockStateRepo();
+        notifier = new DiscordNotifier(mockStateRepo, {});
+        return flushAsync();
+    });
+
     it('should send notification only when stateRepo.shouldNotify is true', async () => {
+        mockedAxios.post.mockResolvedValue({ data: {} });
+
         const streamer = {
             user_name: 'Test Streamer',
             user_login: 'testuser',
             title: 'Test Title',
-            thumbnail_url: 'http://test.com/thumb.jpg'
+            thumbnail_url: 'http://test.com/thumb_{width}x{height}.jpg'
         };
-
-        // Setup: Login one client and add it to internal map
-        const mockClient = new Client();
-        const mockChannel = {
-            isTextBased: () => true,
-            send: jest.fn().mockResolvedValue(undefined),
-        };
-        (mockClient.channels.fetch as jest.Mock).mockResolvedValue(mockChannel);
-        (notifier as any).clients.set('token1', mockClient);
 
         // Case 1: shouldNotify returns false
         mockStateRepo.shouldNotify.mockResolvedValue(false);
         await notifier.notify(streamer);
-        expect(mockChannel.send).not.toHaveBeenCalled();
+        expect(mockedAxios.post).not.toHaveBeenCalledWith(
+            'http://localhost:3001/send',
+            expect.objectContaining({ channelId: 'channel1' }),
+        );
 
         // Case 2: shouldNotify returns true
         mockStateRepo.shouldNotify.mockResolvedValue(true);
         await notifier.notify(streamer);
-        expect(mockChannel.send).toHaveBeenCalled();
+
+        expect(mockedAxios.post).toHaveBeenCalledWith(
+            'http://localhost:3001/send',
+            expect.objectContaining({
+                token: 'token1',
+                channelId: 'channel1',
+                embed: expect.objectContaining({
+                    title: expect.stringContaining('Test Streamer is now LIVE!'),
+                }),
+            }),
+        );
         expect(mockStateRepo.recordNotification).toHaveBeenCalledWith('testuser', 'discord', 'channel1');
+    });
+
+    it('should skip a channel while a global Discord rate limit is active', async () => {
+        mockedAxios.post.mockResolvedValue({ data: {} });
+        mockStateRepo.shouldNotify.mockResolvedValue(true);
+        mockStateRepo.getGlobalState.mockImplementation(async (key: string) =>
+            key === 'discord_rate_limit_until' ? String(Date.now() + 60000) : null
+        );
+
+        await notifier.notify({ user_name: 'Test Streamer', user_login: 'testuser', title: 'T', thumbnail_url: '' });
+
+        expect(mockedAxios.post).not.toHaveBeenCalled();
+        expect(mockStateRepo.recordNotification).not.toHaveBeenCalled();
     });
 });

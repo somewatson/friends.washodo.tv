@@ -1,0 +1,13 @@
+<% if (stats && stats.length) { %>
+<div class="stats-bar" id="impact-stats">
+    <% stats.forEach(function (s) { %>
+    <div class="stat-item">
+        <div class="stat-value" data-metric="<%= s.metric %>"><%= s.value %></div>
+        <div class="stat-label"><%= s.label %></div>
+    </div>
+    <% }) %>
+</div>
+<div class="stats-updated" id="stats-updated">
+    <span id="stats-updated-line"><%= updatedNote %></span>
+</div>
+<% } %>

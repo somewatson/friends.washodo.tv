@@ -1,6 +1,5 @@
 import express from 'express';
 import bodyParser from 'body-parser';
-import { WebhookNotifier } from '../services/webhook.service';
 import { TwitchClient } from '../clients/twitch.client';
 import { Logger } from '../services/logger.service';
 import { UmamiAnalytics } from '../services/umami.service';
@@ -17,21 +16,19 @@ interface ServerConfig {
 
 export class InteractiveReceiver {
   private app: express.Application;
-  private notifier: WebhookNotifier;
   private twitchClient: TwitchClient;
   private stateRepo: any;
   private servers: Map<string, ServerConfig> = new Map();
 
-  constructor(notifier: WebhookNotifier, twitchClient: TwitchClient, stateRepo: any) {
+  constructor(twitchClient: TwitchClient, stateRepo: any) {
     this.app = express();
-    this.notifier = notifier;
     this.twitchClient = twitchClient;
     this.stateRepo = stateRepo;
     
     this.app.use(bodyParser.urlencoded({ extended: true }));
     this.app.use(express.json());
 
-    this.initializeServers().catch(err => console.error(`[Receiver] Initialization failed: ${err}`));
+    this.initializeServers().catch(err => Logger.error('Receiver', `Initialization failed: ${err}`));
     this.setupRoutes();
   }
 
@@ -47,12 +44,12 @@ export class InteractiveReceiver {
             serverUrl: cfg.server_url, 
             botToken: cfg.bot_token 
           });
-          console.log(`[Receiver] Configured server from DB: ${cfg.server_url} (Channel: ${cfg.channel_id})`);
+          Logger.info('Receiver', `Configured server from DB: ${cfg.server_url} (Channel: ${cfg.channel_id})`);
         });
         return;
       }
     } catch (err) {
-      console.error(`[Receiver] Error loading configs from DB: ${err}`);
+      Logger.error('Receiver', `Error loading configs from DB: ${err}`);
     }
 
     // 2. Fallback to Environment Variable
@@ -63,9 +60,9 @@ export class InteractiveReceiver {
       const [webhookToken, serverUrl, botToken] = str.split('|');
       if (webhookToken && serverUrl && botToken) {
         this.servers.set(webhookToken, { webhookToken, serverUrl, botToken });
-        console.log(`[Receiver] Configured server from env: ${serverUrl}`);
+        Logger.info('Receiver', `Configured server from env: ${serverUrl}`);
       } else {
-        console.warn(`[Receiver] Invalid server config found in env: ${str}`);
+        Logger.warn('Receiver', `Invalid server config found in env: ${str}`);
       }
     });
   }
@@ -74,41 +71,55 @@ export class InteractiveReceiver {
     this.app.post('/mattermost/webhook', async (req, res) => {
       const { token, text, channel_id, root_id, user_name } = req.body as any;
 
-      // Look up server config by the combined webhook token and channel ID
-      const key = `${token}:${channel_id}`;
-      const serverConfig = this.servers.get(key);
+      // Log every incoming webhook up front (token masked) so we can tell whether
+      // Mattermost is even reaching the app, and whether the server matched, before
+      // the auth check below decides the outcome.
+      const maskedToken = token ? `${String(token).slice(0, 4)}…` : '(none)';
+      const serverConfig = this.servers.get(`${token}:${channel_id}`) || this.servers.get(token);
+      Logger.info('Webhook', `Incoming Mattermost webhook from ${user_name || 'unknown'} | Context: { channel: ${channel_id}, token: ${maskedToken}, serverMatched: ${!!serverConfig} }`);
 
       if (!serverConfig) {
-        console.error(`[Security] Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);
+        Logger.error('Security', `Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);
         return res.status(401).send('Unauthorized');
       }
 
-      console.log(`[Webhook] Received message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
+      Logger.info('Webhook', `Received message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
       
       // Log the chat event and track in Umami
       await Logger.info('MATTERMOST_CHAT', `Message from ${user_name} on ${serverConfig.serverUrl}: ${text}`);
-      UmamiAnalytics.trackEvent('Mattermost Chat', { user: user_name, server: serverConfig.serverUrl })
-        .catch(err => console.error(`[Umami] Tracking failed for ${user_name}: ${err.message}`));
+      UmamiAnalytics.trackEvent('Mattermost Chat', { user: user_name, server: serverConfig.serverUrl }, { url: '/mattermost/chat' })
+        .catch(err => Logger.error('Umami', `Tracking failed for ${user_name}: ${err.message}`));
 
       try {
-        await this.handleCommand(text, channel_id, serverConfig, root_id);
+        const command = await this.handleCommand(text, channel_id, serverConfig, root_id);
+        // Persist the interaction for the Mattermost Logs admin page. Failures to
+        // persist must never break the webhook response or the command reply.
+        if (this.stateRepo?.saveMattermostLog) {
+          await this.stateRepo.saveMattermostLog({
+            username: user_name || 'unknown',
+            server_url: serverConfig.serverUrl,
+            channel_id,
+            content: text,
+            command,
+          }).catch((err: any) => Logger.error('Receiver', `Failed to persist Mattermost log: ${err.message}`));
+        }
         res.status(200).send('OK');
       } catch (error) {
-        console.error('[Receiver] Error handling command:', error);
+        Logger.error('Receiver', 'Error handling command:', error);
         res.status(500).send('Internal Server Error');
       }
     });
   }
 
-  private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
+  private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<string | null> {
     const trimmedText = text.trim();
-    if (!trimmedText) return;
+    if (!trimmedText) return null;
 
     // Truth-confirming logic: Check for "true" and "?" (case-insensitive)
     const lowerText = trimmedText.toLowerCase();
     if (lowerText.includes('true') && lowerText.includes('?')) {
       await this.sendResponse(channelId, 'Of course, that sounds about right!', serverConfig, rootId, false);
-      return;
+      return null;
     }
 
     const parts = trimmedText.split(/\s+/);
@@ -121,7 +132,7 @@ export class InteractiveReceiver {
     // Note: Mattermost webhooks don't give us a "mentions" list like Discord, 
     // so we only trigger on '!' to avoid responding to random @mentions.
     const hasTrigger = parts.some(p => p.startsWith('!'));
-    if (!hasTrigger) return;
+    if (!hasTrigger) return null;
 
     // 3. Find the first word that matches a known command (with or without !)
     let commandIndex = -1;
@@ -144,7 +155,7 @@ export class InteractiveReceiver {
       if (parts[0]?.startsWith('!')) {
         await this.sendResponse(channelId, `I heard you mention me, but I don't recognize a command. Try \`!help\`.`, serverConfig, rootId, false);
       }
-      return;
+      return null;
     }
 
     // 4. Determine the final command string and arguments
@@ -163,10 +174,12 @@ export class InteractiveReceiver {
     } else if (command === '!check') {
       if (args.length === 0) {
         await this.sendResponse(channelId, '❌ Please provide a username. Usage: `!check <username>`', serverConfig, rootId, false);
-        return;
+        return matchedKeyword;
       }
       await this.handleCheckStreamer(args[0] || '', channelId, serverConfig, rootId);
     }
+
+    return matchedKeyword || null;
   }
 
   private async handleListStreamers(channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
@@ -209,7 +222,7 @@ export class InteractiveReceiver {
 
       await this.sendResponse(channelId, response.trim(), serverConfig, rootId, true);
     } catch (error) {
-      console.error('[Receiver] Error listing streamers:', error);
+      Logger.error('Receiver', 'Error listing streamers:', error);
       await this.sendResponse(channelId, '❌ Error fetching streamer statuses.', serverConfig, rootId, false);
     }
   }
@@ -225,7 +238,7 @@ export class InteractiveReceiver {
         await this.sendResponse(channelId, `⚪ **${username}** is currently offline.`, serverConfig, rootId, false);
       }
     } catch (error) {
-      console.error('[Receiver] Error checking streamer:', error);
+      Logger.error('Receiver', 'Error checking streamer:', error);
       await this.sendResponse(channelId, `❌ Error checking status for ${username}.`, serverConfig, rootId, false);
     }
   }
@@ -243,10 +256,11 @@ export class InteractiveReceiver {
         root_id: rootId,
         message: finalMessage,
       }, {
-        headers: { 'Authorization': `Bearer ${serverConfig.botToken}` }
+        headers: { 'Authorization': `Bearer ${serverConfig.botToken}` },
+        timeout: 10000,
       });
     } catch (error: any) {
-      console.error(`[Receiver] Failed to send response to ${serverConfig.serverUrl}:`, error.response?.data || error.message);
+      Logger.error('Receiver', `Failed to send response to ${serverConfig.serverUrl}:`, error.response?.data || error.message);
     }
   }
 
@@ -257,7 +271,7 @@ export class InteractiveReceiver {
   public listen(port: number): void {
     this.app.listen(port, () => {
       const baseUrl = process.env.BASE_URL || 'http://localhost';
-      console.log(`🚀 Mattermost Outgoing Webhook ready at: ${baseUrl}/mattermost/webhook`);
+      Logger.info('Receiver', `🚀 Mattermost Outgoing Webhook ready at: ${baseUrl}/mattermost/webhook`);
     });
   }
 }

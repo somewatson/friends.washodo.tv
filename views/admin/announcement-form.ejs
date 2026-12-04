@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-broadcasts">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Edit Announcement</h2>
+                <p><a href="/warden/broadcasts">← Back to broadcasts</a></p>
+            </div>
+
+            <div class="card">
+                <form action="/api/admin/announcements" method="post" data-form="record">
+                    <% if (ann && ann.id) { %><input type="hidden" name="id" value="<%= ann.id %>"><% } %>
+                    <input type="hidden" name="order_index" value="<%= ann ? ann.order_index : 0 %>">
+
+                    <div class="editor-container">
+                        <label class="preview-label" for="text">Announcement text</label>
+                        <textarea id="text" name="text" rows="10" style="background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px; font-family:monospace;" required><%= ann ? ann.text : '' %></textarea>
+                    </div>
+
+                    <div class="modal-form-section">
+                        <label><input type="checkbox" name="is_active" <%= !ann || ann.is_active ? 'checked' : '' %>> Active</label>
+                        <label><input type="checkbox" name="discord_enabled" <%= !ann || ann.discord_enabled ? 'checked' : '' %>> Discord</label>
+                        <label><input type="checkbox" name="mattermost_enabled" <%= !ann || ann.mattermost_enabled ? 'checked' : '' %>> Mattermost</label>
+                        <label><input type="checkbox" name="twitch_enabled" <%= ann && ann.twitch_enabled ? 'checked' : '' %>> Twitch</label>
+                        <label>Start: <input type="date" name="start_date" value="<%= ann && ann.start_date ? ann.start_date.slice(0,10) : '' %>"></label>
+                        <label>End: <input type="date" name="end_date" value="<%= ann && ann.end_date ? ann.end_date.slice(0,10) : '' %>"></label>
+                    </div>
+
+                    <div class="cron-input-group">
+                        <label style="white-space:nowrap;">Schedule (Cron)</label>
+                        <input type="text" name="cron_schedule" placeholder="0 12 * * *" value="<%= ann && ann.cron_schedule ? ann.cron_schedule : '' %>">
+                        <div style="font-size:0.8em; color:#6b7280;">UTC · empty = manual (use Test Now)</div>
+                    </div>
+
+                    <div class="modal-footer">
+                        <a class="btn-danger" style="text-decoration:none; display:inline-flex; align-items:center; padding:10px 20px;" href="/warden/broadcasts">Cancel</a>
+                        <button class="btn-primary" type="submit">Save Announcement</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

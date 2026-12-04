@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-system">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>System Tools</h2>
+                <p>Database maintenance and portability tools.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 16px;">Runtime</h3>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px,1fr)); gap:12px;">
+                    <% Object.keys(runtime).forEach(function (key) { %>
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;"><%= key %></div>
+                            <div style="font-weight:600; margin-top:4px; word-break:break-all;"><%= runtime[key] || '—' %></div>
+                        </div>
+                    <% }) %>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 16px;">Database</h3>
+                <% if (db) { %>
+                    <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-bottom:16px; border:1px solid #e4e2dd; background:<%= db.exists && db.writable ? 'rgba(22,163,74,0.08)' : 'rgba(180,83,9,0.06)' %>;">
+                        <span class="status-pill" style="--pill-color:<%= db.exists && db.writable ? '#16a34a' : (db.exists ? '#b45309' : '#dc2626') %>;"><%= db.exists && db.writable ? 'OK' : (db.exists ? 'Not writable' : 'Missing') %></span>
+                        <span style="font-size:0.85rem; color:#374151;">
+                            <%= db.exists && db.writable
+                                ? 'File is writable. In Docker, confirm this path is inside the mounted volume (e.g. /app/data) so data survives redeploys.'
+                                : 'WARNING: data will be LOST when the container is recreated (e.g. on redeploy). Fix on the host: chown the data dir to the app user, then redeploy.' %>
+                        </span>
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px,1fr)); gap:12px;">
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px; grid-column:1/-1;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Path</div>
+                            <div style="font-weight:600; margin-top:4px; word-break:break-all; font-family:monospace;"><%= db.path %></div>
+                        </div>
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Journal mode</div>
+                            <div style="font-weight:600; margin-top:4px;"><%= db.journalMode || '—' %></div>
+                        </div>
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Size</div>
+                            <div style="font-weight:600; margin-top:4px;"><%= db.sizeMb !== null ? db.sizeMb + ' MB' : '—' %></div>
+                        </div>
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">WAL file</div>
+                            <div style="font-weight:600; margin-top:4px;"><%= db.walMb !== null ? db.walMb + ' MB' : '—' %></div>
+                        </div>
+                        <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                            <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Last modified</div>
+                            <div style="font-weight:600; margin-top:4px;"><%= db.modified ? new Date(db.modified).toLocaleString() : '—' %></div>
+                        </div>
+                    </div>
+                <% } %>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">Export state</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Download all tracked streamers and configurations as a JSON file.</p>
+                <a class="btn-primary" href="/api/admin/db/export">⬇️ Export Database</a>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">Restore state</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Paste an exported database JSON below. <strong style="color:var(--danger-color);">This will overwrite current data.</strong></p>
+                <textarea id="import-json" rows="10" style="width:100%; box-sizing:border-box; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px; font-family:monospace;" placeholder='{"tracked_entities": [...], "mattermost_configs": [...], "discord_integrations": [...]}'></textarea>
+                <div class="modal-footer">
+                    <button class="btn-danger" data-raw-action="import" data-url="/api/admin/db/import" data-redirect="/warden/system">Import Database</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

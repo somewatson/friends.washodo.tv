@@ -3,13 +3,24 @@
 Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly in this repository.
 
 ## 🛠 Developer Commands
-- **Dev Server**: `npm run dev` (uses `nodemon` on `src/index.ts`)
+- **Dev Server**: `npm run dev` (uses `nodemon` on `src/index.ts`).
+- **Dev Server (resilient)**: `npm run dev:pm2` — runs the app + Discord bot-runner under **pm2** (`ecosystem.config.cjs`): auto-reloads on `src/` changes, restarts on crash, survives terminal close. Plain `npm run dev` can leave an **orphaned `ts-node src/index.ts`** (bare ts-node does NOT auto-reload) if the `concurrently`/`nodemon` parents die — if the app ignores changes, check for that orphan (`ps \| grep ts-node`) and restart.
 - **Build**: `npm run build` (compiles TS to `dist/`)
 - **Start**: `npm start` (runs `node dist/index.js`)
 - **Test**: `npm test` (runs `jest`)
 - **Deployment Verify**: `npm run verify` (runs `scripts/verify-deploy.ts`)
 - **Lint Assets**: `npm run lint` (checks HTML, CSS, JS, and TS in `public/` and `src/`)
 - **Build & Verify**: Always run `npm run lint` followed by `npm run build` before committing.
+
+## 🖥 Shell & Permissions (OpenCode)
+The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.json`). **Any command outside that allow-list triggers a permission prompt** — the user has to approve it every time, which slows the loop down. Follow these rules:
+
+- **Run one command per Shell call.** Compound commands (`cmd1 && cmd2`, `cmd1 | cmd2`, `;` chains) are checked **piece by piece**, and if *any* piece is not allow-listed the whole command prompts. Avoid chaining in the first place; grab output with a single allow-listed filter (`grep *`, `head *`, `tail *`) attached to an allowed command only.
+- **Allowed without prompting**: `git status/diff/log/branch/show/rev-parse/remote/ls-files`, `npm run build`, `npm run lint*`, `npm test`, `npx stylelint *`, `npx eslint *`, `npx htmlhint *`, and read-only inspection: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `tree`, `which`, `du`, `df`, `pwd`, `sort`, `uniq`, `cut`, `tr`, `column`, `jq`, `stat`, `file`, `realpath`, `dirname`, `basename`, `sed -n`, `cd`.
+- **Will prompt (avoid or expect confirmation)**: `node ...`, `npx jest ...`, `echo`, `rm`, `mkdir`, `touch`, `curl`/`wget`, `pkill`/`kill`/`sleep`, `npm run <anything else>`, and any `git push`/`sudo` (denied outright).
+- **Testing**: use `npm test` for the whole suite (allowed). To diagnose a single suite, **read the test file and its target source** rather than running `npx jest <file>` (not allowed). Note: the suite has several pre-existing failures — compare against the last "pre-existing failures" note in this file before assuming a new change broke things.
+- **Filesystem work** should go through the dedicated tools (`read`, `edit`, `write`, `glob`, `grep`) instead of shell `cat`/`sed`/`rm`.
+- Do **not** try to loosen permissions by editing `opencode.json` or `.env` files — the config prompts on those paths by design. If a specific command is needed routinely, ask the user to add it to the allow-list.
 
 ## 🏗 Architecture & Flow
 - **Hybrid Nature**: Node.js/TypeScript. Source in `src/`, builds to `dist/`.
@@ -20,8 +31,10 @@ Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly i
   - **Boolean Handling**: SQLite does not have a native Boolean type. When updating boolean flags (e.g., `is_active`, `discord_enabled`) via API, ensure the frontend sends `1` or `0` instead of `true`/`false` to avoid persistence issues.
   - **Entity Handling**: When retrieving lists of streamers/entities from the repository, always ensure they are sanitized into strings (checking for `.username` properties) before passing them to external APIs or string methods (like `.toLowerCase()`) to avoid `TypeError` crashes.
   - **Portability**: Use `scripts/db-portable.ts` for importing/exporting the database. All dynamic configuration (Mattermost targets, Discord guilds, tracked streamers) must reside in the database, not in `.env`.
+  - **Docker**: `DATABASE_PATH` must resolve **inside the mounted volume** (`/app/data`) — e.g. `./data/streamers.db` or `/app/data/streamers.db`. A path like `/data/...` is *not* mounted; SQLite writes to the ephemeral container layer, which is **wiped on every container recreate** (`docker compose up` after a change). The Warden System DB card shows the resolved path — note that "writable" does **not** mean "persistent".
 - **Async API Handlers**: Many service methods (especially in `DiscordNotifier` and `StateRepository`) are `async`. When calling these inside Express route handlers in `src/server.ts`, **always** `await` the result before passing it to `res.json()`. Failure to do so will send a serialized Promise (empty object `{}`) to the frontend, leading to incorrect UI states (e.g., "Disconnected" status).
 - **Visual Automation (Ready Signal & Handshake)**: To prevent blank screenshots or incorrect route captures in the visual loop, the Admin Panel uses a `data-loaded="true"` attribute on the `<body>` tag to indicate the page is ready, and a `data-route` attribute to identify the specific route rendered. Automation tools (Playwright) should wait for `body[data-loaded="true"]` and verify that `body[data-route]` matches the expected route before taking screenshots.
+- **Viewport emulation (browserless gotcha)**: On the CDP-connected browser, a viewport takes **two** settings — `page.setViewportSize()` (sizes Playwright's screenshots) **plus** `Emulation.setDeviceMetricsOverride({ mobile, width, height })` (actually narrows the CSS layout viewport so the `≤768px`/`≤640px` media queries apply; a `device-width` meta does not do it on a non-mobile context). With `setViewportSize` alone the page keeps laying out at the window width (~800) and "mobile" captures render the **desktop** layout squeezed into 375px (see `applyViewport` in `visual-loop/local-capture.js` / `layout-audit.js`).
 - **Discord Integration**: 
 - **Single Source of Truth**: All Discord bot operations are handled by a decoupled **Bot Runner** process and managed via `DiscordNotifier` in `src/services/discord.notifier.ts`.
   - **Decoupled Architecture**: To prevent frequent re-logins and rate limits during development (especially during visual loop iterations), Discord clients run in a separate process. The main application communicates with this runner via an internal API.
@@ -73,8 +86,24 @@ Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly i
 - **Framework**: `jest` with `ts-jest`.
 - **Location**: Tests are in `tests/`.
 - **Verification**: Use `npm run verify` to check deployment status via the helper script.
+- **Suite is currently green**: `npm test` (full suite) should pass 47/47. Note: console ERROR/stack lines during the run are *expected* — several tests deliberately trigger error paths (unauthorized webhooks, rate limits, failed YouTube fetches) to assert handling. If a test fails, read the test + its target source to diagnose; don't run `npx jest <file>` (not allow-listed in the permission config).
+- **Mocking note**: `TwitchClient.request()` calls axios **functionally** (`axios({ url, ... })`), not `axios.get()`/`axios.post()` — mock the callable `mockedAxios.mockResolvedValueOnce(...)` for endpoint responses and `mockedAxios.post` only for the OAuth token call. Also remember `getLiveStreamers()` issues *two* requests: `/helix/streams` then `/helix/users`.
+
+## 🌐 Visual Loop — Browserless & ngrok (best practices)
+- **Browserless** = `http://192.168.1.166:3500` (Docker on the LAN server, token in `.env`). Reach it **directly over the LAN — never through ngrok**.
+- **ngrok is metered** (bandwidth + connection caps on free plans). Treat tunnel traffic as precious:
+  - Prefer non-tunnel targets: deployed staging (`https://washodofriends.somewatson.com`) or browserless→app over the LAN. Only use the ngrok tunnel when the target is a local-only instance unreachable any other way.
+  - Batch audits into a single run; **never poll or loop** screenshots/requests. Keep the visual-loop's retry caps low.
+  - Reuse **one long-lived tunnel** (ideally a stable reserved domain) instead of spinning one up per run; tear it down when done.
+  - Always send `ngrok-skip-browser-warning: true` so captures hit the app, not ngrok's interstitial (also avoids loading its assets).
+- **Audits**: `node visual-loop/verify-connection.js [--login]` to probe the chain; `node visual-loop/local-capture.js [route]` for captures (route discovery via `/api/visual-loop/routes`). Full details + current env keys in `visual-loop/README.md`.
+- **Login gotcha (don't re-debug a working login)**: `POST /api/admin/login` succeeds with a 302 + `warden_auth` cookie. A plain HTTP probe that follows redirects without a cookie jar lands back on `/warden-gate` (200) — that looks like failure but is success. Verify with `_redirected`/raw 302 headers, or the real browser scripts. No code path renders `warden-gate` for a POST. See `visual-loop/README.md`.
+- **Vision reviews**: the vision subagent reads images as tokens (~`(w/28)×(h/28)` per image for Qwen-VL); the llama.cpp vision server caps this with `IMAGE_MAX_TOKENS=4096`. For visual checks pass the **`*-viewport.png`** captures (one screen, small). For **full-page** checks, do **not** pass the archive PNG — pass the auto-generated **`*-1024.png`** variant: `local-capture.js` writes it next to any full-page shot wider than 1024px (downscaled by `visual-loop/resize-png.js`, a dependency-free zlib-based resampler). The original full-page PNG stays archive/human-review only. To compress any existing screenshot on demand: `node visual-loop/resize-png.js <src> <out> [maxWidth]`.
+- **No private info in the repo**: secrets (tokens, credentials) only ever live in the gitignored `.env`. Docs may reference **RFC 1918 LAN IPs** (e.g. `192.168.1.166` — private, fine) and the team's own public domain, but **never public IPs, live/ephemeral tunnel URLs, or captured pages**. If a doc needs a tunnel URL, use a placeholder like `<your-tunnel>.ngrok-free.dev`.
 
 ## 🎨 Style & Conventions
+- **Environment Variables**: Do not inject environment variables directly into shell commands (e.g., `VAR=value node script.js`). This is an anti-pattern. Rely on `.env` files or system-level environment configuration.
+- **UI Controls**: Prefer toggle switches over standard checkboxes for boolean settings to ensure a modern, consistent look and feel across the Admin Panel.
 - **Discord Messaging**: For multi-line messages in `discord.js`, prefer using template literals (backticks) with actual line breaks in the source code rather than `\n` characters. This improves readability and prevents accidental double-escaping (`\\n`).
 - **File Edits**: Always read the file in its entirety (or the relevant section) immediately before performing any edit to ensure context is current and minimize errors.
 - **Forbidden**: Do not "monkey-patch" existing methods, classes, or prototype objects. If a change is needed in a service or library, modify the source code directly or use proper inheritance/composition.

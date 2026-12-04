@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-broadcasts">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Community Broadcasts</h2>
+                <p>Manage global settings and scheduled announcements.</p>
+            </div>
+
+            <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                <div>
+                    <h3 style="margin:0 0 4px;">Scheduled Announcements</h3>
+                    <p style="color:#6b7280; margin:0;">Broadcast to connected Discord and Mattermost servers on a schedule.</p>
+                </div>
+                <a class="btn-primary" href="/warden/broadcasts/new">+ New Announcement</a>
+            </div>
+
+            <% if (!announcements.length) { %>
+                <div class="card empty-state"><div class="icon">📢</div><h3>No Announcements</h3><p>Create a scheduled announcement to broadcast to the community.</p></div>
+            <% } else { %>
+                <div class="card" style="display:flex; flex-direction:column; gap:16px;">
+                    <% announcements.forEach(function (a, index) { %>
+                        <div class="card" style="margin:0;">
+                            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px;">
+                                <div style="flex:1;">
+                                    <div style="display:flex; gap:8px; align-items:center;">
+                                        <span class="status-pill" style="--pill-color: <%= a.is_active ? '#16a34a' : '#6b7280' %>"><%= a.is_active ? 'Active' : 'Inactive' %></span>
+                                        <% if (a.cron_schedule) { %><span class="status-pill" style="--pill-color: #b60076;"><%= a.cron_schedule %></span><% } %>
+                                    </div>
+                                    <div style="margin:10px 0; white-space:pre-wrap; font-size:0.95rem;"><%= a.text %></div>
+                                    <div style="font-size:0.8em; color:#6b7280;">Next run: <%= a.next_run || 'not scheduled' %></div>
+                                </div>
+                                <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
+                                    <div>
+                                        <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'up' }) %>' data-redirect="/warden/broadcasts" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                        <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'down' }) %>' data-redirect="/warden/broadcasts" <%= index === announcements.length - 1 ? 'disabled' : '' %>>↓</button>
+                                    </div>
+                                    <div>
+                                        <a class="btn-primary" href="/warden/broadcasts/<%= a.id %>/edit">Edit</a>
+                                        <button class="btn-success" data-action="post" data-url="/api/admin/broadcast-now" data-redirect="/warden/broadcasts">Test Now</button>
+                                        <button class="btn-danger" data-action="del" data-url="/api/admin/announcements/<%= a.id %>" data-confirm="Delete this announcement?" data-redirect="/warden/broadcasts">Remove</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:16px; margin-top:12px; font-size:0.8em; color:#6b7280;">
+                                <label class="toggle-item"><span class="toggle-label">Active</span>
+                                    <label class="switch"><input type="checkbox" <%= a.is_active ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/toggle" data-params='<%- JSON.stringify({ field: 'is_active', value: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
+                                </label>
+                                <label class="toggle-item"><span class="toggle-label">Discord</span>
+                                    <label class="switch"><input type="checkbox" <%= a.discord_enabled ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/toggle" data-params='<%- JSON.stringify({ field: 'discord_enabled', value: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
+                                </label>
+                                <label class="toggle-item"><span class="toggle-label">Mattermost</span>
+                                    <label class="switch"><input type="checkbox" <%= a.mattermost_enabled ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/toggle" data-params='<%- JSON.stringify({ field: 'mattermost_enabled', value: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
+                                </label>
+                                <label class="toggle-item"><span class="toggle-label">Twitch</span>
+                                    <label class="switch"><input type="checkbox" <%= a.twitch_enabled ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/toggle" data-params='<%- JSON.stringify({ field: 'twitch_enabled', value: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
+                                </label>
+                            </div>
+                        </div>
+                    <% }) %>
+                </div>
+            <% } %>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

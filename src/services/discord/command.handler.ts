@@ -1,5 +1,6 @@
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
+import { Logger } from '../logger.service';
 
 export class DiscordCommandHandler {
     constructor(private stateRepo: any, private twitchClient: any) {}
@@ -9,17 +10,9 @@ export class DiscordCommandHandler {
             if (message.author.bot) return;
 
             const text = message.content.trim();
-            console.log(`[DiscordCommandHandler] Received message: "${text}" from ${message.author.tag}`);
+            Logger.info('DiscordCommandHandler', `Received message: "${text}" from ${message.author.tag}`);
 
             if (!text) return;
-
-            // Track Discord interaction in Umami
-            UmamiAnalytics.trackEvent('Discord Chat', {
-                user: message.author.tag,
-                guild: message.guild?.name || 'DM',
-                channel: message.channel?.name || 'DM',
-                content: text.length > 100 ? text.slice(0, 97) + '...' : text
-            }).catch(err => console.error(`[Umami] Discord chat tracking failed: ${err.message}`));
 
             // Log Discord interaction to Database
             await this.stateRepo.saveDiscordLog({
@@ -41,6 +34,19 @@ export class DiscordCommandHandler {
             const parts = text.split(/\s+/);
             const lowerParts = parts.map((p: string) => p.toLowerCase());
 
+            // Track bot-directed interactions in Umami (after the trigger
+            // guard, aligning with the privacy note on /discord-setup: the bot
+            // does not monitor general conversations). Only the trigger word is
+            // reported — never the full message content.
+            const triggerWord = parts[0] || '';
+            UmamiAnalytics.trackEvent('Discord Chat', {
+                user: message.author.tag,
+                guild: message.guild?.name || 'DM',
+                channel: message.channel?.name || 'DM',
+                command: triggerWord.startsWith('<@') ? 'mention' : triggerWord || 'unknown',
+            }, { url: '/discord/chat' })
+                .catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
+
             const commandKeywords = ['help', 'status', 'streamers', 'check', 'schedule', 'setup'];
             let commandIndex = -1;
             let matchedKeyword = '';
@@ -58,7 +64,7 @@ export class DiscordCommandHandler {
 
             if (commandIndex === -1) {
                 if (isBotMentioned) {
-                    console.log(`[DiscordCommandHandler] Bot mentioned but no command found.`);
+                    Logger.info('DiscordCommandHandler', 'Bot mentioned but no command found.');
                     await message.reply(`I heard you mention me, but I don't recognize a command. Try \`!help\`.`);
                 }
                 return;
@@ -66,7 +72,7 @@ export class DiscordCommandHandler {
 
             const command = `!${matchedKeyword}`;
             const args = parts.slice(commandIndex + 1);
-            console.log(`[DiscordCommandHandler] Matched command: ${command} with args: ${args}`);
+            Logger.info('DiscordCommandHandler', `Matched command: ${command} with args: ${args}`);
 
             if (command === '!help') {
                 await message.reply(`🤖 **Bot Help Menu**
@@ -95,11 +101,11 @@ ${schedule}`);
                 await this.handleSetup(message);
             }
         } catch (error: any) {
-            console.error(`[DiscordCommandHandler] Error handling command: ${error.message}`);
+            Logger.error('DiscordCommandHandler', `Error handling command: ${error.message}`);
             try {
                 await message.reply('❌ An internal error occurred while processing your command.');
             } catch (replyError: any) {
-                console.error(`[DiscordCommandHandler] Failed to send error reply: ${replyError.message}`);
+                Logger.error('DiscordCommandHandler', `Failed to send error reply: ${replyError.message}`);
             }
         }
     }
@@ -131,7 +137,7 @@ Managed by: <@${message.author.id}>`);
             await message.reply(`✅ Success! I've created the channel <#${channel.id}>.`);
 
         } catch (error) {
-            console.error('[DiscordNotifier] Setup error:', error);
+            Logger.error('DiscordNotifier', 'Setup error:', error);
             await message.reply('❌ Failed to create the announcement channel. Please ensure I have the `Manage Channels` permission.');
         }
     }
@@ -173,7 +179,7 @@ Managed by: <@${message.author.id}>`);
 
             await message.reply(responseLines.join('\n').trim());
         } catch (error) {
-            console.error('[DiscordNotifier] Error listing streamers:', error);
+            Logger.error('DiscordNotifier', 'Error listing streamers:', error);
             await message.reply('❌ Error fetching streamer statuses.');
         }
     }
@@ -196,7 +202,7 @@ Link: https://twitch.tv/${stream.user_login}`);
                 await message.reply(`⚪ **${username}** is currently offline.`);
             }
         } catch (error) {
-            console.error('[DiscordNotifier] Error checking streamer:', error);
+            Logger.error('DiscordNotifier', 'Error checking streamer:', error);
             await message.reply(`❌ Error checking status for ${username}.`);
         }
     }

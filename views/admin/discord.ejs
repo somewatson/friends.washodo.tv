@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-discord">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Discord Integrations</h2>
+                <p>Configure announcement channels for Discord servers.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0;">Global Connection Status</h3>
+                <div style="font-weight:bold; margin-top:8px;">
+                    <% if (status.rateLimited) { %>
+                        🔴 <span style="color: var(--danger-color)">Rate Limited</span> — retry after <%= status.retryAfter ? status.retryAfter + 's' : 'unknown' %>
+                    <% } else if (status.connected) { %>
+                        🟢 <span style="color: var(--success-color)">Operational</span> — <%= status.botCount || 0 %> bots connected
+                    <% } else { %>
+                        ⚪ <span style="color:#6b7280">Disconnected</span>
+                    <% } %>
+                </div>
+                <% if (status.bots && status.bots.length) { %>
+                    <div style="margin-top:12px; color:#6b7280; font-size:0.9em;">
+                        <% status.bots.forEach(function (bot) { %>
+                            <div><%= bot.tag %> (<%= bot.status || 'online' %>)</div>
+                        <% }) %>
+                    </div>
+                <% } %>
+                <% if (!status.connected || status.rateLimited) { %>
+                    <button class="btn-primary" style="margin-top:12px;" data-action="post" data-url="/api/admin/discord/retry" data-redirect="/warden/discord">Force Retry Login</button>
+                <% } %>
+            </div>
+
+            <div class="card">
+                <p>Integrated servers creating the #📯-ward-bot channel.</p>
+                <form class="form-group" action="/api/admin/discord/manual" method="post" data-form="record">
+                    <div><label for="dg-guild">Guild ID</label><input id="dg-guild" type="text" name="guild_id" placeholder="Guild ID" required></div>
+                    <div><label for="dg-channel">Channel ID</label><input id="dg-channel" type="text" name="channel_id" placeholder="Channel ID" required></div>
+                    <div><label for="dg-bot">Bot Token</label><input id="dg-bot" type="text" name="bot_token" placeholder="Bot token" required></div>
+                    <div><label for="dg-owner">Owner ID (optional)</label><input id="dg-owner" type="text" name="owner_id" placeholder="Owner ID"></div>
+                    <button class="btn-primary" type="submit">Add Integration</button>
+                </form>
+
+                <% if (!integrations.length) { %>
+                    <div class="empty-state">
+                        <div class="icon">💬</div>
+                        <h3>No Discord Integrations</h3>
+                        <p>Connect your Discord servers to start sending automated live notifications.</p>
+                    </div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table>
+                            <thead><tr><th>Server</th><th>Channel ID</th><th>Members</th><th>Owner</th><th class="text-center">Active</th><th class="text-center">YouTube</th><th>Actions</th></tr></thead>
+                            <tbody>
+                                <% integrations.forEach(function (d) { %>
+                                    <tr>
+                                        <td>
+                                            <% if (d.serverIcon) { %><img src="<%= d.serverIcon %>" class="guild-icon" alt=""><% } else { %><div class="guild-icon-placeholder"><%= String(d.serverName || '?').charAt(0).toUpperCase() %></div><% } %>
+                                            <strong><%= d.serverName || 'Unknown Server' %></strong><br><small style="color:#6b7280"><%= d.guild_id %></small>
+                                        </td>
+                                        <td><%= d.channel_id %></td>
+                                        <td class="text-center"><%= Number(d.memberCount || 0).toLocaleString() %></td>
+                                        <td><%= d.owner_id || 'System' %></td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= d.is_active ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/discord/toggle" data-params='<%- JSON.stringify({ guildId: d.guild_id, active: '__CHECKED__' }) %>' data-redirect="/warden/discord">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= d.notify_youtube ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/discord/toggle-youtube" data-params='<%- JSON.stringify({ guildId: d.guild_id, active: '__CHECKED__' }) %>' data-redirect="/warden/discord">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td>
+                                            <button class="btn-success" data-action="post" data-url="/api/admin/discord/test/<%= d.guild_id %>" data-redirect="/warden/discord">Test</button>
+                                            <button class="btn-primary" data-action="post" data-url="/api/admin/discord/sync-channel/<%= d.guild_id %>" data-redirect="/warden/discord">Sync</button>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-confirm="Remove this Discord integration?" data-redirect="/warden/discord">Remove</button>
+                                        </td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

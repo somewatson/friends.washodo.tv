@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { Logger } from './logger.service';
 
 export class WebhookNotifier {
   constructor(private webhookUrls: string[]) {}
@@ -18,7 +19,7 @@ export class WebhookNotifier {
 
     const requests = this.webhookUrls.map((url) =>
       axios.post(url, message).catch((err) => 
-        console.error(`Failed to send notification to ${url}:`, err.message)
+        Logger.error('WebhookNotifier', `Failed to send notification to ${url}:`, err.message)
       )
     );
 

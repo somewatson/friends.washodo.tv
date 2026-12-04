@@ -1,5 +1,37 @@
+# Anything not needed to compile the app or run the image should stay OUT of the
+# build context. A bloated context makes every build slower AND invalidates the
+# COPY . . layer (and the npm run build layer after it) when unrelated files
+# change - e.g. every screenshot saved by the visual loop.
+
 node_modules
 dist
 .env
 state.json
 *.log
+
+.git
+.github
+visual-loop
+data
+logs
+tests
+docs
+*.md
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Local-only / debug cruft that would otherwise bloat the build context and
+# invalidate the COPY . . layer (and the npm run build layer after it) whenever
+# they change. Nothing in src/ or the runtime image references these.
+tmp
+bin
+*.tgz
+test_*.ts
+test-mm-bots.ts
+test-mm-auth.ts
+test-webhook.sh
+check-live.sh
+get_profile_pic_debug.ts
+verify_svg_image.ts
+legitkorea_profile.png

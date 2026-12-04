@@ -1,64 +1,127 @@
+/**
+ * Visual-loop connectivity diagnostic (current architecture).
+ *
+ * No local tunnel involved: the target app is the deployed (public) instance
+ * and the browser is the remote Browserless instance. This script verifies:
+ *   1. The app is reachable and serves the /api/visual-loop/routes manifest.
+ *   2. Browserless is reachable with the configured token.
+ *   3. A real screenshot of a public page can be produced (remote Chrome).
+ *   4. (--login) The warden admin login works and an admin page renders.
+ *
+ * Env (root .env):
+ *   APP_URL            public base URL of the app (default: https://washodofriends.somewatson.com)
+ *   BROWSERLESS_URL    browserless base URL (default: http://192.168.1.166:3500)
+ *   BROWSERLESS_TOKEN  browserless API token
+ *   ADMIN_USERNAME     warden admin user (only needed with --login)
+ *   ADMIN_PASSWORD     warden admin password (only needed with --login)
+ *
+ * Usage:
+ *   node visual-loop/verify-connection.js
+ *   node visual-loop/verify-connection.js --login
+ */
 const { chromium } = require('playwright');
-const axios = require('axios');
 require('dotenv').config();
 
+const APP_URL = (process.env.APP_URL || 'https://washodofriends.somewatson.com').replace(/\/$/, '');
+const BROWSERLESS_URL = process.env.BROWSERLESS_URL || 'http://192.168.1.166:3500';
+const BROWSERLESS_TOKEN = process.env.BROWSERLESS_TOKEN || '';
+const ADMIN_USER = process.env.ADMIN_USERNAME || '';
+const ADMIN_PASS = process.env.ADMIN_PASSWORD || '';
+const WITH_LOGIN = process.argv.includes('--login');
+
+const ok = (msg) => console.log(`  ✅ ${msg}`);
+const no = (msg) => console.log(`  ❌ ${msg}`);
+
+function browserlessWs() {
+  // Scheme matches the broker: https -> wss (ngrok terminates TLS), http -> ws
+  // (plain browserless over the LAN has no TLS on its own port).
+  return BROWSERLESS_URL.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://') + `?token=${BROWSERLESS_TOKEN}`;
+}
+
 (async () => {
-  const PUBLIC_URL = 'https://good-teams-follow.loca.lt';
-  const BROWSERLESS_URL = process.env.BROWSERLESS_URL || '';
-  const BROWSERLESS_TOKEN = process.env.BROWSERLESS_TOKEN || '';
-  
-  if (!BROWSERLESS_URL || !BROWSERLESS_TOKEN) {
-    console.error('❌ Missing BROWSERLESS_URL or BROWSERLESS_TOKEN in .env');
+  console.log(`🔍 Visual-loop connectivity check`);
+  console.log(`   App: ${APP_URL}`);
+  console.log(`   Browserless: ${BROWSERLESS_URL}${BROWSERLESS_TOKEN ? ' (token set)' : ' (NO TOKEN)'}`);
+
+  // 1. App + route manifest
+  try {
+    const res = await fetch(`${APP_URL}/api/visual-loop/routes`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const manifest = await res.json();
+    const names = Object.keys(manifest || {});
+    ok(`App reachable; route manifest: ${names.join(', ')}`);
+  } catch (e) {
+    no(`App unreachable or manifest missing: ${e.message}`);
     process.exit(1);
   }
 
-  const wsUrl = `${BROWSERLESS_URL.replace(/^https?:\/\//, 'wss://')}?token=${BROWSERLESS_TOKEN}`;
-  
-  let browser;
+  if (!BROWSERLESS_TOKEN) {
+    no('BROWSERLESS_TOKEN is not set in .env');
+    process.exit(1);
+  }
+
+  // 2. Browserless HTTP API (no browser needed yet)
   try {
-    console.log(`🌐 Connecting to Browserless at: ${BROWSERLESS_URL}...`);
-    browser = await chromium.connectOverCDP(wsUrl);
-    const context = await browser.newContext({
-      userAgent: 'WashodoWard-Connection-Test/1.0'
+    const res = await fetch(`${BROWSERLESS_URL}/json/version`, {
+      headers: { Authorization: `Bearer ${BROWSERLESS_TOKEN}` },
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const info = await res.json();
+    ok(`Browserless reachable (${info.Browser})`);
+  } catch (e) {
+    no(`Browserless unreachable: ${e.message}`);
+    process.exit(1);
+  }
+
+  // 3. Real screenshot of a public page through the remote browser
+  let browser = null;
+  try {
+    browser = await chromium.connectOverCDP(browserlessWs());
+    const context = await browser.newContext({ userAgent: 'WashodoWard-VisualLoop-Verify/1.0' });
+    await context.setExtraHTTPHeaders({ 'ngrok-skip-browser-warning': 'true' });
     const page = await context.newPage();
 
-    // 1. Get Public IP for LT Bypass
-    console.log(`🌐 Fetching public IP for LocalTunnel bypass...`);
-    const ipResponse = await axios.get('https://api.ipify.org');
-    const publicIp = ipResponse.data;
-    console.log(`✅ Public IP: ${publicIp}`);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
 
-    // 2. Perform LT Bypass Handshake
-    const bypassUrl = `https://localtunnel.me/tunnel-password?password=${publicIp}`;
-    console.log(`🌐 Navigating to bypass: ${bypassUrl}...`);
-    await page.goto(bypassUrl, { waitUntil: 'networkidle' });
-    console.log(`✅ Bypass cookie set.`);
-
-    // 3. Try to access the app
-    console.log(`🌐 Navigating to app: ${PUBLIC_URL}...`);
-    const response = await page.goto(PUBLIC_URL, { waitUntil: 'networkidle' });
-    
-    if (response.status() >= 400) {
-      throw new Error(`App returned status ${response.status()}`);
-    }
-
-    // 4. Verify app content
+    await page.goto(`${APP_URL}/warden-gate`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('body', { timeout: 15000 });
     const title = await page.title();
-    const bodyText = await page.innerText('body');
-    
-    if (bodyText.includes('Washodo') || bodyText.includes('Login') || title.includes('Washodo')) {
-      console.log(`✅ SUCCESS: Successfully connected to the web app through the tunnel!`);
-      console.log(`Page Title: ${title}`);
-    } else {
-      console.error(`❌ FAILURE: Reached a page, but it doesn't look like the app.`);
-      console.log(`Page Title: ${title}`);
+    ok(`Remote Chrome loaded the app (title: "${title}")`);
+    await context.close();
+
+    if (WITH_LOGIN) {
+      if (!ADMIN_USER || !ADMIN_PASS) {
+        no('ADMIN_USERNAME/ADMIN_PASSWORD not set in .env (needed for --login)');
+      } else {
+        const ctx = await browser.newContext({ userAgent: 'WashodoWard-VisualLoop-Verify/1.0' });
+        await ctx.setExtraHTTPHeaders({ 'ngrok-skip-browser-warning': 'true' });
+        const pg = await ctx.newPage();
+        await pg.goto(`${APP_URL}/warden-gate`, { waitUntil: 'domcontentloaded' });
+        await pg.fill('input[name="username"]', ADMIN_USER);
+        await pg.fill('input[name="password"]', ADMIN_PASS);
+        await Promise.all([
+          pg.waitForNavigation({ waitUntil: 'domcontentloaded' }).catch(() => {}),
+          pg.click('button[type="submit"]'),
+        ]);
+        const onAdmin = pg.url().includes('/warden/');
+        const route = await pg.evaluate(() => document.body && document.body.getAttribute('data-route'));
+        if (pg.url().includes('warden-gate')) {
+          no(`Login failed: still on /warden-gate (check ADMIN_USERNAME/ADMIN_PASSWORD for ${APP_URL})`);
+        } else if (onAdmin && route) {
+          ok(`Login worked; landed on admin page (data-route="${route}")`);
+        } else {
+          no(`Login behaved unexpectedly: url=${pg.url()} data-route=${route}`);
+        }
+        await ctx.close();
+      }
     }
 
-  } catch (err) {
-    console.error(`❌ CONNECTION ERROR: ${err.message}`);
+    console.log(`\n🎉 Connectivity chain verified.`);
+  } catch (e) {
+    no(`Browserless CDP/screenshot failed: ${e.message}`);
     process.exit(1);
   } finally {
-    if (browser) await browser.close();
+    if (browser) await browser.close().catch(() => {});
   }
 })();

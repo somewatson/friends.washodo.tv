@@ -1,0 +1,142 @@
+// Shared data preparation for the server-rendered Warden admin and the
+// admin JSON APIs. Both the pages and /api/admin/* endpoints call these so
+// the rendered lists and the API responses can never drift apart.
+
+export interface WardenDataDeps {
+    stateRepo: any;
+    twitch: any;
+    mainApp: any;
+    ytRepo: any;
+}
+
+export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
+    const streamers = await deps.stateRepo.getStreamers();
+    const usernames = (streamers || []).map((s: any) => String(s.username || '')).filter(Boolean);
+    const userMap = new Map<string, any>();
+    if (usernames.length) {
+        const users = await deps.twitch.getUsers(usernames);
+        for (const u of users) userMap.set(String(u.login || '').toLowerCase(), u);
+    }
+    const metrics = await deps.stateRepo.getReachMetrics();
+    const metricBySource: Record<string, any> = {};
+    for (const m of metrics || []) metricBySource[String(m.source)] = m;
+    return (streamers || []).map((s: any) => {
+        const lowerUser = String(s.username || '').toLowerCase();
+        const user = userMap.get(lowerUser);
+        const cached = metricBySource[`twitch:${lowerUser}`];
+        return {
+            username: s.username,
+            category: s.category || 'streamer',
+            notify_enabled: Boolean(s.notify_enabled),
+            show_on_page: Boolean(s.show_on_page),
+            followerCount: cached ? Number(cached.value) || 0 : 0,
+            profileImage: user?.profile_image_url || null,
+            profileUrl: `https://twitch.tv/${lowerUser}`,
+        };
+    });
+}
+
+export async function prepStreamer(deps: WardenDataDeps, username: string): Promise<any> {
+    const lowerUser = username.toLowerCase();
+    const metrics = await deps.stateRepo.getReachMetrics();
+    const cached = (metrics || []).find((m: any) => m.source === `twitch:${lowerUser}`);
+    const users = await deps.twitch.getUsers([username]);
+    const user = users[0];
+    const youtube = await (deps.ytRepo?.getChannelsByStreamer?.(lowerUser) || Promise.resolve([]));
+    const links = await (deps.ytRepo?.getLinksByStreamer?.(lowerUser) || Promise.resolve([]));
+    return {
+        username,
+        profile: {
+            displayName: user?.display_name || username,
+            profileImage: user?.profile_image_url || null,
+            followerCount: cached ? Number(cached.value) || 0 : 0,
+            profileUrl: `https://twitch.tv/${lowerUser}`,
+        },
+        youtube,
+        links,
+    };
+}
+
+export async function prepDiscord(deps: WardenDataDeps): Promise<{ status: any, integrations: any[] }> {
+    const status = await deps.mainApp.discordNotifier.getStatus();
+    const integrations = await deps.stateRepo.getDiscordIntegrations();
+    const rateLimited = await deps.mainApp.discordNotifier.isRateLimited().catch(() => false);
+    const hydrated = await Promise.all((integrations || []).map(async (integration: any) => {
+        try {
+            if (rateLimited) throw new Error('Rate limited');
+            const details = await deps.mainApp.discordNotifier.getGuildDetails(
+                integration.guild_id, integration.bot_token || process.env.DISCORD_BOT_TOKEN
+            );
+            return { ...integration, serverName: details.name, memberCount: details.memberCount, serverIcon: details.icon };
+        } catch {
+            return { ...integration, serverName: 'Unknown Server', memberCount: 0, serverIcon: null };
+        }
+    }));
+    return { status, integrations: hydrated };
+}
+
+export async function analyticsReport(deps: WardenDataDeps): Promise<any> {
+    const summary = await deps.stateRepo.getReachSummary();
+    const metrics = await deps.stateRepo.getReachMetrics();
+    const streamers = await deps.stateRepo.getStreamers();
+    const integrations = await deps.stateRepo.getDiscordIntegrations();
+    const snapshots = await deps.stateRepo.getReachSnapshots(30);
+    const youtubeChannels = await (deps.ytRepo?.getEnabledChannels?.() || Promise.resolve([]));
+
+    const metricBySource: Record<string, any> = {};
+    for (const m of metrics || []) metricBySource[String(m.source)] = m;
+
+    const followers = (streamers || []).filter((s: any) => s.show_on_page).map((s: any) => {
+        const username = String(s.username || '');
+        const metric = metricBySource[`twitch:${username.toLowerCase()}`];
+        return { username, followers: metric ? Number(metric.value) || 0 : 0 };
+    }).sort((a: any, b: any) => b.followers - a.followers);
+
+    const discord = (integrations || []).map((integration: any) => {
+        const metric = metricBySource[`discord:${integration.guild_id}`];
+        return {
+            guildId: integration.guild_id,
+            serverName: 'Server ' + integration.guild_id,
+            isActive: Boolean(integration.is_active),
+            members: metric ? Number(metric.value) || 0 : 0,
+        };
+    }).sort((a: any, b: any) => b.members - a.members);
+
+    const youtube = (youtubeChannels || []).map((c: any) => {
+        const id = String(c.channel_id || '');
+        const metric = metricBySource[`youtube:${id}`];
+        return { channelId: id, channelName: c.channel_name || id, subscribers: metric ? Number(metric.value) || 0 : 0 };
+    }).sort((a: any, b: any) => b.subscribers - a.subscribers);
+
+    return { summary, followers, discord, youtube, snapshots: (snapshots || []).slice(0, 30) };
+}
+
+export function buildTrendSvg(snapshots: any[]): string {
+    const data = (snapshots || []).slice().sort((a: any, b: any) => (String(a.date) < String(b.date) ? -1 : 1));
+    const series = [
+        { key: 'twitch_followers', color: '#b60076' },
+        { key: 'discord_members', color: '#3c86d9' },
+        { key: 'youtube_subscribers', color: '#a16207' },
+    ].filter(m => data.some(d => Number(d[m.key]) > 0));
+    if (data.length < 2 || series.length === 0) return '';
+
+    const W = 640, H = 200, padL = 10, padR = 10, padT = 16, padB = 26;
+    const iw = W - padL - padR, ih = H - padT - padB;
+    const x = (i: number) => padL + (i / (data.length - 1)) * iw;
+    const y = (v: number, min: number, max: number) => padT + ih - (max === min ? 0.5 : ((v - min) / (max - min)) * ih);
+
+    const parts: string[] = [];
+    for (const m of series) {
+        const vals = data.map(d => Number(d[m.key]) || 0);
+        const min = Math.min(...vals), max = Math.max(...vals);
+        const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v, min, max).toFixed(1)}`);
+        const line = `M${pts.join(' L')}`;
+        parts.push(`<path d="${line} L${x(data.length - 1).toFixed(1)},${padT + ih} L${x(0).toFixed(1)},${padT + ih} Z" fill="${m.color}" opacity="0.08"></path>`);
+        parts.push(`<path d="${line}" fill="none" stroke="${m.color}" stroke-width="2"></path>`);
+    }
+    const mid = Math.floor((data.length - 1) / 2);
+    [0, mid, data.length - 1].forEach((i, idx) => {
+        parts.push(`<text x="${x(i).toFixed(1)}" y="${H - 7}" text-anchor="${idx === 0 ? 'start' : idx === 2 ? 'end' : 'middle'}" font-size="10" fill="#6b7280">${String(data[i].date).slice(5)}</text>`);
+    });
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%; min-width:460px; display:block;" role="img" aria-label="Reach trend chart">${parts.join('')}</svg>`;
+}

@@ -1,20 +1,33 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-describe('Static Assets', () => {
-    const htmlPath = path.join(__dirname, '../public/index.html');
-    let htmlContent: string;
+describe('Static Assets (EJS views)', () => {
+    const headPath = path.join(__dirname, '../views/partials/head.ejs');
+    const headContent = fs.readFileSync(headPath, 'utf8');
 
-    beforeAll(() => {
-        htmlContent = fs.readFileSync(htmlPath, 'utf8');
-    });
-
-    it('should contain the Umami analytics script with correct website-id', () => {
-        const expectedScript = '<script defer src="https://beancounter.somewatson.com/script.js" data-website-id="cf5643bb-9645-4789-b5fd-a03e9944cf75"></script>';
-        expect(htmlContent).toContain(expectedScript);
+    it('should include the Umami analytics script with a website-id', () => {
+        // The website ID is passed as a template local; the partial renders it.
+        expect(headContent).toContain('data-website-id="<%= umamiWebsiteId %>"');
     });
 
     it('should contain the correct favicon link', () => {
-        expect(htmlContent).toContain('<link rel="icon" type="image/png" href="/favicon.png">');
+        expect(headContent).toContain('<link rel="icon" type="image/png" href="/favicon.png">');
+    });
+
+    it('should render the light-theme stylesheet', () => {
+        expect(headContent).toContain('/css/style.css');
+    });
+
+    it('footer should track the header Discord CTA and profile link cards', () => {
+        const footer = fs.readFileSync(path.join(__dirname, '../views/partials/footer.ejs'), 'utf8');
+        expect(footer).toContain("trackSiteEvent('Discord Setup Click')");
+        expect(footer).toContain("trackSiteEvent('Streamer Click'");
+        expect(footer).toContain('data-link-type');
+    });
+
+    it('streamer-detail should tag link cards with a machine-readable type', () => {
+        const detail = fs.readFileSync(path.join(__dirname, '../views/streamer-detail.ejs'), 'utf8');
+        expect(detail).toContain('data-link-type="youtube"');
+        expect(detail).toContain('data-link-type="other"');
     });
 });

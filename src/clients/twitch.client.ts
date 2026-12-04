@@ -1,5 +1,6 @@
 import axios from 'axios';
 import dotenv from 'dotenv';
+import { Logger } from '../services/logger.service';
 
 dotenv.config();
 
@@ -36,7 +37,7 @@ export class TwitchClient {
       this.tokenExpiry = Date.now() + response.data.expires_in * 1000 - 60000; // Buffer of 1 minute
       return this.accessToken as string;
     } catch (error: any) {
-      console.error('Error fetching Twitch access token:', error.response?.data || error.message);
+      Logger.error('TwitchClient', 'Error fetching Twitch access token:', error.response?.data || error.message);
       throw new Error('Failed to authenticate with Twitch');
     }
   }
@@ -56,7 +57,7 @@ export class TwitchClient {
       return response.data;
     } catch (error: any) {
       if (retry && error.response?.status === 401) {
-        console.log('Twitch token expired unexpectedly, refreshing...');
+        Logger.info('TwitchClient', 'Twitch token expired unexpectedly, refreshing...');
         this.accessToken = null; // Force refresh
         this.tokenExpiry = 0;
         return this.request(url, config, false);
@@ -69,7 +70,7 @@ export class TwitchClient {
     const filteredUsernames = (usernames || []).filter(u => u && typeof u === 'string' && u.trim() !== '');
     if (filteredUsernames.length === 0) {
       if (process.env.DEBUG === 'true') {
-        console.log('[TwitchClient] No usernames provided for request; returning empty result.');
+        Logger.debug('TwitchClient', 'No usernames provided for request; returning empty result.');
       }
       return [];
     }
@@ -81,7 +82,7 @@ export class TwitchClient {
       });
       return data.data;
     } catch (error: any) {
-      console.error('Error fetching Twitch users:', error.response?.data || error.message);
+      Logger.error('TwitchClient', 'Error fetching Twitch users:', error.response?.data || error.message);
       return [];
     }
   }
@@ -90,7 +91,7 @@ export class TwitchClient {
     const filteredUsernames = (usernames || []).filter(u => u && typeof u === 'string' && u.trim() !== '');
     if (filteredUsernames.length === 0) {
       if (process.env.DEBUG === 'true') {
-        console.log('[TwitchClient] No usernames provided for request; returning empty result.');
+        Logger.debug('TwitchClient', 'No usernames provided for request; returning empty result.');
       }
       return [];
     }
@@ -104,14 +105,14 @@ export class TwitchClient {
       const streams = streamData.data;
       if (!streams || streams.length === 0) {
         if (process.env.DEBUG === 'true') {
-          console.log('[TwitchClient] No live streams found for the requested users.');
+          Logger.debug('TwitchClient', 'No live streams found for the requested users.');
         }
         return [];
       }
 
       const userIds = streams.map((s: any) => s.user_id).filter((id: any) => id && typeof id === 'string' && id.trim() !== '');
       if (userIds.length === 0) {
-        console.warn('[TwitchClient] Streams found but no valid user IDs could be extracted.');
+        Logger.warn('TwitchClient', 'Streams found but no valid user IDs could be extracted.');
         return [];
       }
 
@@ -133,7 +134,7 @@ export class TwitchClient {
         displayName: userMap[s.user_id]?.display_name || s.user_login
       }));
     } catch (error: any) {
-      console.error('Error fetching live streams:', error.response?.data || error.message);
+      Logger.error('TwitchClient', 'Error fetching live streams:', error.response?.data || error.message);
       return [];
     }
   }
@@ -145,7 +146,7 @@ export class TwitchClient {
   async searchUsers(query: string): Promise<any[]> {
     if (!query) {
       if (process.env.DEBUG === 'true') {
-        console.log('[TwitchClient] No query provided for search; returning empty result.');
+        Logger.debug('TwitchClient', 'No query provided for search; returning empty result.');
       }
       return [];
     }
@@ -158,7 +159,7 @@ export class TwitchClient {
       });
       return data.data;
     } catch (error: any) {
-      console.error('Error searching Twitch channels:', error.response?.data || error.message);
+      Logger.error('TwitchClient', 'Error searching Twitch channels:', error.response?.data || error.message);
       return [];
     }
   }

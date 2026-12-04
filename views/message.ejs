@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+    <main class="page-content">
+        <section class="hero-section">
+            <h1 class="hero-title"><%= title %></h1>
+            <p class="hero-description"><%= body %></p>
+        </section>
+    </main>
+    <%- include('partials/footer') %>
+</body>
+</html>

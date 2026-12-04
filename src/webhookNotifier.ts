@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getEnvPrefix } from './utils/env';
+import { Logger } from './services/logger.service';
 
 export class WebhookNotifier {
     private webhookUrls = process.env.WEBHOOK_URLS?.split(',').filter(Boolean) || [];
@@ -26,9 +27,10 @@ export class WebhookNotifier {
         const mattermostConfigs = this.stateRepo ? await this.stateRepo.getMattermostConfigs() : [];
         
         if (this.webhookUrls.length === 0 && (!mattermostConfigs || mattermostConfigs.length === 0) && !process.env.MATTERMOST_BOTS) {
-            console.error('No notification endpoints configured (webhooks or bots)');
+            Logger.error('NOTIFIER', 'No notification endpoints configured (webhooks or bots)');
             return;
         }
+
         
         const username = streamer.user_login;
         const baseUrl = process.env.BASE_URL || 'https://friends.washodo.tv';
@@ -46,11 +48,12 @@ export class WebhookNotifier {
             notifications.push(...this.webhookUrls.map(async (url) => {
                 try {
                     await axios.post(url, { text: message });
-                    console.log(`Notification sent to webhook ${url} for ${streamer.user_name}`);
+                    Logger.info('NOTIFIER', `Notification sent to webhook ${url} for ${streamer.user_name}`);
                 } catch (error: any) {
-                    console.error(`Error sending to webhook ${url}:`, error.response?.data || error.message);
+                    Logger.error('NOTIFIER', `Error sending to webhook ${url}: ${error.response?.data || error.message}`);
                 }
             }));
+
         }
 
         // 2. Mattermost Bots (DB Preferred, then Env Fallback)
@@ -86,11 +89,12 @@ export class WebhookNotifier {
                             'Content-Type': 'application/json',
                         }
                     });
-                    console.log(`Notification sent to Mattermost bot at ${bot.url} for ${streamer.user_name}`);
+                    Logger.info('NOTIFIER', `Notification sent to Mattermost bot at ${bot.url} for ${streamer.user_name}`);
                 } catch (error: any) {
-                    console.error(`Error sending to Mattermost bot at ${bot.url}:`, error.response?.data || error.message);
+                    Logger.error('NOTIFIER', `Error sending to Mattermost bot at ${bot.url}: ${error.response?.data || error.message}`);
                 }
             }));
+
         }
 
         await Promise.allSettled(notifications);

@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
+import { resolveCooldownMinutes } from '../utils/notification';
+import { Logger } from './logger.service';
 import { DiscordConfig, DISCORD_COOLDOWNS } from './discord/types';
 import { UmamiAnalytics } from './umami.service';
 
@@ -14,7 +16,7 @@ export class DiscordNotifier {
     constructor(stateRepo: any, twitchClient?: any) {
         this.stateRepo = stateRepo;
         this.twitchClient = twitchClient;
-        this.initializeConfigs().catch(err => console.error(`[DiscordNotifier] Initialization failed: ${err}`));
+        this.initializeConfigs().catch(err => Logger.error('DiscordNotifier', `Initialization failed: ${err}`));
     }
 
     private async initializeConfigs(): Promise<void> {
@@ -24,27 +26,29 @@ export class DiscordNotifier {
                 this.configs = integrations.map((i: any) => ({
                     token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
                     channelId: i.channel_id,
-                    isActive: Boolean(i.is_active)
-                })).filter((c: any) => c.token && c.channelId);
-
+                    isActive: Boolean(i.is_active),
+                    notifyTwitch: Boolean(i.notify_twitch),
+                    notifyYoutube: Boolean(i.notify_youtube)
+                })).filter((c: any) => c.token && c.channelId) as DiscordConfig[];
+ 
                 if (this.configs.length > 0) {
                     return;
                 }
             }
         } catch (err) {
-            console.error(`[DiscordNotifier] Error loading configs from DB: ${err}`);
+            Logger.error('DiscordNotifier', `Error loading configs from DB: ${err}`);
         }
-
+ 
         const discordEnv = process.env.DISCORD_BOTS || '';
         const configStrings = discordEnv.split(',').filter(Boolean);
-
+ 
         this.configs = configStrings.map(str => {
             const [token, channelId] = str.split('|');
             if (!token || !channelId) {
-                console.warn(`[DiscordNotifier] Invalid server config found in env: ${str}`);
+                Logger.warn('DiscordNotifier', `Invalid server config found in env: ${str}`);
                 return null;
             }
-            return { token, channelId, isActive: true };
+            return { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false };
         }).filter((c): c is DiscordConfig => c !== null);
     }
 
@@ -67,7 +71,7 @@ export class DiscordNotifier {
             return true;
         });
 
-        console.log(`[DiscordNotifier] Synced ${integrations.length} integrations from DB. Total unique configs: ${this.configs.length}`);
+        Logger.info('DiscordNotifier', `Synced ${integrations.length} integrations from DB. Total unique configs: ${this.configs.length}`);
     }
 
     async start(): Promise<void> {
@@ -84,10 +88,10 @@ export class DiscordNotifier {
 
     public async findOrCreateAnnouncementChannel(guildId: string): Promise<string> {
         try {
-            const response = await axios.post(`${BOT_RUNNER_URL}/create-channel`, { guildId });
+            const response = await axios.post(`${BOT_RUNNER_URL}/create-channel`, { guildId }, { timeout: 10000 });
             return response.data.channelId;
         } catch (error: any) {
-            console.error('[DiscordNotifier] Error in findOrCreateAnnouncementChannel:', error);
+            Logger.error('DiscordNotifier', 'Error in findOrCreateAnnouncementChannel:', error);
             throw error;
         }
     }
@@ -106,7 +110,7 @@ export class DiscordNotifier {
                     description: `${getEnvPrefix()}Test message from Washodo Ward Admin Panel!`,
                     color: 0x00FF00
                 }
-            });
+            }, { timeout: 10000 });
             return response.data.success;
         } catch (error: any) {
             throw new Error(`Discord test failed: ${error.message}`);
@@ -116,11 +120,12 @@ export class DiscordNotifier {
     public async getGuildDetails(guildId: string, token: string): Promise<{ name: string, memberCount: number, icon: string | null }> {
         try {
             const response = await axios.get(`${BOT_RUNNER_URL}/guild/${guildId}`, {
-                params: { token }
+                params: { token },
+                timeout: 10000
             });
             return response.data;
         } catch (error: any) {
-            console.error(`[DiscordNotifier] Error fetching guild details for ${guildId}:`, error);
+            Logger.error('DiscordNotifier', `Error fetching guild details for ${guildId}:`, error);
             throw error;
         }
     }
@@ -181,13 +186,13 @@ export class DiscordNotifier {
         try {
             await axios.post(`${BOT_RUNNER_URL}/restart`);
         } catch (e) {
-            console.error('[DiscordNotifier] Failed to trigger runner restart');
+            Logger.error('DiscordNotifier', 'Failed to trigger runner restart');
         }
     }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = ''): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
         if (this.configs.length === 0) {
-            console.warn('[DiscordNotifier] No servers configured in database or DISCORD_BOTS');
+            Logger.warn('DiscordNotifier', 'No servers configured in database or DISCORD_BOTS');
             return;
         }
 
@@ -199,14 +204,17 @@ export class DiscordNotifier {
         for (const config of this.configs) {
             if (!config.isActive) {
                 if (process.env.DEBUG === 'true') {
-                    console.log(`[DiscordNotifier] Skipping inactive config for channel ${config.channelId}`);
+                    Logger.debug('DiscordNotifier', `Skipping inactive config for channel ${config.channelId}`);
                 }
                 continue;
             }
+
+            // Route based on event type
+            if (eventType === 'TWITCH_LIVE' && !config.notifyTwitch) continue;
+            if (eventType === 'YOUTUBE_VIDEO' && !config.notifyYoutube) continue;
+
             try {
-                const cooldown = isRecurring
-                    ? (parseInt(process.env.RECURRING_NOTIFICATION_MINUTES || '180'))
-                    : 0;
+                const cooldown = resolveCooldownMinutes(category, isRecurring);
 
                 const shouldNotify = await this.stateRepo.shouldNotify(
                     streamer.user_login,
@@ -217,13 +225,13 @@ export class DiscordNotifier {
 
                     if (!shouldNotify) {
                         if (process.env.DEBUG === 'true') {
-                            console.log(`[DiscordNotifier] Cooldown active for ${streamer.user_login} on channel ${config.channelId}; skipping.`);
+                            Logger.debug('DiscordNotifier', `Cooldown active for ${streamer.user_login} on channel ${config.channelId}; skipping.`);
                         }
                         continue;
                     }
 
                 if (await this.isRateLimited()) {
-                    console.warn(`[DiscordNotifier] Skipping notification for ${config.channelId} due to global rate limit.`);
+                    Logger.warn('DiscordNotifier', `Skipping notification for ${config.channelId} due to global rate limit.`);
                     continue;
                 }
 
@@ -233,21 +241,21 @@ export class DiscordNotifier {
                             token: config.token,
                             channelId: config.channelId,
                             embed: {
-                                color: 0xFF0000,
+                                color: eventType === 'TWITCH_LIVE' ? 0xFF0000 : 0xFF0000, // Can customize color for YT
                                 title: `${getEnvPrefix()}${streamer.user_name} ${statusText}`,
-                                description: `**Title:** ${streamer.title || 'No title provided'}\n**Link:** https://twitch.tv/${streamer.user_login}`,
+                                 description: `**Title:** ${streamer.title || "No title provided"}\n**Link:** ${streamer.url || "https://twitch.tv/" + streamer.user_login}`,
                                 thumbnail: thumbnail || null
                             }
                         });
-                        console.log(`${getEnvPrefix()}[DiscordNotifier] Successfully sent notification for ${streamer.user_name} to channel ${config.channelId}`);
+                        Logger.info('DiscordNotifier', `Successfully sent notification for ${streamer.user_name} to channel ${config.channelId}`);
                     },
                     3,
                     1000,
-                    (err, attempt) => console.log(`[DiscordNotifier] Retry ${attempt} for ${config.channelId} due to: ${err.message}`)
+                    (err, attempt) => Logger.info('DiscordNotifier', `Retry ${attempt} for ${config.channelId} due to: ${err.message}`)
                 );
 
-                UmamiAnalytics.trackEvent('Discord Notification Sent', { streamer: streamer.user_name, channelId: config.channelId })
-                    .catch(err => console.error(`[Umami] Tracking failed for ${streamer.user_name}: ${err.message}`));
+                UmamiAnalytics.trackEvent('Discord Notification Sent', { streamer: streamer.user_name, channelId: config.channelId }, { url: '/discord/notifications' })
+                    .catch(err => Logger.error('Umami', `Tracking failed for ${streamer.user_name}: ${err.message}`));
 
                 await this.stateRepo.recordNotification(streamer.user_login, 'discord', config.channelId);
 
@@ -258,14 +266,14 @@ export class DiscordNotifier {
                     error.code === 10003;
 
                 if (isPermanentFailure) {
-                    console.error(`[DiscordNotifier] Permanent failure detected for channel ${config.channelId}. Marking as inactive.`);
+                    Logger.error('DiscordNotifier', `Permanent failure detected for channel ${config.channelId}. Marking as inactive.`);
                     await this.stateRepo.markDiscordIntegrationInactive(config.channelId);
                     this.configs = this.configs.filter(c => c.channelId !== config.channelId);
                 }
 
                 const logKey = `discord_error_${config.channelId}`;
                 if (LogThrottler.shouldLog(logKey)) {
-                    console.error(`[DiscordNotifier] Persistent failure for ${config.channelId}:`, error);
+                    Logger.error('DiscordNotifier', `Persistent failure for ${config.channelId}:`, error);
                 }
             }
         }
@@ -273,7 +281,7 @@ export class DiscordNotifier {
 
     async broadcast(text: string): Promise<void> {
         if (this.configs.length === 0) {
-            console.warn('[DiscordNotifier] No servers configured for broadcast');
+            Logger.warn('DiscordNotifier', 'No servers configured for broadcast');
             return;
         }
 
@@ -281,7 +289,7 @@ export class DiscordNotifier {
 
         const activeConfigs = this.configs.filter(c => c.isActive);
         if (activeConfigs.length === 0) {
-            console.warn('[DiscordNotifier] No active servers configured for broadcast');
+            Logger.warn('DiscordNotifier', 'No active servers configured for broadcast');
             return;
         }
 
@@ -298,17 +306,17 @@ export class DiscordNotifier {
                                 description: text
                             }
                         });
-                        console.log(`${getEnvPrefix()}[DiscordNotifier] Broadcast successfully sent to channel ${config.channelId}`);
+                        Logger.info('DiscordNotifier', `Broadcast successfully sent to channel ${config.channelId}`);
                     },
                     3,
                     1000,
-                    (err, attempt) => console.log(`[DiscordNotifier] Broadcast retry ${attempt} for ${config.channelId}: ${err.message}`)
+                    (err, attempt) => Logger.info('DiscordNotifier', `Broadcast retry ${attempt} for ${config.channelId}: ${err.message}`)
                 );
 
-                UmamiAnalytics.trackEvent('Discord Broadcast Sent', { channelId: config.channelId })
-                    .catch(err => console.error(`[Umami] Broadcast tracking failed for ${config.channelId}: ${err.message}`));
+                UmamiAnalytics.trackEvent('Discord Broadcast Sent', { channelId: config.channelId }, { url: '/discord/broadcasts' })
+                    .catch(err => Logger.error('Umami', `Broadcast tracking failed for ${config.channelId}: ${err.message}`));
             } catch (error: any) {
-                console.error(`[DiscordNotifier] Broadcast failed for ${config.channelId}:`, error);
+                Logger.error('DiscordNotifier', `Broadcast failed for ${config.channelId}:`, error);
             }
         }
     }
@@ -320,14 +328,15 @@ export class DiscordNotifier {
             if (config.isActive) {
                 try {
                     const response = await axios.get(`${BOT_RUNNER_URL}/channel/${config.channelId}`, {
-                        params: { token: config.token }
+                        params: { token: config.token },
+                        timeout: 10000
                     });
                     targets.push({
                         ...response.data,
                         channelId: config.channelId
                     });
                 } catch (e) {
-                    console.error(`[DiscordNotifier] Error in getActiveTargets for ${config.channelId}:`, e);
+                    Logger.error('DiscordNotifier', `Error in getActiveTargets for ${config.channelId}:`, e);
                     targets.push({
                         guildName: 'Error',
                         channelName: 'Error',

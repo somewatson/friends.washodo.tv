@@ -1,6 +1,7 @@
 import sqlite3 from 'sqlite3';
 import path from 'path';
 import { promisify } from 'util';
+import { Logger } from './logger.service';
 
 const DB_PATH = path.join(process.cwd(), 'data', 'streamers.db');
 
@@ -36,12 +37,12 @@ export class StateManager {
       const hasNotificationColumn = columns.some((col: any) => col.name === 'last_notification_at');
       
       if (!hasNotificationColumn) {
-        console.log('[StateManager] Migrating database: Adding last_notification_at column...');
+        Logger.info('StateManager', 'Migrating database: Adding last_notification_at column...');
         await this.run('ALTER TABLE streamer_state ADD COLUMN last_notification_at DATETIME');
-        console.log('[StateManager] Migration successful.');
+        Logger.info('StateManager', 'Migration successful.');
       }
     } catch (error) {
-      console.error('[StateManager] Migration failed:', error);
+      Logger.error('StateManager', 'Migration failed:', error);
     }
   }
 

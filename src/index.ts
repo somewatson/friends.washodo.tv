@@ -1,7 +1,5 @@
 import cron from 'node-cron';
 import cronParser from 'cron-parser';
-// @ts-ignore
-const parser = cronParser;
 import { TwitchClient } from './clients/twitch.client';
 import { TwitchChatClient } from './clients/twitch_chat.client';
 import { MattermostNotifier } from './services/mattermost.notifier';
@@ -12,7 +10,11 @@ import { StreamerStateRepository } from './streamerStateRepository';
 import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
 import { UmamiAnalytics } from './services/umami.service';
+import { MetricsCollector } from './services/metrics.collector';
 import { Logger } from './services/logger.service';
+import { YouTubeStateRepository } from './youtubeStateRepository';
+import { YouTubeNotificationService } from './services/youtube.notification.service';
+import { YouTubeClient } from './clients/youtube.client';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -24,7 +26,7 @@ class WashodoWardApp {
     private broadcastJobs: Map<number, any> = new Map();
 
     async triggerForcedBroadcast(mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient) {
-        console.log(`[${new Date().toISOString()}] Manual trigger: Running forced community broadcast...`);
+        Logger.info('SYSTEM', 'Manual trigger: Running forced community broadcast...');
         try {
             const announcements = await this.stateRepo.getAnnouncements();
             const activeAnnouncements = announcements.filter(a => a.is_active);
@@ -32,23 +34,24 @@ class WashodoWardApp {
             for (const ann of activeAnnouncements) {
                 await this.executeBroadcast(ann, mattermostNotifier, discordNotifier, twitchChatClient);
             }
-            console.log('Forced community broadcast completed.');
+            Logger.info('SYSTEM', 'Forced community broadcast completed.');
         } catch (error) {
-            console.error('Error during forced broadcast:', error);
+            Logger.error('SYSTEM', 'Error during forced broadcast', error);
             throw error;
         }
     }
+
 
     private async executeBroadcast(ann: any, mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient) {
         try {
             const assembled = await AnnouncementAssembler.assemble([ann], 0);
             if (!assembled.discord && !assembled.mattermost && !assembled.twitch) {
                 if (process.env.DEBUG === 'true') {
-                    console.log(`[Broadcast] Announcement ${ann.id} has no content for any enabled platform; skipping execution.`);
+                    Logger.debug('BROADCAST', `Announcement ${ann.id} has no content for any enabled platform; skipping execution.`);
                 }
                 return;
             }
-
+    
             const notifications = [];
             if (assembled.mattermost && ann.mattermost_enabled) {
                 notifications.push(mattermostNotifier.broadcast(assembled.mattermost));
@@ -57,16 +60,18 @@ class WashodoWardApp {
                 notifications.push(discordNotifier.broadcast(assembled.discord));
             }
             if (assembled.twitch && ann.twitch_enabled) {
-                console.log(`[TwitchChatClient] Broadcast: ${assembled.twitch}`);
+                Logger.info('TWITCH_CHAT', `Broadcast: ${assembled.twitch}`);
             }
             await Promise.allSettled(notifications);
         } catch (error) {
-            console.error(`[Broadcast] Error executing announcement ${ann.id}:`, error);
+            Logger.error('BROADCAST', `Error executing announcement ${ann.id}`, error);
         }
     }
 
+
+
     async scheduleBroadcasts(mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient) {
-        console.log(`[BROADCAST] [${new Date().toISOString()}] Scheduling community broadcasts...`);
+        Logger.info('BROADCAST', 'Scheduling community broadcasts...');
         try {
             const announcements = await this.stateRepo.getAnnouncements();
     
@@ -81,34 +86,35 @@ class WashodoWardApp {
                 const hasTarget = ann.discord_enabled || ann.mattermost_enabled || ann.twitch_enabled;
                 if (!ann.is_active || !ann.cron_schedule || !hasTarget) {
                     if (process.env.DEBUG === 'true') {
-                        console.log(`[Broadcast] Skipping schedule for announcement ${ann.id}: active=${ann.is_active}, hasSchedule=${!!ann.cron_schedule}, hasTarget=${hasTarget}`);
+                        Logger.debug('BROADCAST', `Skipping schedule for announcement ${ann.id}: active=${ann.is_active}, hasSchedule=${!!ann.cron_schedule}, hasTarget=${hasTarget}`);
                     }
                     continue;
                 }
 
                     try {
                         const job = cron.schedule(ann.cron_schedule, () => {
-                            console.log(`[BROADCAST] Scheduled trigger for announcement ${ann.id}: ${ann.cron_schedule}`);
+                            Logger.info('BROADCAST', `Scheduled trigger for announcement ${ann.id}: ${ann.cron_schedule}`);
                             this.executeBroadcast(ann, mattermostNotifier, discordNotifier, twitchChatClient);
                         });
                         this.broadcastJobs.set(ann.id, job);
     
                         
-                        const nextDate = (parser as any).parseExpression(ann.cron_schedule).next().toDate();
+                        // cron-parser v5 exports CronExpressionParser.parse() (there is no parseExpression)
+                        const nextDate = cronParser.parse(ann.cron_schedule).next().toDate();
                         const diffMs = nextDate.getTime() - Date.now();
                         const diffHrs = Math.floor(diffMs / 3600000);
                         const diffMins = Math.floor((diffMs % 3600000) / 60000);
                         const relativeTime = diffHrs > 0 ? `${diffHrs}h ${diffMins}m` : `${diffMins}m`;
 
                         const textSnippet = ann.text.substring(0, 30).replace(/\n/g, ' ') + (ann.text.length > 30 ? '...' : '');
-                        console.log(`[Broadcast] Successfully scheduled announcement ${ann.id} ("${textSnippet}") with schedule: ${ann.cron_schedule} (next event in ${relativeTime})`);
+                        Logger.info('BROADCAST', `Successfully scheduled announcement ${ann.id} ("${textSnippet}") with schedule: ${ann.cron_schedule} (next event in ${relativeTime})`);
                     } catch (err) {
-                    console.error(`[Broadcast] Invalid cron expression for announcement ${ann.id}: ${ann.cron_schedule}`);
+                    Logger.error('BROADCAST', `Invalid cron expression for announcement ${ann.id}: ${ann.cron_schedule}`, err);
                 }
             }
-            console.log(`Scheduled ${this.broadcastJobs.size} active community broadcasts.`);
+            Logger.info('BROADCAST', `Scheduled ${this.broadcastJobs.size} active community broadcasts.`);
         } catch (error) {
-            console.error('Error scheduling broadcasts:', error);
+            Logger.error('BROADCAST', 'Error scheduling broadcasts', error);
         }
     }
 
@@ -121,7 +127,7 @@ class WashodoWardApp {
         stateRepo: StreamerStateRepository
     ) {
         await Logger.info('STREAMER_CHECK', 'Starting streamer status check cycle...');
-        console.log(`[CHECK] [${new Date().toISOString()}] Checking streamers...`);
+        Logger.info('STREAMER_CHECK', 'Checking streamers...');
     
 
         const entities = await stateRepo.getStreamers();
@@ -148,11 +154,11 @@ class WashodoWardApp {
                     
                     // For "Live" notifications, we check if ANY announcement is enabled for the platform
                     // because the assembler already filters for is_active and date range.
-                    notifications.push(mattermostNotifier.notify(streamData, isRecurring, assembled.mattermost || ''));
+                    notifications.push(mattermostNotifier.notify(streamData, isRecurring, assembled.mattermost || '', 'TWITCH_LIVE', entity.category));
                     
                     // FIX: Call notify even if assembled.discord is empty. 
                     // The notifier handles the primary "Live" embed, and uses the assembled text as additional info.
-                    notifications.push(discordNotifier.notify(streamData, isRecurring, assembled.discord || ''));
+                    notifications.push(discordNotifier.notify(streamData, isRecurring, assembled.discord || '', 'TWITCH_LIVE', entity.category));
                     
                     if (assembled.twitch) {
                         notifications.push(twitchChatClient.sendMessage(username, assembled.twitch));
@@ -162,30 +168,34 @@ class WashodoWardApp {
 
                 } else if (currentlyLive && !entity.notify_enabled) {
                     if (process.env.DEBUG === 'true') {
-                        console.log(`[CHECK] Streamer ${username} is live, but notifications are disabled.`);
+                        Logger.debug('STREAMER_CHECK', `Streamer ${username} is live, but notifications are disabled.`);
                     }
                 } else if (!currentlyLive && previouslyLive) {
-                    console.log(`Streamer ${username} went offline.`);
+                    Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
                     await stateManager.setLastNotificationTime(username, null);
                 }
 
                 await stateManager.setLive(username, currentlyLive);
             }
         } catch (error) {
-            console.error('Error during check cycle:', error);
+            Logger.error('STREAMER_CHECK', 'Error during check cycle', error);
         }
     }
 
     async bootstrap() {
         try {
-            console.log(`[BOOT] [${new Date().toISOString()}] Bootstrapping Washodo Ward...`);
+            Logger.info('BOOT', 'Bootstrapping Washodo Ward...');
             // Initialize State Repository first
             const stateRepo = new StreamerStateRepository();
             await stateRepo.init();
             this.stateRepo = stateRepo;
 
+            // Initialize YouTube State Repository
+            const ytRepo = new YouTubeStateRepository();
+            await ytRepo.init();
+
             // Initialize Logger
-            Logger.init(stateRepo);
+            Logger.init();
             await Logger.info('BOOT', 'Application bootstrapping started...');
     
 
@@ -197,25 +207,35 @@ class WashodoWardApp {
 
             // Initialize Notifiers
             const mattermostNotifier = new MattermostNotifier(stateRepo);
-            await mattermostNotifier.initializeServers().catch(err => console.error(`[Bootstrap] Mattermost initialization failed: ${err}`));
+            await mattermostNotifier.initializeServers().catch(err => Logger.error('BOOT', `Mattermost initialization failed: ${err}`, err));
             const discordNotifier = new DiscordNotifier(stateRepo, twitchClient);
             const twitchChatClient = new TwitchChatClient(stateRepo, twitchClient);
             
+            // Initialize YouTube Notification Service
+            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, twitchChatClient);
+
             // Store them for the API server/forced broadcast
             (this as any).mattermostNotifier = mattermostNotifier;
             (this as any).discordNotifier = discordNotifier;
             (this as any).twitchChatClient = twitchChatClient;
+            (this as any).ytRepo = ytRepo;
+            (this as any).ytNotificationService = ytNotificationService;
+            (this as any).twitchClient = twitchClient;
+
+            // Metrics collector for aggregate reach analytics
+            const metricsCollector = new MetricsCollector(stateRepo, twitchClient, discordNotifier, ytRepo, new YouTubeClient());
+            (this as any).metricsCollector = metricsCollector;
 
             // Start Discord in the background so it doesn't block Mattermost/Twitch bootstrap
             discordNotifier.start().catch(err => {
-                console.error(`[Bootstrap] Discord startup encountered a critical error: ${err.message}`);
-                console.log('Continuing bootstrap for other services...');
+                Logger.error('BOOT', `Discord startup encountered a critical error: ${err.message}`, err);
+                Logger.info('BOOT', 'Continuing bootstrap for other services...');
             });
 
             const stateManager = new StateManager();
             await stateManager.load();
 
-            const receiver = new InteractiveReceiver(mattermostNotifier as any, twitchClient, stateRepo);
+            const receiver = new InteractiveReceiver(twitchClient, stateRepo);
 
             // Start the API Server for the website and integrate the receiver's routes
             const apiServer = new ApiServer(stateRepo, receiver, this);
@@ -224,15 +244,29 @@ class WashodoWardApp {
             // Set up the cron job with the initialized services
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
             cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo));
+            
+            // Schedule YouTube check (env-configurable interval, default every 30 min)
+            const ytCheckInterval = process.env.YOUTUBE_CHECK_INTERVAL || '*/30 * * * *';
+            cron.schedule(ytCheckInterval, () => ytNotificationService.checkAllChannels());
+
+            // Collect reach metrics on startup (background so it doesn't block boot), then on an interval
+            const metricsInterval = process.env.METRICS_COLLECT_INTERVAL || '0 * * * *';
+            metricsCollector.collectAll().catch(err => Logger.error('MetricsCollector', `Startup collection failed: ${err.message}`, err));
+            cron.schedule(metricsInterval, () => {
+                metricsCollector.collectAll().catch(err => Logger.error('MetricsCollector', `Scheduled collection failed: ${err.message}`, err));
+            });
 
             // Schedule broadcasts once on bootstrap
             await this.scheduleBroadcasts(mattermostNotifier, discordNotifier, twitchChatClient);
 
             await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo);
+            
+            // Initial YouTube check on startup
+            await ytNotificationService.checkAllChannels();
 
-            console.log(`Twitch Notifier started. Polling every ${intervalStr}`);
+            Logger.info('BOOT', `Twitch Notifier started. Polling every ${intervalStr}`);
         } catch (error) {
-            console.error('Failed to bootstrap application:', error);
+            Logger.error('BOOT', 'Failed to bootstrap application', error);
             process.exit(1);
         }
     }

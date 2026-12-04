@@ -1,0 +1,71 @@
+<footer class="site-footer">
+    <div class="footer-system">Real-time data provided by the Twitch API</div>
+    <div class="footer-credits">
+        <span>© 2026 Crafted by <a href="https://somewatson.com" target="_blank" class="footer-link">Some Watson</a></span>
+        <span>•</span>
+        <span>Helping build the <a href="https://washodo.tv" target="_blank" class="footer-link">Washodo</a> community</span>
+        <span>•</span>
+        <a href="https://github.com/SomeWatson/friends.washodo.tv" target="_blank" class="footer-link">Source Code</a>
+    </div>
+</footer>
+<script>
+    // Umami tracking helper: the tracker script is deferred, so on very early
+    // clicks `window.umami` may not exist yet. Queue those events and flush
+    // them once the page finishes loading (deferred scripts run before that),
+    // so no interaction is ever silently dropped.
+    (function () {
+        var umamiQueue = [];
+        window.trackSiteEvent = function (name, data) {
+            if (window.umami) {
+                window.umami.track(name, data || {});
+                return;
+            }
+            umamiQueue.push([name, data || {}]);
+        };
+        window.addEventListener('load', function () {
+            while (umamiQueue.length) {
+                var evt = umamiQueue.shift();
+                if (window.umami) window.umami.track(evt[0], evt[1]);
+            }
+        });
+    })();
+
+    document.addEventListener('click', function (e) {
+        var target = e.target.closest('a, button');
+        if (!target) return;
+
+        // Track "Add Bot to Discord" header CTA on any public page
+        if (target.classList.contains('btn-primary')) {
+            window.trackSiteEvent('Discord Setup Click');
+        }
+        // Track Streamer Card clicks (Main Grid), with live/offline state
+        else if (target.classList.contains('streamer-card')) {
+            var username = target.getAttribute('href').split('/').pop();
+            if (username) {
+                var isLive = !!target.querySelector('.status-indicator.live');
+                window.trackSiteEvent('Streamer Click', { name: username, isLive: isLive });
+            }
+        }
+        // Track "Watch on Twitch" clicks (Detail Page)
+        else if (target.classList.contains('detail-watch-button')) {
+            var detailUser = window.location.pathname.split('/').pop();
+            if (detailUser) {
+                window.trackSiteEvent('Watch Click', { name: detailUser });
+            }
+        }
+        // Track link cards (YouTube channels + other links) on Detail Pages
+        else if (target.classList.contains('link-card')) {
+            var linkUser = window.location.pathname.split('/').pop();
+            var linkNameEl = target.querySelector('.link-name');
+            window.trackSiteEvent('Link Click', {
+                streamer: linkUser || '',
+                type: target.getAttribute('data-link-type') || 'other',
+                label: linkNameEl ? linkNameEl.textContent.trim() : ''
+            });
+        }
+        // Track Join Button clicks
+        else if (target.classList.contains('join-button')) {
+            window.trackSiteEvent('Join Click');
+        }
+    });
+</script>

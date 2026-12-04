@@ -1,5 +1,6 @@
 import { TwitchClient } from './twitch.client';
 import tmi from 'tmi.js';
+import { Logger } from '../services/logger.service';
 
 export class TwitchChatClient {
     private clients: Map<string, tmi.Client> = new Map();
@@ -15,7 +16,7 @@ export class TwitchChatClient {
         const client = await this.getOrCreateClient(channel);
         if (client) {
             (client as any).send(channel, message);
-            console.log(`[TwitchChatClient] Sent message to ${channel}: ${message}`);
+            Logger.info('TwitchChatClient', `Sent message to ${channel}: ${message}`);
         }
     }
 
@@ -29,7 +30,7 @@ export class TwitchChatClient {
             // For now, we assume TWITCH_CHAT_BOT_TOKEN is in env or we use a shared bot.
             const botToken = process.env.TWITCH_CHAT_BOT_TOKEN;
             if (!botToken) {
-                console.error('[TwitchChatClient] TWITCH_CHAT_BOT_TOKEN not configured in environment');
+                Logger.error('TwitchChatClient', 'TWITCH_CHAT_BOT_TOKEN not configured in environment');
                 return null;
             }
 
@@ -45,7 +46,7 @@ export class TwitchChatClient {
             this.clients.set(channel, client);
             return client;
         } catch (error) {
-            console.error(`[TwitchChatClient] Failed to connect to Twitch chat for ${channel}:`, error);
+            Logger.error('TwitchChatClient', `Failed to connect to Twitch chat for ${channel}:`, error);
             return null;
         }
     }

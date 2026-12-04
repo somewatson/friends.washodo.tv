@@ -2,6 +2,8 @@ export interface DiscordConfig {
     token: string;
     channelId: string;
     isActive: boolean;
+    notifyTwitch: boolean;
+    notifyYoutube: boolean;
 }
 
 export interface DiscordSessionInfo {

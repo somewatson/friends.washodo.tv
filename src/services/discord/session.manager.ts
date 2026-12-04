@@ -1,5 +1,5 @@
 import { Client, GatewayIntentBits } from 'discord.js';
-import { getEnvPrefix } from '../../utils/env';
+import { Logger } from '../../services/logger.service';
 import { DiscordConfig, DiscordSessionInfo, DISCORD_COOLDOWNS } from './types';
 import { DiscordCommandHandler } from './command.handler';
 
@@ -20,7 +20,6 @@ export class DiscordSessionManager {
     }
 
     async start(configs: DiscordConfig[]): Promise<void> {
-        const env = getEnvPrefix();
         if (this.isDisabledDueToFailure) {
             const now = Date.now();
             const cooldown = Math.min(
@@ -28,14 +27,14 @@ export class DiscordSessionManager {
                 DISCORD_COOLDOWNS.MAX
             );
             if (now - this.lastFailureTime < cooldown) {
-                console.warn(`${env}[DiscordNotifier] Service is in cooldown due to ${this.failureCount} previous failures. Skipping login attempts until ${new Date(this.lastFailureTime + cooldown).toISOString()}. (Next interval: ${Math.round(cooldown / 60000)}m)`);
+                Logger.warn('DiscordNotifier', `Service is in cooldown due to ${this.failureCount} previous failures. Skipping login attempts until ${new Date(this.lastFailureTime + cooldown).toISOString()}. (Next interval: ${Math.round(cooldown / 60000)}m)`);
                 return;
             }
-            console.log(`${env}[DiscordNotifier] Cooldown period expired. Attempting login...`);
+            Logger.info('DiscordNotifier', 'Cooldown period expired. Attempting login...');
             this.isDisabledDueToFailure = false;
         }
 
-        console.log(`${env}[DiscordNotifier] Starting Discord bots...`);
+        Logger.info('DiscordNotifier', 'Starting Discord bots...');
 
         for (const config of configs) {
             if (this.clients.has(config.token)) continue;
@@ -51,14 +50,14 @@ export class DiscordSessionManager {
                     ]
                 });
 
-                console.log(`${env}[DiscordNotifier] Bot ...${config.token.slice(-4)}: Logging in...`);
+                Logger.info('DiscordNotifier', `Bot ...${config.token.slice(-4)}: Logging in...`);
 
                 client.on('ready', async () => {
-                    console.log(`${env}[DiscordNotifier] Bot ${client.user?.tag} is online.`);
+                    Logger.info('DiscordNotifier', `Bot ${client.user?.tag} is online.`);
                 });
 
                 client.on('messageCreate', async (message) => {
-                    console.log(`[SessionManager] Event messageCreate fired. Author: ${message.author.tag}, Content: "${message.content}"`);
+                    Logger.info('SessionManager', `Event messageCreate fired. Author: ${message.author.tag}, Content: "${message.content}"`);
                     await this.commandHandler.handleCommand(message);
                 });
 
@@ -70,14 +69,14 @@ export class DiscordSessionManager {
 
             } catch (error: any) {
                 this.lastFailureError = error.message || 'Unknown login error';
-                console.error(`${env}[DiscordNotifier] Failed to login bot for channel ${config.channelId}: ${this.lastFailureError}`);
+                Logger.error('DiscordNotifier', `Failed to login bot for channel ${config.channelId}: ${this.lastFailureError}`);
                 this.isDisabledDueToFailure = true;
                 this.failureCount++;
                 this.lastFailureTime = Date.now();
             }
         }
 
-        console.log(`${env}[DiscordNotifier] Discord client initialization completed.`);
+        Logger.info('DiscordNotifier', 'Discord client initialization completed.');
     }
 
     public get isDisabled() { return this.isDisabledDueToFailure; }

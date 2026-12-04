@@ -4,19 +4,39 @@ import dotenv from 'dotenv';
 import { TwitchClient } from './clients/twitch.client';
 import { WebhookNotifier } from './webhookNotifier';
 import { StreamerStateRepository } from './streamerStateRepository';
+import { Logger } from './services/logger.service';
 import axios from 'axios';
-import fs from 'fs';
 import cookieParser from 'cookie-parser';
-import cronParser from 'cron-parser';
+import path from 'path';
+import { createAnalyticsRouter } from './routes/analytics.routes';
+import { createWardenRouter } from './routes/warden.routes';
+import { fetchLinkMetadata } from './services/link-metadata.service';
+import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 
 dotenv.config();
+
+function relativeTime(iso: string): string {
+    const diff = Date.now() - new Date(iso).getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 30) return `${days}d ago`;
+    const months = Math.floor(days / 30);
+    if (months < 12) return `${months}mo ago`;
+    return `${Math.floor(months / 12)}y ago`;
+}
+
+// Short-TTL cache for public-profile YouTube enrichment (description, video
+// count, newest upload, latest shorts). Keeps profile renders from hammering the YouTube API.
+const ytProfileCache = new Map<string, { at: number, details: any, data: { latest: any, shorts: any[] } }>();
 
 export class ApiServer {
     private app = express();
     private port = process.env.PORT || 3000;
     private apiKey = process.env.API_KEY;
-    private adminUsername = process.env.ADMIN_USERNAME;
-    private adminPassword = process.env.ADMIN_PASSWORD;
     private twitch = new TwitchClient({
         clientId: process.env.TWITCH_CLIENT_ID || '',
         clientSecret: process.env.TWITCH_CLIENT_SECRET || '',
@@ -30,10 +50,13 @@ export class ApiServer {
         'warden-dashboard': '/warden-access',
         'warden-streamers': '/warden/streamers',
         'warden-discord': '/warden/discord',
+        'warden-discord-logs': '/warden/discord-logs',
         'warden-mattermost': '/warden/mattermost',
+        'warden-mattermost-logs': '/warden/mattermost-logs',
         'warden-broadcasts': '/warden/broadcasts',
         'warden-system': '/warden/system',
         'warden-logs': '/warden/logs',
+        'warden-analytics': '/warden/analytics',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
@@ -46,6 +69,9 @@ export class ApiServer {
     private setupMiddleware() {
         this.app.use(express.urlencoded({ extended: true }));
         this.app.use(cookieParser());
+        // EJS templating: views live in ../views (relative to dist/src at runtime).
+        this.app.set('views', path.join(__dirname, '../views'));
+        this.app.set('view engine', 'ejs');
         this.app.use(cors({
             origin: ['https://www.washodo.tv', 'http://localhost:3000']
         }));
@@ -58,6 +84,7 @@ export class ApiServer {
             const PUBLIC_ROUTES = [
                 '/',
                 '/favicon.ico',
+                '/favicon.png',
                 '/warden-gate',
                 '/warden-access',
                 '/api/admin/login',
@@ -69,13 +96,18 @@ export class ApiServer {
 
             const PUBLIC_PREFIXES = [
                 '/status/',
+                '/streamer/',
                 '/api/status/',
                 '/api/streamers',
                 '/api/thumbnail/',
+                '/api/analytics',
                 '/warden/',
                 '/api/discord/callback',
                 '/admin',
                 '/api/admin',
+                '/css/',
+                '/js/',
+                '/images/',
             ];
 
             const isPublic = PUBLIC_ROUTES.includes(req.path) || 
@@ -88,6 +120,7 @@ export class ApiServer {
             if (!this.apiKey || providedKey === this.apiKey) {
                 next();
             } else {
+                Logger.warn('API Key Auth', `Rejected ${req.method} ${req.path} (missing or invalid X-API-KEY).`);
                 res.status(401).json({ error: 'Unauthorized: Invalid or missing API key' });
             }
         });
@@ -97,42 +130,24 @@ export class ApiServer {
         });
     }
 
-    private injectEnvBanner(template: string, route?: string): string {
-        const env = process.env.APP_ENV;
-        const umamiId = process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75';
-        if (!env || env === 'production') {
-            // Still replace Umami ID even in production
-            return template.replace('UMAMI_WEBSITE_ID_PLACEHOLDER', umamiId);
-        }
+    private getUmamiId(): string {
+        return UMAMI_WEBSITE_ID;
+    }
 
-        const bannerHtml = `
-            <div id="env-banner" style="position: fixed; top: 0; left: 0; width: 100%; background: #a970ff; color: white; text-align: center; padding: 5px 0; font-size: 0.75rem; font-weight: bold; z-index: 1000; text-transform: uppercase; letter-spacing: 0.1em; box-shadow: 0 2px 10px rgba(0,0,0,0.3);">
-                Running in ${env.toUpperCase()} mode
-            </div>
-            <style>
-                body { padding-top: 25px !important; }
-            </style>
-        `;
+    private getUmamiScriptUrl(): string {
+        return UMAMI_SCRIPT_URL;
+    }
 
-        let processedTemplate = template;
-        
-        // Replace Umami ID placeholder
-        processedTemplate = processedTemplate.replace('UMAMI_WEBSITE_ID_PLACEHOLDER', umamiId);
-        
-        // Route Handshake: Inject current route into body tag for visual loop verification
-        if (route) {
-            processedTemplate = processedTemplate.replace('<body>', `<body data-loaded="true" data-route="${route}">`);
-        }
+    /** Locals shared by every public view that includes partials/head.ejs. */
+    private umamiLocals(): { umamiWebsiteId: string, umamiScriptUrl: string } {
+        return {
+            umamiWebsiteId: this.getUmamiId(),
+            umamiScriptUrl: this.getUmamiScriptUrl(),
+        };
+    }
 
-        if (processedTemplate.includes('<body style="position: relative;">')) {
-            return processedTemplate.replace('<body style="position: relative;">', `<body style="position: relative;">${bannerHtml}`);
-        } else if (processedTemplate.includes('<body style="position: relative;">')) {
-            return processedTemplate.replace('<body style="position: relative;">', `<body style="position: relative;">${bannerHtml}`);
-        } else if (processedTemplate.includes('<body>')) {
-            return processedTemplate.replace('<body>', `<body>${bannerHtml}`);
-        }
-        
-        return processedTemplate;
+    private getEnv(): string {
+        return process.env.APP_ENV || 'development';
     }
 
     private formatUptime(startTime: string | null): string {
@@ -173,628 +188,101 @@ export class ApiServer {
         return parts.join(' ');
     }
 
+    private formatNumber(n: number): string {
+        return (n || 0).toLocaleString();
+    }
+
+    /**
+     * Compute the stats-bar data (labels + formatted values). Zero-value boxes
+     * are dropped. Order: Streamers, Twitch, YouTube, Discord - YouTube sits
+     * right after Twitch followers. Rendering: views/partials/stats-bar.ejs.
+     */
+    private async computeStats(): Promise<{ stats: Array<{ label: string, metric: string, value: string }>, updatedNote: string }> {
+        try {
+            const summary = await this.stateRepo.getReachSummary();
+            const discordSub = summary.servers > 0
+                ? ` · ${summary.servers} ${summary.servers === 1 ? 'server' : 'servers'}`
+                : '';
+            const stats = [
+                { label: 'Streamers Tracked', metric: 'streamers', display: this.formatNumber(summary.streamers), value: summary.streamers },
+                { label: 'Twitch Followers', metric: 'twitchFollowers', display: this.formatNumber(summary.twitchFollowers), value: summary.twitchFollowers },
+                { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', display: this.formatNumber(summary.youtubeSubscribers), value: summary.youtubeSubscribers },
+                { label: `Discord Members${discordSub}`, metric: 'discordMembers', display: this.formatNumber(summary.discordMembers), value: summary.discordMembers },
+            ].filter(s => Number(s.value) > 0).map(s => ({ label: s.label, metric: s.metric, value: s.display }));
+
+            let updatedNote = 'Reach data not collected yet';
+            if (summary.lastUpdated) {
+                const ts = new Date(summary.lastUpdated);
+                if (!isNaN(ts.getTime())) {
+                    updatedNote = `Reach data updated ${ts.toLocaleDateString()} at ${ts.toLocaleTimeString()}`;
+                }
+            }
+            return { stats, updatedNote };
+        } catch (err: any) {
+            Logger.error('Status Page', 'Failed to build stats', err);
+            return { stats: [], updatedNote: 'Reach data not collected yet' };
+        }
+    }
+
+    /**
+     * Build the data objects consumed by views/partials/streamer-card.ejs for a
+     * list of tracked entities (live status resolved from Twitch).
+     */
+    private async buildCardData(list: any[], liveList: any[], userMap: Record<string, any>, countVisibleYoutube?: (username: string) => Promise<number>, countVisibleLinks?: (username: string) => Promise<number>): Promise<any[]> {
+        return Promise.all((list || []).map(async (s: any) => {
+            const username = String(s.username || '');
+            const lowerUser = username.toLowerCase();
+            const stream = (liveList || []).find((st: any) => String(st.user_login || '').toLowerCase() === lowerUser);
+            const user = userMap[lowerUser];
+            const isLive = !!stream;
+
+            let uptimeText = '';
+            if (isLive) {
+                const actualStartTime = stream?.started_at || await this.stateRepo.getLiveSince(lowerUser);
+                uptimeText = ` (Live for ${this.formatUptime(actualStartTime)})`;
+            }
+
+            const hasYoutube = countVisibleYoutube ? (await countVisibleYoutube(lowerUser)) > 0 : false;
+            const hasLinks = countVisibleLinks ? (await countVisibleLinks(lowerUser)) > 0 : false;
+
+            return {
+                username,
+                isLive,
+                uptimeText,
+                profilePic: user?.profile_image_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${username}`,
+                thumbnail: stream?.thumbnail_url ? stream.thumbnail_url.replace('{width}', '400').replace('{height}', '225') : '',
+                title: stream?.title || '',
+                tagline: user?.description || '',
+                hasYoutube,
+                hasLinks,
+            };
+        }));
+    }
+
     private setupRoutes(interactiveApp?: express.Application) {
-        const path = require('path');
         if (interactiveApp) {
             this.app.use(interactiveApp);
         }
-
-        // Warden Login
-        this.app.get('/warden-gate', (req, res) => {
-            res.send(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <title>Washodo Ward Login</title>
-                    <style>
-                        body { background: #1a1a1a; color: white; font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-                        .login-box { background: #2d2d2d; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); text-align: center; width: 300px; }
-                        h2 { color: #a970ff; margin-bottom: 20px; }
-                        input { width: 100%; padding: 10px; margin: 10px 0; box-sizing: border-box; background: #222; border: 1px solid #555; color: white; border-radius: 4px; }
-                        button { width: 100%; padding: 10px; background: #a970ff; border: none; color: white; font-weight: bold; cursor: pointer; border-radius: 4px; }
-                        button:hover { opacity: 0.8; }
-                        .error { color: #ef4444; margin-bottom: 10px; font-size: 0.9em; }
-                    </style>
-                </head>
-                <body>
-                    <div class="login-box">
-                        <h2>Warden Login</h2>
-                        <div id="error" class="error"></div>
-                        <form action="/api/admin/login" method="POST">
-                            <input type="text" name="username" placeholder="Username" required>
-                            <input type="password" name="password" placeholder="Password" required>
-                            <button type="submit">Login</button>
-                        </form>
-                    </div>
-                </body>
-                </html>
-            `);
-        });
-
-        this.app.post('/api/admin/login', (req, res) => {
-            const { username, password } = req.body;
-            if (username === this.adminUsername && password === this.adminPassword) {
-                res.cookie('warden_auth', 'true', { httpOnly: true, secure: process.env.NODE_ENV === 'production' });
-                res.redirect('/warden-access');
-            } else {
-                res.send('Invalid credentials. <a href="/warden-gate">Try again</a>');
-            }
-        });
-
-        this.app.get('/api/admin/logout', (req, res) => {
-            res.clearCookie('warden_auth');
-            res.redirect('/warden-gate');
-        });
-
-        // Warden Interface
-        this.app.get(['/warden-access', ...Object.values(this.WARDEN_ROUTES)], (req, res) => {
-            const auth = req.cookies['warden_auth'];
-            if (!auth) return res.redirect('/warden-gate');
-            
-            let template = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');
-            template = template.replace('{{API_KEY}}', this.apiKey || '');
-            
-            // Extract route name from path for the handshake
-            const route = Object.entries(this.WARDEN_ROUTES).find(([_, path]) => path === req.path)?.[0] || 'warden-unknown';
-            
-            res.send(this.injectEnvBanner(template));
-        });
-
-        // Catch-all for any /warden/* route to support client-side routing (deep linking)
-        this.app.get(/^\/warden\/.*/, (req, res) => {
-            const auth = req.cookies['warden_auth'];
-            if (!auth) return res.redirect('/warden-gate');
-
-            let template = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');
-            template = template.replace('{{API_KEY}}', this.apiKey || '');
-
-            // For deep links, we use the current path as the route name for the handshake
-            const route = req.path.replace('/warden/', 'warden-');
-
-            res.send(this.injectEnvBanner(template, route));
-        });
-
-        // Admin APIs
-        this.app.use('/api/admin', (req, res, next) => {
-            const auth = req.cookies['warden_auth'];
-            if (!auth) return res.status(401).json({ error: 'Unauthorized: Please login via /admin-login' });
-            next();
-        });
-
-        this.app.get('/api/admin/streamers', async (req, res) => {
-            try {
-                const streamers = await this.stateRepo.getStreamers();
-                const usernames = streamers.map(s => s.username);
-                
-                // Bulk fetch user data from Twitch
-                const twitchUsers = await this.twitch.getUsers(usernames);
-                const userMap = new Map(twitchUsers.map(u => [u.login.toLowerCase(), u]));
-                
-                const hydratedStreamers = await Promise.all(streamers.map(async (s) => {
-                    try {
-                        const user = userMap.get(s.username.toLowerCase());
-                        
-                        let followerCount = 0;
-                        if (user) {
-                            // Follower counts must be fetched individually as there is no bulk endpoint
-                            const followers = await axios.get('https://api.twitch.tv/helix/channels/followers', {
-                                params: { broadcaster_id: user.id },
-                                headers: {
-                                    'Client-ID': process.env.TWITCH_CLIENT_ID || 'dummy-id',
-                                    'Authorization': `Bearer ${await this.twitch.getAccessToken()}`,
-                                }
-                            });
-                            followerCount = followers.data.total;
-                        }
-                        
-                        return {
-                            ...s,
-                            followerCount,
-                            profileImage: user?.profile_image_url || null,
-                            profileUrl: user ? `https://twitch.tv/${user.login}` : `https://twitch.tv/${s.username}`
-                        };
-                    } catch (e) {
-                        console.error(`[Admin API] Failed to hydrate streamer ${s.username}:`, e);
-                        return { ...s, followerCount: 0, profileImage: null, profileUrl: `https://twitch.tv/${s.username}` };
-                    }
-                }));
-                
-                res.json(hydratedStreamers);
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to fetch streamers', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/streamers', async (req, res) => {
-            const { username, category } = req.body;
-            await this.stateRepo.addTrackedEntity(username, category);
-            res.json({ success: true });
-        });
-
-        this.app.delete('/api/admin/streamers/:username', async (req, res) => {
-            await this.stateRepo.removeTrackedEntity(req.params.username);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/streamers/toggle-notify', async (req, res) => {
-            const { username, enabled } = req.body;
-            await this.stateRepo.toggleStreamerNotification(username, enabled);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/streamers/toggle-show', async (req, res) => {
-            const { username, visible } = req.body;
-            await this.stateRepo.toggleStreamerVisibility(username, visible);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/streamers/toggle-notify', async (req, res) => {
-            const { username, enabled } = req.body;
-            await this.stateRepo.toggleStreamerNotification(username, enabled);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/streamers/toggle-show', async (req, res) => {
-            const { username, visible } = req.body;
-            await this.stateRepo.toggleStreamerVisibility(username, visible);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/streamers/reorder', async (req, res) => {
-            try {
-                const { order } = req.body;
-                if (!Array.isArray(order)) return res.status(400).json({ error: 'Invalid order format' });
-                
-                await this.stateRepo.updateStreamerOrder(order);
-                res.json({ success: true });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to update order', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/discord/sync-channel/:guildId', async (req, res) => {
-            try {
-                const guildId = req.params.guildId;
-                const discordNotifier = (this.mainApp as any).discordNotifier;
-                const channelId = await discordNotifier.findOrCreateAnnouncementChannel(guildId);
-                
-                const integration = await this.stateRepo.getDiscordIntegration(guildId);
-                if (integration) {
-                    await this.stateRepo.saveDiscordIntegration(
-                        integration.guild_id, 
-                        channelId, 
-                        integration.owner_id, 
-                        integration.bot_token
-                    );
-                } else {
-                    return res.status(404).json({ error: 'Discord integration not found for this guild' });
-                }
-                
-                res.json({ success: true, channelId });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to sync Discord channel', details: error.message });
-            }
-        });
-
-        this.app.get('/api/admin/discord', async (req, res) => {
-            try {
-                const integrations = await this.stateRepo.getDiscordIntegrations();
-                // We want to get ALL integrations to show their status, 
-                // but getDiscordIntegrations only returns active ones.
-                // I should probably add a getDiscordIntegrationsAll() method.
-                
-                // For now, I'll just use what's there but I'll need to modify getDiscordIntegrations
-                // in stateRepo to return all.
-                
-                const hydratedIntegrations = await Promise.all(integrations.map(async (integration) => {
-                    try {
-                        // Prevent pinging Discord if we know we are rate limited or not logged in
-                        if (await (this.mainApp as any).discordNotifier.isRateLimited()) {
-                            throw new Error('Rate limited');
-                        }
-                        
-                        // Use the DiscordNotifier to get the logged-in client and guild details
-                        const details = await (this.mainApp as any).discordNotifier.getGuildDetails(integration.guild_id, integration.bot_token || process.env.DISCORD_BOT_TOKEN);
-                        return {
-                            ...integration,
-                            serverName: details.name,
-                            memberCount: details.memberCount,
-                            serverIcon: details.icon
-                        };
-                    } catch (e) {
-                        console.error(`[Admin API] Failed to fetch details for guild ${integration.guild_id}:`, e);
-                        return {
-                            ...integration,
-                            serverName: 'Unknown Server',
-                            memberCount: 0,
-                            serverIcon: null
-                        };
-                    }
-                }));
-                
-                res.json(hydratedIntegrations);
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to fetch Discord integrations', details: error.message });
-            }
-        });
-
-        this.app.get('/api/admin/twitch/search', async (req, res) => {
-            const { q } = req.query;
-            if (!q) return res.status(400).json({ error: 'Query parameter q is required' });
-            
-            const query = q as string;
-            if (query.length < 3) {
-                if (process.env.DEBUG === 'true') {
-                    console.log(`[Admin API] Twitch search query too short (${query.length} chars); skipping API call.`);
-                }
-                return res.json([]);
-            }
-
-            try {
-                // 1. Search tracked streamers locally first for partial matches
-                const tracked = await this.stateRepo.searchTrackedStreamers(query);
-                
-                // 2. Search Twitch API for prefix matches
-                const twitchUsers = await this.twitch.searchUsers(query);
-                
-                // Merge results, prioritizing tracked streamers
-                const results = [...tracked];
-                for (const user of twitchUsers) {
-                    if (!results.find(r => r.broadcaster_login.toLowerCase() === user.broadcaster_login.toLowerCase())) {
-                        results.push(user);
-                    }
-                }
-                
-                res.json(results);
-            } catch (error: any) {
-                res.status(500).json({ error: 'Twitch search failed', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/discord/manual', async (req, res) => {
-            const { guild_id, channel_id, owner_id, bot_token } = req.body;
-            if (!guild_id || !channel_id || !bot_token) {
-                return res.status(400).json({ error: 'Missing required fields: guild_id, channel_id, and bot_token are required.' });
-            }
-            await this.stateRepo.saveDiscordIntegration(guild_id, channel_id, owner_id, bot_token);
-            res.json({ success: true });
-        });
-
-        this.app.delete('/api/admin/discord/:guildId', async (req, res) => {
-            await this.stateRepo.removeDiscordIntegration(req.params.guildId);
-            res.json({ success: true });
-        });
-
-        this.app.get('/api/admin/broadcast-settings', async (req, res) => {
-            res.status(404).json({ error: 'Broadcast settings have been removed. Please use individual announcement toggles.' });
-        });
-
-        this.app.post('/api/admin/broadcast-settings', async (req, res) => {
-            res.status(404).json({ error: 'Broadcast settings have been removed. Please use individual announcement toggles.' });
-        });
-
-        this.app.post('/api/admin/broadcast-now', async (req, res) => {
-            try {
-                if (!this.mainApp) {
-                    return res.status(500).json({ error: 'Main app reference not initialized' });
-                }
-                
-                const app = this.mainApp as any;
-                
-                await app.triggerForcedBroadcast(app.mattermostNotifier, app.discordNotifier, app.twitchChatClient);
-                
-                res.json({ success: true, message: 'Forced broadcast triggered for all active announcements' });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to trigger broadcast', details: error.message });
-            }
-        });
-
-        this.app.get('/api/admin/broadcast-preview', async (req, res) => {
-            try {
-                if (!this.mainApp) {
-                    return res.status(500).json({ error: 'Main app reference not initialized' });
-                }
         
-                const app = this.mainApp as any;
-                const announcements = await this.stateRepo.getAnnouncements();
-                const activeAnnouncements = announcements.filter((a: any) => a.is_active);
+        // Inject dependencies for API access
+        const ytRepo = (this.mainApp as any).ytRepo;
 
-                const hasDiscord = activeAnnouncements.some((a: any) => a.discord_enabled);
-                const hasMattermost = activeAnnouncements.some((a: any) => a.mattermost_enabled);
+        // Warden admin surface (server-rendered pages + /api/admin/* endpoints)
+        // lives in its own router module; the public site and admin stay decoupled.
+        this.app.use(createWardenRouter({ stateRepo: this.stateRepo, twitch: this.twitch, mainApp: this.mainApp }));
 
-                const discordTargets = hasDiscord 
-                    ? await app.discordNotifier.getActiveTargets() 
-                    : [];
-                const mattermostTargets = hasMattermost 
-                    ? await app.mattermostNotifier.getActiveTargets() 
-                    : [];
-
+        this.app.get('/api/streamer/:username/profile', async (req, res) => {
+            const username = req.params.username.toLowerCase();
+            try {
+                const channels = await ytRepo.getChannelsByStreamer(username);
+                const links = await ytRepo.getLinksByStreamer(username);
                 res.json({
-                    announcements: activeAnnouncements.map((a: any) => ({
-                        id: a.id,
-                        text: a.text,
-                        discord_enabled: a.discord_enabled,
-                        mattermost_enabled: a.mattermost_enabled,
-                        twitch_enabled: a.twitch_enabled
-                    })),
-                    targets: {
-                        discord: discordTargets.filter((t: any) => t.guildName !== 'Error'),
-                        mattermost: mattermostTargets.filter((t: any) => t.label !== 'Error')
-                    }
+                    username,
+                    youtube_channels: channels.filter((c: any) => c.is_visible),
+                    links
                 });
             } catch (error: any) {
-                res.status(500).json({ error: 'Failed to generate broadcast preview', details: error.message });
-            }
-        });
-
-        this.app.get('/api/admin/announcements', async (req, res) => {
-            try {
-                const announcements = await this.stateRepo.getAnnouncements();
-                
-                const hydratedAnnouncements = await Promise.all(announcements.map(async (a) => {
-                    let nextRun = null;
-                    if (a.cron_schedule) {
-                        try {
-                            const interval = cronParser.parse(a.cron_schedule);
-                            nextRun = interval.next().toString();
-                        } catch (e) {
-                            nextRun = null;
-                        }
-                    }
-                    return { ...a, next_run: nextRun };
-                }));
-
-                res.json(hydratedAnnouncements);
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to fetch announcements', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/announcements', async (req, res) => {
-            try {
-                const announcement = req.body;
-                if (!announcement.text) {
-                    return res.status(400).json({ error: 'Announcement text is required' });
-                }
-                
-                if (announcement.cron_schedule) {
-                    try {
-                        const cronParserAny = cronParser as any;
-                        if (typeof cronParserAny.parse === 'function') {
-                            cronParserAny.parse(announcement.cron_schedule);
-                        } else if (cronParserAny.default && typeof cronParserAny.default.parse === 'function') {
-                            cronParserAny.default.parse(announcement.cron_schedule);
-                        } else {
-                            // Fallback for different import styles
-                            const cp = require('cron-parser');
-                            const parseFn = cp.parse || cp.default?.parse || cp.CronExpressionParser?.parse;
-                            if (typeof parseFn !== 'function') {
-                                throw new Error('cron-parser method .parse() not found');
-                            }
-                            parseFn(announcement.cron_schedule);
-                        }
-                    } catch (e: any) {
-                        return res.status(400).json({ error: `Invalid cron schedule: ${e.message}` });
-                    }
-                }
-                
-                await this.stateRepo.saveAnnouncement(announcement);
-
-                // Trigger reschedule in the main app if available
-                if (this.mainApp && typeof this.mainApp.scheduleBroadcasts === 'function') {
-                    const app = this.mainApp as any;
-                    await app.scheduleBroadcasts(app.mattermostNotifier, app.discordNotifier, app.twitchChatClient);
-                }
-
-                res.json({ success: true });
-            } catch (error: any) {
-                console.error('[Admin API] Failed to save announcement:', error);
-                res.status(500).json({ error: 'Failed to save announcement', details: error.message });
-            }
-        });
-
-        this.app.delete('/api/admin/announcements/:id', async (req, res) => {
-            try {
-                await this.stateRepo.deleteAnnouncement(parseInt(req.params.id));
-                res.json({ success: true });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to delete announcement', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/announcements/reorder', async (req, res) => {
-            try {
-                const { order } = req.body;
-                if (!Array.isArray(order)) return res.status(400).json({ error: 'Invalid order format' });
-                await this.stateRepo.updateAnnouncementOrder(order);
-                res.json({ success: true });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to update order', details: error.message });
-            }
-        });
-
-        this.app.get('/api/admin/logs', async (req, res) => {
-            try {
-                const { type } = req.query;
-                const logs = await this.stateRepo.getLogs(type as string);
-                res.json(logs);
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to fetch logs', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/streamers/force-notify', async (req, res) => {
-            try {
-                const { username } = req.body;
-                if (!username) return res.status(400).json({ error: 'Username is required' });
-
-                // 1. Check if the streamer is actually live
-                const liveStreams = await this.twitch.getLiveStreamers([username]);
-                const streamData = liveStreams.find((s: any) => s.user_login.toLowerCase() === username.toLowerCase());
-
-                if (!streamData) {
-                    return res.status(400).json({ error: `Streamer ${username} is not currently live. Cannot force notification.` });
-                }
-
-                // 2. Reset cooldowns for this streamer
-                await this.stateRepo.clearNotificationsForStreamer(username);
-
-                // 3. Trigger immediate notifications
-                if (this.mainApp) {
-                    const app = this.mainApp as any;
-                    const notifications = [];
-                    
-                    // Force Mattermost
-                    notifications.push(app.mattermostNotifier.notify(streamData, false));
-                    
-                    // Force Discord
-                    notifications.push(app.discordNotifier.notify(streamData, false));
-                    
-                    await Promise.allSettled(notifications);
-                }
-
-                res.json({ success: true, message: `Force notifications sent for ${username}` });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to force notification', details: error.message });
-            }
-        });
-
-        this.app.get('/api/admin/discord/logs', async (req, res) => {
-            try {
-                const logs = await this.stateRepo.getDiscordLogs();
-                res.json(logs);
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to fetch Discord logs', details: error.message });
-            }
-        });
-
-
-        this.app.get('/api/admin/cron-next', async (req, res) => {
-            const { schedule } = req.query;
-            if (!schedule) return res.status(400).json({ error: 'Schedule is required' });
-            try {
-                const interval = cronParser.parse(schedule as string);
-                res.json({ next: interval.next().toString() });
-            } catch (e: any) {
-                res.status(400).json({ error: e.message });
-            }
-        });
-
-        this.app.get('/api/admin/mattermost', async (req, res) => {
-            res.json(await this.stateRepo.getMattermostConfigs());
-        });
-
-        this.app.post('/api/admin/mattermost', async (req, res) => {
-            await this.stateRepo.addMattermostConfig(req.body);
-            res.json({ success: true });
-        });
-
-        this.app.delete('/api/admin/mattermost/:id', async (req, res) => {
-            await this.stateRepo.removeMattermostConfig(parseInt(req.params.id));
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/mattermost/test/:id', async (req, res) => {
-            try {
-                const config = await this.stateRepo.getMattermostConfig(parseInt(req.params.id));
-                if (!config) return res.status(404).json({ error: 'Mattermost config not found' });
-                
-                console.log(`[Admin Panel] Sending Mattermost test notification for config ${req.params.id}`);
-                const env = process.env.APP_ENV;
-                const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
-                
-                await this.notifier.sendMattermostTest(`${prefix}Test message from Washodo Ward Admin Panel!`, config);
-                res.json({ success: true });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Mattermost test failed', details: error.message });
-            }
-        });
-
-        // Discord Notifier Status
-        this.app.get('/api/admin/discord/status', async (req, res) => {
-            if (!this.mainApp) return res.status(500).json({ error: 'Main app not initialized' });
-            const discordNotifier = (this.mainApp as any).discordNotifier;
-            const status = await discordNotifier.getStatus();
-            console.log(`[Admin API] Discord Status Response:`, status);
-            res.json(status);
-        });
-
-        this.app.post('/api/admin/discord/retry', async (req, res) => {
-            if (!this.mainApp) return res.status(500).json({ error: 'Main app not initialized' });
-            try {
-                const discordNotifier = (this.mainApp as any).discordNotifier;
-                await discordNotifier.forceRetry();
-                res.json({ success: true, message: 'Discord login retry triggered' });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Retry failed', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/discord/toggle', async (req, res) => {
-            const { guildId, active } = req.body;
-            await this.stateRepo.toggleDiscordIntegration(guildId, active);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/mattermost/toggle', async (req, res) => {
-            const { id, active } = req.body;
-            await this.stateRepo.toggleMattermostConfig(id, active);
-            res.json({ success: true });
-        });
-
-        this.app.post('/api/admin/mattermost/update', async (req, res) => {
-            try {
-                const { id, label } = req.body;
-                if (!id || label === undefined) return res.status(400).json({ error: 'ID and label are required' });
-                
-                await this.stateRepo.updateMattermostLabel(id, label);
-                res.json({ success: true });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Failed to update label', details: error.message });
-            }
-        });
-
-        this.app.post('/api/admin/discord/test/:guildId', async (req, res) => {
-            try {
-                const integration = await this.stateRepo.getDiscordIntegration(req.params.guildId);
-                if (!integration) return res.status(404).json({ error: 'Discord integration not found' });
-                
-                console.log(`[Admin Panel] Sending Discord test notification for guild ${req.params.guildId}`);
-                const discordNotifier = (this.mainApp as any).discordNotifier;
-                await discordNotifier.sendTestMessage(integration);
-                res.json({ success: true });
-            } catch (error: any) {
-                res.status(500).json({ error: 'Discord test failed', details: error.message });
-            }
-        });
-
-
-        // Database Portability APIs
-        this.app.get('/api/admin/db/export', async (req, res) => {
-            const dbPath = process.env.DATABASE_PATH || './data/streamers.db';
-            const { DatabaseSync } = require('node:sqlite');
-            const db = new DatabaseSync(dbPath);
-            const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'tracked_entities'];
-            const data: any = {};
-            for (const table of tables) {
-                data[table] = db.prepare(`SELECT * FROM ${table}`).all();
-            }
-            res.setHeader('Content-Disposition', 'attachment; filename=export.json');
-            res.setHeader('Content-Type', 'application/json');
-            res.send(JSON.stringify(data, null, 2));
-        });
-
-        this.app.post('/api/admin/db/import', async (req, res) => {
-            try {
-                const data = req.body;
-                if (!data || typeof data !== 'object') {
-                    return res.status(400).json({ error: 'Invalid JSON body' });
-                }
-                await this.stateRepo.importData(data);
-                res.json({ success: true, message: 'Database import completed successfully' });
-            } catch (error: any) {
-                console.error('[DB Import] Error:', error);
-                res.status(500).json({ error: 'Import failed', details: error.message });
+                res.status(500).json({ error: 'Failed to fetch streamer profile data', details: error.message });
             }
         });
 
@@ -802,37 +290,22 @@ export class ApiServer {
         this.app.get('/api/discord/callback', async (req, res) => {
             const { code, state, error } = req.query as { code?: string, state?: string, error?: string };
 
-            const layout = (title: string, content: string, isError: boolean = false) => `
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <title>${title}</title>
-                    <script defer src="https://beancounter.somewatson.com/script.js" data-website-id="${process.env.UMAMI_WEBSITE_ID || 'cf5643bb-9645-4789-b5fd-a03e9944cf75'}"></script>
-                    <style>
-                        body { background: #1a1a1a; color: white; font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-                        .card { background: #2d2d2d; padding: 40px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); text-align: center; max-width: 500px; width: 90%; }
-                        h1 { color: ${isError ? '#ef4444' : '#a970ff'}; margin-bottom: 20px; font-size: 2em; }
-                        p { font-size: 1.1em; line-height: 1.6; color: #ccc; margin-bottom: 30px; }
-                        .btn { display: inline-block; padding: 12px 24px; background: #a970ff; color: white; text-decoration: none; font-weight: bold; border-radius: 8px; transition: opacity 0.2s; }
-                        .btn:hover { opacity: 0.8; }
-                    </style>
-                </head>
-                <body>
-                    <div class="card">
-                        <h1>${title}</h1>
-                        <p>${content}</p>
-                        <a href="/discord-setup" class="btn">Return to Setup</a>
-                    </div>
-                </body>
-                </html>
-            `;
+            const renderFlow = (title: string, content: string, isError: boolean = false, status = 200) => {
+                res.status(status).render('oauth-callback', {
+                    title,
+                    content,
+                    isError,
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                });
+            };
 
             if (error === 'access_denied') {
-                return res.send(layout('❌ Access Denied', 'You declined the authorization request. The bot cannot be set up without the necessary permissions.'));
+                return renderFlow('❌ Access Denied', 'You declined the authorization request. The bot cannot be set up without the necessary permissions.');
             }
 
             if (!code) {
-                return res.status(400).send(layout('❌ Setup Error', 'Missing authorization code from Discord. Please try again.'));
+                return renderFlow('❌ Setup Error', 'Missing authorization code from Discord. Please try again.', false, 400);
             }
 
             try {
@@ -862,7 +335,7 @@ export class ApiServer {
                     const hasManageGuild = (g.permissions & 0x20) === 0x20;
                     if (!hasManageGuild) {
                         if (process.env.DEBUG === 'true') {
-                            console.log(`[Discord OAuth] User lacks MANAGE_GUILD permission for guild ${g.id}; skipping.`);
+                            Logger.debug('Discord OAuth', `User lacks MANAGE_GUILD permission for guild ${g.id}; skipping.`);
                         }
                         continue;
                     }
@@ -874,7 +347,7 @@ export class ApiServer {
                         break;
                     } catch {
                         if (process.env.DEBUG === 'true') {
-                            console.log(`[Discord OAuth] Bot is not a member of guild ${g.id}; skipping.`);
+                            Logger.debug('Discord OAuth', `Bot is not a member of guild ${g.id}; skipping.`);
                         }
                         // Bot not in this guild
                         continue;
@@ -882,7 +355,7 @@ export class ApiServer {
                 }
                 
                 if (!authorizedGuild) {
-                    return res.status(400).send(layout('❌ Setup Failed', 'You do not have "Manage Server" permissions for any of the servers you authorized the bot for.'));
+                    return renderFlow('❌ Setup Failed', 'You do not have "Manage Server" permissions for any of the servers you authorized the bot for.', true, 400);
                 }
                 
                 const guild_id = authorizedGuild.id;
@@ -890,10 +363,10 @@ export class ApiServer {
                 const channelId = await discordNotifier.createNotificationChannel(guild_id);
                 await this.stateRepo.saveDiscordIntegration(guild_id, channelId);
     
-                res.send(layout('✅ Setup Complete!', 'The announcement channel has been created or linked successfully. You can now close this window or return to the dashboard.'));
+                renderFlow('✅ Setup Complete!', 'The announcement channel has been created or linked successfully. You can now close this window or return to the dashboard.');
             } catch (error: any) {
-                console.error('[Discord OAuth] Setup error:', error.response?.data || error.message);
-                res.status(500).send(layout('❌ Setup Failed', `An unexpected error occurred: ${error.message}`));
+                Logger.error('Discord OAuth', 'Setup error:', error.response?.data || error.message);
+                renderFlow('❌ Setup Failed', `An unexpected error occurred: ${error.message}`, true, 500);
             }
         });
 
@@ -901,15 +374,88 @@ export class ApiServer {
             const username = req.params.username.toLowerCase();
             const members = await this.stateRepo.getEntitiesByCategory('member');
             const friends = await this.stateRepo.getEntitiesByCategory('friend');
-            const allStreamers = [...members, ...friends].map(u => u.toLowerCase());
+            const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
+            const allStreamers = [...members, ...friends, ...alwaysOn].map((u: any) =>
+                (u && typeof u === 'object' && u.username) ? String(u.username) : String(u)
+            ).filter(Boolean).map(u => u.toLowerCase());
 
             if (!allStreamers.includes(username)) {
-                return res.status(404).send('<h1 style="color:white; background:#333; padding:20px;">Streamer Not Found</h1><p style="color:white; background:#333; padding:20px;">The requested streamer is not part of the Washodo community list.</p>');
+                return res.status(404).render('message', {
+                    title: 'Streamer Not Found',
+                    description: 'The requested streamer is not part of the Washodo community list.',
+                    body: `The requested streamer "${username}" is not part of the Washodo community list.`,
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: '',
+                });
             }
 
             try {
                 const liveList = await this.twitch.getLiveStreamers([username]);
                 const userList = await this.twitch.getUsers([username]);
+                // Visible channels + subscriber counts from the reach-metrics cache.
+                const metrics = await this.stateRepo.getReachMetrics();
+                const metricBySource: Record<string, any> = {};
+                for (const m of metrics || []) metricBySource[String(m.source)] = m;
+                const youtubeChannels = (await ytRepo.getChannelsByStreamer(username))
+                    .filter((c: any) => c.is_visible)
+                    .map((ch: any) => ({
+                        ...ch,
+                        subscriberCount: metricBySource[`youtube:${ch.channel_id}`] ? Number(metricBySource[`youtube:${ch.channel_id}`].value) || 0 : 0,
+                    }));
+                const links = await ytRepo.getLinksByStreamer(username);
+
+                // Link preview metadata: display host, and refresh stale cache in
+                // the background (never blocks the page).
+                (links || []).forEach((l: any) => {
+                    try { l.host = new URL(l.url).hostname; } catch { l.host = l.url; }
+                    const fresh = l.fetched_at && (Date.now() - new Date(l.fetched_at).getTime()) < 24 * 60 * 60 * 1000;
+                    if (!fresh) {
+                        void fetchLinkMetadata(l.url)
+                            .then((meta) => { if (meta) return ytRepo.updateLinkMetadata(l.id, { title: meta.title, description: meta.description, icon_url: meta.iconUrl, image_url: meta.imageUrl }); })
+                            .catch(() => { /* keep previous metadata */ });
+                    }
+                });
+
+                const twitchFollowers = metricBySource[`twitch:${username}`] ? Number(metricBySource[`twitch:${username}`].value) || 0 : 0;
+                const youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
+
+                // Enrich with live YouTube API data (about/description, video
+                // count, newest upload). Best-effort: failures keep what we have.
+                const ytClient = (this.mainApp as any)?.ytNotificationService?.ytClient || null;
+                if (ytClient) {
+                    await Promise.all((youtubeChannels || []).map(async (ch: any) => {
+                        try {
+                            let cached = ytProfileCache.get(ch.channel_id);
+                            if (!cached || Date.now() - cached.at > 10 * 60 * 1000) {
+                                const details = await ytClient.fetchChannelDetails(ch.channel_id);
+                                const data = details.uploadsPlaylistId
+                                    ? await ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId, ch.url)
+                                    : { latest: null, shorts: [] };
+                                cached = { at: Date.now(), details, data };
+                                ytProfileCache.set(ch.channel_id, cached);
+                                if (ytProfileCache.size > 100) ytProfileCache.clear();
+                            }
+                            ch.description = cached.details.description || '';
+                            ch.videoCount = cached.details.videoCount || 0;
+                            ch.subscriberCount = cached.details.subscriberCount || 0;
+                            ch.latestVideo = cached.data.latest;
+                            ch.shorts = cached.data.shorts || [];
+                            const stamp = (v: any) => {
+                                if (v?.publishedAt) {
+                                    v.publishedLabel = new Date(v.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+                                    v.publishedRelative = relativeTime(v.publishedAt);
+                                }
+                                v.viewsLabel = Number(v?.viewCount) > 0
+                                    ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(Number(v.viewCount))
+                                    : '';
+                            };
+                            stamp(ch.latestVideo);
+                            for (const s of ch.shorts) stamp(s);
+                        } catch { /* keep static data */ }
+                    }));
+                }
+
                 const stream = liveList[0];
                 const user = userList[0];
                 const isLive = !!stream;
@@ -926,48 +472,66 @@ export class ApiServer {
                     uptimeText = ` (Live for ${this.formatUptime(actualStartTime)})`;
                 }
 
-                const html = `
-                    <div class="streamer-detail">
-                        <div class="detail-header">
-                            <img src="${profilePic}" class="detail-profile-pic" alt="${username}'s avatar">
-                            <div class="detail-user-info">
-                                <div class="detail-username">${username}</div>
-                                <div class="detail-status-label ${isLive ? 'live' : 'offline'}">${isLive ? 'LIVE' + uptimeText : 'Offline'}</div>
-                            </div>
-                        </div>
-                        ${isLive ? `<img src="${thumbnail}" class="detail-thumbnail" alt="Live stream thumbnail">` : '<div class="detail-offline-placeholder">Streamer is currently offline</div>'}
-                        <div class="detail-body">
-                            <div class="detail-title">${title}</div>
-                            ${tagline ? `<div class="detail-tagline">${tagline}</div>` : ''}
-                            <a href="${twitchUrl}" target="_blank" class="detail-watch-button">Watch on Twitch</a>
-                        </div>
-                        <div class="detail-footer">
-                            <a href="/" class="detail-back-link">← Back to all streamers</a>
-                        </div>
-                    </div>
-                `;
-
-                const fs = require('fs');
-                const path = require('path');
-                let template = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-                template = template.replace('<!-- CONTENT_PLACEHOLDER -->', html);
-                
-                res.send(this.injectEnvBanner(template));
+                const { stats, updatedNote } = await this.computeStats();
+                res.render('streamer-detail', {
+                    pageTitle: `${username} | Washodo Stream Status`,
+                    description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: ' data-loaded="true" data-route="streamer-detail"',
+                    stats,
+                    updatedNote,
+                    username,
+                    profilePic,
+                    isLive,
+                    uptimeText,
+                    thumbnail,
+                    streamTitle: title,
+                    tagline,
+                    twitchUrl,
+                    twitchFollowers,
+                    youtubeSubscribers,
+                    youtubeChannels,
+                    links,
+                });
             } catch (error) {
-                console.error(`Error rendering status page for ${username}:`, error);
-                res.status(500).send('<h1 style="color:white; background:#333; padding:20px;">Internal Server Error</h1>');
+                Logger.error('Status Page', `Error rendering status page for ${username}:`, error);
+                res.status(500).render('message', {
+                    title: 'Internal Server Error',
+                    description: 'Something went wrong while rendering this page.',
+                    body: 'An unexpected error occurred while loading this streamer.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: '',
+                });
             }
         });
 
         this.app.get('/', async (req, res) => {
             const members = await this.stateRepo.getEntitiesByCategory('member');
             const friends = await this.stateRepo.getEntitiesByCategory('friend');
+            const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
             
             const filteredMembers = members.filter(m => m.show_on_page);
             const filteredFriends = friends.filter(f => f.show_on_page);
+            const filteredAlwaysOn = alwaysOn.filter(a => a.show_on_page);
+
+            // Homepage CTA icons: count a streamer's visible YouTube channels and links.
+            const countVisibleYoutube = async (lowerUser: string): Promise<number> => {
+                try {
+                    const channels = await ytRepo.getChannelsByStreamer(lowerUser);
+                    return (channels || []).filter((c: any) => c.is_visible).length;
+                } catch { return 0; }
+            };
+            const countVisibleLinks = async (lowerUser: string): Promise<number> => {
+                try {
+                    const links = await ytRepo.getLinksByStreamer(lowerUser);
+                    return (links || []).length;
+                } catch { return 0; }
+            };
             
             try {
-                const usernames = [...filteredMembers, ...filteredFriends].map(s => s.username);
+                const usernames = [...filteredMembers, ...filteredFriends, ...filteredAlwaysOn].map(s => s.username);
                 const liveList = await this.twitch.getLiveStreamers(usernames);
                 const userList = await this.twitch.getUsers(usernames);
                 
@@ -976,71 +540,29 @@ export class ApiServer {
                     userMap[u.login.toLowerCase()] = u;
                 });
 
-                const renderGrid = async (list: any[]) => {
-                    if (list.length === 0) return '<p>No streamers in this tier.</p>';
-                    const gridItems = await Promise.all(list.map(async (s) => {
-                        const username = s.username;
-                        const lowerUser = username.toLowerCase();
-                        const stream = liveList.find(st => st.user_login.toLowerCase() === lowerUser);
-                        const user = userMap[lowerUser];
-                        const isLive = !!stream;
-                        
-                        const profilePic = user?.profile_image_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${username}`;
-                        const thumbnail = stream?.thumbnail_url ? stream.thumbnail_url.replace('{width}', '400').replace('{height}', '225') : '';
-                        const title = stream?.title || '';
-                        const tagline = user?.description || '';
-                        const twitchUrl = `https://twitch.tv/${username}`;
-                        
-                        let uptimeText = '';
-                        if (isLive) {
-                            const actualStartTime = stream?.started_at || await this.stateRepo.getLiveSince(lowerUser);
-                            uptimeText = ` (Live for ${this.formatUptime(actualStartTime)})`;
-                        }
-                        
-                        return `
-                            <a href="${twitchUrl}" target="_blank" class="streamer-card">
-                                ${isLive ? `<img src="${thumbnail}" class="stream-thumbnail" alt="Live stream thumbnail">` : ''}
-                                <div class="streamer-info">
-                                    <div class="user-meta">
-                                        <img src="${profilePic}" class="profile-pic" alt="${username}'s avatar">
-                                        <span class="username">${username}</span>
-                                    </div>
-                                    ${isLive ? `<span class="stream-title">${title}</span>` : ''}
-                                    ${tagline ? `<div class="user-tagline">${tagline}</div>` : ''}
-                                </div>
-                                <div class="status-box">
-                                    <span class="status-indicator ${isLive ? 'live' : 'offline'}"></span>
-                                    <span class="status-label">${isLive ? 'LIVE' + uptimeText : 'Offline'}</span>
-                                </div>
-                            </a>`;
-                    }));
-                    return gridItems.join('');
-                };
-                
-                const html = `
-                    <div class="tier-section">
-                        <div class="tier-title">Washodo Members</div>
-                        <div class="streamer-grid">${await renderGrid(filteredMembers)}</div>
-                    </div>
-                    <div class="tier-section">
-                        <div class="tier-title">Washodo Friends</div>
-                        <div class="streamer-grid">${await renderGrid(filteredFriends)}</div>
-                    </div>
-                    <div class="join-section">
-                        <div class="join-text">Want to be included here?</div>
-                        <a href="https://washodo.tv" target="_blank" class="join-button">Apply to join at washodo.tv</a>
-                    </div>
-                `;
-                
-                const fs = require('fs');
-                const path = require('path');
-                let template = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-                template = template.replace('<!-- CONTENT_PLACEHOLDER -->', html);
-                
-                res.send(this.injectEnvBanner(template));
+                const { stats, updatedNote } = await this.computeStats();
+                res.render('status', {
+                    title: 'Washodo Stream Status | Who\'s Live?',
+                    description: 'Track the live status of your favorite Washodo community streamers in one place.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: ' data-loaded="true" data-route="status"',
+                    stats,
+                    updatedNote,
+                    members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                    friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                });
             } catch (error) {
-                console.error('Error rendering status page:', error);
-                res.status(500).send('<h1 style="color:white; background:#333; padding:20px;">Internal Server Error</h1><p style="color:white; background:#333; padding:20px;">Failed to fetch streamer status.</p>');
+                Logger.error('Status Page', 'Error rendering status page:', error);
+                res.status(500).render('message', {
+                    title: 'Internal Server Error',
+                    description: 'Failed to fetch streamer status.',
+                    body: 'An unexpected error occurred while loading the status page.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: '',
+                });
             }
         });
 
@@ -1050,7 +572,7 @@ export class ApiServer {
                 const discordNotifier = (this.mainApp as any).discordNotifier;
                 res.json({ url: discordNotifier.getInviteUrl() });
             } catch (error: any) {
-                console.error('[Discord Setup] Error generating invite link:', error.message);
+                Logger.error('Discord Setup', 'Error generating invite link:', error.message);
                 res.status(500).json({ error: error.message });
             }
         });
@@ -1058,27 +580,32 @@ export class ApiServer {
         this.app.get('/api/streamers', async (req, res) => {
             res.json({
                 members: await this.stateRepo.getEntitiesByCategory('member'),
-                friends: await this.stateRepo.getEntitiesByCategory('friend')
+                friends: await this.stateRepo.getEntitiesByCategory('friend'),
+                alwaysOn: await this.stateRepo.getEntitiesByCategory('247')
             });
         });
 
         this.app.get('/api/status/all', async (req, res) => {
-            const members = await this.stateRepo.getEntitiesByCategory('member');
-            const friends = await this.stateRepo.getEntitiesByCategory('friend');
-            const allStreamers = [...members, ...friends];
-            
             try {
+                const members = await this.stateRepo.getEntitiesByCategory('member');
+                const friends = await this.stateRepo.getEntitiesByCategory('friend');
+                const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
+                const allStreamers = [...members, ...friends, ...alwaysOn].map((e: any) =>
+                    (e && typeof e === 'object' && e.username) ? String(e.username) : String(e)
+                ).filter(Boolean);
+
                 const liveList = await this.twitch.getLiveStreamers(allStreamers);
-                const liveUsernames = liveList.map(s => s.user_login.toLowerCase());
+                const liveUsernames = liveList.map(s => String(s.user_login || '').toLowerCase());
                 const result: Record<string, any> = {};
 
                 for (const username of allStreamers) {
-                    const lowerUser = username.toLowerCase();
+                    const lowerUser = String(username).toLowerCase();
                     const isLive = liveUsernames.includes(lowerUser);
+                    const liveSince = await this.stateRepo.getLiveSince(lowerUser);
 
                     result[lowerUser] = {
                         isLive: isLive,
-                        lastLive: 'Unknown'
+                        lastLive: liveSince || (isLive ? new Date().toISOString() : 'Never')
                     };
                 }
                 res.json(result);
@@ -1093,23 +620,25 @@ export class ApiServer {
             try {
                 const liveList = await this.twitch.getLiveStreamers([username]);
                 const isLive = liveList.length > 0;
+                const liveSince = await this.stateRepo.getLiveSince(username);
                 
                 res.json({
                     username,
                     isLive: isLive,
-                    lastLive: 'Unknown'
+                    lastLive: liveSince || (isLive ? new Date().toISOString() : 'Never')
                 });
             } catch (error) {
                 return res.status(500).json({ error: 'Failed to fetch data from Twitch' });
             }
         });
 
-        // Add a simple redirect from /discord-setup to the HTML file for convenience
+        // Discord authorization setup page
         this.app.get('/discord-setup', async (req, res) => {
-            const path = require('path');
-            const fs = require('fs');
-            let template = fs.readFileSync(path.join(__dirname, '../public/discord-setup.html'), 'utf8');
-            res.send(this.injectEnvBanner(template));
+            res.render('discord-setup', {
+                env: this.getEnv(),
+                ...this.umamiLocals(),
+                bodyAttrs: '',
+            });
         });
 
         this.app.get('/api/thumbnail/:username', async (req, res) => {
@@ -1129,7 +658,7 @@ export class ApiServer {
                             res.setHeader('Content-Type', String(response.headers['content-type'] || 'image/jpeg'));
                             return res.send(response.data);
                         } catch (error) {
-                            console.error(`Error proxying thumbnail for ${username}:`, error);
+                            Logger.error('Thumbnail Proxy', `Error proxying thumbnail for ${username}:`, error);
                             // Fallback to redirect if proxy fails
                             return res.redirect(302, targetUrl);
                         }
@@ -1140,7 +669,7 @@ export class ApiServer {
                 // as thumbnails are removed from notifications.
                 res.status(404).send('Thumbnail not available');
             } catch (error) {
-                console.error(`Error serving thumbnail for ${username}:`, error);
+                Logger.error('Thumbnail Proxy', `Error serving thumbnail for ${username}:`, error);
                 res.status(500).send('Internal Server Error');
             }
         });
@@ -1161,20 +690,43 @@ export class ApiServer {
             }
         });
 
-        this.app.use(express.static('public'));
+        // Browsers request /favicon.ico by default even when the page links an
+        // explicit icon; serve the app's actual icon (favicon.png) there.
+        this.app.get('/favicon.ico', (req, res) => {
+            res.redirect('/favicon.png');
+        });
+
+        // Analytics / Network-Impact API (kept in a separate module to keep this file manageable)
+        try {
+            this.app.use(createAnalyticsRouter({ stateRepo: this.stateRepo, mainApp: this.mainApp, twitch: this.twitch }));
+        } catch (error: any) {
+            Logger.error('API Server', 'Failed to mount analytics routes:', error);
+        }
+
+        this.app.use(express.static('public', {
+            // Static assets (css/js/images) are served with ETags and
+            // Cache-Control: no-cache, so browsers revalidate on every load:
+            // unchanged files get a fast 304, changed files arrive immediately.
+            // This removes the need for ?v= cache-busting queries entirely.
+            etag: true,
+            index: false,
+            setHeaders: (res) => {
+                res.setHeader('Cache-Control', 'no-cache');
+            }
+        }));
     }
 
     public async start() {
         const portNumber = typeof this.port === 'string' ? parseInt(this.port, 10) : this.port;
         this.server = this.app.listen(portNumber, () => {
-            console.log(`API Server running on port ${portNumber}`);
+            Logger.info('API Server', `API Server running on port ${portNumber}`);
         })
         .on('error', (err: any) => {
             if (err.code === 'EADDRINUSE') {
-                console.error(`Port ${portNumber} is already in use. Retrying in 1 second...`);
+                Logger.error('API Server', `Port ${portNumber} is already in use. Retrying in 1 second...`);
                 setTimeout(() => this.start(), 1000);
             } else {
-                console.error('API Server Error:', err);
+                Logger.error('API Server', 'API Server Error:', err);
                 process.exit(1);
             }
         });
@@ -1182,15 +734,15 @@ export class ApiServer {
 
     public stop() {
         if (this.server) {
-            console.log('Closing API Server...');
+            Logger.info('API Server', 'Closing API Server...');
             return new Promise<void>((resolve) => {
                 const timer = setTimeout(() => {
-                    console.log('Server close timed out, forcing resolve.');
+                    Logger.info('API Server', 'Server close timed out, forcing resolve.');
                     resolve();
                 }, 2000);
 
                 this.server.close(() => {
-                    console.log('API Server closed.');
+                    Logger.info('API Server', 'API Server closed.');
                     clearTimeout(timer);
                     resolve();
                 });

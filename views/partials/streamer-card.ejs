@@ -1,0 +1,21 @@
+<a href="/streamer/<%= username %>" class="streamer-card">
+    <% if (isLive) { %><img src="<%= thumbnail %>" class="stream-thumbnail" alt="Live stream thumbnail"><% } %>
+    <div class="streamer-info">
+        <div class="user-meta">
+            <img src="<%= profilePic %>" class="profile-pic" alt="<%= username %>'s avatar">
+            <span class="username"><%= username %></span>
+        </div>
+        <% if (isLive) { %><span class="stream-title"><%= title %></span><% } %>
+        <% if (tagline) { %><div class="user-tagline"><%= tagline %></div><% } %>
+    </div>
+    <div class="status-box">
+        <span class="status-indicator <%= isLive ? 'live' : 'offline' %>"></span>
+        <span class="status-label"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></span>
+    </div>
+    <div class="card-cta">
+        <span class="cta-pill" title="Watch on Twitch"><%- include('twitch-icon', { size: 14 }) %></span>
+        <% if (typeof hasYoutube !== 'undefined' && hasYoutube) { %><span class="cta-pill" title="Also on YouTube"><%- include('youtube-icon', { size: 14 }) %></span><% } %>
+        <% if (typeof hasLinks !== 'undefined' && hasLinks) { %><span class="cta-pill" title="More links on profile"><%- include('link-icon', { size: 14 }) %></span><% } %>
+        <span class="cta-arrow" aria-hidden="true">→</span>
+    </div>
+</a>
