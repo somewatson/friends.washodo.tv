@@ -120,12 +120,28 @@ export function buildTrendSvg(snapshots: any[]): string {
     ].filter(m => data.some(d => Number(d[m.key]) > 0));
     if (data.length < 2 || series.length === 0) return '';
 
-    const W = 640, H = 200, padL = 10, padR = 10, padT = 16, padB = 26;
+    const W = 640, H = 200, padL = 34, padR = 12, padT = 34, padB = 26;
     const iw = W - padL - padR, ih = H - padT - padB;
     const x = (i: number) => padL + (i / (data.length - 1)) * iw;
     const y = (v: number, min: number, max: number) => padT + ih - (max === min ? 0.5 : ((v - min) / (max - min)) * ih);
 
     const parts: string[] = [];
+    // Normalized % gridlines (each series is mapped onto its own min->max
+    // range, so the axis is 0-100% of range - label it as such).
+    [0, 0.5, 1].forEach((p) => {
+        const yy = padT + ih * (1 - p);
+        parts.push(`<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${W - padR}" y2="${yy.toFixed(1)}" stroke="#e4e2dd" stroke-width="1"></line>`);
+        parts.push(`<text x="${padL - 4}" y="${(yy + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#9aa0a6">${Math.round(p * 100)}</text>`);
+    });
+    // Legend.
+    const LEGEND: Record<string, string> = { twitch_followers: 'Twitch', discord_members: 'Discord', youtube_subscribers: 'YouTube' };
+    let lx = padL;
+    for (const m of series) {
+        const label = LEGEND[m.key] || m.key;
+        parts.push(`<circle cx="${lx + 4}" cy="13" r="3.5" fill="${m.color}"></circle>`);
+        parts.push(`<text x="${lx + 12}" y="${16}" font-size="10" fill="#374151">${label}</text>`);
+        lx += 12 + label.length * 6.5;
+    }
     for (const m of series) {
         const vals = data.map(d => Number(d[m.key]) || 0);
         const min = Math.min(...vals), max = Math.max(...vals);

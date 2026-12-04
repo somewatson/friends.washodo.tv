@@ -414,6 +414,13 @@ body {
     min-width: 720px;
 }
 
+/* Narrow 2-column tables (analytics: Twitch Followers / Discord Servers) fit
+   their column instead of forcing the 720px scroll - the fixed 1fr 1fr grid
+   used to push the right-hand table's header off-screen. */
+.table-responsive.table-compact table {
+    min-width: 0;
+}
+
 .table-responsive th {
     background: var(--surface-subtle);
     color: var(--accent-color);
