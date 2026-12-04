@@ -15,6 +15,11 @@ beforeAll(async () => {
     const schemaRepo = new StreamerStateRepository();
     await schemaRepo.init();
 
+    // YouTubeStateRepository.init() creates the daily-digest tables
+    // (youtube_pending, youtube_digest_settings).
+    const ytSchemaRepo = new YouTubeStateRepository();
+    await ytSchemaRepo.init();
+
     // Seed parent tracked_entities rows so the FOREIGN KEY constraints on
     // youtube_channels(streamer_id) and streamer_links(streamer_id) are satisfied.
     const seeder = new DatabaseSync(tmpPath);
@@ -41,6 +46,7 @@ describe('YouTubeStateRepository', () => {
         const cleaner = new DatabaseSync(tmpPath);
         cleaner.exec('DELETE FROM youtube_channels');
         cleaner.exec('DELETE FROM streamer_links');
+        cleaner.exec('DELETE FROM youtube_pending');
         cleaner.close();
 
         repo = new YouTubeStateRepository();
@@ -188,5 +194,61 @@ describe('YouTubeStateRepository', () => {
         });
         const [saved] = await repo.getChannelsByStreamer('dflt-test');
         expect(saved.notification_type).toBe('live');
+    });
+
+    it('updates the channel notification_type without clobbering other fields', async () => {
+        await repo.saveChannel({
+            streamer_id: 'dflt-test',
+            channel_id: 'UCdflt2',
+            channel_name: 'Dflt2',
+            url: 'https://example.com/d2',
+            notification_type: 'live'
+        });
+        const [saved] = await repo.getChannelsByStreamer('dflt-test');
+        await repo.updateChannelNotificationType(saved.id, 'all');
+        const [after] = await repo.getChannelsByStreamer('dflt-test');
+        expect(after.notification_type).toBe('all');
+        expect(after.channel_id).toBe('UCdflt2');
+    });
+
+    // ----- daily digest queue --------------------------------------------------
+
+    it('queues pending uploads idempotently and groups them by streamer', async () => {
+        const item = { streamer_id: 'shodesu', channel_id: 'UC123abc', channel_name: 'Chan', video_id: 'v1', title: 'One', url: 'u1' };
+        await repo.queuePendingVideo(item);
+        // Same (channel_id, video_id) twice must not double-queue.
+        await repo.queuePendingVideo({ ...item, title: 'One (dup)' });
+        await repo.queuePendingVideo({ streamer_id: 'person-a', channel_id: 'UCaaa', video_id: 'v2', title: 'Two', url: 'u2' });
+
+        const grouped = await repo.getPendingGroupedByStreamer();
+        expect(grouped['shodesu']).toHaveLength(1);
+        expect(grouped['person-a']).toHaveLength(1);
+
+        const counts = await repo.getPendingCountsByStreamer();
+        expect(counts['shodesu']).toBe(1);
+        expect(counts['person-a']).toBe(1);
+    });
+
+    it('consumes only the provided video ids for a streamer', async () => {
+        await repo.queuePendingVideo({ streamer_id: 'shodesu', channel_id: 'UC123abc', video_id: 'old', title: 'Old', url: 'u-old' });
+        await repo.queuePendingVideo({ streamer_id: 'shodesu', channel_id: 'UC123abc', video_id: 'new', title: 'New', url: 'u-new' });
+        await repo.queuePendingVideo({ streamer_id: 'person-a', channel_id: 'UCaaa', video_id: 'p1', title: 'P1', url: 'u-p1' });
+
+        await repo.consumePendingForStreamer('shodesu', ['new']);
+
+        const remaining = await repo.getPendingItems();
+        expect(remaining).toHaveLength(2);
+        expect(remaining.some(i => i.video_id === 'old')).toBe(true);
+        expect(remaining.some(i => i.video_id === 'new')).toBe(false);
+    });
+
+    it('persists digest settings (cron + enabled) and the last-run stamp', async () => {
+        await repo.saveDigestSettings({ cron_schedule: '0 8 * * *', is_enabled: true });
+        const settings = await repo.getDigestSettings();
+        expect(settings?.cron_schedule).toBe('0 8 * * *');
+        expect(settings?.is_enabled).toBe(1);
+
+        await repo.setDigestLastRun('2026-12-04T09:00:00.000Z');
+        expect((await repo.getDigestSettings())?.last_run_at).toBe('2026-12-04T09:00:00.000Z');
     });
 });

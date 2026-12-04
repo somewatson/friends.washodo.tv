@@ -27,6 +27,27 @@ export interface StreamerLink {
     fetched_at?: string;
 }
 
+/** A non-live upload (video or short) queued for the per-streamer daily digest. */
+export interface PendingVideoItem {
+    id: number;
+    streamer_id: string;
+    channel_id: string;
+    channel_name: string | null;
+    video_id: string;
+    title: string | null;
+    url: string | null;
+    thumbnail: string | null;
+    published_at: string | null;
+    detected_at: string;
+}
+
+export interface DigestSettingsRow {
+    id: number;
+    cron_schedule: string;
+    is_enabled: number;
+    last_run_at: string | null;
+}
+
 // Normalize a boolean/numeric flag field for storage in SQLite (no native booleans).
 // undefined/null defaults to `def`; true/1 -> 1; false/0 -> 0.
 function normalizeFlag(value: unknown, def: number): number {
@@ -48,6 +69,37 @@ export class YouTubeStateRepository {
             Logger.warn('YouTubeStateRepository', `WAL journal mode unavailable; using default journal mode. | Context: ${(err as Error)?.message}`);
         }
         this.db.exec('PRAGMA busy_timeout = 5000');
+
+        // Daily digest queue: every non-live upload (video or short) detected by
+        // the scan is queued here and consumed once per streamer per day by the
+        // digest job. UNIQUE(channel_id, video_id) makes re-scans idempotent.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS youtube_pending (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                streamer_id TEXT,
+                channel_id TEXT,
+                channel_name TEXT,
+                video_id TEXT,
+                title TEXT,
+                url TEXT,
+                thumbnail TEXT,
+                published_at TEXT,
+                detected_at TEXT,
+                UNIQUE(channel_id, video_id)
+            )
+        `);
+
+        // Single-row settings for the daily digest. Cron is stored/executed in
+        // UTC; the admin UI translates to/from the user's local time.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS youtube_digest_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                cron_schedule TEXT DEFAULT '0 21 * * *',
+                is_enabled INTEGER DEFAULT 0,
+                last_run_at TEXT
+            )
+        `);
+        this.db.prepare('INSERT OR IGNORE INTO youtube_digest_settings (id, cron_schedule, is_enabled) VALUES (1, \'0 21 * * *\', 0)').run();
     }
 
     async getChannelsByStreamer(username: string) {
@@ -58,6 +110,104 @@ export class YouTubeStateRepository {
     async getEnabledChannels() {
         if (!this.db) throw new Error('Database not initialized');
         return this.db.prepare('SELECT * FROM youtube_channels WHERE notifications_enabled = 1').all() as unknown as YouTubeChannel[];
+    }
+
+    async getAllChannels() {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM youtube_channels ORDER BY streamer_id, order_index ASC').all() as unknown as YouTubeChannel[];
+    }
+
+    async updateChannelNotificationType(id: number, type: 'live' | 'all') {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_channels SET notification_type = ? WHERE id = ?').run(type, id);
+    }
+
+    // ----- daily digest queue -------------------------------------------------
+
+    async queuePendingVideo(item: { streamer_id: string, channel_id: string, channel_name?: string | null, video_id: string, title?: string | null, url?: string | null, thumbnail?: string | null, published_at?: string | null }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(`
+            INSERT OR IGNORE INTO youtube_pending (streamer_id, channel_id, channel_name, video_id, title, url, thumbnail, published_at, detected_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            item.streamer_id?.toLowerCase() ?? '',
+            item.channel_id ?? '',
+            item.channel_name ?? null,
+            item.video_id ?? '',
+            item.title ?? null,
+            item.url ?? null,
+            item.thumbnail ?? null,
+            item.published_at ?? null,
+            new Date().toISOString()
+        );
+    }
+
+    async getPendingItems() {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM youtube_pending ORDER BY detected_at ASC').all() as unknown as PendingVideoItem[];
+    }
+
+    /** Pending digest items grouped by streamer (newest-detected first per group). */
+    async getPendingGroupedByStreamer(): Promise<Record<string, PendingVideoItem[]>> {
+        const rows = await this.getPendingItems();
+        const grouped: Record<string, PendingVideoItem[]> = {};
+        for (const row of rows) {
+            const key = String(row.streamer_id || '').toLowerCase();
+            if (!key) continue;
+            (grouped[key] ||= []).push(row);
+        }
+        for (const key of Object.keys(grouped)) {
+            const items = grouped[key];
+            if (items) items.sort((a, b) => String(a.detected_at) < String(b.detected_at) ? 1 : -1);
+        }
+        return grouped;
+    }
+
+    async getPendingCountsByStreamer(): Promise<Record<string, number>> {
+        if (!this.db) throw new Error('Database not initialized');
+        const rows = this.db.prepare('SELECT streamer_id, COUNT(*) as c FROM youtube_pending GROUP BY streamer_id').all() as { streamer_id: string, c: number }[];
+        const out: Record<string, number> = {};
+        for (const r of rows) out[String(r.streamer_id)] = Number(r.c) || 0;
+        return out;
+    }
+
+    /**
+     * Remove consumed digest items. When videoIds is provided only those rows are
+     * removed (so a capped digest never silently drops older queued uploads);
+     * otherwise all pending rows for the streamer are removed.
+     */
+    async consumePendingForStreamer(streamerId: string, videoIds?: string[]) {
+        if (!this.db) throw new Error('Database not initialized');
+        const key = streamerId.toLowerCase();
+        if (!videoIds || !videoIds.length) {
+            this.db.prepare('DELETE FROM youtube_pending WHERE streamer_id = ?').run(key);
+            return;
+        }
+        for (const videoId of videoIds) {
+            this.db.prepare('DELETE FROM youtube_pending WHERE streamer_id = ? AND video_id = ?').run(key, videoId);
+        }
+    }
+
+    /** Retention: drop queue rows older than `days` so a disabled digest never grows unbounded. */
+    async prunePending(days = 7) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(`DELETE FROM youtube_pending WHERE detected_at < datetime('now', ?)`).run(`-${days} days`);
+    }
+
+    async getDigestSettings(): Promise<DigestSettingsRow | null> {
+        if (!this.db) throw new Error('Database not initialized');
+        return (this.db.prepare('SELECT * FROM youtube_digest_settings WHERE id = 1').get() as unknown as DigestSettingsRow) || null;
+    }
+
+    async saveDigestSettings(settings: { cron_schedule: string, is_enabled: boolean }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_digest_settings SET cron_schedule = ?, is_enabled = ? WHERE id = 1')
+            .run(settings.cron_schedule, settings.is_enabled ? 1 : 0);
+    }
+
+    async setDigestLastRun(at = new Date().toISOString()) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_digest_settings SET last_run_at = ? WHERE id = 1').run(at);
     }
 
     async saveChannel(channel: Partial<YouTubeChannel>) {

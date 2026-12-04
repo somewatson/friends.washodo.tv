@@ -49,6 +49,7 @@ export class ApiServer {
     private WARDEN_ROUTES = {
         'warden-dashboard': '/warden-access',
         'warden-streamers': '/warden/streamers',
+        'warden-youtube': '/warden/youtube',
         'warden-discord': '/warden/discord',
         'warden-discord-logs': '/warden/discord-logs',
         'warden-mattermost': '/warden/mattermost',

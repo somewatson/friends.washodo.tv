@@ -9,6 +9,101 @@ export interface WardenDataDeps {
     ytRepo: any;
 }
 
+/**
+ * Data for the /warden/youtube page and GET /api/admin/youtube — hydrated
+ * channels (owner name/category + cached subscriber counts), owner options for
+ * the add form, the daily-digest settings, and the digest delivery targets
+ * (which Discord/Mattermost servers will actually receive it), so the page and
+ * the JSON API can never drift apart.
+ */
+export async function prepYoutube(deps: { stateRepo: any, ytRepo: any, mainApp?: any }): Promise<any> {
+    const [allChannels, tracked, metrics, settings, discordRows, mattermostRows] = await Promise.all([
+        (deps.ytRepo?.getAllChannels?.() || Promise.resolve([])),
+        deps.stateRepo.getStreamers(),
+        deps.stateRepo.getReachMetrics(),
+        (deps.ytRepo?.getDigestSettings?.() || Promise.resolve(null)),
+        deps.stateRepo.getDiscordIntegrations(),
+        deps.stateRepo.getMattermostConfigs(),
+    ]);
+
+    const ownerMap = new Map<string, { username: string, category: string }>();
+    for (const t of tracked || []) {
+        const u = String(t.username || '').toLowerCase();
+        ownerMap.set(u, { username: t.username, category: t.category || 'streamer' });
+    }
+
+    const metricBySource: Record<string, any> = {};
+    for (const m of metrics || []) metricBySource[String(m.source)] = m;
+
+    const channels = (allChannels || []).map((c: any) => {
+        const owner = ownerMap.get(String(c.streamer_id || '').toLowerCase()) || null;
+        const metric = metricBySource[`youtube:${String(c.channel_id || '')}`];
+        return {
+            ...c,
+            owner_name: owner?.username || c.streamer_id,
+            owner_category: owner?.category || null,
+            has_metric: Boolean(metric),
+            subscriberCount: metric ? Number(metric.value) || 0 : 0,
+        };
+    });
+
+    const pendingCounts: Record<string, number> = (await deps.ytRepo?.getPendingCountsByStreamer?.()) || {};
+    const pendingTotal = Object.values(pendingCounts).reduce((s: number, n: any) => s + Number(n), 0);
+
+    const settingsRow = (settings as any) || null;
+    const digestSettings = settingsRow
+        ? {
+            cron_schedule: settingsRow.cron_schedule || '0 21 * * *',
+            is_enabled: Boolean(settingsRow.is_enabled),
+            last_run_at: settingsRow.last_run_at || null,
+        }
+        : { cron_schedule: '0 21 * * *', is_enabled: false, last_run_at: null };
+
+    const owners = [...ownerMap.values()].sort((a, b) => String(a.username).localeCompare(String(b.username)));
+
+    // Digest delivery targets: a digest only ever reaches servers whose
+    // "YouTube notifications" toggle is ON AND that are active. The admin must
+    // be able to see this from the YouTube page itself, not hunt for it.
+    const discordNotifier = deps.mainApp?.discordNotifier;
+    const rateLimited = (discordNotifier?.isRateLimited)
+        ? await discordNotifier.isRateLimited().catch(() => false)
+        : false;
+    const discordTargets = await Promise.all((discordRows || []).map(async (i: any) => {
+        let name: string | null = null;
+        if (!rateLimited && discordNotifier?.getGuildDetails) {
+            try {
+                const details = await discordNotifier.getGuildDetails(i.guild_id, i.bot_token || process.env.DISCORD_BOT_TOKEN);
+                name = details?.name || null;
+            } catch { name = null; }
+        }
+        return {
+            id: i.guild_id,
+            name: name || i.guild_id,
+            is_active: Boolean(i.is_active),
+            notify_youtube: Boolean(i.notify_youtube),
+        };
+    }));
+    const mattermostTargets = (mattermostRows || []).map((m: any) => ({
+        id: m.id,
+        name: m.label || m.server_url || `server-${m.id}`,
+        is_active: Boolean(m.is_active),
+        notify_youtube: Boolean(m.notify_youtube),
+    }));
+
+    const digestTargets = {
+        discord: discordTargets,
+        mattermost: mattermostTargets,
+        receiving: {
+            discord: discordTargets.filter((t: any) => t.is_active && t.notify_youtube).length,
+            mattermost: mattermostTargets.filter((t: any) => t.is_active && t.notify_youtube).length,
+            total: discordTargets.filter((t: any) => t.is_active && t.notify_youtube).length +
+                mattermostTargets.filter((t: any) => t.is_active && t.notify_youtube).length,
+        },
+    };
+
+    return { channels, owners, digestSettings, pendingCounts, pendingTotal, digestTargets };
+}
+
 export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
     const streamers = await deps.stateRepo.getStreamers();
     const usernames = (streamers || []).map((s: any) => String(s.username || '')).filter(Boolean);
@@ -20,6 +115,12 @@ export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
     const metrics = await deps.stateRepo.getReachMetrics();
     const metricBySource: Record<string, any> = {};
     for (const m of metrics || []) metricBySource[String(m.source)] = m;
+
+    // Cached live state from streamer_status so the list is glanceable without
+    // an extra Twitch API call.
+    const liveRows = await deps.stateRepo.getLiveStatuses().catch(() => []);
+    const liveSet = new Set(liveRows.filter((r: any) => r.is_live).map((r: any) => String(r.username).toLowerCase()));
+
     return (streamers || []).map((s: any) => {
         const lowerUser = String(s.username || '').toLowerCase();
         const user = userMap.get(lowerUser);
@@ -32,8 +133,28 @@ export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
             followerCount: cached ? Number(cached.value) || 0 : 0,
             profileImage: user?.profile_image_url || null,
             profileUrl: `https://twitch.tv/${lowerUser}`,
+            isLive: liveSet.has(lowerUser),
         };
     });
+}
+
+/** At-a-glance numbers for the top of the streamers page (all local DB reads). */
+export async function prepDashboardStats(deps: WardenDataDeps): Promise<any> {
+    const [streamers, statuses, channels, pending, integrations] = await Promise.all([
+        deps.stateRepo.getStreamers(),
+        deps.stateRepo.getLiveStatuses().catch(() => []),
+        (deps.ytRepo?.getAllChannels?.() || Promise.resolve([])),
+        (deps.ytRepo?.getPendingCountsByStreamer?.() || Promise.resolve({})),
+        deps.stateRepo.getDiscordIntegrations(),
+    ]);
+    const pendingUploads = Object.values(pending).reduce((s: number, n: any) => s + Number(n), 0);
+    return {
+        tracked: (streamers || []).length,
+        live: (statuses || []).filter((r: any) => r.is_live).length,
+        youtubeChannels: (channels || []).length,
+        pendingUploads,
+        discordServers: (integrations || []).filter((i: any) => i.is_active).length,
+    };
 }
 
 export async function prepStreamer(deps: WardenDataDeps, username: string): Promise<any> {

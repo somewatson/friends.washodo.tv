@@ -24,6 +24,41 @@ dotenv.config();
 class WashodoWardApp {
     private stateRepo!: StreamerStateRepository;
     private broadcastJobs: Map<number, any> = new Map();
+    private youtubeDigestJob: any = null;
+
+    /**
+     * Schedule (or reschedule) the daily YouTube digest from the DB settings.
+     * Cancels any previous job first; a disabled/invalid setting disables it.
+     */
+    async scheduleYoutubeDigest() {
+        try {
+            if (this.youtubeDigestJob) {
+                this.youtubeDigestJob.stop();
+                this.youtubeDigestJob = null;
+            }
+            const settings = await (this as any).ytRepo?.getDigestSettings?.();
+            const service = (this as any).ytNotificationService;
+            if (!settings || !service) {
+                Logger.info('YOUTUBE_DIGEST', 'Daily digest not scheduled (missing settings or service).');
+                return;
+            }
+            if (!settings.is_enabled || !settings.cron_schedule) {
+                Logger.info('YOUTUBE_DIGEST', `Daily YouTube digest is ${settings.is_enabled ? 'enabled' : 'disabled'} — not scheduling.`);
+                return;
+            }
+            // Throws for invalid cron; the admin API already validates, this is a boot-time guard.
+            cronParser.parse(settings.cron_schedule);
+            this.youtubeDigestJob = cron.schedule(settings.cron_schedule, () => {
+                Logger.info('YOUTUBE_DIGEST', `Scheduled digest trigger: ${settings.cron_schedule}`);
+                service.sendDigest().catch((err: any) => Logger.error('YOUTUBE_DIGEST', `Scheduled digest failed: ${err.message}`, err));
+            });
+            const nextDate = cronParser.parse(settings.cron_schedule).next().toDate();
+            const diffMin = Math.max(0, Math.round((nextDate.getTime() - Date.now()) / 60000));
+            Logger.info('YOUTUBE_DIGEST', `Daily YouTube digest scheduled: ${settings.cron_schedule} (UTC; next in ~${diffMin}m).`);
+        } catch (error: any) {
+            Logger.error('YOUTUBE_DIGEST', `Error scheduling daily digest: ${error.message}`, error);
+        }
+    }
 
     async triggerForcedBroadcast(mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient) {
         Logger.info('SYSTEM', 'Manual trigger: Running forced community broadcast...');
@@ -39,6 +74,20 @@ class WashodoWardApp {
             Logger.error('SYSTEM', 'Error during forced broadcast', error);
             throw error;
         }
+    }
+
+    /**
+     * Send a SINGLE announcement immediately (per-row "Test Now"). Unlike
+     * triggerForcedBroadcast this must never send the other announcements.
+     * Returns false when the id doesn't exist.
+     */
+    async triggerSingleBroadcast(announcementId: number, mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient): Promise<boolean> {
+        const announcements = await this.stateRepo.getAnnouncements();
+        const ann = (announcements || []).find((a: any) => Number(a.id) === Number(announcementId));
+        if (!ann) return false;
+        Logger.info('SYSTEM', `Manual trigger: Test broadcast for announcement ${ann.id}...`);
+        await this.executeBroadcast(ann, mattermostNotifier, discordNotifier, twitchChatClient);
+        return true;
     }
 
 
@@ -258,6 +307,9 @@ class WashodoWardApp {
 
             // Schedule broadcasts once on bootstrap
             await this.scheduleBroadcasts(mattermostNotifier, discordNotifier, twitchChatClient);
+
+            // Schedule the daily YouTube digest (DB-configured cron, stored in UTC)
+            await this.scheduleYoutubeDigest();
 
             await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo);
             

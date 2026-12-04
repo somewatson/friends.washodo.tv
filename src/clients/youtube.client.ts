@@ -91,13 +91,18 @@ export class YouTubeClient {
      * The latest upload plus the most recent shorts (duration <= 60s) for a
      * channel, from the uploads playlist. Two calls: playlistItems (recent 50)
      * + one batched videos.list for durations/live detection.
+     *
+     * `newest` is the true newest playlist item (may be a short or a live) — the
+     * notification scanner uses it so lives alert immediately and everything
+     * else is queued for the daily digest. `latest` stays the display-card
+     * picker (newest non-short upload) used by the public profile page.
      */
-    async getLatestVideoAndShorts(uploadsPlaylistId: string, shortsSourceUrl?: string): Promise<{ latest: any, shorts: any[] }> {
+    async getLatestVideoAndShorts(uploadsPlaylistId: string, shortsSourceUrl?: string): Promise<{ latest: any, shorts: any[], newest: any }> {
         const playlist = await axios.get(`${this.baseUrl}/playlistItems`, {
             params: { part: 'snippet,contentDetails', playlistId: uploadsPlaylistId, maxResults: 50, key: this.apiKey }
         });
         const items: any[] = playlist.data.items || [];
-        if (!items.length) return { latest: null, shorts: [] };
+        if (!items.length) return { latest: null, shorts: [], newest: null };
 
         const ids = items.map((it: any) => it.snippet.resourceId.videoId).filter(Boolean).slice(0, 50);
         const videos = await axios.get(`${this.baseUrl}/videos`, {
@@ -132,6 +137,7 @@ export class YouTubeClient {
         // lives (an ended live isn't a profile video), else hide the card.
         const all = items.map(make).filter((r: any) => r.videoId && r.available);
         const latest = all.find((r: any) => !r.isShort && !r.isLive) ?? all.find((r: any) => !r.isShort) ?? null;
+        const newest = all[0] || null;
 
         // Shorts: prefer the channel's /shorts tab (the real shorts source),
         // fall back to the uploads-playlist heuristic (<= 3 min) if the scrape
@@ -143,7 +149,7 @@ export class YouTubeClient {
         }
         if (!shorts.length) shorts = all.filter((r: any) => r.isShort && !r.isLive).slice(0, 5);
 
-        return { latest, shorts };
+        return { latest, shorts, newest };
     }
 
     /** Scrape a channel's /shorts tab for the real short video ids (no API key). */
