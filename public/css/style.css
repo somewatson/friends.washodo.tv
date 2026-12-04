@@ -1251,8 +1251,9 @@ img {
 
 /* Compact single-row header on phones: logo + Status/Feed + a short 'Discord'
    CTA pill all fit one line, so the sticky header stays ~48px instead of a
-   multi-row block eating the screen. */
-@media (width <= 480px) {
+   multi-row block eating the screen. Applies up to 600px - the full-label CTA
+   + default nav padding need ~540px even before the desktop styles kick in. */
+@media (width <= 600px) {
     .header-container {
         gap: var(--spacing-sm);
     }
