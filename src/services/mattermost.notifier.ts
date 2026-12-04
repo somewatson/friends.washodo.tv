@@ -58,6 +58,28 @@ export class MattermostNotifier {
     }).filter((s): s is ServerConfig => s !== null);
   }
 
+  async sendMattermostTest(message: string, config: any): Promise<void> {
+    const serverUrl = String(config?.server_url || '').replace(/\/$/, '');
+    if (!serverUrl || !config?.channel_id || !config?.bot_token) {
+      throw new Error('Mattermost config is incomplete (server_url, channel_id and bot_token are required)');
+    }
+    try {
+      await axios.post(`${serverUrl}/api/v4/posts`, {
+        channel_id: config.channel_id,
+        message: message,
+      }, {
+        headers: {
+          'Authorization': `Bearer ${config.bot_token}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 10000,
+      });
+      Logger.info('MattermostNotifier', `Test message sent to ${config.label || serverUrl} (Channel: ${config.channel_id})`);
+    } catch (error: any) {
+      throw new Error(`Mattermost test failed: ${error.response?.data || error.message}`);
+    }
+  }
+
     async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
       await this.initializeServers();
       Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length}`);

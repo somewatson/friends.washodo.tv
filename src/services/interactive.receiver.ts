@@ -1,6 +1,5 @@
 import express from 'express';
 import bodyParser from 'body-parser';
-import { WebhookNotifier } from '../services/webhook.service';
 import { TwitchClient } from '../clients/twitch.client';
 import { Logger } from '../services/logger.service';
 import { UmamiAnalytics } from '../services/umami.service';
@@ -17,14 +16,12 @@ interface ServerConfig {
 
 export class InteractiveReceiver {
   private app: express.Application;
-  private notifier: WebhookNotifier;
   private twitchClient: TwitchClient;
   private stateRepo: any;
   private servers: Map<string, ServerConfig> = new Map();
 
-  constructor(notifier: WebhookNotifier, twitchClient: TwitchClient, stateRepo: any) {
+  constructor(twitchClient: TwitchClient, stateRepo: any) {
     this.app = express();
-    this.notifier = notifier;
     this.twitchClient = twitchClient;
     this.stateRepo = stateRepo;
     
@@ -74,10 +71,12 @@ export class InteractiveReceiver {
     this.app.post('/mattermost/webhook', async (req, res) => {
       const { token, text, channel_id, root_id, user_name } = req.body as any;
 
-      // Look up server config: DB-configured servers are keyed by the combined
-      // webhook token + channel ID; env-configured (fallback) servers are keyed
-      // by token alone. Fall back to a token-only match so the env fallback works.
+      // Log every incoming webhook up front (token masked) so we can tell whether
+      // Mattermost is even reaching the app, and whether the server matched, before
+      // the auth check below decides the outcome.
+      const maskedToken = token ? `${String(token).slice(0, 4)}…` : '(none)';
       const serverConfig = this.servers.get(`${token}:${channel_id}`) || this.servers.get(token);
+      Logger.info('Webhook', `Incoming Mattermost webhook from ${user_name || 'unknown'} | Context: { channel: ${channel_id}, token: ${maskedToken}, serverMatched: ${!!serverConfig} }`);
 
       if (!serverConfig) {
         Logger.error('Security', `Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);
@@ -244,7 +243,8 @@ export class InteractiveReceiver {
         root_id: rootId,
         message: finalMessage,
       }, {
-        headers: { 'Authorization': `Bearer ${serverConfig.botToken}` }
+        headers: { 'Authorization': `Bearer ${serverConfig.botToken}` },
+        timeout: 10000,
       });
     } catch (error: any) {
       Logger.error('Receiver', `Failed to send response to ${serverConfig.serverUrl}:`, error.response?.data || error.message);

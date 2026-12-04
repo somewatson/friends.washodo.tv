@@ -59,6 +59,14 @@ So:
 `layout-audit.js` covers the objective fallback (overflow, contrast, tap targets)
 when vision is unavailable.
 
+**Server knobs (llama.cpp / vlm-1):** the server boots with *no* minimum image
+tokens (small shots stay small → cheap). Qwen-VL warns it prefers ≥1024 tokens
+for **grounding** tasks (precise localization / reading very fine text); if that
+starts failing, add `--image-min-tokens 1024` — it pads every small image to
+1024, so keep it off for pure whole-page audits. `IMAGE_MAX_TOKENS=4096` is the
+per-image cap. Note `--no-reasoning-preserve` trims hidden reasoning tokens from
+answers (slower CPU decode otherwise); vision encoder is CUDA, LLM is CPU.
+
 ## 🔐 Login checks — the redirect gotcha
 
 The warden login **works**; on success it returns a **302 + `Set-Cookie: warden_auth=true`**
