@@ -75,20 +75,17 @@ export function createAnalyticsRouter(deps: {
             return res.status(501).json({ error: 'Metrics collector is not available on this instance.' });
         }
         if (refreshInFlight) {
-            return res.status(409).json({ error: 'A metrics refresh is already in progress.' });
+            return res.json({ success: true, started: false, inProgress: true, message: 'A metrics refresh is already in progress.' });
         }
 
+        // Fire-and-forget: the collection is Twitch-paced and can take a while,
+        // so never block the request. The admin page polls /api/analytics/summary
+        // and reloads when lastUpdated advances.
         refreshInFlight = true;
-        try {
-            const status = await collector.collectAll();
-            const summary = await stateRepo.getReachSummary();
-            res.json({ success: true, status, summary });
-        } catch (error: any) {
-            Logger.error('Analytics API', 'Manual metrics refresh failed:', error);
-            res.status(500).json({ error: 'Metrics refresh failed', details: error.message });
-        } finally {
-            refreshInFlight = false;
-        }
+        collector.collectAll()
+            .catch((error: any) => Logger.error('Analytics API', 'Manual metrics refresh failed:', error))
+            .finally(() => { refreshInFlight = false; });
+        res.json({ success: true, started: true, message: 'Metrics refresh started' });
     });
 
     return router;

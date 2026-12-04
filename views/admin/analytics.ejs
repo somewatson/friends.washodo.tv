@@ -20,7 +20,10 @@
                         <h3 style="margin:0;">Network Impact</h3>
                         <p style="color:#6b7280; margin:6px 0 0; font-size:0.9em;">Combined reach across the whole Washodo network. Refreshed on a schedule.</p>
                     </div>
-                    <button class="btn-primary" data-action="post" data-url="/api/admin/analytics/refresh" data-redirect="/warden/analytics">🔄 Refresh Metrics</button>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span id="analytics-refresh-status" style="font-size:0.85em; color:#6b7280;"></span>
+                        <button class="btn-primary" data-refresh-metrics data-updated-at="<%= summary.lastUpdated || '' %>">🔄 Refresh Metrics</button>
+                    </div>
                 </div>
 
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); gap:16px; margin:24px 0;">

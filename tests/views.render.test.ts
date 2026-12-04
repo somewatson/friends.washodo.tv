@@ -137,6 +137,9 @@ describe('EJS views render without error', () => {
             trendSvg: '',
         });
         expect(html).toContain('Network Impact');
+        // Async refresh: button is hand-rolled (spinner + poll) not a flash-redirect action.
+        expect(html).toContain('data-refresh-metrics');
+        expect(html).toContain('id="analytics-refresh-status"');
     });
 
     it('admin/youtube.ejs', async () => {

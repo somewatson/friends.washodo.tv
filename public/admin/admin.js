@@ -530,6 +530,55 @@ function initYtLivePreview() {
     });
 }
 
+// Analytics "Refresh Metrics": fire-and-forget once (the server returns
+// immediately), then poll /api/analytics/summary until lastUpdated advances,
+// and finally reload. Gives real feedback instead of the old request that would
+// stall past the client's 20s timeout and fail with an error.
+function initAnalyticsRefresh() {
+    const btn = document.querySelector('[data-refresh-metrics]');
+    if (!btn) return;
+    const baseline = btn.getAttribute('data-updated-at') || '';
+    const originalHtml = btn.innerHTML;
+    const status = document.getElementById('analytics-refresh-status');
+
+    const setStatus = (text, color) => {
+        if (status) { status.textContent = text; status.style.color = color || '#6b7280'; }
+    };
+
+    const pollUntilUpdated = () => new Promise((resolve) => {
+        const deadline = Date.now() + 120000; // give the Twitch-paced pass up to 2 min
+        const tick = async () => {
+            if (Date.now() > deadline) return resolve(false);
+            try {
+                const sum = await api('/api/analytics/summary', 'GET');
+                if (sum && sum.lastUpdated && sum.lastUpdated !== baseline) return resolve(true);
+            } catch { /* transient; keep polling */ }
+            setTimeout(tick, 2500);
+        };
+        setTimeout(tick, 1500);
+    });
+
+    btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ Refreshing…';
+        setStatus('Collecting Twitch, Discord &amp; YouTube — this can take a while…', '#b45309');
+        try {
+            await api('/api/admin/analytics/refresh', 'POST', {});
+            const updated = await pollUntilUpdated();
+            if (!updated) setStatus('Still running in the background — reloading to show what we have.', '#6b7280');
+            else setStatus('Done.', '#16a34a');
+            setTimeout(() => window.location.reload(), 250);
+        } catch (err) {
+            btn.disabled = false;
+            btn.innerHTML = originalHtml;
+            setStatus('', '');
+            notify('Metrics refresh failed to start: ' + err.message, 'error');
+        }
+    });
+}
+
 initDigestTimezone();
 initTimezoneClocks();
 initAnnouncementTimezone();
@@ -538,3 +587,4 @@ initDigestPreview();
 initAnnouncementPreviews();
 initLivePreview();
 initYtLivePreview();
+initAnalyticsRefresh();
