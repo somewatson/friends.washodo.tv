@@ -108,13 +108,15 @@ describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
         expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
     });
 
-    it('chats back to a short greeting without logging it', async () => {
+    it('chats back to a short greeting and records it in the log', async () => {
         const mockMessage = buildMockMessage('hello!', false);
         await handler.handleCommand(mockMessage);
         expect(mockMessage.reply).toHaveBeenCalledWith(
             expect.stringMatching(/(Hey|Hello|Heyo|How's it going|Oh, hi there|Wave hello|welcome|👋)/i)
         );
-        expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
+        expect(mockStateRepo.saveDiscordLog).toHaveBeenCalledWith(
+            expect.objectContaining({ content: 'hello!', command: 'greeting' })
+        );
     });
 
     it('does not log or answer general conversation that is not a greeting', async () => {

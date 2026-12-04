@@ -30,9 +30,11 @@ export class DiscordCommandHandler {
             const startsWithMention = text.startsWith('<@');
 
             if (!startsWithPrefix && !isBotMentioned) {
-                // Friendly chat-back for short greetings/pleasantries. Never
-                // written to discord_logs; scope + cooldown come from the admin
-                // "/warden/bot" chat-rule settings.
+                // Friendly chat-back for short greetings/pleasantries. Scope +
+                // cooldown come from the admin "/warden/bot" chat-rule settings.
+                // Greetings the bot actually answers ARE logged (command="greeting")
+                // so the interaction log reflects every reply; general chat that
+                // doesn't match is never logged.
                 try {
                     const chatConfig = await loadChatConfig(this.stateRepo);
                     this.smalltalk.configure(chatConfig);
@@ -40,7 +42,16 @@ export class DiscordCommandHandler {
                     const channelKey = message.guild?.id || 'DM';
                     if (chatConfig.enabled && chatConfig.scope === 'any' && !mentionsOther) {
                         const chat = this.smalltalk.maybeReply(text, channelKey);
-                        if (chat) await message.reply(chat);
+                        if (chat) {
+                            await message.reply(chat);
+                            await this.stateRepo.saveDiscordLog({
+                                username: message.author.tag,
+                                guild_name: message.guild?.name || 'DM',
+                                channel_name: message.channel?.name || 'DM',
+                                content: text,
+                                command: 'greeting',
+                            }).catch((error: any) => Logger.debug('DiscordCommandHandler', `Greeting log failed: ${error.message}`));
+                        }
                     }
                 } catch (error: any) {
                     Logger.debug('DiscordCommandHandler', `Chat-back skipped: ${error.message}`);
