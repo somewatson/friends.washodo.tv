@@ -56,9 +56,9 @@
                         <label for="join-mode" style="font-weight:600;">Delivery method</label>
                         <select id="join-mode" name="mode">
                             <option value="webhook" <%= cfg.mode === 'bot' ? '' : 'selected' %>>Incoming webhook</option>
-                            <option value="bot" <%= cfg.mode === 'bot' ? 'selected' : '' %>>Bot account (<%= botHint || 'Washodo Ward' %>)</option>
+                            <option value="bot" <%= cfg.mode === 'bot' ? 'selected' : '' %>>Bot account</option>
                         </select>
-                        <span style="font-size:0.85em; color:#6b7280;">Webhooks post under the identity your server allows (often the creator — see Mattermost &ldquo;Enable integrations to override usernames&rdquo;). The bot account always posts as Washodo Ward with a <code>BOT</code> marker, no server setting needed.</span>
+                        <span style="font-size:0.85em; color:#6b7280;">Webhooks post under the identity your server allows (often the creator — see Mattermost &ldquo;Enable integrations to override usernames&rdquo;). The bot account always posts as Washodo Ward with a <code>BOT</code> marker, no server setting needed. Pick which server it posts to in the &ldquo;Mattermost server&rdquo; dropdown below.</span>
                     </div>
 
                     <div class="input-wrapper" style="grid-column:1/-1;" id="join-webhook-wrap">
