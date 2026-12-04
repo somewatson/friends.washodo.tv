@@ -133,6 +133,13 @@ export class YouTubeStateRepository {
         this.db.prepare('UPDATE youtube_channels SET notification_type = ? WHERE id = ?').run(type, id);
     }
 
+    /** Correct a channel's identity (channel_id/name/url) without touching any toggles. */
+    async updateChannelIdentity(id: number, identity: { channel_id: string, channel_name?: string | null, url?: string | null }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_channels SET channel_id = ?, channel_name = ?, url = ? WHERE id = ?')
+            .run(identity.channel_id, identity.channel_name ?? null, identity.url ?? null, id);
+    }
+
     // ----- daily digest: one candidate per channel, newest-unseen only --------
 
     /**

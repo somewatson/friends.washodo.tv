@@ -295,6 +295,59 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
         }
     });
 
+    // Verify every channel's stored channel_id against the canonical id its
+    // URL/@handle actually resolves to. Flags channels that point at the wrong
+    // channel (e.g. one whose look-up grabbed an unrelated embedded channelId).
+    router.post('/api/admin/youtube/verify', async (req, res) => {
+        try {
+            const channels = await ytRepo.getAllChannels();
+            const results = [];
+            for (const c of (channels || [])) {
+                const entry: any = {
+                    id: c.id, streamer_id: c.streamer_id, url: c.url,
+                    channel_id: c.channel_id, channel_name: c.channel_name,
+                    status: 'ok', resolvedId: null, resolvedName: null, error: null,
+                };
+                try {
+                    const resolved = await resolveYoutubeChannel(c.url || `https://www.youtube.com/channel/${c.channel_id}`);
+                    entry.resolvedId = resolved?.channel_id || null;
+                    entry.resolvedName = resolved?.channel_name || null;
+                    if (!resolved?.channel_id) entry.status = 'error';
+                    else if (resolved.channel_id !== c.channel_id) entry.status = 'mismatch';
+                } catch (error: any) {
+                    entry.status = 'error';
+                    entry.error = error.message;
+                }
+                results.push(entry);
+            }
+            res.json({ ok: true, total: results.length, results });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to verify channels', details: error.message });
+        }
+    });
+
+    // Point a channel row at the correct canonical channel id (name/url updated
+    // along with it) and re-seed its subscriber metric. Never touches toggles.
+    router.post('/api/admin/youtube/repoint', async (req, res) => {
+        try {
+            const { id, channel_id, channel_name, url } = req.body || {};
+            const cid = parseInt(String(id), 10);
+            const nextId = String(channel_id || '');
+            if (!cid || !/^UC[-_A-Za-z0-9]{20,}$/.test(nextId)) {
+                return res.status(400).json({ error: 'A valid row id and UC channel_id are required' });
+            }
+            await ytRepo.updateChannelIdentity(cid, {
+                channel_id: nextId,
+                channel_name: channel_name ? String(channel_name) : null,
+                url: url ? String(url) : null,
+            });
+            await seedSubscriberMetric(ytClient, stateRepo, nextId);
+            res.json({ success: true, message: 'Channel repointed to the resolved channel' });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to repoint channel', details: error.message });
+        }
+    });
+
     // ----- per-streamer channels (CRUD, toggles, order, fetch) ------------------
 
     router.get('/api/admin/streamers/:username/youtube', async (req, res) => {

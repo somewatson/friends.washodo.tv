@@ -579,6 +579,87 @@ function initAnalyticsRefresh() {
     });
 }
 
+// "Verify channel IDs": compares every channel's stored channel_id against the
+// canonical id its URL/@handle resolves to, then lets you re-point mismatches.
+function initYtVerify() {
+    const btn = document.querySelector('[data-yt-verify]');
+    if (!btn) return;
+    const panel = document.querySelector(btn.getAttribute('data-render') || '#yt-verify-panel');
+    if (!panel) return;
+
+    const row = (c) => {
+        const mm = c.status === 'mismatch';
+        const pill = c.status === 'ok' ? '<span class="status-pill" style="--pill-color:#16a34a;">OK</span>'
+            : c.status === 'mismatch' ? '<span class="status-pill" style="--pill-color:#dc2626;">Mismatch</span>'
+            : '<span class="status-pill" style="--pill-color:#b45309;">Error</span>';
+        const fix = mm
+            ? `<button class="btn-danger" data-yt-fix data-id="${escapeHtml(String(c.id))}" data-channel-id="${escapeHtml(String(c.resolvedId))}" data-name="${escapeHtml(c.resolvedName || '')}" data-url="${escapeHtml(c.url || '')}">Fix → ${escapeHtml(c.channel_id || '')}</button>`
+            : '';
+        return `
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 0; border-bottom:1px solid #eee;">
+                ${pill}
+                <div style="min-width:0;">
+                    <div style="font-weight:600;">${escapeHtml(c.channel_name || c.channel_id)}</div>
+                    <div style="color:#6b7280; font-size:0.85em;">
+                        stored <code>${escapeHtml(c.channel_id || '')}</code>
+                        ${mm ? ` → correct <code>${escapeHtml(c.resolvedId || '')}</code>` : ''}
+                        ${c.status === 'error' ? `<span style="color:var(--danger-color);">${escapeHtml(c.error || 'could not resolve')}</span>` : ''}
+                    </div>
+                </div>
+                <span style="margin-left:auto;">${fix}</span>
+            </div>`;
+    };
+
+    const render = (data) => {
+        const list = (data && data.results) || [];
+        const mm = list.filter((c) => c.status === 'mismatch').length;
+        const err = list.filter((c) => c.status === 'error').length;
+        panel.innerHTML = `
+            <div style="border:1px solid #e4e2dd; border-radius:10px; overflow:hidden;">
+                <div style="padding:8px 12px; background:#f5f3ee; font-size:0.85em; color:#374151;">
+                    ${list.length} channel(s) · ${mm} mismatch(es) · ${err} error(s)${mm ? ' — Fix repoints the row to the correct channel.' : ''}
+                </div>
+                ${list.map(row).join('')}
+            </div>`;
+    };
+
+    btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        panel.hidden = false;
+        panel.innerHTML = '<span style="color:#6b7280;">Verifying…</span>';
+        try {
+            render(await api('/api/admin/youtube/verify', 'POST', {}));
+        } catch (err) {
+            panel.innerHTML = '<span style="color:var(--danger-color);">Verify failed: ' + escapeHtml(err.message) + '</span>';
+        }
+    });
+
+    // "Fix" buttons are injected after render, so delegate.
+    document.addEventListener('click', async (e) => {
+        const fix = e.target.closest('[data-yt-fix]');
+        if (!fix) return;
+        e.preventDefault();
+        const prev = fix.innerHTML;
+        fix.disabled = true;
+        fix.innerHTML = 'Fixing…';
+        try {
+            await api('/api/admin/youtube/repoint', 'POST', {
+                id: fix.getAttribute('data-id'),
+                channel_id: fix.getAttribute('data-channel-id'),
+                channel_name: fix.getAttribute('data-name') || null,
+                url: fix.getAttribute('data-url') || null,
+            });
+            rememberFlash('Channel repointed — refreshed');
+            notify('Channel repointed');
+            window.location.reload();
+        } catch (err) {
+            fix.disabled = false;
+            fix.innerHTML = prev;
+            notify('Repoint failed: ' + err.message, 'error');
+        }
+    });
+}
+
 initDigestTimezone();
 initTimezoneClocks();
 initAnnouncementTimezone();
@@ -587,4 +668,5 @@ initDigestPreview();
 initAnnouncementPreviews();
 initLivePreview();
 initYtLivePreview();
+initYtVerify();
 initAnalyticsRefresh();

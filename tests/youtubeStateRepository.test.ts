@@ -250,6 +250,24 @@ describe('YouTubeStateRepository', () => {
         expect(after.last_digest_video_id).toBe('v9');
     });
 
+    it('updates channel identity without clobbering toggles', async () => {
+        await repo.saveChannel({
+            streamer_id: 'dflt-test', channel_id: 'UCold', channel_name: 'Old', url: 'https://example.com/old',
+            is_visible: 0, notifications_enabled: 1, notification_type: 'all',
+        });
+        const [saved] = await repo.getChannelsByStreamer('dflt-test');
+
+        await repo.updateChannelIdentity(saved.id, { channel_id: 'UCnew', channel_name: 'New', url: 'https://example.com/new' });
+
+        const [after] = await repo.getChannelsByStreamer('dflt-test');
+        expect(after.channel_id).toBe('UCnew');
+        expect(after.channel_name).toBe('New');
+        expect(after.url).toBe('https://example.com/new');
+        expect(after.is_visible).toBe(0);            // untouched
+        expect(after.notifications_enabled).toBe(1); // untouched
+        expect(after.notification_type).toBe('all'); // untouched
+    });
+
     it('persists digest settings (cron + enabled) and the last-run stamp', async () => {
         await repo.saveDigestSettings({ cron_schedule: '0 8 * * *', is_enabled: true });
         const settings = await repo.getDigestSettings();

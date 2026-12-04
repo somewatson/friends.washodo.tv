@@ -211,6 +211,9 @@ describe('EJS views render without error', () => {
         expect(html).toContain('yt-live-preview-panel');
         // On-demand subscriber refresh.
         expect(html).toContain('/api/admin/youtube/refresh-metrics');
+        // Channel-id verification + re-pointing.
+        expect(html).toContain('data-yt-verify');
+        expect(html).toContain('yt-verify-panel');
     });
 
     it('oauth-callback.ejs', async () => {
