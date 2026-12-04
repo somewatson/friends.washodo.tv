@@ -11,13 +11,12 @@ const mockedAxios = axios as jest.Mocked<typeof axios>;
 describe('InteractiveReceiver', () => {
     let receiver: InteractiveReceiver;
     let app: express.Application;
-    let mockNotifier: any;
     let mockTwitchClient: any;
+    let mockStateRepo: any;
 
     beforeEach(() => {
         jest.clearAllMocks();
         
-        mockNotifier = {};
         mockTwitchClient = {
             getStreamStatus: jest.fn(),
         };
@@ -26,11 +25,12 @@ describe('InteractiveReceiver', () => {
         process.env.MATTERMOST_BOTS = 'validToken|http://test-server.com|botToken';
         
         // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
-        const mockStateRepo = {
+        mockStateRepo = {
             getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            saveMattermostLog: jest.fn().mockResolvedValue(undefined),
         };
         
-        receiver = new InteractiveReceiver(mockNotifier, mockTwitchClient, mockStateRepo);
+        receiver = new InteractiveReceiver(mockTwitchClient, mockStateRepo);
         app = receiver.getApp();
     });
 
@@ -125,5 +125,26 @@ describe('InteractiveReceiver', () => {
             }),
             expect.any(Object)
         );
+    });
+
+    it('should persist an interaction log with the matched command', async () => {
+        mockedAxios.post.mockResolvedValue({ data: {} });
+        
+        await request(app)
+            .post('/mattermost/webhook')
+            .send({
+                token: 'validToken',
+                text: '!status',
+                channel_id: 'chan1',
+                user_name: 'testuser'
+            });
+        
+        expect(mockStateRepo.saveMattermostLog).toHaveBeenCalledWith({
+            username: 'testuser',
+            server_url: 'http://test-server.com',
+            channel_id: 'chan1',
+            content: '!status',
+            command: 'status',
+        });
     });
 });

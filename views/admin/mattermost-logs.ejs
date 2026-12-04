@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-mattermost-logs">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Mattermost Interaction Logs</h2>
+                <p>Review messages and commands received by the Mattermost outgoing webhook.</p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                    <h3 style="margin:0;">Recent Interactions</h3>
+                    <a class="btn-primary" href="/warden/mattermost-logs">Refresh</a>
+                </div>
+
+                <% if (!logs.length) { %>
+                    <div class="empty-state"><div class="icon">📜</div><h3>No interaction logs found</h3><p>Messages and commands received by the bot will appear here.</p></div>
+                <% } else { %>
+                    <div style="display:flex; flex-direction:column; gap:12px;">
+                        <% logs.forEach(function (l) { %>
+                            <div class="interaction-card" style="background: rgba(0,0,0,0.03); border-left: 4px solid #a970ff; border-radius: 4px; padding: 12px; border: 1px solid #e4e2dd;">
+                                <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; font-size:0.85em;">
+                                    <div>
+                                        <strong style="color:#1b1c19; margin-right:8px;"><%= l.username %></strong>
+                                        <span style="color:#6b7280; word-break:break-all;" title="<%= l.server_url %>"><%= l.server_url %> » <%= l.channel_id %></span>
+                                    </div>
+                                    <span style="color:#9ca3af; font-family:monospace;"><%= l.timestamp ? new Date(l.timestamp).toLocaleString() : 'Unknown' %></span>
+                                </div>
+                                <div style="font-family:inherit; color:#374151; line-height:1.5; white-space:pre-wrap; margin-bottom:8px;"><%= l.content %></div>
+                                <% if (l.command) { %><div style="text-align:right;"><span class="status-pill" style="--pill-color: #a970ff;"><%= l.command %></span></div><% } %>
+                            </div>
+                        <% }) %>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

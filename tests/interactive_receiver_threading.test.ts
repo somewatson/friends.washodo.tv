@@ -1,7 +1,6 @@
 import axios from 'axios';
 import { InteractiveReceiver } from '../src/services/interactive.receiver';
 import { TwitchClient } from '../src/clients/twitch.client';
-import { WebhookNotifier } from '../src/services/webhook.service';
 import request from 'supertest';
 
 jest.mock('axios');
@@ -11,7 +10,6 @@ describe('InteractiveReceiver Threading', () => {
     let receiver: InteractiveReceiver;
     let app: any;
     let mockTwitchClient: TwitchClient;
-    let mockWebhookNotifier: WebhookNotifier;
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -20,7 +18,6 @@ describe('InteractiveReceiver Threading', () => {
         mockTwitchClient = {
             getStreamStatus: jest.fn().mockResolvedValue([]),
         } as TwitchClient;
-        mockWebhookNotifier = {} as WebhookNotifier;
 
         // Configure environment for a test server
         process.env.MATTERMOST_BOTS = 'test-token|http://test-server.com|test-bot-token';
@@ -30,9 +27,10 @@ describe('InteractiveReceiver Threading', () => {
         const mockStateRepo = {
             getMattermostConfigs: jest.fn().mockResolvedValue([]),
             getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
+            saveMattermostLog: jest.fn().mockResolvedValue(undefined),
         };
         
-        receiver = new InteractiveReceiver(mockWebhookNotifier, mockTwitchClient, mockStateRepo);
+        receiver = new InteractiveReceiver(mockTwitchClient, mockStateRepo);
         app = receiver.getApp();
     });
 

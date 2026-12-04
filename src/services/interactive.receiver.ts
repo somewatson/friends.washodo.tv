@@ -91,7 +91,18 @@ export class InteractiveReceiver {
         .catch(err => Logger.error('Umami', `Tracking failed for ${user_name}: ${err.message}`));
 
       try {
-        await this.handleCommand(text, channel_id, serverConfig, root_id);
+        const command = await this.handleCommand(text, channel_id, serverConfig, root_id);
+        // Persist the interaction for the Mattermost Logs admin page. Failures to
+        // persist must never break the webhook response or the command reply.
+        if (this.stateRepo?.saveMattermostLog) {
+          await this.stateRepo.saveMattermostLog({
+            username: user_name || 'unknown',
+            server_url: serverConfig.serverUrl,
+            channel_id,
+            content: text,
+            command,
+          }).catch((err: any) => Logger.error('Receiver', `Failed to persist Mattermost log: ${err.message}`));
+        }
         res.status(200).send('OK');
       } catch (error) {
         Logger.error('Receiver', 'Error handling command:', error);
@@ -100,15 +111,15 @@ export class InteractiveReceiver {
     });
   }
 
-  private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
+  private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<string | null> {
     const trimmedText = text.trim();
-    if (!trimmedText) return;
+    if (!trimmedText) return null;
 
     // Truth-confirming logic: Check for "true" and "?" (case-insensitive)
     const lowerText = trimmedText.toLowerCase();
     if (lowerText.includes('true') && lowerText.includes('?')) {
       await this.sendResponse(channelId, 'Of course, that sounds about right!', serverConfig, rootId, false);
-      return;
+      return null;
     }
 
     const parts = trimmedText.split(/\s+/);
@@ -121,7 +132,7 @@ export class InteractiveReceiver {
     // Note: Mattermost webhooks don't give us a "mentions" list like Discord, 
     // so we only trigger on '!' to avoid responding to random @mentions.
     const hasTrigger = parts.some(p => p.startsWith('!'));
-    if (!hasTrigger) return;
+    if (!hasTrigger) return null;
 
     // 3. Find the first word that matches a known command (with or without !)
     let commandIndex = -1;
@@ -144,7 +155,7 @@ export class InteractiveReceiver {
       if (parts[0]?.startsWith('!')) {
         await this.sendResponse(channelId, `I heard you mention me, but I don't recognize a command. Try \`!help\`.`, serverConfig, rootId, false);
       }
-      return;
+      return null;
     }
 
     // 4. Determine the final command string and arguments
@@ -163,10 +174,12 @@ export class InteractiveReceiver {
     } else if (command === '!check') {
       if (args.length === 0) {
         await this.sendResponse(channelId, '❌ Please provide a username. Usage: `!check <username>`', serverConfig, rootId, false);
-        return;
+        return matchedKeyword;
       }
       await this.handleCheckStreamer(args[0] || '', channelId, serverConfig, rootId);
     }
+
+    return matchedKeyword || null;
   }
 
   private async handleListStreamers(channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {

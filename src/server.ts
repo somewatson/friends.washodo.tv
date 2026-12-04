@@ -52,6 +52,7 @@ export class ApiServer {
         'warden-discord': '/warden/discord',
         'warden-discord-logs': '/warden/discord-logs',
         'warden-mattermost': '/warden/mattermost',
+        'warden-mattermost-logs': '/warden/mattermost-logs',
         'warden-broadcasts': '/warden/broadcasts',
         'warden-system': '/warden/system',
         'warden-logs': '/warden/logs',

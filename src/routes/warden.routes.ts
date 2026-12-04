@@ -203,6 +203,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/discord-logs', { env: getEnv(), active: 'discord-logs', pageTitle: 'Discord Logs | Washodo Ward', logs });
     }));
 
+    router.get('/warden/mattermost-logs', requireAuth(async (req, res) => {
+        const logs = await stateRepo.getMattermostLogs();
+        res.render('admin/mattermost-logs', { env: getEnv(), active: 'mattermost-logs', pageTitle: 'Mattermost Logs | Washodo Ward', logs });
+    }));
+
     router.get('/warden/mattermost', requireAuth(async (req, res) => {
         const configs = await stateRepo.getMattermostConfigs();
         res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs });
@@ -794,6 +799,15 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             await stateRepo.updateMattermostLabel(id, label);
             res.json({ success: true });
         } catch (error: any) { res.status(500).json({ error: 'Failed to update label', details: error.message }); }
+    });
+
+    router.get('/api/admin/mattermost/logs', async (req, res) => {
+        try {
+            res.json(await stateRepo.getMattermostLogs());
+        } catch (error: any) {
+            Logger.error('Admin API', 'Failed to fetch Mattermost logs:', error);
+            res.status(500).json({ error: 'Failed to fetch Mattermost logs', details: error.message });
+        }
     });
 
     // ----- database portability ------------------------------------------------

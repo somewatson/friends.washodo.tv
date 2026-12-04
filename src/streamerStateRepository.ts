@@ -168,6 +168,18 @@ export class StreamerStateRepository {
             )
         `);
 
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS mattermost_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
+                username TEXT,
+                server_url TEXT,
+                channel_id TEXT,
+                content TEXT,
+                command TEXT
+            )
+        `);
+
 
 
 
@@ -769,6 +781,26 @@ export class StreamerStateRepository {
         // content/guild/channel/timestamp fields this page displays - every row
         // rendered username » Unknown.
         return this.db.prepare('SELECT * FROM discord_logs ORDER BY timestamp DESC LIMIT 100').all() as any;
+    }
+
+    async saveMattermostLog(log: { username: string, server_url: string, channel_id: string, content: string, command?: string | null }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(
+            'INSERT INTO mattermost_logs (username, server_url, channel_id, content, command) VALUES (?, ?, ?, ?, ?)'
+        ).run(log.username, log.server_url, log.channel_id, log.content, log.command || null);
+
+        // Retention: Keep only last 1000 logs
+        this.db.prepare(`
+            DELETE FROM mattermost_logs 
+            WHERE id NOT IN (SELECT id FROM mattermost_logs ORDER BY timestamp DESC LIMIT 1000)
+        `).run();
+    }
+
+    async getMattermostLogs() {
+        if (!this.db) throw new Error('Database not initialized');
+        // Read from mattermost_logs (written by saveMattermostLog from the
+        // Mattermost outgoing-webhook handler in the interactive receiver).
+        return this.db.prepare('SELECT * FROM mattermost_logs ORDER BY timestamp DESC LIMIT 100').all() as any;
     }
 
     async getJournalMode(): Promise<string> {
