@@ -71,6 +71,7 @@
                         <p style="color:#6b7280; margin:0;">'Live' channels alert lives immediately; all videos, shorts & 'All' channels accumulate into each streamer's daily digest.</p>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button class="btn-primary" data-action="post" data-url="/api/admin/youtube/refresh-metrics" data-flash="Subscriber counts refreshed" data-redirect="/warden/youtube">↻ Refresh subscribers</button>
                         <label for="yt-filter-streamer" style="font-size:0.85em; color:#6b7280;">Filter:</label>
                         <select id="yt-filter-streamer" style="max-width:220px;">
                             <option value="">All streamers</option>
@@ -80,6 +81,8 @@
                         </select>
                     </div>
                 </div>
+
+                <div id="yt-live-preview-panel" hidden style="margin-bottom:16px;"></div>
 
                 <% if (!channels.length) { %>
                     <div class="empty-state"><div class="icon">📺</div><h3>No YouTube Channels</h3><p>Add a channel above, or on a streamer's profile page.</p></div>
@@ -120,6 +123,7 @@
                                         </label>
                                     </td>
                                     <td>
+                                        <button class="btn-icon btn-primary" title="Preview the immediate live alert" data-yt-live-preview data-url="/api/admin/streamers/<%= c.streamer_id %>/youtube/<%= c.id %>/live-preview">👁</button>
                                         <button class="btn-icon btn-primary" title="Scan this channel now (queue new uploads)" data-action="post" data-url="/api/admin/streamers/<%= c.streamer_id %>/youtube/<%= c.id %>/check" data-flash="Channel scan complete" data-redirect="/warden/youtube">▶</button>
                                         <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= c.streamer_id %>/youtube/<%= c.id %>" data-confirm="Remove this YouTube channel?" data-redirect="/warden/youtube">Remove</button>
                                     </td>
@@ -133,7 +137,7 @@
 
             <div class="card">
                 <h3 style="margin:0 0 4px;">📅 Daily YouTube Digest</h3>
-                <p style="color:#6b7280; margin:0 0 16px;">One message per streamer per day, bundling their new videos & shorts (plus lives on 'Digest' channels). 'Live' channels still alert live streams immediately.</p>
+                <p style="color:#6b7280; margin:0 0 16px;">One message per server, listing at most the newest video of each channel that has one. Sent only when there's something new.</p>
 
                 <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-bottom:16px; border:1px solid #e4e2dd; background:rgba(56,189,248,0.07);">
                     <span class="status-pill" style="--pill-color:#38bdf8;">UTC rule</span>
@@ -163,7 +167,7 @@
                                 <input type="checkbox" name="is_enabled" <%= digestSettings.is_enabled ? 'checked' : '' %>>
                                 <span class="slider"></span>
                             </label>
-                            <span style="font-size:0.85em; color:#6b7280;">Sends one bundled message per streamer that uploaded anything.</span>
+                            <span style="font-size:0.85em; color:#6b7280;">One message per server, listing each channel's newest upload.</span>
                         </div>
                     </div>
 
@@ -220,7 +224,7 @@
                             <% if (!(dg.discord || []).length) { %><div style="color:#6b7280; font-size:0.85em;">No Discord servers configured.</div><% } %>
                             <% (dg.discord || []).forEach(function (t) { %>
                                 <div style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #eee;">
-                                    <span class="status-pill" style="--pill-color:<%= (t.is_active && t.notify_youtube) ? '#16a34a' : '#9ca3af' %>;"><%= (t.is_active && t.notify_youtube) ? 'Receives' : 'Off' %></span>
+                                    <span class="status-pill" style="--pill-color:<%= (t.is_active && t.enabled) ? '#16a34a' : '#9ca3af' %>;"><%= (t.is_active && t.enabled) ? 'Receives' : 'Off' %></span>
                                     <span style="font-size:0.9em;"><%= t.name %><% if (!t.is_active) { %> <span style="color:#9ca3af;">(inactive)</span><% } %></span>
                                 </div>
                             <% }) %>
@@ -230,12 +234,21 @@
                             <% if (!(dg.mattermost || []).length) { %><div style="color:#6b7280; font-size:0.85em;">No Mattermost servers configured.</div><% } %>
                             <% (dg.mattermost || []).forEach(function (t) { %>
                                 <div style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #eee;">
-                                    <span class="status-pill" style="--pill-color:<%= (t.is_active && t.notify_youtube) ? '#16a34a' : '#9ca3af' %>;"><%= (t.is_active && t.notify_youtube) ? 'Receives' : 'Off' %></span>
+                                    <span class="status-pill" style="--pill-color:<%= (t.is_active && t.enabled) ? '#16a34a' : '#9ca3af' %>;"><%= (t.is_active && t.enabled) ? 'Receives' : 'Off' %></span>
                                     <span style="font-size:0.9em;"><%= t.name %><% if (!t.is_active) { %> <span style="color:#9ca3af;">(inactive)</span><% } %></span>
                                 </div>
                             <% }) %>
                         </div>
                     </div>
+                </div>
+
+                <div style="margin-top:20px;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <h4 style="margin:0;">👁 Preview next digest</h4>
+                        <button class="btn-primary" data-digest-preview data-render="#digest-preview">↻ Refresh preview</button>
+                    </div>
+                    <p style="color:#6b7280; font-size:0.85em; margin:4px 0 12px;">Exactly what will be sent when the digest fires — at most one (newest, not-yet-shown) video per channel. Send it once and it goes to every server marked <em>Receives</em> above.</p>
+                    <div id="digest-preview" style="color:#6b7280; font-size:0.9em;">Loading…</div>
                 </div>
 
                 <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin:16px 0;">
@@ -248,13 +261,13 @@
                     <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
                         <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Last run</div>
                         <div style="font-weight:600; margin-top:4px;"><%= digestSettings.last_run_at ? new Date(digestSettings.last_run_at).toLocaleString() : 'Never' %></div>
-                        <div style="font-size:0.85em; color:#6b7280; margin-top:2px;"><%= pendingTotal %> upload(s) queued for the next digest.</div>
+                        <div style="font-size:0.85em; color:#6b7280; margin-top:2px;"><%= pendingTotal %> channel(s) have a new upload waiting for the next digest.</div>
                     </div>
                 </div>
 
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                     <button class="btn-primary" data-action="post" data-url="/api/admin/youtube/check" data-flash="Channel check started — new uploads queued" data-redirect="/warden/youtube">🔎 Check &amp; queue now</button>
-                    <button class="btn-success" data-action="post" data-url="/api/admin/youtube/digest/send" data-flash="Sent digest: {sent} streamer(s), covering {totalItems} upload(s)" data-redirect="/warden/youtube">📤 Send digest now</button>
+                    <button class="btn-success" data-action="post" data-url="/api/admin/youtube/digest/send" data-flash="Sent digest with {totalItems} channel(s)" data-redirect="/warden/youtube">📤 Send digest now</button>
                     <span style="font-size:0.85em; color:#6b7280;">"Send digest now" only sends streamers that have queued uploads.</span>
                 </div>
             </div>

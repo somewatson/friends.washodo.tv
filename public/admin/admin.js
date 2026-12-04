@@ -398,7 +398,143 @@ function initListFilters() {
     });
 }
 
+// Shared escaped-HTML helper (used by all client-rendered previews; titles and
+// channel names come from external services).
+function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Renders a message preview payload (server-composed title/lines/thumbnail) plus
+// the "who will receive this" summary, styled like the digest preview panel.
+function renderMessagePreview(data) {
+    if (!data || !data.message) return '<div style="color:#6b7280;">No preview available.</div>';
+    const targets = data.targets || { receiving: { total: 0, discord: 0, mattermost: 0 } };
+    const total = targets.receiving ? targets.receiving.total : 0;
+    const head = `${total > 0 ? '✅' : '⚠'} Will reach ${total} server(s) ` +
+        `(${targets.receiving.discord || 0} Discord · ${targets.receiving.mattermost || 0} Mattermost).`;
+    const lines = (data.message.lines || []).map((l) => `<div>${escapeHtml(l)}</div>`).join('');
+    return `
+        <div style="display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid #e4e2dd; border-radius:8px; background:${total > 0 ? 'rgba(22,163,74,0.06)' : 'rgba(180,83,9,0.06)'}; margin-bottom:10px;">
+            <span style="font-size:0.85rem; color:#374151;">${escapeHtml(head)}</span>
+        </div>
+        <div style="display:flex; gap:14px; align-items:flex-start; border:1px solid #e4e2dd; border-radius:10px; padding:12px; background:#f5f3ee;">
+            ${data.message.thumbnail ? `<img src="${escapeHtml(data.message.thumbnail)}" alt="" loading="lazy" style="width:120px; flex:none; border-radius:6px;">` : ''}
+            <div style="font-family:monospace; font-size:0.9em; color:#1b1c19; white-space:pre-wrap; min-width:0;">
+                <div style="font-weight:700;">${escapeHtml(data.message.title || '')}</div>
+                ${lines}
+                ${data.message.footer ? `<div style="margin-top:8px; color:#6b7280; font-size:0.85em;">${escapeHtml(data.message.footer)}</div>` : ''}
+            </div>
+        </div>`;
+}
+
+// "Preview next digest" — fetches the exact upcoming digest payload and renders
+// it inline. Never sends anything. All dynamic text is escaped (titles come
+// from YouTube).
+function initDigestPreview() {
+    const container = document.getElementById('digest-preview');
+    const btn = document.querySelector('[data-digest-preview]');
+    if (!container) return;
+
+    const render = (data) => {
+        if (!data || !data.items || !data.items.length) {
+            container.innerHTML = '<div style="padding:12px 14px; border:1px solid #e4e2dd; border-radius:10px; background:#f5f3ee;">No new videos to report — the digest will not be sent.</div>';
+            return;
+        }
+        const rows = data.items.map((i) => `
+            <div style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid #eee;">
+                ${i.thumbnail ? `<img src="${escapeHtml(i.thumbnail)}" alt="" loading="lazy" style="width:64px; height:36px; object-fit:cover; border-radius:4px; flex:none;">` : ''}
+                <div style="min-width:0;">
+                    <div style="font-weight:600;"><a href="${escapeHtml(i.url)}" target="_blank" rel="noopener" style="color:#a970ff;">${escapeHtml(i.title || 'Untitled video')}</a></div>
+                    <div style="color:#6b7280; font-size:0.85em;">${escapeHtml(i.channel_name || i.channel_id)}</div>
+                </div>
+            </div>`).join('');
+        container.innerHTML = `
+            <div style="border:1px solid #e4e2dd; border-radius:10px; overflow:hidden;">
+                <div style="padding:8px 12px; background:#f5f3ee; font-size:0.85em; color:#374151;">${data.items.length} channel(s) will be in the next digest.</div>
+                ${rows}
+            </div>`;
+    };
+
+    const load = async () => {
+        try {
+            const data = await api('/api/admin/youtube/digest/preview', 'GET');
+            render(data);
+        } catch (err) {
+            container.innerHTML = `<span style="color:var(--danger-color);">Preview failed: ${escapeHtml(err.message)}</span>`;
+        }
+    };
+
+    if (btn) btn.addEventListener('click', (e) => { e.preventDefault(); load(); });
+    load();
+}
+
+// Per-announcement broadcast preview (expand/collapse on the Broadcasts page).
+function initAnnouncementPreviews() {
+    document.querySelectorAll('[data-ann-preview-btn]').forEach((btn) => {
+        btn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            const id = btn.getAttribute('data-ann-preview-btn');
+            const panel = document.getElementById('ann-preview-' + id);
+            if (!panel) return;
+            if (!panel.hidden) { panel.hidden = true; return; }
+            panel.hidden = false;
+            panel.innerHTML = '<span style="color:#6b7280;">Loading…</span>';
+            try {
+                const data = await api('/api/admin/announcements/' + encodeURIComponent(id) + '/preview', 'GET');
+                panel.innerHTML = renderMessagePreview(data);
+            } catch (err) {
+                panel.innerHTML = '<span style="color:var(--danger-color);">Preview failed: ' + escapeHtml(err.message) + '</span>';
+            }
+        });
+    });
+}
+
+// Twitch go-live alert preview (single instance on the streamer detail page).
+function initLivePreview() {
+    const btn = document.querySelector('[data-live-preview]');
+    if (!btn) return;
+    const panel = document.querySelector(btn.getAttribute('data-render') || '#live-preview-panel');
+    btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        if (!panel) return;
+        if (!panel.hidden) { panel.hidden = true; return; }
+        panel.hidden = false;
+        panel.innerHTML = '<span style="color:#6b7280;">Loading…</span>';
+        try {
+            const data = await api(btn.getAttribute('data-url'), 'GET');
+            panel.innerHTML = renderMessagePreview(data);
+        } catch (err) {
+            panel.innerHTML = '<span style="color:var(--danger-color);">Preview failed: ' + escapeHtml(err.message) + '</span>';
+        }
+    });
+}
+
+// Per-channel immediate YouTube live-alert preview (YouTube page rows).
+function initYtLivePreview() {
+    const panel = document.getElementById('yt-live-preview-panel');
+    if (!panel) return;
+    document.querySelectorAll('[data-yt-live-preview]').forEach((btn) => {
+        btn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            panel.hidden = false;
+            panel.innerHTML = '<span style="color:#6b7280;">Loading…</span>';
+            try {
+                const data = await api(btn.getAttribute('data-url'), 'GET');
+                panel.innerHTML = renderMessagePreview(data);
+            } catch (err) {
+                panel.innerHTML = '<span style="color:var(--danger-color);">Preview failed: ' + escapeHtml(err.message) + '</span>';
+            }
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+    });
+}
+
 initDigestTimezone();
 initTimezoneClocks();
 initAnnouncementTimezone();
 initListFilters();
+initDigestPreview();
+initAnnouncementPreviews();
+initLivePreview();
+initYtLivePreview();

@@ -35,4 +35,21 @@ export class AnnouncementAssembler {
             twitch: assembleForPlatform('twitch_enabled')
         };
     }
+
+    /**
+     * Preview one announcement as it would be sent, WITHOUT the activity/date
+     * gate (so inactive or out-of-window announcements can still be reviewed).
+     * Mirrors assemble()'s text substitutions for a single announcement.
+     */
+    static async previewText(ann: any, streamerCount = 0): Promise<{ discord: string, mattermost: string, twitch: string }> {
+        const processText = (text: string) => String(text || '')
+            .replace(/{{today}}/g, new Date().toLocaleDateString())
+            .replace(/{{streamer_count}}/g, streamerCount.toString())
+            .replace(/{{team_link}}/g, 'https://twitch.tv/washodo');
+        return {
+            discord: ann.discord_enabled ? processText(ann.text) : '',
+            mattermost: ann.mattermost_enabled ? processText(ann.text) : '',
+            twitch: ann.twitch_enabled ? processText(ann.text) : '',
+        };
+    }
 }

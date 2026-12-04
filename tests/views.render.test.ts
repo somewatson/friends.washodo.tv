@@ -186,6 +186,14 @@ describe('EJS views render without error', () => {
         expect(html).toContain('Who receives the digest');
         expect(html).toContain('Washodo HQ');
         expect(html).toContain('1 server(s) will get the digest');
+        // The next-digest preview panel + its refresh trigger.
+        expect(html).toContain('Preview next digest');
+        expect(html).toContain('data-digest-preview');
+        // Per-channel immediate-live-alert preview.
+        expect(html).toContain('data-yt-live-preview');
+        expect(html).toContain('yt-live-preview-panel');
+        // On-demand subscriber refresh.
+        expect(html).toContain('/api/admin/youtube/refresh-metrics');
     });
 
     it('oauth-callback.ejs', async () => {

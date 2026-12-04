@@ -207,6 +207,27 @@ both UTC and the admin's local zone**, with explicit plain-text explanations
   every upload" mode remains — all non-live content is digested.
 - Run `npm run lint` + `npm run build` before committing.
 
+## Part 4 — Digest rework (2026-12): one message per integration target
+
+Supersedes the per-streamer bundling in Part 2:
+
+- **One digest per target**: every Discord/Mattermost (and future) integration
+  receives the SAME single daily message. `sendYoutubeDigest(items)` is called
+  once per notifier with the full payload.
+- **At most one video per channel**: `youtube_pending` holds ONE row per channel
+  (the newest upload), upserted by the scan; older uploads are never shown.
+- **New-only guarantee**: `youtube_channels.last_digest_video_id` records what
+  we've already shown. A channel appears only when its newest differs from that
+  pointer; after inclusion the pointer advances and the candidate clears.
+- **No news ⇒ no send**: if zero channels have a new video the digest job is a
+  no-op. Cap ~60 channels/message; capped-out channels roll to the next digest
+  (only included channels advance their pointer).
+- **Preview**: `GET /api/admin/youtube/digest/preview` renders exactly what the
+  next digest will send (same `buildDigestPayload()` used by `sendDigest`),
+  shown inline on the YouTube page. Never sends, never advances pointers.
+- Migration: legacy multi-row `youtube_pending` is collapsed to the newest row
+  per channel at init, so the first digest is at most one video per channel.
+
 ## Implementation roadmap
 1. Extract YouTube endpoints into `youtube.routes.ts`; add repo methods
    (`getAllChannels`, `updateChannelNotificationType`).

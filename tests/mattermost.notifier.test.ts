@@ -60,8 +60,8 @@ describe('MattermostNotifier.sendYoutubeDigest', () => {
         ]);
         const notifier = new MattermostNotifier(stateRepo);
 
-        await notifier.sendYoutubeDigest('shodesu', [
-            { video_id: 'v1', title: 'One', url: 'https://www.youtube.com/watch?v=v1' },
+        await notifier.sendYoutubeDigest([
+            { channel_id: 'UC1', channel_name: 'Chan', video_id: 'v1', title: 'One', url: 'https://www.youtube.com/watch?v=v1' },
         ]);
 
         const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));

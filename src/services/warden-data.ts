@@ -17,13 +17,11 @@ export interface WardenDataDeps {
  * the JSON API can never drift apart.
  */
 export async function prepYoutube(deps: { stateRepo: any, ytRepo: any, mainApp?: any }): Promise<any> {
-    const [allChannels, tracked, metrics, settings, discordRows, mattermostRows] = await Promise.all([
+    const [allChannels, tracked, metrics, settings] = await Promise.all([
         (deps.ytRepo?.getAllChannels?.() || Promise.resolve([])),
         deps.stateRepo.getStreamers(),
         deps.stateRepo.getReachMetrics(),
         (deps.ytRepo?.getDigestSettings?.() || Promise.resolve(null)),
-        deps.stateRepo.getDiscordIntegrations(),
-        deps.stateRepo.getMattermostConfigs(),
     ]);
 
     const ownerMap = new Map<string, { username: string, category: string }>();
@@ -61,14 +59,29 @@ export async function prepYoutube(deps: { stateRepo: any, ytRepo: any, mainApp?:
 
     const owners = [...ownerMap.values()].sort((a, b) => String(a.username).localeCompare(String(b.username)));
 
-    // Digest delivery targets: a digest only ever reaches servers whose
-    // "YouTube notifications" toggle is ON AND that are active. The admin must
-    // be able to see this from the YouTube page itself, not hunt for it.
+    // Which Discord/Mattermost servers will actually receive the digest.
+    const digestTargets = await prepTargets(deps, 'youtube');
+
+    return { channels, owners, digestSettings, pendingCounts, pendingTotal, digestTargets };
+}
+
+/**
+ * Hydrated delivery targets (Discord + Mattermost) for one notification kind,
+ * each marked with whether it will receive that kind. Used by the digest card
+ * and by the broadcast / go-live / YouTube-live previews.
+ */
+export async function prepTargets(deps: { stateRepo: any, mainApp?: any }, flag: 'twitch' | 'youtube' | 'broadcasts'): Promise<any> {
+    const [discordRows, mattermostRows] = await Promise.all([
+        deps.stateRepo.getDiscordIntegrations(),
+        deps.stateRepo.getMattermostConfigs(),
+    ]);
+    const flagKey = flag === 'twitch' ? 'notify_twitch' : flag === 'youtube' ? 'notify_youtube' : 'notify_broadcasts';
+
     const discordNotifier = deps.mainApp?.discordNotifier;
     const rateLimited = (discordNotifier?.isRateLimited)
         ? await discordNotifier.isRateLimited().catch(() => false)
         : false;
-    const discordTargets = await Promise.all((discordRows || []).map(async (i: any) => {
+    const discord = await Promise.all((discordRows || []).map(async (i: any) => {
         let name: string | null = null;
         if (!rateLimited && discordNotifier?.getGuildDetails) {
             try {
@@ -76,32 +89,23 @@ export async function prepYoutube(deps: { stateRepo: any, ytRepo: any, mainApp?:
                 name = details?.name || null;
             } catch { name = null; }
         }
-        return {
-            id: i.guild_id,
-            name: name || i.guild_id,
-            is_active: Boolean(i.is_active),
-            notify_youtube: Boolean(i.notify_youtube),
-        };
+        return { id: i.guild_id, name: name || i.guild_id, is_active: Boolean(i.is_active), enabled: Boolean(i[flagKey]) };
     }));
-    const mattermostTargets = (mattermostRows || []).map((m: any) => ({
+    const mattermost = (mattermostRows || []).map((m: any) => ({
         id: m.id,
         name: m.label || m.server_url || `server-${m.id}`,
         is_active: Boolean(m.is_active),
-        notify_youtube: Boolean(m.notify_youtube),
+        enabled: Boolean(m[flagKey]),
     }));
 
-    const digestTargets = {
-        discord: discordTargets,
-        mattermost: mattermostTargets,
-        receiving: {
-            discord: discordTargets.filter((t: any) => t.is_active && t.notify_youtube).length,
-            mattermost: mattermostTargets.filter((t: any) => t.is_active && t.notify_youtube).length,
-            total: discordTargets.filter((t: any) => t.is_active && t.notify_youtube).length +
-                mattermostTargets.filter((t: any) => t.is_active && t.notify_youtube).length,
-        },
+    const receiving = (list: any[]) => list.filter((t: any) => t.is_active && t.enabled);
+    const dr = receiving(discord).length;
+    const mr = receiving(mattermost).length;
+    return {
+        discord,
+        mattermost,
+        receiving: { discord: dr, mattermost: mr, total: dr + mr },
     };
-
-    return { channels, owners, digestSettings, pendingCounts, pendingTotal, digestTargets };
 }
 
 export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {

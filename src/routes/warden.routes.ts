@@ -3,7 +3,9 @@ import cronParser from 'cron-parser';
 import fs from 'fs';
 import path from 'path';
 import { Logger } from '../services/logger.service';
-import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg, prepDashboardStats } from '../services/warden-data';
+import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg, prepDashboardStats, prepTargets } from '../services/warden-data';
+import { AnnouncementAssembler } from '../services/announcement.assembler';
+import { getEnvPrefix } from '../utils/env';
 import { fetchLinkMetadata } from '../services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
@@ -504,6 +506,53 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (!sent) return res.status(404).json({ error: `Announcement ${id} not found` });
             res.json({ success: true, message: `Test broadcast sent for announcement ${id}` });
         } catch (error: any) { res.status(500).json({ error: 'Failed to test broadcast', details: error.message }); }
+    });
+
+    // Per-announcement preview: the exact message text (per platform) + which
+    // servers will receive it. Never sends. Ignores the active/date gate so any
+    // announcement can be reviewed.
+    router.get('/api/admin/announcements/:id/preview', async (req, res) => {
+        try {
+            const id = Number(req.params.id);
+            const ann = (await stateRepo.getAnnouncements()).find((a: any) => a.id === id);
+            if (!ann) return res.status(404).json({ error: `Announcement ${id} not found` });
+            const message = await AnnouncementAssembler.previewText(ann, 0);
+            const targets = await prepTargets(wd(), 'broadcasts');
+            res.json({ ok: true, message, targets });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to preview announcement', details: error.message }); }
+    });
+
+    // Go-Live (Twitch) alert preview: the exact live embed for a streamer + the
+    // servers that would receive it (Go Live toggles). Never sends.
+    router.get('/api/admin/streamers/:username/live-preview', async (req, res) => {
+        try {
+            const username = String(req.params.username || '').toLowerCase();
+            const user = (await twitch.getUsers([username]))[0] || null;
+            const liveStreams = await twitch.getLiveStreamers([username]).catch(() => []);
+            const stream = (liveStreams || []).find((s: any) => String(s.user_login).toLowerCase() === username) || null;
+
+            const displayName = user?.display_name || username;
+            const thumbnail = stream?.thumbnail_url
+                ? stream.thumbnail_url.replace('{width}', '400').replace('{height}', '225')
+                : (user?.profile_image_url || null);
+            const targets = await prepTargets(wd(), 'twitch');
+            res.json({
+                ok: true,
+                username,
+                displayName,
+                isLive: Boolean(stream),
+                message: {
+                    title: `${getEnvPrefix()}${displayName} is now LIVE!`,
+                    lines: [
+                        `**Title:** ${stream?.title || 'No title provided'}`,
+                        `**Link:** ${stream?.url || `https://twitch.tv/${username}`}`,
+                    ],
+                    thumbnail,
+                    footer: `Go-live target ${targets.receiving.total} server(s).`,
+                },
+                targets,
+            });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to preview go-live alert', details: error.message }); }
     });
 
     router.get('/api/admin/broadcast-preview', async (req, res) => {

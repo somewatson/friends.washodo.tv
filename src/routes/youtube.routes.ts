@@ -2,7 +2,7 @@ import { Router } from 'express';
 import cronParser from 'cron-parser';
 import { Logger } from '../services/logger.service';
 import { YouTubeClient } from '../clients/youtube.client';
-import { prepYoutube } from '../services/warden-data';
+import { prepYoutube, prepTargets } from '../services/warden-data';
 
 /**
  * Resolve a YouTube link/@handle to a channel. Accepts:
@@ -81,6 +81,21 @@ const requireAuth = (fn: (req: any, res: any) => Promise<void> | void) =>
         return fn(req, res);
     };
 
+/**
+ * Best-effort: seed reach_metrics with the channel's CURRENT subscriber count
+ * so a freshly added channel shows a real number immediately instead of "—"
+ * until the next hourly metrics cycle. Never throws; the collector backfills.
+ */
+async function seedSubscriberMetric(ytClient: any, stateRepo: any, channelId: string) {
+    try {
+        const counts = await ytClient.fetchSubscriberCounts([channelId]);
+        const count = counts.get(channelId);
+        if (count !== undefined) {
+            await stateRepo.saveReachMetric(`youtube:${channelId}`, 'youtube', 'subscribers', count);
+        }
+    } catch { /* non-fatal */ }
+}
+
 export interface YoutubeRouterDeps {
     stateRepo: any;
     ytRepo: any;
@@ -143,6 +158,8 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
                 url: url || '',
                 notification_type: notification_type === 'all' ? 'all' : 'live',
             });
+            // Show a real subscriber count right away (non-fatal on failure).
+            await seedSubscriberMetric(ytClient, stateRepo, channel_id);
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save YouTube channel', details: error.message });
@@ -226,6 +243,39 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
         }
     });
 
+    // Show exactly what the NEXT digest will send — same payload buildDigestPayload()
+    // feeds sendDigest with, wrapped as the plain-text message each target would get.
+    // Never sends, never advances last_digest_video_id.
+    router.get('/api/admin/youtube/digest/preview', async (req, res) => {
+        try {
+            const service = mainApp?.ytNotificationService;
+            if (!service) return res.status(501).json({ error: 'YouTube notification service is not available on this instance.' });
+            const items = await service.buildDigestPayload();
+            const message = items.length
+                ? `${process.env.APP_ENV && process.env.APP_ENV !== 'production' ? `[${String(process.env.APP_ENV).toUpperCase()}] ` : ''}📅 **YouTube Digest**\n` +
+                  items.map((i: any) => `- **${i.title || 'Untitled video'}** — ${i.url} (${i.channel_name || i.channel_id})`).join('\n')
+                : '';
+            res.json({ items, total: items.length, message });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to preview digest', details: error.message });
+        }
+    });
+
+    // On-demand YouTube-only metrics refresh (fast: no Twitch pacing). Re-reads
+    // subscriber counts for ALL channels and rewrites reach_metrics.
+    router.post('/api/admin/youtube/refresh-metrics', async (req, res) => {
+        try {
+            const collector = mainApp?.metricsCollector;
+            if (!collector?.refreshYouTubeSubscribers) {
+                return res.status(501).json({ error: 'Metrics collector is not available on this instance.' });
+            }
+            await collector.refreshYouTubeSubscribers();
+            res.json({ success: true, message: 'Subscriber counts refreshed' });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to refresh subscriber counts', details: error.message });
+        }
+    });
+
     // ----- per-streamer channels (CRUD, toggles, order, fetch) ------------------
 
     router.get('/api/admin/streamers/:username/youtube', async (req, res) => {
@@ -240,6 +290,10 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
     router.post('/api/admin/streamers/:username/youtube', async (req, res) => {
         try {
             await ytRepo.saveChannel({ ...req.body, streamer_id: req.params.username.toLowerCase() });
+            // Show a real subscriber count right away (non-fatal on failure).
+            if ((req.body as any)?.channel_id) {
+                await seedSubscriberMetric(ytClient, stateRepo, String((req.body as any).channel_id));
+            }
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save YouTube channel', details: error.message });
@@ -299,6 +353,44 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
             res.json({ success: true, result });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to check channel', details: error.message });
+        }
+    });
+
+    // Immediate YouTube live-alert preview for a channel (separate from the daily
+    // digest). Shows the exact message + which servers would receive it. Never sends.
+    router.get('/api/admin/streamers/:username/youtube/:id/live-preview', async (req, res) => {
+        try {
+            const id = parseInt(String(req.params.id), 10);
+            const channel = (await ytRepo.getChannelsByStreamer(req.params.username.toLowerCase())).find((c: any) => c.id === id);
+            if (!channel) return res.status(404).json({ error: 'Channel not found' });
+
+            let newest: any = null;
+            try {
+                const details = await ytClient.fetchChannelDetails(channel.channel_id);
+                const res2 = await ytClient.getLatestVideoAndShorts(details.uploadsPlaylistId, channel.url);
+                newest = res2.newest || null;
+            } catch { newest = null; }
+
+            const prefix = (process.env.APP_ENV && process.env.APP_ENV !== 'production') ? `[${String(process.env.APP_ENV).toUpperCase()}] ` : '';
+            const bodyTitle = newest?.title || (newest?.isLive ? 'Live now' : 'Latest upload');
+            const targets = await prepTargets(deps, 'youtube');
+            res.json({
+                ok: true,
+                channel: { id: channel.id, channel_id: channel.channel_id, channel_name: channel.channel_name },
+                isLive: Boolean(newest?.isLive),
+                message: {
+                    title: `${prefix}${channel.channel_name} is now LIVE!`,
+                    lines: [
+                        `**Title:** ${bodyTitle}`,
+                        `**Link:** ${newest?.url || channel.url || `https://www.youtube.com/channel/${channel.channel_id}`}`,
+                    ],
+                    thumbnail: newest?.thumbnail || null,
+                    footer: `Immediate live-alert target ${targets.receiving.total} server(s); everything else lands in the daily digest.`,
+                },
+                targets,
+            });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to preview YouTube live alert', details: error.message });
         }
     });
 

@@ -46,12 +46,14 @@
                                         <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'down' }) %>' data-redirect="/warden/broadcasts" <%= index === announcements.length - 1 ? 'disabled' : '' %>>↓</button>
                                     </div>
                                     <div>
+                                        <button class="btn-primary" data-ann-preview-btn="<%= a.id %>">👁 Preview</button>
                                         <a class="btn-primary" href="/warden/broadcasts/<%= a.id %>/edit">Edit</a>
                                         <button class="btn-success" data-action="post" data-url="/api/admin/announcements/<%= a.id %>/test" data-flash="Test broadcast sent (this announcement only)" data-redirect="/warden/broadcasts">Test Now</button>
                                         <button class="btn-danger" data-action="del" data-url="/api/admin/announcements/<%= a.id %>" data-confirm="Delete this announcement?" data-redirect="/warden/broadcasts">Remove</button>
                                     </div>
                                 </div>
                             </div>
+                            <div id="ann-preview-<%= a.id %>" hidden style="margin-top:12px;"></div>
                             <div style="display:flex; gap:16px; margin-top:12px; font-size:0.8em; color:#6b7280;">
                                 <label class="toggle-item"><span class="toggle-label">Active</span>
                                     <label class="switch"><input type="checkbox" <%= a.is_active ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/toggle" data-params='<%- JSON.stringify({ field: 'is_active', value: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
