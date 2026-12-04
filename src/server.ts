@@ -418,7 +418,12 @@ export class ApiServer {
                 });
 
                 const twitchFollowers = metricBySource[`twitch:${username}`] ? Number(metricBySource[`twitch:${username}`].value) || 0 : 0;
-                const youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
+                // Baseline from the reach-metrics cache. Recomputed after the
+                // live-API enrichment below so the pill matches the card: the
+                // youtube: metric rows can be missing/stale on a fresh deploy,
+                // which made the pill render 0 (hidden) while the card showed
+                // the real count.
+                let youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
 
                 // Enrich with live YouTube API data (about/description, video
                 // count, newest upload). Best-effort: failures keep what we have.
@@ -454,6 +459,14 @@ export class ApiServer {
                             for (const s of ch.shorts) stamp(s);
                         } catch { /* keep static data */ }
                     }));
+                }
+
+                // Prefer the live subscriber counts the enrichment just wrote
+                // into each channel; keep the metrics-cache baseline only when
+                // the API returned nothing usable.
+                {
+                    const ytSubLive = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
+                    if (ytSubLive > 0) youtubeSubscribers = ytSubLive;
                 }
 
                 const stream = liveList[0];
