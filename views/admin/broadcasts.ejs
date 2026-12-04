@@ -19,7 +19,10 @@
                     <h3 style="margin:0 0 4px;">Scheduled Announcements</h3>
                     <p style="color:#6b7280; margin:0;">Broadcast to connected Discord and Mattermost servers on a schedule.</p>
                 </div>
-                <a class="btn-primary" href="/warden/broadcasts/new">+ New Announcement</a>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn-success" data-action="post" data-url="/api/admin/broadcast-now" data-confirm="Send ALL active announcements to every broadcast-enabled server now?" data-flash="Sent all active announcements" data-redirect="/warden/broadcasts">📢 Send All Now</button>
+                    <a class="btn-primary" href="/warden/broadcasts/new">+ New Announcement</a>
+                </div>
             </div>
 
             <% if (!announcements.length) { %>
@@ -44,7 +47,7 @@
                                     </div>
                                     <div>
                                         <a class="btn-primary" href="/warden/broadcasts/<%= a.id %>/edit">Edit</a>
-                                        <button class="btn-success" data-action="post" data-url="/api/admin/broadcast-now" data-redirect="/warden/broadcasts">Test Now</button>
+                                        <button class="btn-success" data-action="post" data-url="/api/admin/announcements/<%= a.id %>/test" data-flash="Test broadcast sent (this announcement only)" data-redirect="/warden/broadcasts">Test Now</button>
                                         <button class="btn-danger" data-action="del" data-url="/api/admin/announcements/<%= a.id %>" data-confirm="Delete this announcement?" data-redirect="/warden/broadcasts">Remove</button>
                                     </div>
                                 </div>

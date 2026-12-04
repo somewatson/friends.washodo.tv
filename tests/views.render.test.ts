@@ -64,10 +64,16 @@ describe('EJS views render without error', () => {
             env: 'development',
             active: 'streamers',
             pageTitle: 'Manage Streamers | Washodo Ward',
-            streamers: [{ username: 'a', category: 'member', notify_enabled: true, show_on_page: true, followerCount: 10, profileImage: null, profileUrl: 'https://twitch.tv/a' }],
+            streamers: [{ username: 'a', category: 'member', notify_enabled: true, show_on_page: true, followerCount: 10, profileImage: null, profileUrl: 'https://twitch.tv/a', isLive: true }],
+            stats: { tracked: 1, live: 1, youtubeChannels: 3, pendingUploads: 2, discordServers: 1 },
         });
         expect(html).toContain('Washodo Ward');
         expect(html).toContain('data-route="warden-streamers"');
+        // At-a-glance status strip + live badge + the client-side filter box.
+        expect(html).toContain('Live now');
+        expect(html).toContain('LIVE');
+        expect(html).toContain('data-list-filter="#streamers-table"');
+        expect(html).toContain('Digest queue');
     });
 
     it('admin/discord.ejs', async () => {
@@ -76,9 +82,35 @@ describe('EJS views render without error', () => {
             active: 'discord',
             pageTitle: 'Discord Integrations | Washodo Ward',
             status: { connected: true, rateLimited: false, botCount: 1, bots: [{ tag: 'Bot#1', status: 'online' }] },
-            integrations: [],
+            integrations: [{
+                guild_id: 'g1', channel_id: 'c1', owner_id: 'me',
+                is_active: true, notify_twitch: true, notify_youtube: false, notify_broadcasts: true,
+                serverName: 'Washodo HQ', memberCount: 5, serverIcon: null,
+            }],
         });
         expect(html).toContain('Discord Integrations');
+        expect(html).toContain('Washodo HQ');
+        expect(html).toContain('Go Live');
+        expect(html).toContain('Broadcasts');
+        expect(html).toContain('/api/admin/discord/toggle-twitch');
+        expect(html).toContain('/api/admin/discord/toggle-broadcasts');
+    });
+
+    it('admin/mattermost.ejs', async () => {
+        const html = await render('admin/mattermost.ejs', {
+            env: 'development',
+            active: 'mattermost',
+            pageTitle: 'Mattermost Configs | Washodo Ward',
+            configs: [{
+                id: 1, label: 'Ops', server_url: 'https://mm.example', channel_id: 'c1',
+                is_active: true, notify_twitch: true, notify_youtube: false, notify_broadcasts: true,
+            }],
+        });
+        expect(html).toContain('Mattermost Configs');
+        expect(html).toContain('Go Live');
+        expect(html).toContain('Broadcasts');
+        expect(html).toContain('/api/admin/mattermost/toggle-twitch');
+        expect(html).toContain('/api/admin/mattermost/toggle-broadcasts');
     });
 
     it('admin/logs.ejs', async () => {
@@ -105,6 +137,55 @@ describe('EJS views render without error', () => {
             trendSvg: '',
         });
         expect(html).toContain('Network Impact');
+    });
+
+    it('admin/youtube.ejs', async () => {
+        const html = await render('admin/youtube.ejs', {
+            env: 'development',
+            active: 'youtube',
+            pageTitle: 'YouTube Channels | Washodo Ward',
+            owners: [{ username: 'shodesu', category: 'member' }],
+            channels: [{
+                id: 1,
+                streamer_id: 'shodesu',
+                channel_id: 'UC123abc',
+                channel_name: 'Shodesu Channel',
+                url: 'https://www.youtube.com/channel/UC123abc',
+                notification_type: 'live',
+                is_visible: 1,
+                notifications_enabled: 1,
+                owner_name: 'shodesu',
+                owner_category: 'member',
+                has_metric: true,
+                subscriberCount: 1234,
+            }],
+            digestSettings: { cron_schedule: '0 21 * * *', is_enabled: true, last_run_at: null },
+            pendingCounts: { shodesu: 2 },
+            pendingTotal: 2,
+            digestTargets: {
+                discord: [{ id: 'g1', name: 'Washodo HQ', is_active: true, notify_youtube: true }],
+                mattermost: [{ id: 1, name: 'Ops', is_active: true, notify_youtube: false }],
+                receiving: { discord: 1, mattermost: 0, total: 1 },
+            },
+            ytApiStatus: { configured: true, active: true, message: 'YouTube API key is active.' },
+        });
+        // Correct route handshake so the visual loop can verify it.
+        expect(html).toContain('data-route="warden-youtube"');
+        expect(html).toContain('data-loaded="true"');
+        // Page chrome + the hydrated channel table row.
+        expect(html).toContain('YouTube Channels');
+        expect(html).toContain('Shodesu Channel');
+        expect(html).toContain('1,234');
+        // The digest card with the dual-zone time UX.
+        expect(html).toContain('Daily YouTube Digest');
+        expect(html).toContain('tz-clock-utc');
+        expect(html).toContain('tz-clock-local');
+        expect(html).toContain('digest-local-time');
+        expect(html).toContain('Stored as UTC:');
+        // Delivery-target transparency: shows who actually receives the digest.
+        expect(html).toContain('Who receives the digest');
+        expect(html).toContain('Washodo HQ');
+        expect(html).toContain('1 server(s) will get the digest');
     });
 
     it('oauth-callback.ejs', async () => {

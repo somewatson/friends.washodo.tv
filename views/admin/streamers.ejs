@@ -14,6 +14,31 @@
                 <p>Add and organize tracked community members and friends.</p>
             </div>
 
+            <% if (stats) { %>
+            <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:16px;">
+                <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Tracked</div>
+                    <div style="font-size:1.6em; font-weight:bold; margin-top:2px;"><%= stats.tracked %></div>
+                </div>
+                <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Live now</div>
+                    <div style="font-size:1.6em; font-weight:bold; margin-top:2px; color:<%= stats.live > 0 ? '#16a34a' : '#6b7280' %>;"><%= stats.live %></div>
+                </div>
+                <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">YouTube channels</div>
+                    <div style="font-size:1.6em; font-weight:bold; margin-top:2px;"><%= stats.youtubeChannels %></div>
+                </div>
+                <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Digest queue</div>
+                    <div style="font-size:1.6em; font-weight:bold; margin-top:2px; color:<%= stats.pendingUploads > 0 ? '#b45309' : '#6b7280' %>;"><%= stats.pendingUploads %></div>
+                </div>
+                <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Discord servers</div>
+                    <div style="font-size:1.6em; font-weight:bold; margin-top:2px;"><%= stats.discordServers %></div>
+                </div>
+            </div>
+            <% } %>
+
             <div class="card">
                 <form class="form-group streamers-form" action="/api/admin/streamers" method="post" data-form="record">
                     <div class="input-wrapper">
@@ -39,6 +64,9 @@
                         <p>Start by adding community members or friends to track their live status.</p>
                     </div>
                 <% } else { %>
+                    <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+                        <input data-list-filter="#streamers-table" placeholder="Filter streamers…" style="max-width:240px;" autocomplete="off">
+                    </div>
                     <div class="table-responsive">
                         <table id="streamers-table">
                             <thead>
@@ -64,6 +92,7 @@
                                                 <% if (s.profileImage) { %><img src="<%= s.profileImage %>" class="guild-icon" alt=""><% } else { %><div class="guild-icon-placeholder"><%= String(s.username || '?').charAt(0).toUpperCase() %></div><% } %>
                                                 <%= s.username %> ↗
                                             </a>
+                                            <% if (s.isLive) { %><span class="status-pill" style="--pill-color:#dc2626; margin-left:6px;">LIVE</span><% } %>
                                         </td>
                                         <td><span class="status-pill pill-category" style="--pill-color: #b60076"><%= s.category === '247' ? '24/7' : s.category %></span></td>
                                         <td><%= Number(s.followerCount || 0).toLocaleString() %></td>

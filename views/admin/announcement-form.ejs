@@ -15,7 +15,7 @@
             </div>
 
             <div class="card">
-                <form action="/api/admin/announcements" method="post" data-form="record">
+                <form action="/api/admin/announcements" method="post" data-form="record" data-ann-cron>
                     <% if (ann && ann.id) { %><input type="hidden" name="id" value="<%= ann.id %>"><% } %>
                     <input type="hidden" name="order_index" value="<%= ann ? ann.order_index : 0 %>">
 
@@ -33,10 +33,28 @@
                         <label>End: <input type="date" name="end_date" value="<%= ann && ann.end_date ? ann.end_date.slice(0,10) : '' %>"></label>
                     </div>
 
-                    <div class="cron-input-group">
-                        <label style="white-space:nowrap;">Schedule (Cron)</label>
-                        <input type="text" name="cron_schedule" placeholder="0 12 * * *" value="<%= ann && ann.cron_schedule ? ann.cron_schedule : '' %>">
-                        <div style="font-size:0.8em; color:#6b7280;">UTC · empty = manual (use Test Now)</div>
+                    <div style="grid-column:1/-1; background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px;">
+                        <label style="font-weight:600; display:block; margin-bottom:4px;">Schedule</label>
+                        <p style="color:#6b7280; font-size:0.85rem; margin:0 0 12px;">
+                            Announcements are stored and run as <strong>UTC</strong>. Pick the time in <strong>your local zone</strong> below — we convert it for you. Empty = manual (use Test Now).
+                        </p>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+                            <label for="ann-local-time" style="font-size:0.9em; white-space:nowrap;">Deliver at (your local time):</label>
+                            <input id="ann-local-time" type="time" data-cron-time style="max-width:180px;">
+                            <span data-cron-caption style="font-size:0.9em; color:#6b7280;"></span>
+                        </div>
+                        <div class="cron-input-group" style="grid-column:auto; margin-top:4px;">
+                            <label style="white-space:nowrap;">Cron (UTC)</label>
+                            <input type="text" name="cron_schedule" data-cron-advanced placeholder="0 12 * * *" value="<%= ann && ann.cron_schedule ? ann.cron_schedule : '' %>" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="cron-presets" style="margin-top:8px;">
+                            <button type="button" class="btn-preset" data-cron-preset="0 8 * * *">Morning 8am</button>
+                            <button type="button" class="btn-preset" data-cron-preset="0 12 * * *">Noon</button>
+                            <button type="button" class="btn-preset" data-cron-preset="0 18 * * *">6pm</button>
+                            <button type="button" class="btn-preset" data-cron-preset="0 21 * * *">9pm</button>
+                            <button type="button" class="btn-preset" data-cron-preset="0 0 * * *">Midnight</button>
+                        </div>
+                        <div data-cron-preview style="margin-top:8px; font-size:0.85em; color:#6b7280;"></div>
                     </div>
 
                     <div class="modal-footer">

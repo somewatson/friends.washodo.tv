@@ -25,11 +25,14 @@
                             <% }) %>
                         </select>
                     </form>
-                    <a class="btn-primary" href="/warden/logs<%= type ? '?type=' + encodeURIComponent(type) : '' %>">Refresh</a>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <input data-list-filter="#app-logs-table" placeholder="Filter log messages…" style="max-width:240px;" autocomplete="off">
+                        <a class="btn-primary" href="/warden/logs<%= type ? '?type=' + encodeURIComponent(type) : '' %>">Refresh</a>
+                    </div>
                 </div>
 
                 <div class="table-responsive">
-                    <table>
+                    <table id="app-logs-table">
                         <thead><tr><th>Timestamp</th><th>Type</th><th>Level</th><th>Message</th></tr></thead>
                         <tbody>
                             <% (logs || []).forEach(function (l) { %>

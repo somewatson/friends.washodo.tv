@@ -15,17 +15,20 @@
             </div>
 
             <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
                     <h3 style="margin:0;">Recent Interactions</h3>
-                    <a class="btn-primary" href="/warden/discord-logs">Refresh</a>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <input data-list-filter="#discord-logs" data-list-filter-item="[data-log-item]" placeholder="Filter logs…" style="max-width:220px;" autocomplete="off">
+                        <a class="btn-primary" href="/warden/discord-logs">Refresh</a>
+                    </div>
                 </div>
 
                 <% if (!logs.length) { %>
                     <div class="empty-state"><div class="icon">📜</div><h3>No interaction logs found</h3><p>Messages and commands received by the bot will appear here.</p></div>
                 <% } else { %>
-                    <div style="display:flex; flex-direction:column; gap:12px;">
+                    <div id="discord-logs" style="display:flex; flex-direction:column; gap:12px;">
                         <% logs.forEach(function (l) { %>
-                            <div class="interaction-card" style="background: rgba(0,0,0,0.03); border-left: 4px solid #b60076; border-radius: 4px; padding: 12px; border: 1px solid #e4e2dd;">
+                            <div class="interaction-card" data-log-item style="background: rgba(0,0,0,0.03); border-left: 4px solid #b60076; border-radius: 4px; padding: 12px; border: 1px solid #e4e2dd;">
                                 <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; font-size:0.85em;">
                                     <div>
                                         <strong style="color:#1b1c19; margin-right:8px;"><%= l.username %></strong>
