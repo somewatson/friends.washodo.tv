@@ -11,7 +11,7 @@ The objective is to expand the interactive capabilities of the Mattermost bot by
 
 ### New Commands
 1. **`!streamers`**: 
-    - Fetches all `TRACKED_STREAMERS`.
+    - Fetches all tracked streamers grouped by category (`member`, `friend`, `247`) from the database via `src/utils/streamerList.ts` (shared with the Discord handler).
     - Queries the `TwitchClient` for current live status.
     - Returns a formatted list with indicators (🔴 Live / ⚪ Offline).
 2. **`!check <username>`**:

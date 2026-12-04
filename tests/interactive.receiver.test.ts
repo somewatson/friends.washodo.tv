@@ -27,6 +27,7 @@ describe('InteractiveReceiver', () => {
         // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
         mockStateRepo = {
             getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
             saveMattermostLog: jest.fn().mockResolvedValue(undefined),
         };
         

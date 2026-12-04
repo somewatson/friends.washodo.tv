@@ -5,6 +5,7 @@ import { Logger } from '../services/logger.service';
 import { UmamiAnalytics } from '../services/umami.service';
 import dotenv from 'dotenv';
 import axios from 'axios';
+import { buildStreamersMessage, getCategoryCounts } from '../utils/streamerList';
 
 dotenv.config();
 
@@ -165,7 +166,9 @@ export class InteractiveReceiver {
     if (command === '!help') {
       await this.sendResponse(channelId, '🤖 **Bot Help Menu**\n- `!status`: Check current monitoring status\n- `!streamers`: Show all tracked streamers and their status\n- `!check <username>`: Check a specific streamer\n- `!schedule`: View the current stream schedule\n- `!help`: Show this menu', serverConfig, rootId, true);
     } else if (command === '!status') {
-      await this.sendResponse(channelId, '✅ Bot is active and monitoring streamers!', serverConfig, rootId, true);
+      const counts = await getCategoryCounts(this.stateRepo);
+      const fmt = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+      await this.sendResponse(channelId, `✅ Bot is active and monitoring streamers!\n👥 Tracking: ${fmt(counts.members, 'member')}, ${fmt(counts.friends, 'friend')}, ${fmt(counts.alwaysOn, '24/7 streamer')}`, serverConfig, rootId, true);
     } else if (command === '!schedule') {
       const schedule = process.env.BOT_SCHEDULE_TEXT || 'No schedule configured.';
       await this.sendResponse(channelId, `📅 **Current Schedule**\n${schedule}`, serverConfig, rootId, false);
@@ -188,39 +191,13 @@ export class InteractiveReceiver {
       return;
     }
 
-    const members = await this.stateRepo.getStreamerUsernamesByCategory('member');
-    const friends = await this.stateRepo.getStreamerUsernamesByCategory('friend');
-    const others = (process.env.TRACKED_STREAMERS || '').split(',').filter(Boolean);
-
-    const allStreamers = [...new Set([...members, ...friends, ...others])];
-
-    if (allStreamers.length === 0) {
-      await this.sendResponse(channelId, 'No streamers are currently being tracked.', serverConfig, rootId, false);
-      return;
-    }
-
     try {
-      const liveStreams = await this.twitchClient.getStreamStatus(allStreamers);
-      const liveUsernames = liveStreams.map((s: any) => s.user_login.toLowerCase());
-      
-      let response = '👥 **Tracked Streamers**\n';
-      
-      const formatGroup = (title: string, list: string[]) => {
-        if (list.length === 0) return '';
-        let groupText = `\n**${title}**\n`;
-        list.forEach(user => {
-          const isLive = liveUsernames.includes(user.toLowerCase());
-          const status = isLive ? '🔴 Live' : '⚪ Offline';
-          groupText += `- ${user}: ${status}\n`;
-        });
-        return groupText;
-      };
-
-      response += formatGroup('Members', members);
-      response += formatGroup('Friends', friends);
-      response += formatGroup('Other', others);
-
-      await this.sendResponse(channelId, response.trim(), serverConfig, rootId, true);
+      const message = await buildStreamersMessage(this.stateRepo, this.twitchClient);
+      if (message === null) {
+        await this.sendResponse(channelId, 'No streamers are currently being tracked.', serverConfig, rootId, false);
+        return;
+      }
+      await this.sendResponse(channelId, message, serverConfig, rootId, true);
     } catch (error) {
       Logger.error('Receiver', 'Error listing streamers:', error);
       await this.sendResponse(channelId, '❌ Error fetching streamer statuses.', serverConfig, rootId, false);

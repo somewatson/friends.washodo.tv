@@ -21,7 +21,6 @@ describe('InteractiveReceiver Threading', () => {
 
         // Configure environment for a test server
         process.env.MATTERMOST_BOTS = 'test-token|http://test-server.com|test-bot-token';
-        process.env.TRACKED_STREAMERS = '';
 
         // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
         const mockStateRepo = {
@@ -72,7 +71,16 @@ describe('InteractiveReceiver Threading', () => {
         (mockTwitchClient.getStreamStatus as jest.Mock) = jest.fn().mockResolvedValue([
             { user_login: 'teststreamer', user_name: 'Test Streamer', title: 'Test Stream' }
         ]);
-        process.env.TRACKED_STREAMERS = 'teststreamer';
+
+        // Mock a 24/7 streamer from the database to verify the new group
+        const mockStateRepo = {
+            getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            getStreamerUsernamesByCategory: jest.fn().mockImplementation((category: string) =>
+                Promise.resolve(category === '247' ? ['teststreamer'] : [])
+            ),
+            saveMattermostLog: jest.fn().mockResolvedValue(undefined),
+        };
+        (receiver as any).stateRepo = mockStateRepo;
 
         mockedAxios.post.mockResolvedValueOnce({ data: {} });
 
@@ -90,7 +98,8 @@ describe('InteractiveReceiver Threading', () => {
         expect(mockedAxios.post).toHaveBeenCalledWith(
             'http://test-server.com/api/v4/posts',
             expect.objectContaining({
-                root_id: testRootId
+                root_id: testRootId,
+                message: expect.stringContaining('**24/7 Streamers**')
             }),
             expect.anything()
         );
