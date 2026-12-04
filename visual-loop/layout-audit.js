@@ -69,10 +69,17 @@ async function ensureLoaded(page) {
 }
 
 async function applyViewport(page, vp) {
-  // See local-capture.js: setViewportSize keeps screenshots at the target size
-  // (CDP Emulation made CSS size change but Playwright screenshots still used
-  // the context viewport).
+  // See local-capture.js: both setViewportSize (screenshot size) AND CDP
+  // Emulation.setDeviceMetricsOverride (real CSS layout width so the mobile
+  // media queries apply) are required on CDP-connected browserless.
   await page.setViewportSize({ width: vp.width, height: vp.height });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: vp.width,
+    height: vp.height,
+    deviceScaleFactor: 1,
+    mobile: vp.width <= 768,
+  });
 }
 
 const MEASURE = () => {

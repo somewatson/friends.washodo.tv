@@ -32,6 +32,8 @@ https://<your-tunnel>.ngrok-free.dev                ← public entry to the loca
 | --- | --- |
 | `verify-connection.js` | Stepwise connectivity probe: route manifest → browserless → page load → (`--login`) warden login + `data-route` check. |
 | `local-capture.js` | Full audit: discover routes from `/api/visual-loop/routes`, log in once per viewport, capture every route × viewport into `screenshots/audit-<ts>/` (+ `latest/` mirror). `node local-capture.js <route>` for one route. Full-page shots wider than 1024px also get a downscaled `-1024.png` vision copy. |
+
+Viewport mechanics: each page gets `setViewportSize` **plus** CDP `Emulation.setDeviceMetricsOverride({ mobile })` — the first sizes screenshots, the second makes the mobile/tablet CSS apply (with only `setViewportSize`, browserless lays the page out at the window width ~800 and "mobile" captures show the desktop layout; see `applyViewport`).
 | `resize-png.js` | Dependency-free PNG downscaler (Node `zlib` only): `node resize-png.js <src.png> <out.png> [maxWidth=1024] [maxHeight=0]`. Copies when nothing to do. Used by `local-capture.js` for the vision copies and by hand to compress an existing archive shot for a vision pass. |
 
 ## 👁 Vision reviews (image size)

@@ -46,8 +46,31 @@ const VIEWPORTS = [
 
 const CORE_ROUTES = [
   { name: 'home', path: '/', dataRoute: 'status' },
-  { name: 'public-profile', path: `/streamer/${TEST_USERNAME}`, dataRoute: 'streamer-detail' },
 ];
+
+// Discover all publicly-tracked streamer profiles (members + friends + 247s)
+// so the audit covers every /streamer/:username page, not just TEST_USERNAME.
+// Falls back to TEST_USERNAME when the endpoint is unreachable.
+async function discoverPublicProfiles() {
+  const res = await fetch(`${APP_URL}/api/streamers`).catch(() => null);
+  if (!res || !res.ok) {
+    console.log('   ⚠️ /api/streamers unavailable - falling back to TEST_USERNAME only');
+    return [{ name: `public-profile-${TEST_USERNAME}`, path: `/streamer/${TEST_USERNAME}`, dataRoute: 'streamer-detail' }];
+  }
+  const data = await res.json().catch(() => ({}));
+  const names = new Set();
+  for (const group of ['members', 'friends', 'alwaysOn']) {
+    for (const e of data[group] || []) {
+      const u = (e && (e.username || e.name) || '').toString().trim();
+      if (u) names.add(u);
+    }
+  }
+  if (!names.size) {
+    console.log('   ⚠️ no streamers from /api/streamers - falling back to TEST_USERNAME only');
+    return [{ name: `public-profile-${TEST_USERNAME}`, path: `/streamer/${TEST_USERNAME}`, dataRoute: 'streamer-detail' }];
+  }
+  return [...names].sort().map((u) => ({ name: `public-profile-${u}`, path: `/streamer/${u}`, dataRoute: 'streamer-detail' }));
+}
 
 const SCREENSHOT_ROOT = path.join(__dirname, 'screenshots');
 // Vision copy width cap for full-page PNGs (see resize-png.js header).
@@ -111,11 +134,21 @@ async function ensureLoaded(page, expectedDataRoute) {
 }
 
 async function applyViewport(page, vp) {
-  // Native Playwright viewport so screenshots (viewport + fullPage) honor the
-  // target size. The older CDP Emulation.setDeviceMetricsOverride changed the
-  // CSS size but screenshots still used the context viewport (1280x720), so
-  // every *-viewport.png came out as a desktop-size crop.
+  // Both halves are required on a CDP-connected browser (browserless):
+  // 1) setViewportSize sizes Playwright's screenshots (viewport + fullPage).
+  // 2) Emulation.setDeviceMetricsOverride makes the CSS layout viewport really
+  //    narrow, so the <=768/<=640px media queries apply. With setViewportSize
+  //    alone the page keeps laying out at the window width (~800), so 'mobile'
+  //    captures were the DESKTOP layout squeezed into 375px; with CDP alone the
+  //    layout was right but screenshots stayed at the context viewport size.
   await page.setViewportSize({ width: vp.width, height: vp.height });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: vp.width,
+    height: vp.height,
+    deviceScaleFactor: 1,
+    mobile: vp.width <= 768,
+  });
 }
 
 async function saveArtifacts(baseDir, routeName, vpName, page) {
@@ -168,7 +201,7 @@ function pruneSessions() {
     process.exit(1);
   }
 
-  const wardenRoutes = await discoverWardenRoutes();
+  const [wardenRoutes, profileRoutes] = await Promise.all([discoverWardenRoutes(), discoverPublicProfiles()]);
   // Admin per-streamer detail (/warden/streamers/:username) is a dynamic route
   // the manifest can't express - add it using a real tracked streamer so the
   // audit covers it too.
@@ -178,13 +211,13 @@ function pruneSessions() {
     dataRoute: 'warden-streamer-detail',
     requireAuth: true,
   });
-  let routes = [...CORE_ROUTES, ...wardenRoutes];
+  let routes = [...CORE_ROUTES, ...profileRoutes, ...wardenRoutes];
 
   const targetArg = process.argv[2];
   if (targetArg) {
     routes = routes.filter((r) => r.name === targetArg);
     if (!routes.length) {
-      console.error(`❌ Unknown route "${targetArg}". Options: ${['home', 'public-profile', ...wardenRoutes.map((r) => r.name)].join(', ')}`);
+      console.error(`❌ Unknown route "${targetArg}". Options: ${[...routes.map((r) => r.name)].join(', ')}`);
       process.exit(1);
     }
     console.log(`🎯 Targeted audit: ${targetArg}`);
