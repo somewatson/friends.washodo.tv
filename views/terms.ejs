@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+    <style>
+        /* Legal pages share the public-site design tokens (light "rice paper"
+           theme, serif headlines, pink secondary accent). */
+        .legal-container {
+            max-width: 780px;
+            margin: 0 auto;
+            padding: var(--spacing-xl) var(--spacing-gutter);
+        }
+        .legal-container h1 {
+            font-size: var(--fs-headline-lg);
+            margin-bottom: var(--spacing-sm);
+        }
+        .legal-container h2 {
+            font-size: var(--fs-headline-md);
+            margin-top: var(--spacing-xl);
+            margin-bottom: var(--spacing-sm);
+        }
+        .legal-container p,
+        .legal-container li {
+            font-size: var(--fs-body-md);
+            color: var(--color-on-surface-variant);
+            line-height: 1.7;
+            margin-bottom: var(--spacing-sm);
+        }
+        .legal-container ol {
+            list-style: decimal;
+            padding-left: var(--spacing-lg);
+        }
+        .legal-container a {
+            color: var(--color-secondary);
+            font-weight: 600;
+        }
+        .legal-container a:hover {
+            text-decoration: underline;
+        }
+        .legal-meta {
+            color: var(--color-outline);
+            font-size: var(--fs-label-md);
+            margin-bottom: var(--spacing-xl);
+        }
+        .legal-note {
+            background: var(--color-surface-container);
+            border-left: 3px solid var(--color-secondary);
+            border-radius: 8px;
+            padding: var(--spacing-md) var(--spacing-lg);
+            margin: var(--spacing-lg) 0;
+        }
+        .back-to-home {
+            display: inline-block;
+            color: var(--color-on-surface-variant);
+            font-weight: 600;
+            font-size: var(--fs-label-md);
+            margin-bottom: var(--spacing-md);
+        }
+        .back-to-home:hover {
+            color: var(--color-secondary);
+        }
+    </style>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <div class="legal-container">
+            <a href="/" class="back-to-home">← Back to home</a>
+            <h1>Terms of Service</h1>
+            <p class="legal-meta">Last updated: December 4, 2026 · Applies to the <strong>Washodo Ward</strong> bot and friends.washodo.tv</p>
+
+            <p>These terms govern your use of the <strong>Washodo Ward</strong> bot on Discord and Mattermost, and the <strong>friends.washodo.tv</strong> website. By adding the bot to a server, using its commands, or browsing the site, you agree to these terms.</p>
+
+            <h2>1. The service</h2>
+            <p>Washodo Ward is a community project operated by <strong>Some Watson</strong> (<a href="https://somewatson.com" target="_blank">somewatson.com</a>) for the <strong>Washodo</strong> community (<a href="https://washodo.tv" target="_blank">washodo.tv</a>). It posts live-stream notifications to servers you configure, answers bot-directed commands (see <code>!help</code>), and powers the public status site and activity feed.</p>
+
+            <h2>2. Using the bot</h2>
+            <ul>
+                <li>Add the bot only to servers where you have permission to do so.</li>
+                <li>Use commands for their intended purpose — checking stream status, schedules, and server configuration.</li>
+                <li>Don't abuse the bot: no spamming commands, attempting to bypass rate limits, exploiting bugs, or using it to harass others.</li>
+                <li>Don't misrepresent the bot or imply it is affiliated with Discord, Twitch, or YouTube.</li>
+            </ul>
+
+            <h2>3. Third-party services</h2>
+            <p>The bot and site rely on <strong>Discord</strong>, <strong>Twitch</strong>, and <strong>YouTube</strong>. Your use of those platforms is governed by their own terms:</p>
+            <ul>
+                <li><a href="https://discord.com/terms" target="_blank">Discord Terms of Service</a></li>
+                <li><a href="https://discord.com/developers/docs/policies-and-agreements/developer-terms-of-service" target="_blank">Discord Developer Terms of Service</a></li>
+                <li><a href="https://www.twitch.tv/p/en/legal/terms-of-service/" target="_blank">Twitch Terms of Service</a></li>
+                <li><a href="https://www.youtube.com/t/terms" target="_blank">YouTube Terms of Service</a></li>
+            </ul>
+            <p>We are not responsible for the availability or behaviour of those services.</p>
+
+            <h2>4. No warranty</h2>
+            <p>The bot and site are provided <strong>"as is"</strong> and <strong>"as available"</strong>, without warranties of any kind. We make no guarantee that notifications are always timely or accurate — Twitch and YouTube APIs can be delayed or unavailable.</p>
+
+            <h2>5. Limitation of liability</h2>
+            <p>To the maximum extent permitted by law, the operator is not liable for any indirect, incidental, special, or consequential damages arising from your use of the bot or site — including missed notifications, downtime, or data you chose to share with the bot. This does not affect rights you cannot waive under applicable law.</p>
+
+            <h2>6. Intellectual property</h2>
+            <p>The bot and site source code are open source (<a href="https://github.com/SomeWatson/friends.washodo.tv" target="_blank">GitHub</a>). The Washodo brand, site design, and community content belong to their respective owners. Streamer profiles on the site display publicly available information about those streamers; if a profile is yours and you'd like it changed or removed, contact us (see section 8).</p>
+
+            <h2>7. Privacy</h2>
+            <p>How we handle your data is described in our <a href="/privacy">Privacy Policy</a>, which is part of these terms.</p>
+
+            <h2>8. Changes &amp; termination</h2>
+            <p>We may update these terms or discontinue the service at any time. Changes are announced by updating the date on this page; continued use after a change means you accept it. You can stop using the bot at any time by removing it from your server.</p>
+
+            <div class="legal-note">
+                <strong>Questions?</strong> Open an issue on <a href="https://github.com/SomeWatson/friends.washodo.tv/issues" target="_blank">GitHub</a>. See also our <a href="/privacy">Privacy Policy</a>.
+            </div>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

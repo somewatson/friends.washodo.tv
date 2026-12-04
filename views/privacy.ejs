@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+    <style>
+        /* Legal pages share the public-site design tokens (light "rice paper"
+           theme, serif headlines, pink secondary accent). */
+        .legal-container {
+            max-width: 780px;
+            margin: 0 auto;
+            padding: var(--spacing-xl) var(--spacing-gutter);
+        }
+        .legal-container h1 {
+            font-size: var(--fs-headline-lg);
+            margin-bottom: var(--spacing-sm);
+        }
+        .legal-container h2 {
+            font-size: var(--fs-headline-md);
+            margin-top: var(--spacing-xl);
+            margin-bottom: var(--spacing-sm);
+        }
+        .legal-container h3 {
+            font-family: var(--font-body);
+            font-weight: 700;
+            margin-top: var(--spacing-lg);
+            margin-bottom: var(--spacing-xs);
+        }
+        .legal-container p,
+        .legal-container li {
+            font-size: var(--fs-body-md);
+            color: var(--color-on-surface-variant);
+            line-height: 1.7;
+            margin-bottom: var(--spacing-sm);
+        }
+        .legal-container ul {
+            list-style: disc;
+            padding-left: var(--spacing-lg);
+        }
+        .legal-container a {
+            color: var(--color-secondary);
+            font-weight: 600;
+        }
+        .legal-container a:hover {
+            text-decoration: underline;
+        }
+        .legal-meta {
+            color: var(--color-outline);
+            font-size: var(--fs-label-md);
+            margin-bottom: var(--spacing-xl);
+        }
+        .legal-note {
+            background: var(--color-surface-container);
+            border-left: 3px solid var(--color-secondary);
+            border-radius: 8px;
+            padding: var(--spacing-md) var(--spacing-lg);
+            margin: var(--spacing-lg) 0;
+        }
+        .back-to-home {
+            display: inline-block;
+            color: var(--color-on-surface-variant);
+            font-weight: 600;
+            font-size: var(--fs-label-md);
+            margin-bottom: var(--spacing-md);
+        }
+        .back-to-home:hover {
+            color: var(--color-secondary);
+        }
+    </style>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <div class="legal-container">
+            <a href="/" class="back-to-home">← Back to home</a>
+            <h1>Privacy Policy</h1>
+            <p class="legal-meta">Last updated: December 4, 2026 · Applies to the <strong>Washodo Ward</strong> bot and friends.washodo.tv</p>
+
+            <p>This policy explains what information the <strong>Washodo Ward</strong> bot (Discord &amp; Mattermost) and the <strong>friends.washodo.tv</strong> website collect, why, and how you can have it removed. It applies whenever you interact with the bot or browse the status site.</p>
+
+            <h2>Who operates this</h2>
+            <p>Washodo Ward is a small community project run by <strong>Some Watson</strong> (<a href="https://somewatson.com" target="_blank">somewatson.com</a>) for the <strong>Washodo</strong> community (<a href="https://washodo.tv" target="_blank">washodo.tv</a>). The source code is public on <a href="https://github.com/SomeWatson/friends.washodo.tv" target="_blank">GitHub</a>.</p>
+
+            <h2>What the bot collects and why</h2>
+            <p>Washodo Ward is designed to be unobtrusive. It does <strong>not</strong> read or store general conversation. It only ever looks at messages that are addressed to it — a command such as <code>!streamers</code>, a direct mention of the bot, or a short greeting like <code>hello</code> — and it replies only to those.</p>
+
+            <h3>Server &amp; channel configuration (Discord)</h3>
+            <p>When a server adds the bot, we store the server (guild) ID and the notification channel ID so live alerts can be posted there. If the channel was created with <code>!setup</code>, we also store the Discord user ID of the person who requested it. Guild and channel names are kept as readable labels. This is the minimum needed for the bot to function.</p>
+
+            <h3>Server &amp; channel configuration (Mattermost)</h3>
+            <p>If a Mattermost target is configured by the operator, we store the webhook URL and the channel ID/name that alerts should be posted to.</p>
+
+            <h3>Interaction logs (Discord &amp; Mattermost)</h3>
+            <p>When the bot is addressed, we log a short record for audit and troubleshooting: your display name, the server and channel name, the message, and the command used. The operator's admin panel can display these logs. Again — conversation that does not address the bot is never read, logged, or stored; the bot ignores it.</p>
+
+            <h3>Discord setup flow (OAuth)</h3>
+            <p>During the one-time "add bot" authorization flow, a temporary session record is kept to complete the handshake and is removed once it is no longer needed.</p>
+
+            <h2>What the website collects</h2>
+            <h3>Twitch &amp; YouTube public data</h3>
+            <p>The status site displays streamer usernames, profile pictures, stream titles, thumbnails, and follower/subscriber counts fetched from the public Twitch and YouTube APIs. This is publicly available information shown to make the site useful.</p>
+            <h3>Analytics</h3>
+            <p>The site runs a <strong>self-hosted Umami</strong> analytics instance (<a href="https://beancounter.somewatson.com" target="_blank">beancounter.somewatson.com</a>) owned by the operator. Umami is privacy-friendly: it sets no cookies, stores no personal identifiers, and only reports aggregate, anonymised information such as page views, referrer, device type, and approximate country. It cannot be used to identify you.</p>
+
+            <h2>What we do not collect</h2>
+            <ul>
+                <li>Message content from conversations that do not address the bot.</li>
+                <li>Anything typed in channels the bot is not configured for.</li>
+                <li>Any personal data for advertising, profiling, or resale.</li>
+            </ul>
+            <p>We do not sell or rent any data, and we do not share data with third parties other than the operator's own infrastructure needed to run the service.</p>
+
+            <h2>How data is used</h2>
+            <ul>
+                <li>To deliver the notifications you asked for — live alerts, uploads, and community announcements.</li>
+                <li>To respond to commands and show status on the site.</li>
+                <li>To troubleshoot and keep the service running.</li>
+                <li>To comply with <a href="https://discord.com/developers/docs/policies-and-agreements/developer-terms-of-service" target="_blank">Discord's Developer Terms of Service</a>, including the privacy obligations (GDPR, UK GDPR, LGPD, CCPA, and CPRA) that Discord requires of app developers.</li>
+            </ul>
+
+            <h2>Retention</h2>
+            <p>We keep configuration and logs only as long as they are needed:</p>
+            <ul>
+                <li><strong>Configuration:</strong> kept while the server or target is active, and removed when the server is removed, the bot is removed from the server, or the operator deletes the target.</li>
+                <li><strong>Logs:</strong> kept for audit and troubleshooting, and cleared when they are no longer needed.</li>
+            </ul>
+            <p>If you remove the bot from your server, its configuration is deactivated and stops being used.</p>
+
+            <h2>Your rights &amp; how to request deletion</h2>
+            <p>You can ask us at any time to tell you what we hold about you, correct it, or delete it:</p>
+            <ul>
+                <li><strong>Via GitHub:</strong> open an issue on <a href="https://github.com/SomeWatson/friends.washodo.tv/issues" target="_blank">friends.washodo.tv/issues</a>.</li>
+                <li><strong>Via the community:</strong> reach out through <a href="https://washodo.tv" target="_blank">washodo.tv</a> or <a href="https://somewatson.com" target="_blank">somewatson.com</a>.</li>
+            </ul>
+            <p>Requests are normally handled within 30 days. You can also simply remove the bot from your server at any time — its configuration then stops being used, and we can delete it permanently on request.</p>
+
+            <h2>Security</h2>
+            <ul>
+                <li>Data is stored in a SQLite database on the operator's own server; credentials live in server environment variables, never in the client or in public code.</li>
+                <li>All communication with Discord, Twitch, and YouTube uses HTTPS.</li>
+                <li>Bot automation respects Discord's API rate limits and retry/backoff policies to avoid abuse.</li>
+            </ul>
+
+            <h2>Changes to this policy</h2>
+            <p>If this policy changes, we'll update this page and the "Last updated" date above. Material changes are also noted in the bot's <code>!privacy</code> reply.</p>
+
+            <div class="legal-note">
+                <strong>Questions?</strong> Open an issue on <a href="https://github.com/SomeWatson/friends.washodo.tv/issues" target="_blank">GitHub</a>. See also our <a href="/terms">Terms of Service</a>.
+            </div>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

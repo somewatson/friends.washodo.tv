@@ -92,7 +92,7 @@ export class DiscordCommandHandler {
             }, { url: '/discord/chat' })
                 .catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
 
-            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'setup'];
+            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'setup', 'privacy'];
             let commandIndex = -1;
             let matchedKeyword = '';
 
@@ -136,7 +136,15 @@ export class DiscordCommandHandler {
 - \`!uptime <username>\`: How long a streamer has been live
 - \`!schedule\`: View the current stream schedule
 - \`!setup\`: Automatically create the announcement channel
+- \`!privacy\`: Bot privacy policy & terms
 - \`!help\`: Show this menu`);
+            } else if (command === '!privacy') {
+                const site = process.env.BASE_URL || 'https://friends.washodo.tv';
+                await message.reply(`🔒 **Privacy & Terms**
+• Privacy Policy: ${site}/privacy
+• Terms of Service: ${site}/terms
+
+Washodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`);
             } else if (command === '!status') {
                 const statusMessage = await buildStatusMessage(this.stateRepo, this.twitchClient);
                 await message.reply(statusMessage);

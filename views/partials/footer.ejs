@@ -6,6 +6,10 @@
         <span>Helping build the <a href="https://washodo.tv" target="_blank" class="footer-link">Washodo</a> community</span>
         <span>•</span>
         <a href="https://github.com/SomeWatson/friends.washodo.tv" target="_blank" class="footer-link">Source Code</a>
+        <span>•</span>
+        <a href="/privacy" class="footer-link">Privacy Policy</a>
+        <span>•</span>
+        <a href="/terms" class="footer-link">Terms of Service</a>
     </div>
 </footer>
 <script>
@@ -66,6 +70,39 @@
         // Track Join Button clicks
         else if (target.classList.contains('join-button')) {
             window.trackSiteEvent('Join Click');
+        }
+        // Track Feed interactions: live-strip cards, and activity card clicks
+        // (watch on Twitch/YouTube, streamer name, avatar filter, @mentions).
+        else if (target.classList.contains('live-strip-card')) {
+            var liveName = target.getAttribute('href').split('/').pop();
+            window.trackSiteEvent('Feed Live Strip Click', { name: liveName });
+        }
+        else {
+            var feedCard = target.closest('.feed-card');
+            if (feedCard) {
+                var feedActor = feedCard.getAttribute('data-actor') || '';
+                var feedType = feedCard.getAttribute('data-event-type') || '';
+                var feedLink = target.closest('a');
+                var feedHref = feedLink ? (feedLink.href || '') : '';
+                if (feedLink && feedLink.classList.contains('feed-mention')) {
+                    window.trackSiteEvent('Feed Mention Click', { actor: feedActor, mention: feedLink.textContent.replace('@', '').trim() });
+                }
+                else if (feedLink && feedLink.classList.contains('feed-card-actor')) {
+                    window.trackSiteEvent('Feed Streamer Click', { actor: feedActor, type: feedType });
+                }
+                else if (feedLink && feedLink.classList.contains('feed-card-avatar')) {
+                    window.trackSiteEvent('Feed Actor Filter', { actor: feedActor, type: feedType });
+                }
+                else if (feedHref.indexOf('twitch.tv') !== -1) {
+                    window.trackSiteEvent('Feed Watch Click', { actor: feedActor, type: feedType, platform: 'twitch' });
+                }
+                else if (feedHref.indexOf('youtube.com') !== -1 || feedHref.indexOf('youtu.be') !== -1) {
+                    window.trackSiteEvent('Feed Watch Click', { actor: feedActor, type: feedType, platform: 'youtube' });
+                }
+                else if (feedLink && (feedLink.classList.contains('feed-card-title') || feedLink.classList.contains('feed-card-media'))) {
+                    window.trackSiteEvent('Feed Link Click', { actor: feedActor, type: feedType });
+                }
+            }
         }
     });
 </script>

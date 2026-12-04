@@ -13,6 +13,8 @@ import { createWardenRouter } from './routes/warden.routes';
 import { fetchLinkMetadata } from './services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 import { FeedEvent, FeedEventType } from './feedRepository';
+import { linkifyMentions } from './utils/feedText';
+import { buildFeedRss, RssFeedItem } from './utils/feedRss';
 
 dotenv.config();
 
@@ -34,7 +36,7 @@ function relativeTime(iso: string): string {
 // count, newest upload, latest shorts). Keeps profile renders from hammering the YouTube API.
 const ytProfileCache = new Map<string, { at: number, details: any, data: { latest: any, shorts: any[] } }>();
 
-const FEED_TYPES = new Set<FeedEventType>(['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone']);
+const FEED_TYPES = new Set<FeedEventType>(['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post']);
 
 /** Parse a comma-separated `type=` query param into valid feed event types. */
 function parseFeedTypes(raw: string | undefined): FeedEventType[] | undefined {
@@ -75,8 +77,15 @@ function decorateFeedItem(item: FeedEvent, profilePic?: string): any {
         occurredAt: item.occurredAt,
         relative: relativeTime(item.occurredAt),
         day: dayLabel(item.occurredAt),
-        displayName: String(payload.display_name || payload.channel_name || item.actor),
+        displayName: item.type === 'admin_post'
+            ? String(payload.author || 'Washodo Ward')
+            : String(payload.display_name || payload.channel_name || item.actor),
         profilePic: profilePic || String(payload.profile_image_url || ''),
+        // Admin-post body with validated @mentions rendered as profile links
+        // (safe HTML; the text itself is fully escaped).
+        textHtml: item.type === 'admin_post'
+            ? linkifyMentions(payload.text as string, (payload.mentions as string[]) || [])
+            : undefined,
         payload,
         thumb: (item.type === 'twitch_live' || item.type === 'twitch_offline')
             ? twitchThumb(payload.thumbnail as string)
@@ -147,6 +156,9 @@ export class ApiServer {
                 '/mattermost/webhook',
                 '/api/discord/invite',
                 '/feed',
+                '/feed.xml',
+                '/privacy',
+                '/terms',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -657,13 +669,16 @@ export class ApiServer {
                 const profilePic = (actor: string) =>
                     userMap[String(actor).toLowerCase()] || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(actor)}`;
 
-                // A shareable ?type= filter renders server-side too, so a deep
-                // link never flashes the unfiltered feed before the client JS runs.
+                // A shareable ?type= / ?actor= filter renders server-side too, so
+                // a deep link never flashes the unfiltered feed before the JS runs.
                 const activeFilter = parseFeedTypes(typeof req.query.type === 'string' ? req.query.type : undefined);
+                const activeActors = typeof req.query.actor === 'string'
+                    ? req.query.actor.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+                    : undefined;
 
                 const feedRepo = (this.mainApp as any)?.feedRepo;
                 const { items, nextBefore } = feedRepo?.getFeed
-                    ? await feedRepo.getFeed({ limit: 30, types: activeFilter })
+                    ? await feedRepo.getFeed({ limit: 30, types: activeFilter, actors: activeActors })
                     : { items: [], nextBefore: null };
 
                 // Date-group the timeline ("Today" / "Yesterday" / date).
@@ -675,6 +690,21 @@ export class ApiServer {
                     if (last && last.label === label) last.items.push(item);
                     else groups.push({ label, items: [item] });
                 }
+
+                // Pinned admin posts always sit above the timeline.
+                let pinnedItems: any[] = [];
+                if (feedRepo?.getFeed) {
+                    const pinned = await feedRepo.getFeed({ types: ['admin_post'], pinnedOnly: true, limit: 10 });
+                    pinnedItems = pinned.items.map((raw: any) => decorateFeedItem(raw, profilePic(raw.actor)));
+                }
+
+                // Active community broadcasts (configured on /warden/broadcasts)
+                // surface as a "Community" strip under the live-now row.
+                let community: { text: string }[] = [];
+                try {
+                    const anns = await this.stateRepo.getAnnouncements();
+                    community = (anns || []).filter((a: any) => a.is_active).map((a: any) => ({ text: String(a.text || '') }));
+                } catch { community = []; }
 
                 const liveNow = liveList.map((s: any) => ({
                     user_login: s.user_login,
@@ -692,6 +722,10 @@ export class ApiServer {
                     bodyAttrs: ' data-loaded="true" data-route="feed"',
                     activeNav: 'feed',
                     activeFilter: activeFilter?.join(',') || '',
+                    activeActor: activeActors?.join(',') || '',
+                    feedAvatars: userMap,
+                    pinnedItems,
+                    community,
                     liveNow,
                     groups,
                     nextBefore,
@@ -710,7 +744,8 @@ export class ApiServer {
         });
 
         // JSON feed endpoint: cursor-paginated, filterable, used by the client
-        // for "Load more" and the auto-refresh poll.
+        // for "Load more" and the auto-refresh poll. With ?live=1 it also
+        // returns the current live-now strip so the page can refresh it.
         this.app.get('/api/feed', async (req, res) => {
             try {
                 const feedRepo = (this.mainApp as any)?.feedRepo;
@@ -721,11 +756,32 @@ export class ApiServer {
                 const beforeId = req.query.before ? Number(req.query.before) : undefined;
                 const types = parseFeedTypes(typeof req.query.type === 'string' ? req.query.type : undefined);
                 const actors = typeof req.query.actor === 'string'
-                    ? req.query.actor.split(',').map(s => s.trim()).filter(Boolean)
+                    ? req.query.actor.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
                     : undefined;
 
                 const { items, nextBefore } = await feedRepo.getFeed({ limit, beforeId, types, actors });
-                res.json({ items: (items as FeedEvent[]).map((i) => decorateFeedItem(i)), nextBefore });
+
+                const payload: any = { items: (items as FeedEvent[]).map((i) => decorateFeedItem(i)), nextBefore };
+                if (req.query.live === '1') {
+                    try {
+                        const members = await this.stateRepo.getEntitiesByCategory('member');
+                        const friends = await this.stateRepo.getEntitiesByCategory('friend');
+                        const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
+                        const shown = [...members, ...friends, ...alwaysOn].filter((s: any) => s.show_on_page);
+                        const usernames = [...new Set(shown.map((s: any) => String(s.username).toLowerCase()).filter(Boolean))];
+                        const liveList = await this.twitch.getLiveStreamers(usernames);
+                        payload.liveNow = liveList.map((s: any) => ({
+                            user_login: s.user_login,
+                            displayName: s.displayName || s.user_login,
+                            title: s.title || 'Live now',
+                            profile_image_url: s.profile_image_url || '',
+                            thumb: twitchThumb(s.thumbnail_url),
+                        }));
+                    } catch {
+                        payload.liveNow = [];
+                    }
+                }
+                res.json(payload);
             } catch (error: any) {
                 Logger.error('Feed API', `Error serving /api/feed. | Context: ${error?.message}`, error);
                 res.status(500).json({ error: 'Failed to load feed' });
@@ -740,6 +796,66 @@ export class ApiServer {
             } catch (error: any) {
                 Logger.error('Discord Setup', 'Error generating invite link:', error.message);
                 res.status(500).json({ error: error.message });
+            }
+        });
+
+        // RSS 2.0 mirror of the activity feed (no auth; RSS readers only).
+        this.app.get('/feed.xml', async (req, res) => {
+            try {
+                const feedRepo = (this.mainApp as any)?.feedRepo;
+                const { items } = feedRepo?.getFeed ? await feedRepo.getFeed({ limit: 20 }) : { items: [] };
+                const base = process.env.BASE_URL || 'https://friends.washodo.tv';
+
+                const rssItems: RssFeedItem[] = (items as FeedEvent[]).map((it) => {
+                    const p = it.payload || {};
+                    const actor = it.actor;
+                    let title: string;
+                    let link: string;
+                    let desc = '';
+                    switch (it.type) {
+                        case 'twitch_live':
+                            title = `${actor} is live on Twitch`;
+                            link = `https://twitch.tv/${actor}`;
+                            desc = [String(p.title || ''), p.game ? `Playing ${p.game}` : '', Number(p.viewer_count) > 0 ? `${Number(p.viewer_count)} viewers` : ''].filter(Boolean).join(' · ');
+                            break;
+                        case 'twitch_offline':
+                            title = `${actor} ended their stream`;
+                            link = `${base}/streamer/${actor}`;
+                            desc = Number(p.duration_seconds) ? `Streamed for ${Math.floor(Number(p.duration_seconds) / 3600)}h ${Math.floor((Number(p.duration_seconds) % 3600) / 60)}m` : '';
+                            break;
+                        case 'youtube_live':
+                        case 'youtube_upload':
+                            title = `${actor} ${p.is_live ? 'went live' : 'posted'} on YouTube: ${String(p.title || '')}`;
+                            link = String(p.url || `${base}/streamer/${actor}`);
+                            desc = [String(p.channel_name || ''), p.is_short ? 'Short' : '', Number(p.view_count) > 0 ? `${Number(p.view_count)} views` : ''].filter(Boolean).join(' · ');
+                            break;
+                        case 'milestone':
+                            title = `${actor} reached ${Number(p.value || 0).toLocaleString()} ${p.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers'}`;
+                            link = `${base}/streamer/${actor}`;
+                            desc = '';
+                            break;
+                        case 'admin_post':
+                            title = `Washodo Ward: ${String(p.text || '').slice(0, 140)}`;
+                            link = String(p.url || `${base}/feed`);
+                            desc = '';
+                            break;
+                        default:
+                            title = `${actor}: ${it.type}`;
+                            link = `${base}/feed`;
+                    }
+                    return { title, link, description: desc, pubDate: it.occurredAt, guid: String(it.id) };
+                });
+
+                res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+                res.send(buildFeedRss({
+                    title: 'Washodo Friends — Activity Feed',
+                    link: `${base}/feed`,
+                    description: 'Streams, uploads, and milestones from the Washodo community.',
+                    items: rssItems,
+                }));
+            } catch (error: any) {
+                Logger.error('Feed RSS', `Error serving /feed.xml. | Context: ${error?.message}`, error);
+                res.status(500).send('Failed to generate feed');
             }
         });
 
@@ -804,6 +920,31 @@ export class ApiServer {
                 env: this.getEnv(),
                 ...this.umamiLocals(),
                 bodyAttrs: '',
+            });
+        });
+
+        // Legal pages (no auth — linked from the site footer and the bot's
+        // !privacy command; required by Discord's Developer ToS §5: a public,
+        // up-to-date privacy policy that is accessible from the Application).
+        this.app.get('/privacy', (req, res) => {
+            res.render('privacy', {
+                title: 'Privacy Policy | Washodo Ward',
+                description: 'How the Washodo Ward bot and friends.washodo.tv handle your data.',
+                env: this.getEnv(),
+                ...this.umamiLocals(),
+                bodyAttrs: ' data-loaded="true" data-route="privacy"',
+                activeNav: '',
+            });
+        });
+
+        this.app.get('/terms', (req, res) => {
+            res.render('terms', {
+                title: 'Terms of Service | Washodo Ward',
+                description: 'The terms that apply when you use the Washodo Ward bot and friends.washodo.tv.',
+                env: this.getEnv(),
+                ...this.umamiLocals(),
+                bodyAttrs: ' data-loaded="true" data-route="terms"',
+                activeNav: '',
             });
         });
 
