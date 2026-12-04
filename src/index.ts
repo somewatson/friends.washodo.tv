@@ -7,6 +7,7 @@ import { DiscordNotifier } from './services/discord.notifier';
 import { StateManager } from './services/state.manager';
 import { InteractiveReceiver } from './services/interactive.receiver';
 import { StreamerStateRepository } from './streamerStateRepository';
+import { FeedRepository } from './feedRepository';
 import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
 import { UmamiAnalytics } from './services/umami.service';
@@ -173,7 +174,8 @@ class WashodoWardApp {
         discordNotifier: DiscordNotifier, 
         twitchChatClient: TwitchChatClient,
         stateManager: StateManager,
-        stateRepo: StreamerStateRepository
+        stateRepo: StreamerStateRepository,
+        feedRepo?: FeedRepository
     ) {
         await Logger.info('STREAMER_CHECK', 'Starting streamer status check cycle...');
         Logger.info('STREAMER_CHECK', 'Checking streamers...');
@@ -190,9 +192,53 @@ class WashodoWardApp {
                 const username = entity.username;
                 const currentlyLive = liveUsernames.includes(username);
                 const previouslyLive = await stateManager.isLive(username);
+                const streamData = liveStreams.find((s: any) => s.user_login === username);
+                const justWentLive = currentlyLive && !previouslyLive;
+                const justWentOffline = !currentlyLive && previouslyLive;
+
+                // Feed events (go-live / go-offline). Non-critical: a feed failure
+                // must never break the status check or the notification pipeline.
+                if (justWentLive && streamData) {
+                    await Promise.resolve(feedRepo?.recordEvent?.({
+                        type: 'twitch_live',
+                        actor: username,
+                        payload: {
+                            title: streamData.title,
+                            game: streamData.game_name,
+                            thumbnail: streamData.thumbnail_url,
+                            viewer_count: streamData.viewer_count,
+                            started_at: streamData.started_at,
+                            profile_image_url: streamData.profile_image_url || '',
+                            display_name: streamData.displayName || streamData.user_login,
+                            category: entity.category,
+                        },
+                        occurredAt: streamData.started_at || new Date().toISOString(),
+                        dedupKey: String(streamData.id || streamData.started_at || ''),
+                    })).catch((err: any) => Logger.warn('FEED', `Twitch live feed event failed for ${username}. | Context: ${err?.message}`));
+                } else if (justWentOffline) {
+                    Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
+                    await stateManager.setLastNotificationTime(username, null);
+                    // Duration is derived from the recorded go-live event (the feed
+                    // is the source of truth for stream start times).
+                    const liveEvent = feedRepo ? await feedRepo.getLatestEvent(username, 'twitch_live').catch(() => null) : null;
+                    if (liveEvent) {
+                        const startedAt = new Date(liveEvent.occurredAt).getTime();
+                        const durationSeconds = Number.isFinite(startedAt) ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0;
+                        await Promise.resolve(feedRepo?.recordEvent?.({
+                            type: 'twitch_offline',
+                            actor: username,
+                            payload: {
+                                live_since: liveEvent.occurredAt,
+                                duration_seconds: durationSeconds,
+                                display_name: liveEvent.payload?.display_name || username,
+                            },
+                            occurredAt: new Date().toISOString(),
+                            dedupKey: liveEvent.occurredAt,
+                        })).catch((err: any) => Logger.warn('FEED', `Twitch offline feed event failed for ${username}. | Context: ${err?.message}`));
+                    }
+                }
 
                 if (currentlyLive && entity.notify_enabled) {
-                    const streamData = liveStreams.find((s: any) => s.user_login === username);
                     const isRecurring = !!previouslyLive;
                     
                     // Assemble announcements from DB
@@ -219,9 +265,6 @@ class WashodoWardApp {
                     if (process.env.DEBUG === 'true') {
                         Logger.debug('STREAMER_CHECK', `Streamer ${username} is live, but notifications are disabled.`);
                     }
-                } else if (!currentlyLive && previouslyLive) {
-                    Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
-                    await stateManager.setLastNotificationTime(username, null);
                 }
 
                 await stateManager.setLive(username, currentlyLive);
@@ -243,6 +286,11 @@ class WashodoWardApp {
             const ytRepo = new YouTubeStateRepository();
             await ytRepo.init();
 
+            // Initialize the activity Feed repository
+            const feedRepo = new FeedRepository();
+            await feedRepo.init();
+            (this as any).feedRepo = feedRepo;
+
             // Initialize Logger
             Logger.init();
             await Logger.info('BOOT', 'Application bootstrapping started...');
@@ -261,7 +309,7 @@ class WashodoWardApp {
             const twitchChatClient = new TwitchChatClient(stateRepo, twitchClient);
             
             // Initialize YouTube Notification Service
-            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, twitchChatClient);
+            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, twitchChatClient, feedRepo);
 
             // Store them for the API server/forced broadcast
             (this as any).mattermostNotifier = mattermostNotifier;
@@ -272,7 +320,7 @@ class WashodoWardApp {
             (this as any).twitchClient = twitchClient;
 
             // Metrics collector for aggregate reach analytics
-            const metricsCollector = new MetricsCollector(stateRepo, twitchClient, discordNotifier, ytRepo, new YouTubeClient());
+            const metricsCollector = new MetricsCollector(stateRepo, twitchClient, discordNotifier, ytRepo, new YouTubeClient(), feedRepo);
             (this as any).metricsCollector = metricsCollector;
 
             // Start Discord in the background so it doesn't block Mattermost/Twitch bootstrap
@@ -292,7 +340,7 @@ class WashodoWardApp {
 
             // Set up the cron job with the initialized services
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
-            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo));
+            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo));
             
             // Schedule YouTube check (env-configurable interval, default every 30 min)
             const ytCheckInterval = process.env.YOUTUBE_CHECK_INTERVAL || '*/30 * * * *';
@@ -311,7 +359,7 @@ class WashodoWardApp {
             // Schedule the daily YouTube digest (DB-configured cron, stored in UTC)
             await this.scheduleYoutubeDigest();
 
-            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo);
+            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo);
             
             // Initial YouTube check on startup
             await ytNotificationService.checkAllChannels();

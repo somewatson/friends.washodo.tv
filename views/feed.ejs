@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header', { activeNav }) %>
+
+    <main class="page-content">
+        <section class="hero-section">
+            <div class="hero-badge">Washodo Activity Feed</div>
+            <h1 class="hero-title">For You</h1>
+            <p class="hero-description">
+                A rolling feed of everything the Washodo community has been up to — live streams, new uploads, and milestones — all in one place.
+            </p>
+        </section>
+
+        <% if (liveNow && liveNow.length) { %>
+        <section class="feed-live-strip" aria-labelledby="feed-live-now-title">
+            <h2 class="feed-section-title" id="feed-live-now-title">Live now</h2>
+            <div class="live-strip-scroll">
+                <% liveNow.forEach(function (s) { %>
+                    <a class="live-strip-card" href="/streamer/<%= s.user_login %>">
+                        <span class="live-strip-avatar">
+                            <% if (s.profile_image_url) { %><img src="<%= s.profile_image_url %>" alt=""><% } %>
+                            <span class="live-strip-dot" aria-hidden="true"></span>
+                        </span>
+                        <span class="live-strip-name"><%= s.displayName %></span>
+                        <span class="live-strip-title"><%= s.title %></span>
+                    </a>
+                <% }) %>
+            </div>
+        </section>
+        <% } %>
+
+        <div class="feed-toolbar">
+            <div class="feed-filters" role="group" aria-label="Filter the feed">
+                <button type="button" class="feed-chip <%= activeFilter === '' ? 'active' : '' %>" data-feed-type="">All</button>
+                <button type="button" class="feed-chip <%= activeFilter === 'twitch_live,youtube_live' ? 'active' : '' %>" data-feed-type="twitch_live,youtube_live">Live</button>
+                <button type="button" class="feed-chip <%= activeFilter === 'youtube_upload' ? 'active' : '' %>" data-feed-type="youtube_upload">Videos</button>
+                <button type="button" class="feed-chip <%= activeFilter === 'milestone' ? 'active' : '' %>" data-feed-type="milestone">Milestones</button>
+            </div>
+            <span class="feed-hint">New items appear automatically.</span>
+        </div>
+
+        <section class="feed-timeline" id="feed-timeline" aria-live="polite">
+            <% if (groups && groups.length) { %>
+                <% groups.forEach(function (group) { %>
+                    <div class="feed-day" data-day="<%= group.label %>">
+                        <div class="feed-day-label"><%= group.label %></div>
+                        <div class="feed-day-items">
+                            <% group.items.forEach(function (item) { %>
+                                <%- include('partials/event-card', { item }) %>
+                            <% }) %>
+                        </div>
+                    </div>
+                <% }) %>
+            <% } else { %>
+                <p class="feed-empty">No activity yet — new streams, uploads, and milestones will show up here as they happen.</p>
+            <% } %>
+        </section>
+
+        <div class="feed-more">
+            <button type="button" id="feed-load-more" class="btn-outline-primary" data-next-before="<%= nextBefore || '' %>" <%= nextBefore ? '' : 'disabled' %>>Load more</button>
+            <span id="feed-load-status" class="feed-load-status" role="status"></span>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+    <script src="/js/feed.js" defer></script>
+</body>
+</html>

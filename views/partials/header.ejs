@@ -2,7 +2,8 @@
     <div class="header-container">
         <a class="logo" href="/">Washodo Friends</a>
         <nav class="main-nav">
-            <a href="/" class="active">Status</a>
+            <a href="/" class="<%= (typeof activeNav === 'undefined' || activeNav === 'status') ? 'active' : '' %>">Status</a>
+            <a href="/feed" class="<%= (typeof activeNav !== 'undefined' && activeNav === 'feed') ? 'active' : '' %>">Feed</a>
         </nav>
         <a class="btn-primary" href="/discord-setup">Add Bot to Discord</a>
     </div>

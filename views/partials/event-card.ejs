@@ -1,0 +1,80 @@
+<%
+    const type = item.type;
+    const payload = item.payload || {};
+    const isLive = type === 'twitch_live';
+    const isOffline = type === 'twitch_offline';
+    const isYtLive = type === 'youtube_live';
+    const isYtUpload = type === 'youtube_upload';
+    const isMilestone = type === 'milestone';
+
+    let badge = '';
+    let badgeMod = '';
+    if (isLive || isYtLive) { badge = 'LIVE'; badgeMod = 'feed-badge-live'; }
+    else if (isYtUpload) { badge = payload.is_short ? 'SHORT' : 'VIDEO'; badgeMod = 'feed-badge-yt'; }
+    else if (isMilestone) { badge = 'MILESTONE'; badgeMod = 'feed-badge-milestone'; }
+    else if (isOffline) { badge = 'ENDED'; badgeMod = 'feed-badge-off'; }
+
+    const viewCount = Number(payload.view_count) || 0;
+    const viewers = Number(payload.viewer_count) || 0;
+    const durationSeconds = Number(payload.duration_seconds) || 0;
+    const durationLabel = durationSeconds
+        ? Math.floor(durationSeconds / 3600) + 'h ' + String(Math.floor((durationSeconds % 3600) / 60)).padStart(2, '0') + 'm'
+        : '';
+
+    const avatar = item.profilePic || 'https://api.dicebear.com/7.x/bottts/svg?seed=' + encodeURIComponent(item.actor);
+    const profileHref = '/streamer/' + item.actor;
+%>
+<article class="feed-card" data-event-type="<%= type %>" data-event-id="<%= item.id %>">
+    <a class="feed-card-avatar" href="<%= profileHref %>" aria-label="<%= item.displayName %>">
+        <img src="<%= avatar %>" alt="" loading="lazy">
+    </a>
+
+    <div class="feed-card-body">
+        <div class="feed-card-head">
+            <a class="feed-card-actor" href="<%= profileHref %>"><%= item.displayName %></a>
+            <span class="feed-badge<%= badgeMod ? ' ' + badgeMod : '' %>"><%= badge %></span>
+            <span class="feed-card-time" title="<%= item.occurredAt %>"><%= item.relative %></span>
+        </div>
+
+        <% if (isLive) { %>
+            <div class="feed-card-text">
+                <a class="feed-card-title" href="https://twitch.tv/<%= item.actor %>" target="_blank" rel="noopener"><%= payload.title || ('Now streaming') %></a>
+                <div class="feed-card-meta">
+                    <% if (payload.game) { %><span class="feed-meta-game"><%= payload.game %></span><% } %>
+                    <% if (viewers > 0) { %><span><%= viewers.toLocaleString() %> viewers</span><% } %>
+                </div>
+            </div>
+            <% if (item.thumb) { %>
+            <a class="feed-card-media" href="https://twitch.tv/<%= item.actor %>" target="_blank" rel="noopener">
+                <img src="<%= item.thumb %>" alt="" loading="lazy">
+                <span class="feed-media-badge feed-media-badge-live">Watch on Twitch</span>
+            </a>
+            <% } %>
+        <% } else if (isYtLive || isYtUpload) { %>
+            <div class="feed-card-text">
+                <a class="feed-card-title" href="<%= payload.url %>" target="_blank" rel="noopener"><%= payload.title %></a>
+                <div class="feed-card-meta">
+                    <% if (payload.channel_name) { %><span><%= payload.channel_name %></span><% } %>
+                    <% if (viewCount > 0) { %><span><%= viewCount.toLocaleString() %> views</span><% } %>
+                </div>
+            </div>
+            <% if (item.thumb) { %>
+            <a class="feed-card-media" href="<%= payload.url %>" target="_blank" rel="noopener">
+                <img src="<%= item.thumb %>" alt="" loading="lazy">
+                <span class="feed-media-badge">Watch on YouTube</span>
+            </a>
+            <% } %>
+        <% } else if (isMilestone) { %>
+            <div class="feed-card-text">
+                <span class="feed-card-title">
+                    <%= item.displayName %> reached <b><%= Number(payload.value).toLocaleString() %></b>
+                    <%= payload.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers' %> 🏆
+                </span>
+            </div>
+        <% } else if (isOffline) { %>
+            <div class="feed-card-text">
+                <span class="feed-card-title">Ended stream<%= durationLabel ? ' · streamed for ' + durationLabel : '' %></span>
+            </div>
+        <% } %>
+    </div>
+</article>

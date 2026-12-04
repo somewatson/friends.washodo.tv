@@ -46,6 +46,7 @@ const VIEWPORTS = [
 
 const CORE_ROUTES = [
   { name: 'home', path: '/', dataRoute: 'status' },
+  { name: 'feed', path: '/feed', dataRoute: 'feed' },
 ];
 
 // Discover all publicly-tracked streamer profiles (members + friends + 247s)
@@ -321,6 +322,12 @@ function pruneSessions() {
     }
 
     for (const x of vps) if (!x.done) { failed += 1; }
+    // A route that failed on EVERY viewport used to just increment 'failed'
+    // and leave no directory - which is how warden-bot / warden-youtube
+    // slipped out of an earlier full audit undetected. Name it explicitly.
+    if (vps.length && vps.every((x) => !x.done)) {
+      console.log(`   ⚠️ ROUTE NOT CAPTURED AT ALL: ${route.name} (${route.path}) - all viewports failed; does the page exist/render?`);
+    }
   }
 
   if (browser) await browser.close().catch(() => {});

@@ -22,6 +22,7 @@ export class YouTubeNotificationService {
     private discordNotifier: DiscordNotifier;
     private mattermostNotifier: MattermostNotifier;
     private twitchChatClient: any;
+    private feedRepo: any;
 
     /** Safety cap: if more channels have news than this, the rest roll over to the next digest. */
     private static DIGEST_ITEM_CAP = 60;
@@ -30,12 +31,14 @@ export class YouTubeNotificationService {
         ytRepo: YouTubeStateRepository,
         discordNotifier: DiscordNotifier,
         mattermostNotifier: MattermostNotifier,
-        twitchChatClient?: any
+        twitchChatClient?: any,
+        feedRepo?: any
     ) {
         this.ytRepo = ytRepo;
         this.discordNotifier = discordNotifier;
         this.mattermostNotifier = mattermostNotifier;
         this.twitchChatClient = twitchChatClient;
+        this.feedRepo = feedRepo;
         this.ytClient = new YouTubeClient();
     }
 
@@ -74,6 +77,12 @@ export class YouTubeNotificationService {
             Logger.info('YOUTUBE', `No detectable uploads for ${channel.channel_name}; skipping.`);
             return { status: 'no-content' };
         }
+
+        // Feed event: ONE record per genuinely new upload/live (deduped by the
+        // video id, so re-scans are no-ops). This covers both the immediate-live
+        // path and the digest-candidate path. Non-critical: a feed failure must
+        // never block the scan/notification pipeline, so it is isolated.
+        await this.recordFeedEvent(channel, newest);
 
         // Lives alert immediately on `live` channels.
         if (newest.isLive && channel.notification_type === 'live') {
@@ -146,6 +155,35 @@ export class YouTubeNotificationService {
         await Promise.resolve(this.ytRepo.setDigestLastRun?.()).catch(() => {});
         Logger.info('YOUTUBE_DIGEST', `Digest complete: ${items.length} channel(s) included.`);
         return { sent: 1, totalItems: items.length };
+    }
+
+    /**
+     * Record a feed event for a new upload or live. Lives -> `youtube_live`,
+     * everything else -> `youtube_upload`. Fire-and-forget semantics: wrapped
+     * so a feed write failure is logged but never fails the channel scan.
+     */
+    private async recordFeedEvent(channel: any, video: any) {
+        if (!this.feedRepo?.recordEvent) return;
+        try {
+            await this.feedRepo.recordEvent({
+                type: video.isLive ? 'youtube_live' : 'youtube_upload',
+                actor: channel.streamer_id,
+                payload: {
+                    video_id: video.videoId,
+                    title: video.title || '',
+                    url: video.url || '',
+                    thumbnail: video.thumbnail || null,
+                    is_live: !!video.isLive,
+                    is_short: !!video.isShort,
+                    view_count: Number(video.viewCount) || 0,
+                    channel_name: channel.channel_name || '',
+                },
+                occurredAt: video.publishedAt || undefined,
+                dedupKey: video.videoId,
+            });
+        } catch (err: any) {
+            Logger.warn('YOUTUBE', `Feed event failed for ${channel.channel_name}. | Context: ${err?.message}`);
+        }
     }
 
     private async notifyNewVideo(channel: any, video: any) {

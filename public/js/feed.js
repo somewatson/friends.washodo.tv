@@ -1,0 +1,281 @@
+/* Activity Feed ("For You") — filter chips, load-more, and auto-refresh.
+   The page is server-rendered; this script only enhances it:
+   1. Filter chips re-request /api/feed with a type filter and rebuild the list.
+   2. "Load more" appends the next cursor page into the correct day groups.
+   3. A light poll prepends new items without disturbing scroll position. */
+(function () {
+    'use strict';
+
+    var timeline = document.getElementById('feed-timeline');
+    var loadMoreBtn = document.getElementById('feed-load-more');
+    var loadStatus = document.getElementById('feed-load-status');
+    var chips = Array.prototype.slice.call(document.querySelectorAll('.feed-chip'));
+
+    if (!timeline || !loadMoreBtn) return;
+
+    var state = {
+        type: '',
+        nextBefore: loadMoreBtn.getAttribute('data-next-before') || null,
+        busy: false,
+    };
+
+    function apiUrl(params) {
+        var q = new URLSearchParams();
+        Object.keys(params).forEach(function (k) {
+            if (params[k] !== null && params[k] !== undefined && params[k] !== '') q.set(k, params[k]);
+        });
+        return '/api/feed?' + q.toString();
+    }
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    function fallbackAvatar(actor) {
+        return 'https://api.dicebear.com/7.x/bottts/svg?seed=' + encodeURIComponent(actor || 'x');
+    }
+
+    function badgeFor(item) {
+        var type = item.type;
+        if (type === 'twitch_live' || type === 'youtube_live') return ['LIVE', 'feed-badge-live'];
+        if (type === 'youtube_upload') return [item.payload.is_short ? 'SHORT' : 'VIDEO', 'feed-badge-yt'];
+        if (type === 'milestone') return ['MILESTONE', 'feed-badge-milestone'];
+        if (type === 'twitch_offline') return ['ENDED', 'feed-badge-off'];
+        return ['', ''];
+    }
+
+    function durationLabel(seconds) {
+        var s = Number(seconds) || 0;
+        if (!s) return '';
+        var h = Math.floor(s / 3600);
+        var m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        return h + 'h ' + m + 'm';
+    }
+
+    function cardHtml(item) {
+        var type = item.type;
+        var p = item.payload || {};
+        var badge = badgeFor(item);
+        var avatar = item.profilePic || fallbackAvatar(item.actor);
+        var profileHref = '/streamer/' + esc(item.actor);
+        var body = '';
+
+        if (type === 'twitch_live') {
+            var viewers = Number(p.viewer_count) || 0;
+            body =
+                '<div class="feed-card-text">' +
+                    '<a class="feed-card-title" href="https://twitch.tv/' + esc(item.actor) + '" target="_blank" rel="noopener">' + esc(p.title || 'Now streaming') + '</a>' +
+                    (p.game || viewers > 0
+                        ? '<div class="feed-card-meta">' +
+                            (p.game ? '<span class="feed-meta-game">' + esc(p.game) + '</span>' : '') +
+                            (viewers > 0 ? '<span>' + viewers.toLocaleString() + ' viewers</span>' : '') +
+                          '</div>'
+                        : '') +
+                '</div>' +
+                (item.thumb
+                    ? '<a class="feed-card-media" href="https://twitch.tv/' + esc(item.actor) + '" target="_blank" rel="noopener">' +
+                        '<img src="' + esc(item.thumb) + '" alt="" loading="lazy">' +
+                        '<span class="feed-media-badge feed-media-badge-live">Watch on Twitch</span>' +
+                      '</a>'
+                    : '');
+        } else if (type === 'youtube_live' || type === 'youtube_upload') {
+            var views = Number(p.view_count) || 0;
+            body =
+                '<div class="feed-card-text">' +
+                    '<a class="feed-card-title" href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.title) + '</a>' +
+                    (p.channel_name || views > 0
+                        ? '<div class="feed-card-meta">' +
+                            (p.channel_name ? '<span>' + esc(p.channel_name) + '</span>' : '') +
+                            (views > 0 ? '<span>' + views.toLocaleString() + ' views</span>' : '') +
+                          '</div>'
+                        : '') +
+                '</div>' +
+                (item.thumb
+                    ? '<a class="feed-card-media" href="' + esc(p.url) + '" target="_blank" rel="noopener">' +
+                        '<img src="' + esc(item.thumb) + '" alt="" loading="lazy">' +
+                        '<span class="feed-media-badge">Watch on YouTube</span>' +
+                      '</a>'
+                    : '');
+        } else if (type === 'milestone') {
+            var value = Number(p.value) || 0;
+            body =
+                '<div class="feed-card-text">' +
+                    '<span class="feed-card-title">' + esc(item.displayName) + ' reached <b>' + value.toLocaleString() + '</b> ' +
+                    (p.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers') + ' 🏆</span>' +
+                '</div>';
+        } else if (type === 'twitch_offline') {
+            var dur = durationLabel(p.duration_seconds);
+            body =
+                '<div class="feed-card-text">' +
+                    '<span class="feed-card-title">Ended stream' + (dur ? ' · streamed for ' + dur : '') + '</span>' +
+                '</div>';
+        }
+
+        return (
+            '<article class="feed-card" data-event-type="' + esc(type) + '" data-event-id="' + Number(item.id) + '">' +
+                '<a class="feed-card-avatar" href="' + profileHref + '" aria-label="' + esc(item.displayName) + '">' +
+                    '<img src="' + esc(avatar) + '" alt="" loading="lazy">' +
+                '</a>' +
+                '<div class="feed-card-body">' +
+                    '<div class="feed-card-head">' +
+                        '<a class="feed-card-actor" href="' + profileHref + '">' + esc(item.displayName) + '</a>' +
+                        (badge[0] ? '<span class="feed-badge ' + badge[1] + '">' + badge[0] + '</span>' : '') +
+                        '<span class="feed-card-time" title="' + esc(item.occurredAt) + '">' + esc(item.relative) + '</span>' +
+                    '</div>' +
+                    body +
+                '</div>' +
+            '</article>'
+        );
+    }
+
+    function dayGroup(label, create) {
+        var existing = Array.prototype.filter.call(timeline.children, function (el) {
+            return el.classList.contains('feed-day') && el.getAttribute('data-day') === label;
+        })[0];
+        if (existing) return existing;
+        if (!create) return null;
+
+        var day = document.createElement('div');
+        day.className = 'feed-day';
+        day.setAttribute('data-day', label);
+        var heading = document.createElement('div');
+        heading.className = 'feed-day-label';
+        heading.textContent = label;
+        var items = document.createElement('div');
+        items.className = 'feed-day-items';
+        day.appendChild(heading);
+        day.appendChild(items);
+        return day;
+    }
+
+    function emptyState() {
+        var p = document.createElement('p');
+        p.className = 'feed-empty';
+        p.textContent = 'No activity here yet — new streams, uploads, and milestones will show up as they happen.';
+        return p;
+    }
+
+    function renderItems(items, prepend) {
+        items.forEach(function (item) {
+            var day = dayGroup(item.day, true);
+            var itemsWrap = day.querySelector('.feed-day-items');
+            var placeholder = timeline.querySelector('.feed-empty');
+            if (placeholder) placeholder.remove();
+
+            // Insert day groups in chronological order (newest day first).
+            if (!day.parentNode) {
+                var firstDay = timeline.querySelector('.feed-day');
+                if (prepend && firstDay) timeline.insertBefore(day, firstDay);
+                else timeline.appendChild(day);
+            }
+
+            var card = document.createElement('div');
+            card.innerHTML = cardHtml(item);
+            var node = card.firstElementChild;
+            if (prepend) itemsWrap.insertBefore(node, itemsWrap.firstChild);
+            else itemsWrap.appendChild(node);
+        });
+    }
+
+    function setStatus(text) {
+        if (loadStatus) loadStatus.textContent = text || '';
+    }
+
+    function setBusy(busy) {
+        state.busy = busy;
+        loadMoreBtn.disabled = busy || !state.nextBefore;
+    }
+
+    function fetchFeed(params) {
+        return fetch(apiUrl(params), { headers: { 'Accept': 'application/json' } })
+            .then(function (res) {
+                if (!res.ok) throw new Error('bad status ' + res.status);
+                return res.json();
+            });
+    }
+
+    function applyFilter(type) {
+        state.type = type || '';
+        setStatus('Loading…');
+        setBusy(true);
+        fetchFeed({ type: state.type, limit: 30 })
+            .then(function (data) {
+                timeline.innerHTML = '';
+                state.nextBefore = data.nextBefore || null;
+                if (data.items && data.items.length) renderItems(data.items, false);
+                else timeline.appendChild(emptyState());
+                setStatus('');
+            })
+            .catch(function () {
+                setStatus('Could not load the feed. Try again in a moment.');
+            })
+            .finally(function () {
+                setBusy(false);
+            });
+    }
+
+    function loadMore() {
+        if (state.busy || !state.nextBefore) return;
+        setBusy(true);
+        setStatus('Loading…');
+        fetchFeed({ type: state.type, limit: 30, before: state.nextBefore })
+            .then(function (data) {
+                state.nextBefore = data.nextBefore || null;
+                renderItems(data.items || [], false);
+                setStatus('');
+            })
+            .catch(function () {
+                setStatus('Could not load more. Try again in a moment.');
+            })
+            .finally(function () {
+                setBusy(false);
+            });
+    }
+
+    function autoRefresh() {
+        if (state.busy) return;
+        fetchFeed({ type: state.type, limit: 5 })
+            .then(function (data) {
+                var existing = {};
+                Array.prototype.forEach.call(timeline.querySelectorAll('.feed-card'), function (el) {
+                    existing[el.getAttribute('data-event-id')] = true;
+                });
+                var fresh = (data.items || []).filter(function (item) {
+                    return !existing[String(item.id)];
+                });
+                if (fresh.length) renderItems(fresh, true);
+            })
+            .catch(function () { /* silent: the next poll will retry */ });
+    }
+
+    // Wire up the UI
+    chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+            chips.forEach(function (c) { c.classList.remove('active'); });
+            chip.classList.add('active');
+            var type = chip.getAttribute('data-feed-type') || '';
+            var url = new URL(window.location.href);
+            if (type) url.searchParams.set('type', type);
+            else url.searchParams.delete('type');
+            window.history.replaceState(null, '', url.toString());
+            applyFilter(type);
+        });
+    });
+
+    // Sync with a shareable ?type= deep link. The server already rendered the
+    // matching list, so we only record the active filter for load-more/refresh.
+    var initialType = new URL(window.location.href).searchParams.get('type') || '';
+    if (initialType) {
+        state.type = initialType;
+        chips.forEach(function (c) {
+            c.classList.toggle('active', c.getAttribute('data-feed-type') === initialType);
+        });
+    }
+
+    loadMoreBtn.addEventListener('click', loadMore);
+
+    // Light auto-refresh: prepend new items every 60 seconds.
+    setInterval(autoRefresh, 60000);
+})();

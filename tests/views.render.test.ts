@@ -54,6 +54,40 @@ describe('EJS views render without error', () => {
         expect(html).toContain('detail-username');
     });
 
+    it('feed.ejs', async () => {
+        const html = await render('feed.ejs', {
+            ...base,
+            bodyAttrs: ' data-loaded="true" data-route="feed"',
+            activeNav: 'feed',
+            liveNow: [{ user_login: 'a', displayName: 'A', title: 'Live stream', profile_image_url: '', thumb: '' }],
+            groups: [
+                {
+                    label: 'Today',
+                    items: [
+                        {
+                            id: 1, type: 'twitch_live', actor: 'a', occurredAt: new Date().toISOString(), relative: '2h ago',
+                            displayName: 'A', profilePic: '', thumb: '',
+                            payload: { title: 'Evening stream', game: 'RPG', viewer_count: 12, thumbnail: null },
+                        },
+                        {
+                            id: 2, type: 'milestone', actor: 'b', occurredAt: new Date().toISOString(), relative: '3h ago',
+                            displayName: 'B', profilePic: '', thumb: '',
+                            payload: { source: 'twitch', value: 1000 },
+                        },
+                    ],
+                },
+            ],
+            nextBefore: 1,
+        });
+        expect(html).toContain('For You');
+        expect(html).toContain('data-route="feed"');
+        expect(html).toContain('Live now');
+        expect(html).toContain('feed-card');
+        expect(html).toContain('MILESTONE');
+        expect(html).toContain('Evening stream');
+        expect(html).toContain('/js/feed.js');
+    });
+
     it('discord-setup.ejs', async () => {
         const html = await render('discord-setup.ejs', { ...base, bodyAttrs: '' });
         expect(html).toContain('Authorize Washodo Ward');

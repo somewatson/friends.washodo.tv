@@ -53,7 +53,32 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     const getEnv = () => process.env.APP_ENV || 'development';
     const ytRepo = mainApp?.ytRepo;
+    const feedRepo = () => mainApp?.feedRepo;
     const wd = () => ({ stateRepo, twitch, mainApp, ytRepo });
+
+    const FEED_TYPES = ['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone'];
+    const parseAdminFeedTypes = (raw: string | undefined): string[] | undefined => {
+        if (!raw) return undefined;
+        const types = String(raw).split(',').map(s => s.trim()).filter(t => FEED_TYPES.includes(t));
+        return types.length ? types : undefined;
+    };
+
+    /** One-line human summary of a feed event for the moderation table. */
+    const feedSummary = (item: any): string => {
+        const p = item.payload || {};
+        const dur = (s: number) => s ? `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m` : '';
+        switch (item.type) {
+            case 'twitch_live': return p.title ? String(p.title) : 'Now streaming';
+            case 'twitch_offline': {
+                const label = dur(Number(p.duration_seconds) || 0);
+                return label ? `Ended stream · ${label}` : 'Ended stream';
+            }
+            case 'youtube_live': return `Live · ${p.title || 'YouTube live'}`;
+            case 'youtube_upload': return `${p.is_short ? 'Short' : 'Video'} · ${p.title || 'YouTube upload'}`;
+            case 'milestone': return `Reached ${Number(p.value || 0).toLocaleString()} ${p.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers'}`;
+            default: return String(item.type);
+        }
+    };
 
     const requireAuth = (fn: (req: any, res: any) => Promise<void> | void) =>
         (req: any, res: any) => {
@@ -216,6 +241,76 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             settings,
         });
     }));
+
+    // ----- feed moderation (delete / hide individual activity events) -----------
+
+    router.get('/warden/feed', requireAuth(async (req, res) => {
+        const repo = feedRepo();
+        let events: any[] = [];
+        let stats = { total: 0, hidden: 0, byType: {} as Record<string, number> };
+        let nextBefore: number | null = null;
+        if (repo?.getFeed) {
+            const before = req.query.before ? Number(req.query.before) : undefined;
+            const page = await repo.getFeed({ limit: 100, beforeId: before, includeHidden: true });
+            events = page.items.map((it: any) => ({
+                id: it.id, type: it.type, actor: it.actor,
+                occurredAt: it.occurredAt, hidden: it.hidden,
+                payload: it.payload, summary: feedSummary(it),
+            }));
+            nextBefore = page.nextBefore;
+            stats = (await repo.getStats?.()) || stats;
+        }
+        res.render('admin/feed', {
+            env: getEnv(), active: 'feed', pageTitle: 'Feed Moderation | Washodo Ward',
+            events, stats, nextBefore,
+            currentUrl: String(req.originalUrl || '/warden/feed'),
+        });
+    }));
+
+    router.get('/api/admin/feed', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.getFeed) return res.json({ items: [], nextBefore: null });
+            const limit = Math.min(Math.max(1, Number(req.query.limit) || 100), 200);
+            const beforeId = req.query.before ? Number(req.query.before) : undefined;
+            const types = parseAdminFeedTypes(typeof req.query.type === 'string' ? req.query.type : undefined);
+            const { items, nextBefore } = await repo.getFeed({ limit, beforeId, includeHidden: true, types });
+            res.json({ items, nextBefore, stats: await repo.getStats?.() });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to fetch feed events', details: error.message }); }
+    });
+
+    router.post('/api/admin/feed/:id/hide', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.setHidden) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const id = Number(req.params.id);
+            const body = req.body || {};
+            const hidden = body.hidden === true || body.hidden === 1 || body.hidden === 'true';
+            const changed = await repo.setHidden(id, hidden);
+            if (!changed) return res.status(404).json({ error: `Feed event ${id} not found` });
+            res.json({ success: true, hidden });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to update feed event', details: error.message }); }
+    });
+
+    router.delete('/api/admin/feed/:id', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.deleteEvent) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const id = Number(req.params.id);
+            const changed = await repo.deleteEvent(id);
+            if (!changed) return res.status(404).json({ error: `Feed event ${id} not found` });
+            res.json({ success: true });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to delete feed event', details: error.message }); }
+    });
+
+    router.post('/api/admin/feed/clear', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.clearAll) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const cleared = await repo.clearAll();
+            res.json({ success: true, cleared });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to clear feed', details: error.message }); }
+    });
 
     // Save the chat-rule settings from /warden/bot.
     router.post('/api/admin/bot/settings', async (req, res) => {

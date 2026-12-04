@@ -1236,3 +1236,351 @@ img {
         width: 100%;
     }
 }
+
+/* ============================================================
+   Activity Feed ("For You")
+   ============================================================ */
+
+/* Live-now strip */
+.feed-live-strip {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto var(--spacing-lg);
+}
+
+.feed-section-title {
+    font-size: var(--fs-headline-md);
+    margin-bottom: var(--spacing-md);
+}
+
+.live-strip-scroll {
+    display: flex;
+    gap: var(--spacing-md);
+    overflow-x: auto;
+    padding-bottom: var(--spacing-sm);
+    scroll-snap-type: x proximity;
+}
+
+.live-strip-card {
+    flex: 0 0 200px;
+    scroll-snap-align: start;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 12px;
+    padding: var(--spacing-md);
+    transition: all 0.3s ease;
+}
+
+.live-strip-card:hover {
+    transform: translateY(-3px);
+    border-color: var(--color-secondary);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 8%);
+}
+
+.live-strip-avatar {
+    position: relative;
+    width: 48px;
+    height: 48px;
+}
+
+.live-strip-avatar img {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.live-strip-dot {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ff4b4b;
+    border: 2px solid var(--color-surface);
+    animation: pulse-live 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse-live {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(255 75 75 / 40%); }
+    50% { box-shadow: 0 0 0 6px rgb(255 75 75 / 0%); }
+}
+
+.live-strip-name {
+    font-weight: 700;
+}
+
+.live-strip-title {
+    font-size: var(--fs-label-md);
+    color: var(--color-on-surface-variant);
+
+    /* One-line ellipsis: the 2-line clamp used to cut long stream titles
+       mid-word inside the compact strip cards. */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Toolbar / filters */
+.feed-toolbar {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto var(--spacing-md);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.feed-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.feed-chip {
+    font-family: var(--font-body);
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    color: var(--color-on-surface-variant);
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 100px;
+    padding: 6px 14px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.feed-chip:hover {
+    border-color: var(--color-secondary);
+    color: var(--color-secondary);
+}
+
+.feed-chip.active {
+    background: var(--color-secondary);
+    border-color: var(--color-secondary);
+    color: var(--color-on-secondary);
+}
+
+.feed-hint {
+    font-size: var(--fs-label-md);
+    color: var(--color-on-surface-variant);
+}
+
+/* Timeline */
+.feed-timeline {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto;
+}
+
+.feed-day {
+    margin-bottom: var(--spacing-lg);
+}
+
+.feed-day-label {
+    font-family: var(--font-headline);
+    font-weight: 600;
+    font-size: var(--fs-body-lg);
+    margin-bottom: var(--spacing-sm);
+    color: var(--color-on-surface-variant);
+}
+
+.feed-day-items {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+/* Event cards */
+.feed-card {
+    display: flex;
+    gap: var(--spacing-md);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 12px;
+    padding: var(--spacing-md);
+    transition: all 0.3s ease;
+}
+
+.feed-card:hover {
+    border-color: var(--color-secondary);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 6%);
+}
+
+.feed-card-avatar img {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--color-surface-variant);
+}
+
+.feed-card-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.feed-card-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.feed-card-actor {
+    font-weight: 700;
+}
+
+.feed-card-actor:hover {
+    color: var(--color-secondary);
+}
+
+.feed-badge {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    border-radius: 100px;
+    padding: 2px 8px;
+    background: var(--color-surface-variant);
+    color: var(--color-on-surface-variant);
+}
+
+.feed-badge-live {
+    background: #ff4b4b;
+    color: #fff;
+}
+
+.feed-badge-yt {
+    background: var(--color-error);
+    color: var(--color-on-error);
+}
+
+.feed-badge-milestone {
+    background: var(--color-secondary-fixed);
+    color: var(--color-on-secondary-container);
+}
+
+.feed-badge-off {
+    background: var(--color-surface-dim);
+    color: var(--color-on-surface-variant);
+}
+
+.feed-card-time {
+    margin-left: auto;
+    font-size: var(--fs-label-md);
+    color: var(--color-on-surface-variant);
+}
+
+.feed-card-text {
+    margin-top: var(--spacing-sm);
+}
+
+.feed-card-title {
+    font-weight: 600;
+    display: block;
+}
+
+a.feed-card-title:hover {
+    color: var(--color-secondary);
+}
+
+.feed-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    margin-top: 4px;
+    font-size: var(--fs-label-md);
+    color: var(--color-on-surface-variant);
+}
+
+.feed-meta-game {
+    font-weight: 600;
+}
+
+/* Media thumbnails inside cards */
+.feed-card-media {
+    position: relative;
+    display: block;
+    margin-top: var(--spacing-sm);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.feed-card-media img {
+    display: block;
+    width: 100%;
+    max-height: 260px;
+    object-fit: cover;
+}
+
+.feed-media-badge {
+    position: absolute;
+    left: var(--spacing-sm);
+    bottom: var(--spacing-sm);
+    font-size: 12px;
+    font-weight: 700;
+    background: rgb(0 0 0 / 70%);
+    color: #fff;
+    border-radius: 100px;
+    padding: 4px 10px;
+    backdrop-filter: blur(4px);
+}
+
+.feed-media-badge-live {
+    background: #ff4b4b;
+}
+
+/* Empty / load-more */
+.feed-empty {
+    color: var(--color-on-surface-variant);
+    text-align: center;
+    padding: var(--spacing-xl) var(--spacing-md);
+}
+
+.feed-more {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: var(--spacing-lg) auto var(--spacing-xl);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-md);
+}
+
+.feed-more .btn-outline-primary:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.feed-load-status {
+    font-size: var(--fs-label-md);
+    color: var(--color-on-surface-variant);
+}
+
+@media (width <= 620px) {
+    .feed-card {
+        padding: var(--spacing-sm);
+        gap: var(--spacing-sm);
+    }
+
+    .feed-card-avatar img {
+        width: 40px;
+        height: 40px;
+    }
+
+    .live-strip-card {
+        flex-basis: 160px;
+    }
+
+    .feed-toolbar {
+        justify-content: center;
+    }
+}
+

@@ -26,7 +26,8 @@ export class MetricsCollector {
         private twitch: TwitchClient,
         private discordNotifier: any,
         private ytRepo: YouTubeStateRepository,
-        private ytClient: YouTubeClient
+        private ytClient: YouTubeClient,
+        private feedRepo?: any
     ) {}
 
     private sleep(ms: number): Promise<void> {
@@ -124,6 +125,12 @@ export class MetricsCollector {
                 });
                 const total = Number(response.data?.total) || 0;
                 await this.stateRepo.saveReachMetric(`twitch:${login}`, 'twitch', 'followers', total);
+
+                // Milestone feed event (crossed 1,000 followers etc.). Non-critical.
+                await Promise.resolve(this.feedRepo?.recordMilestone?.(login, 'twitch', total)).catch((err: any) =>
+                    Logger.warn('MetricsCollector', `Twitch milestone check failed for ${login}. | Context: ${err?.message}`)
+                );
+
                 recorded++;
                 // Pace ourselves against Twitch's per-broadcaster rate limit.
                 await this.sleep(TWITCH_PACE_MS);
@@ -210,6 +217,12 @@ export class MetricsCollector {
             const id = String(channel.channel_id || '');
             const count = counts.get(id) ?? 0;
             await this.stateRepo.saveReachMetric(`youtube:${id}`, 'youtube', 'subscribers', count);
+
+            // Milestone feed event (crossed 1,000 subscribers etc.). Non-critical.
+            await Promise.resolve(this.feedRepo?.recordMilestone?.(channel.streamer_id, 'youtube', count)).catch((err: any) =>
+                Logger.warn('MetricsCollector', `YouTube milestone check failed for ${channel.streamer_id}. | Context: ${err?.message}`)
+            );
+
             recorded++;
         }
 

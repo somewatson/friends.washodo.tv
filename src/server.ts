@@ -12,6 +12,7 @@ import { createAnalyticsRouter } from './routes/analytics.routes';
 import { createWardenRouter } from './routes/warden.routes';
 import { fetchLinkMetadata } from './services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
+import { FeedEvent, FeedEventType } from './feedRepository';
 
 dotenv.config();
 
@@ -32,6 +33,56 @@ function relativeTime(iso: string): string {
 // Short-TTL cache for public-profile YouTube enrichment (description, video
 // count, newest upload, latest shorts). Keeps profile renders from hammering the YouTube API.
 const ytProfileCache = new Map<string, { at: number, details: any, data: { latest: any, shorts: any[] } }>();
+
+const FEED_TYPES = new Set<FeedEventType>(['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone']);
+
+/** Parse a comma-separated `type=` query param into valid feed event types. */
+function parseFeedTypes(raw: string | undefined): FeedEventType[] | undefined {
+    if (!raw) return undefined;
+    const types = String(raw).split(',').map(s => s.trim()).filter(t => FEED_TYPES.has(t as FeedEventType));
+    return types.length ? types as FeedEventType[] : undefined;
+}
+
+/** Resolve a Twitch thumbnail template ({width}x{height}) to a fixed card size. */
+function twitchThumb(url: string | null | undefined, w = 320, h = 180): string {
+    if (!url) return '';
+    return String(url).replace(/\{width\}/g, String(w)).replace(/\{height\}/g, String(h));
+}
+
+/** Date-group label for the feed timeline ("Today" / "Yesterday" / date). */
+function dayLabel(occurredAt: string): string {
+    const d = new Date(occurredAt);
+    const now = new Date();
+    const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / 86400000);
+    if (Number.isNaN(d.getTime())) return 'Earlier';
+    if (diffDays <= 0) return 'Today';
+    if (diffDays === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+    });
+}
+
+/** Shape a raw feed event for templates / the JSON API (relative time + thumbnail + day group). */
+function decorateFeedItem(item: FeedEvent, profilePic?: string): any {
+    const payload = item.payload || {};
+    return {
+        id: item.id,
+        type: item.type,
+        actor: item.actor,
+        occurredAt: item.occurredAt,
+        relative: relativeTime(item.occurredAt),
+        day: dayLabel(item.occurredAt),
+        displayName: String(payload.display_name || payload.channel_name || item.actor),
+        profilePic: profilePic || String(payload.profile_image_url || ''),
+        payload,
+        thumb: (item.type === 'twitch_live' || item.type === 'twitch_offline')
+            ? twitchThumb(payload.thumbnail as string)
+            : String(payload.thumbnail || ''),
+    };
+}
 
 export class ApiServer {
     private app = express();
@@ -55,6 +106,7 @@ export class ApiServer {
         'warden-mattermost': '/warden/mattermost',
         'warden-mattermost-logs': '/warden/mattermost-logs',
         'warden-broadcasts': '/warden/broadcasts',
+        'warden-feed': '/warden/feed',
         'warden-system': '/warden/system',
         'warden-logs': '/warden/logs',
         'warden-analytics': '/warden/analytics',
@@ -94,6 +146,7 @@ export class ApiServer {
                 '/discord-setup',
                 '/mattermost/webhook',
                 '/api/discord/invite',
+                '/feed',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -103,6 +156,7 @@ export class ApiServer {
                 '/api/streamers',
                 '/api/thumbnail/',
                 '/api/analytics',
+                '/api/feed',
                 '/warden/',
                 '/api/discord/callback',
                 '/admin',
@@ -578,6 +632,103 @@ export class ApiServer {
                     ...this.umamiLocals(),
                     bodyAttrs: '',
                 });
+            }
+        });
+
+        // Community activity feed ("For You"): a live-now strip + a chronological
+        // timeline of streamer activity (go-live, uploads, milestones).
+        this.app.get('/feed', async (req, res) => {
+            try {
+                const members = await this.stateRepo.getEntitiesByCategory('member');
+                const friends = await this.stateRepo.getEntitiesByCategory('friend');
+                const alwaysOn = await this.stateRepo.getEntitiesByCategory('247');
+                const shown = [...members, ...friends, ...alwaysOn].filter((s: any) => s.show_on_page);
+                const usernames = [...new Set(shown.map((s: any) => String(s.username).toLowerCase()).filter(Boolean))];
+
+                const [liveList, userList] = await Promise.all([
+                    this.twitch.getLiveStreamers(usernames),
+                    this.twitch.getUsers(usernames),
+                ]);
+
+                const userMap: Record<string, string> = {};
+                for (const u of userList) userMap[String(u.login || '').toLowerCase()] = u.profile_image_url || '';
+                for (const s of liveList) userMap[String(s.user_login || '').toLowerCase()] = s.profile_image_url || '';
+
+                const profilePic = (actor: string) =>
+                    userMap[String(actor).toLowerCase()] || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(actor)}`;
+
+                // A shareable ?type= filter renders server-side too, so a deep
+                // link never flashes the unfiltered feed before the client JS runs.
+                const activeFilter = parseFeedTypes(typeof req.query.type === 'string' ? req.query.type : undefined);
+
+                const feedRepo = (this.mainApp as any)?.feedRepo;
+                const { items, nextBefore } = feedRepo?.getFeed
+                    ? await feedRepo.getFeed({ limit: 30, types: activeFilter })
+                    : { items: [], nextBefore: null };
+
+                // Date-group the timeline ("Today" / "Yesterday" / date).
+                const groups: { label: string, items: any[] }[] = [];
+                for (const raw of items as FeedEvent[]) {
+                    const item = decorateFeedItem(raw, profilePic(raw.actor));
+                    const label = dayLabel(item.occurredAt);
+                    const last = groups[groups.length - 1];
+                    if (last && last.label === label) last.items.push(item);
+                    else groups.push({ label, items: [item] });
+                }
+
+                const liveNow = liveList.map((s: any) => ({
+                    user_login: s.user_login,
+                    displayName: s.displayName || s.user_login,
+                    title: s.title || 'Live now',
+                    profile_image_url: s.profile_image_url || '',
+                    thumb: twitchThumb(s.thumbnail_url),
+                }));
+
+                res.render('feed', {
+                    title: 'For You | Washodo Activity Feed',
+                    description: 'See what the Washodo community has been up to — streams, uploads, and milestones in one feed.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: ' data-loaded="true" data-route="feed"',
+                    activeNav: 'feed',
+                    activeFilter: activeFilter?.join(',') || '',
+                    liveNow,
+                    groups,
+                    nextBefore,
+                });
+            } catch (error) {
+                Logger.error('Feed Page', 'Error rendering feed page:', error);
+                res.status(500).render('message', {
+                    title: 'Internal Server Error',
+                    description: 'Failed to load the activity feed.',
+                    body: 'An unexpected error occurred while loading the feed.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: '',
+                });
+            }
+        });
+
+        // JSON feed endpoint: cursor-paginated, filterable, used by the client
+        // for "Load more" and the auto-refresh poll.
+        this.app.get('/api/feed', async (req, res) => {
+            try {
+                const feedRepo = (this.mainApp as any)?.feedRepo;
+                if (!feedRepo?.getFeed) {
+                    return res.json({ items: [], nextBefore: null });
+                }
+                const limit = Math.min(Math.max(1, Number(req.query.limit) || 50), 100);
+                const beforeId = req.query.before ? Number(req.query.before) : undefined;
+                const types = parseFeedTypes(typeof req.query.type === 'string' ? req.query.type : undefined);
+                const actors = typeof req.query.actor === 'string'
+                    ? req.query.actor.split(',').map(s => s.trim()).filter(Boolean)
+                    : undefined;
+
+                const { items, nextBefore } = await feedRepo.getFeed({ limit, beforeId, types, actors });
+                res.json({ items: (items as FeedEvent[]).map((i) => decorateFeedItem(i)), nextBefore });
+            } catch (error: any) {
+                Logger.error('Feed API', `Error serving /api/feed. | Context: ${error?.message}`, error);
+                res.status(500).json({ error: 'Failed to load feed' });
             }
         });
 

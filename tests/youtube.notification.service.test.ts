@@ -1,6 +1,6 @@
 import { YouTubeNotificationService } from '../src/services/youtube.notification.service';
 
-function makeService(opts: { apiKey?: string } = {}) {
+function makeService(opts: { apiKey?: string, feedRepo?: any } = {}) {
     if (opts.apiKey !== undefined) {
         process.env.YOUTUBE_API_KEY = opts.apiKey;
     } else {
@@ -20,8 +20,8 @@ function makeService(opts: { apiKey?: string } = {}) {
         setDigestLastRun: jest.fn(),
     } as any;
 
-    const service = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier);
-    return { service, ytRepo, discordNotifier, mattermostNotifier };
+    const service = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, undefined, opts.feedRepo);
+    return { service, ytRepo, discordNotifier, mattermostNotifier, feedRepo: opts.feedRepo };
 }
 
 function stubClient(service: any, newest: { videoId: string; isLive: boolean; title?: string; url?: string; thumbnail?: string; isShort?: boolean }, shorts: any[] = []) {
@@ -124,6 +124,68 @@ describe('YouTubeNotificationService — scanning', () => {
         await service.checkAllChannels();
 
         // one channel failed, but the other still produced a candidate
+        expect(ytRepo.upsertPendingVideo).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('YouTubeNotificationService — feed events', () => {
+    beforeEach(() => { jest.clearAllMocks(); });
+
+    it('records a youtube_upload feed event for a new non-live upload', async () => {
+        const feedRepo = { recordEvent: jest.fn().mockResolvedValue(true) } as any;
+        const { service, ytRepo, feedRepo: repo } = makeService({ apiKey: 'key', feedRepo });
+        stubClient(service, { videoId: 'v1', isLive: false });
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({})]);
+
+        await service.checkAllChannels();
+
+        expect(repo.recordEvent).toHaveBeenCalledTimes(1);
+        expect(repo.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'youtube_upload',
+            actor: 'chan',
+            dedupKey: 'v1',
+        }));
+        expect(repo.recordEvent.mock.calls[0][0].payload).toEqual(expect.objectContaining({
+            video_id: 'v1',
+            title: 'A video',
+            is_live: false,
+        }));
+    });
+
+    it('records a youtube_live feed event for a new live on a "live" channel', async () => {
+        const feedRepo = { recordEvent: jest.fn().mockResolvedValue(true) } as any;
+        const { service, ytRepo, feedRepo: repo } = makeService({ apiKey: 'key', feedRepo });
+        stubClient(service, { videoId: 'v2', isLive: true });
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({})]);
+
+        await service.checkAllChannels();
+
+        expect(repo.recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'youtube_live',
+            dedupKey: 'v2',
+        }));
+    });
+
+    it('records a youtube_live event even when the live becomes a digest candidate ("all" channel)', async () => {
+        const feedRepo = { recordEvent: jest.fn().mockResolvedValue(true) } as any;
+        const { service, ytRepo, feedRepo: repo } = makeService({ apiKey: 'key', feedRepo });
+        stubClient(service, { videoId: 'v9', isLive: true });
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({ notification_type: 'all' })]);
+
+        await service.checkAllChannels();
+
+        expect(repo.recordEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'youtube_live', dedupKey: 'v9' }));
+    });
+
+    it('does not record feed events when no feed repo is wired', async () => {
+        const { service, ytRepo, feedRepo } = makeService({ apiKey: 'key' });
+        stubClient(service, { videoId: 'v1', isLive: false });
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({})]);
+
+        await service.checkAllChannels();
+
+        expect(feedRepo).toBeUndefined();
+        // The existing notification behavior still runs.
         expect(ytRepo.upsertPendingVideo).toHaveBeenCalledTimes(1);
     });
 });
