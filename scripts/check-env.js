@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 /**
- * Check that the keys in .env cover the keys declared in .env.example.
+ * Check the .env against .env.example.
  *
  * Reads both files, parses KEY=value lines (skipping comments/blank lines),
- * compares the key SETS, and reports:
- *   - MISSING: present in the example but absent from .env (exit code 1)
- *   - EXTRA:   present in .env but not declared in the example (informational)
+ * and reports per key declared in the example:
+ *   - MISSING:      key absent from .env
+ *   - EMPTY:        key present but the value is blank
+ *   - PLACEHOLDER:  value still looks like the example default (e.g.
+ *                   `your_..._here`, `password`, `your-...` URLs) — i.e.
+ *                   "set" but not really configured
+ *   - EXTRA:        present in .env but not declared in the example (info only)
  *
- * Only key NAMES are ever printed — never values.
+ * Only key NAMES (and why they're not set) are ever printed — never values.
+ * Exits 1 when anything is missing, empty, or a placeholder.
  *
  * Usage: node scripts/check-env.js [examplePath] [envPath]
  *        (defaults to .env.example and .env in the repo root)
@@ -15,7 +20,17 @@
 const fs = require('fs');
 const path = require('path');
 
-function parseKeys(file) {
+// Values that mean "the key exists but you haven't filled it in yet".
+function isPlaceholder(value) {
+    const v = String(value).trim();
+    return v === ''
+        || /your_[a-z0-9_]+_here|your-[a-z0-9-]+\./i.test(v)
+        || /^password$/i.test(v)
+        || /umami\.website\.com/i.test(v);
+}
+
+/** Parse a dotenv file into a Map of KEY -> raw value (after the first `=`). */
+function parse(file) {
     let text;
     try {
         text = fs.readFileSync(file, 'utf8');
@@ -23,38 +38,63 @@ function parseKeys(file) {
         console.error(`✖ Cannot read ${file}: ${e.message}`);
         process.exit(1);
     }
-    const keys = new Set();
+    const vars = new Map();
     for (const line of text.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('#')) continue;
         const eq = trimmed.indexOf('=');
         if (eq <= 0) continue;
-        keys.add(trimmed.slice(0, eq).trim());
+        const key = trimmed.slice(0, eq).trim();
+        const value = trimmed.slice(eq + 1).trim();
+        // Strip surrounding quotes so placeholder detection sees the real value.
+        vars.set(key, value.replace(/^["']|["']$/g, ''));
     }
-    return keys;
+    return vars;
 }
 
 const examplePath = path.resolve(process.argv[2] || '.env.example');
 const envPath = path.resolve(process.argv[3] || '.env');
 
-const example = parseKeys(examplePath);
-const actual = parseKeys(envPath);
+const example = parse(examplePath);
+const actual = parse(envPath);
 
-const missing = [...example].filter((k) => !actual.has(k)).sort();
-const extra = [...actual].filter((k) => !example.has(k)).sort();
+const missing = [];
+const empty = [];
+const placeholders = [];
 
-console.log(`Example keys: ${example.size} · ${path.basename(envPath)} keys: ${actual.size}`);
+for (const key of example.keys()) {
+    if (!actual.has(key)) missing.push(key);
+    else if (!isPlaceholder(actual.get(key))) continue; // genuinely set, skip
+    else if (String(actual.get(key)).trim() === '') empty.push(key);
+    else placeholders.push(key);
+}
+missing.sort();
+empty.sort();
+placeholders.sort();
+
+const extra = [...actual.keys()].filter((k) => !example.has(k)).sort();
+
+const bad = missing.length + empty.length + placeholders.length;
+
+console.log(`Example keys: ${example.size} · ${path.basename(envPath)} keys: ${actual.size} · not set: ${bad}`);
 
 if (missing.length) {
-    console.log(`\n✖ MISSING in ${path.basename(envPath)} (${missing.length}):`);
+    console.log(`\n✖ MISSING (absent from ${path.basename(envPath)}):`);
     for (const k of missing) console.log(`  - ${k}`);
-} else {
-    console.log('\n✔ No missing keys.');
 }
+if (empty.length) {
+    console.log(`\n• EMPTY (key present but blank):`);
+    for (const k of empty) console.log(`  - ${k}`);
+}
+if (placeholders.length) {
+    console.log(`\n⚠ PLACEHOLDER (still the example default — not a real value):`);
+    for (const k of placeholders) console.log(`  - ${k}`);
+}
+if (!bad) console.log('\n✔ All keys from the example are set with real values.');
 
 if (extra.length) {
     console.log(`\nℹ EXTRA in ${path.basename(envPath)} (not declared in .env.example, ${extra.length}):`);
     for (const k of extra) console.log(`  + ${k}`);
 }
 
-process.exit(missing.length ? 1 : 0);
+process.exit(bad ? 1 : 0);

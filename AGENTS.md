@@ -8,6 +8,7 @@ Compact guide for OpenCode agents to avoid common pitfalls and ramp up quickly i
 - **Build**: `npm run build` (compiles TS to `dist/`)
 - **Start**: `npm start` (runs `node dist/index.js`)
 - **Test**: `npm test` (runs `jest`)
+- **Env check**: `npm run env:check` (`node scripts/check-env.js`) — compares `.env` to `.env.example` and reports MISSING / EMPTY / PLACEHOLDER / EXTRA keys (names only, never values); exits 1 if anything isn't set.
 - **Deployment Verify**: `npm run verify` (runs `scripts/verify-deploy.ts`)
 - **Lint Assets**: `npm run lint` (checks HTML, CSS, JS, and TS in `public/` and `src/`)
 - **Build & Verify**: Always run `npm run lint` followed by `npm run build` before committing.

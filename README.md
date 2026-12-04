@@ -26,7 +26,13 @@ Bot accounts allow for more robust integration and multi-server support.
 3. Note the **Channel ID** of the channel where the bot should post.
 
 ### 3. Configure Environment
-Create a file named `.env` in the root directory (use `.env.example` as a template).
+Create a file named `.env` in the root directory (use `.env.example` as a template). After creating it, verify you've set everything:
+
+```bash
+npm run env:check        # or: node scripts/check-env.js
+```
+
+It compares `.env` to `.env.example` and reports any keys that are **missing**, **blank**, or **still a placeholder** (e.g. `your_..._here`, `password`), plus informational "extra" keys. It only prints **key names, never values**, and exits `1` if anything isn't set.
 
 ```env
 # Twitch API Credentials
