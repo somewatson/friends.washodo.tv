@@ -34,12 +34,22 @@ export class MetricsCollector {
     }
 
     /**
+     * On-demand, YouTube-only subscriber refresh (used by the admin "refresh
+     * subscribers" action). Much faster than a full collectAll because it does
+     * not pace against Twitch's per-broadcaster rate limit.
+     */
+    async refreshYouTubeSubscribers(): Promise<void> {
+        await this.collectYouTubeSubscribers();
+        const summary = await this.stateRepo.getReachSummary();
+        Logger.info('MetricsCollector', `On-demand YouTube subscriber refresh complete. Total: ${summary.youtubeSubscribers} subs.`);
+    }
+
+    /**
      * Run a full collection pass across all sources. Each source is isolated;
      * one failing source never prevents the others from being refreshed.
      * Returns a summary of what was refreshed.
      */
-    async collectAll(): Promise<any> {
-        Logger.info('MetricsCollector', 'Starting reach metrics collection cycle...');
+    async collectAll(): Promise<any> {        Logger.info('MetricsCollector', 'Starting reach metrics collection cycle...');
         const started = Date.now();
 
         const results = await Promise.allSettled([
@@ -171,7 +181,10 @@ export class MetricsCollector {
     private async collectYouTubeSubscribers(): Promise<void> {
         let channels: any[];
         try {
-            channels = await this.ytRepo.getEnabledChannels();
+            // Collect for ALL channels (not just notification-enabled ones) so the
+            // admin page / analytics have a count for every channel, including
+            // newly added ones that haven't had a metrics cycle yet.
+            channels = await this.ytRepo.getAllChannels();
         } catch (err: any) {
             Logger.error('MetricsCollector', 'Failed to load YouTube channels for metrics.');
             throw err;
