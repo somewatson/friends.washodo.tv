@@ -111,7 +111,9 @@ describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
     it('chats back to a short greeting without logging it', async () => {
         const mockMessage = buildMockMessage('hello!', false);
         await handler.handleCommand(mockMessage);
-        expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringMatching(/👋|Hey|Hello|heyo|hi|heyyo/i));
+        expect(mockMessage.reply).toHaveBeenCalledWith(
+            expect.stringMatching(/(Hey|Hello|Heyo|How's it going|Oh, hi there|Wave hello|welcome|👋)/i)
+        );
         expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
     });
 
