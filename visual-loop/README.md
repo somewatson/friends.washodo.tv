@@ -58,6 +58,15 @@ So:
    captured PNG yourself with `node resize-png.js <src> <out> [maxWidth]`
    (e.g. width 1024 keeps a full page ≈ 2–4K tokens ≈ fast).
 
+**Include a width-consistency check in every profile sweep**: pages are centered
+on a column flex body, so ask the vision agent to compare the rendered
+content-column width across profiles and **flag any profile whose content column
+is visibly narrower than the standard** (sparse profiles used to collapse to
+~581px vs the 1100px standard; `.page-content` now forces
+`max-width: var(--container-max)`). A cheap programmatic cross-check: measure
+`document.querySelector('.page-content').getBoundingClientRect().width` per
+profile and compare.
+
 `layout-audit.js` covers the objective fallback (overflow, contrast, tap targets)
 when vision is unavailable.
 

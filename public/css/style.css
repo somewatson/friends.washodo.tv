@@ -107,6 +107,17 @@ img {
     padding: 0 var(--spacing-gutter);
 }
 
+/* body is a column flex with align-items:center, so block children default to
+   shrink-to-fit on the cross axis. That made sparse pages collapse their
+   content column (e.g. a profile with just a bio rendered ~581px while a rich
+   profile hit 1100px). Give the page column a fixed stretch width so every
+   public page renders the same uniform content width. */
+.page-content {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto;
+}
+
 /* Header & Navigation */
 .main-header {
     position: sticky;
@@ -799,7 +810,13 @@ img {
     font-size: 0.95rem;
     color: var(--color-on-background);
     text-decoration: none;
-    overflow-wrap: anywhere;
+
+    /* One-line ellipsis instead of mid-word breaks (overflow-wrap:anywhere
+       used to wrap names like "SomeWatsonTV" as SomeWatso/nTV on mobile). */
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .yt-meta {
