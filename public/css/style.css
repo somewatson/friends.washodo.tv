@@ -182,6 +182,17 @@ img {
 }
 
 /* Buttons */
+
+/* The header CTA reads 'Add Bot to Discord' on desktop and a compact
+   'Discord' pill on small screens (see the mobile header block). */
+.btn-cta-full {
+    display: inline;
+}
+
+.btn-cta-short {
+    display: none;
+}
+
 .btn-primary {
     display: inline-flex;
     align-items: center;
@@ -1238,6 +1249,42 @@ img {
     }
 }
 
+/* Compact single-row header on phones: logo + Status/Feed + a short 'Discord'
+   CTA pill all fit one line, so the sticky header stays ~48px instead of a
+   multi-row block eating the screen. */
+@media (width <= 480px) {
+    .header-container {
+        gap: var(--spacing-sm);
+    }
+
+    .logo {
+        font-size: 0.95rem;
+        letter-spacing: -0.01em;
+    }
+
+    .main-nav {
+        gap: 2px;
+    }
+
+    :where(.main-nav) a {
+        padding: 7px 9px;
+        font-size: 0.75rem;
+    }
+
+    .btn-primary {
+        padding: 8px 12px;
+        font-size: 0.75rem;
+    }
+
+    .btn-cta-full {
+        display: none;
+    }
+
+    .btn-cta-short {
+        display: inline;
+    }
+}
+
 /* ============================================================
    Activity Feed ("For You")
    ============================================================ */
@@ -1602,6 +1649,89 @@ a.feed-card-title:hover {
 /* Link preview inside admin post cards (reuses the profile link-card look) */
 .feed-post-preview {
     margin-top: 10px;
+}
+
+/* Community broadcasts strip */
+.feed-community {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto var(--spacing-lg);
+}
+
+.feed-community-items {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.feed-community-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-left: 4px solid var(--color-secondary-fixed-dim);
+    border-radius: 12px;
+    padding: var(--spacing-md);
+    white-space: pre-wrap;
+}
+
+/* Pinned admin posts sit above the timeline */
+.feed-pinned {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto var(--spacing-lg);
+}
+
+/* Per-streamer filter banner */
+.feed-actor-banner {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto var(--spacing-md);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: var(--fs-label-md);
+}
+
+a.feed-actor-clear {
+    color: var(--color-secondary);
+    font-weight: 600;
+}
+
+a.feed-actor-clear:hover {
+    text-decoration: underline;
+}
+
+/* "N new items" pill (auto-refresh buffers instead of jarring reflows) */
+.feed-new-pill {
+    display: block;
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto var(--spacing-md);
+    text-align: center;
+    font-family: var(--font-body);
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    color: var(--color-on-secondary);
+    background: var(--color-secondary);
+    border: none;
+    border-radius: 100px;
+    padding: 10px 16px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 15%);
+    transition: opacity 0.2s;
+}
+
+.feed-new-pill:hover {
+    opacity: 0.9;
+}
+
+.feed-new-pill[hidden] {
+    display: none;
 }
 
 @media (width <= 620px) {
