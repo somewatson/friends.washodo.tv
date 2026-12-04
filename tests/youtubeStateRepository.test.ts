@@ -277,4 +277,26 @@ describe('YouTubeStateRepository', () => {
         await repo.setDigestLastRun('2026-12-04T09:00:00.000Z');
         expect((await repo.getDigestSettings())?.last_run_at).toBe('2026-12-04T09:00:00.000Z');
     });
+
+    it('records sent digests and replays the most recent one', async () => {
+        expect(await repo.getLastDigest()).toBeNull();
+
+        const first = [
+            { channel_id: 'UCa', channel_name: 'Alpha', video_id: 'v1', title: 'Vid 1', url: 'https://youtu.be/v1' },
+        ];
+        const second = [
+            { channel_id: 'UCa', channel_name: 'Alpha', video_id: 'v1', title: 'Vid 1', url: 'https://youtu.be/v1' },
+            { channel_id: 'UCb', channel_name: 'Beta', video_id: 'v2', title: 'Vid 2', url: 'https://youtu.be/v2' },
+        ];
+
+        await repo.recordDigest(first);
+        await repo.recordDigest(second);
+
+        const last = await repo.getLastDigest();
+        expect(last).not.toBeNull();
+        expect(last!.total_items).toBe(2);
+        expect(last!.items).toHaveLength(2);
+        expect(last!.items[1]).toEqual(expect.objectContaining({ channel_id: 'UCb', video_id: 'v2' }));
+        expect(typeof last!.sent_at).toBe('string');
+    });
 });

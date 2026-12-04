@@ -111,6 +111,19 @@ export class YouTubeStateRepository {
             )
         `);
         this.db.prepare('INSERT OR IGNORE INTO youtube_digest_settings (id, cron_schedule, is_enabled) VALUES (1, \'0 21 * * *\', 0)').run();
+
+        // Digest history: ONE row per SENT digest (only non-empty runs are
+        // logged), so chat (`!digest`) and admin can replay the most recent
+        // digest exactly as it was delivered. The items JSON mirrors the
+        // payload that buildDigestPayload() produced at send time.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS youtube_digest_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sent_at TEXT,
+                total_items INTEGER,
+                items_json TEXT
+            )
+        `);
     }
 
     async getChannelsByStreamer(username: string) {
@@ -205,6 +218,28 @@ export class YouTubeStateRepository {
     async setDigestLastRun(at = new Date().toISOString()) {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('UPDATE youtube_digest_settings SET last_run_at = ? WHERE id = 1').run(at);
+    }
+
+    /** Store a sent digest (the items it included) so "the most recent digest" can be replayed. */
+    async recordDigest(items: any[]) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('INSERT INTO youtube_digest_log (sent_at, total_items, items_json) VALUES (?, ?, ?)')
+            .run(new Date().toISOString(), (items || []).length, JSON.stringify(items || []));
+    }
+
+    /** The most recent non-empty digest that was sent, or null if none has been recorded yet. */
+    async getLastDigest(): Promise<{ id: number, sent_at: string, total_items: number, items: any[] } | null> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare('SELECT * FROM youtube_digest_log ORDER BY id DESC LIMIT 1').get() as
+            { id: number, sent_at: string, total_items: number, items_json: string } | undefined;
+        if (!row) return null;
+        let items: any[];
+        try {
+            items = JSON.parse(row.items_json || '[]');
+        } catch {
+            items = [];
+        }
+        return { id: row.id, sent_at: row.sent_at, total_items: row.total_items, items };
     }
 
     async saveChannel(channel: Partial<YouTubeChannel>) {

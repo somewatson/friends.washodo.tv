@@ -18,6 +18,7 @@ function makeService(opts: { apiKey?: string, feedRepo?: any } = {}) {
         updateChannelLastDigestVideoByChannelId: jest.fn(),
         getPendingItems: jest.fn(),
         setDigestLastRun: jest.fn(),
+        recordDigest: jest.fn(),
     } as any;
 
     const service = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, undefined, opts.feedRepo);
@@ -212,6 +213,12 @@ describe('YouTubeNotificationService — digest', () => {
             expect.objectContaining({ channel_id: 'UCb', video_id: 'v2' }),
         ]));
         expect(mattermostNotifier.sendYoutubeDigest).toHaveBeenCalledTimes(1);
+        // The sent digest is recorded so chat (`!digest`) can replay it.
+        expect(ytRepo.recordDigest).toHaveBeenCalledTimes(1);
+        expect(ytRepo.recordDigest).toHaveBeenCalledWith(expect.arrayContaining([
+            expect.objectContaining({ channel_id: 'UCa', video_id: 'v1' }),
+            expect.objectContaining({ channel_id: 'UCb', video_id: 'v2' }),
+        ]));
         // Included channels get their pointer advanced + candidate cleared.
         expect(ytRepo.clearPendingForChannel).toHaveBeenCalledWith('UCa');
         expect(ytRepo.clearPendingForChannel).toHaveBeenCalledWith('UCb');
@@ -229,6 +236,8 @@ describe('YouTubeNotificationService — digest', () => {
         expect(result).toEqual({ sent: 0, totalItems: 0 });
         expect(discordNotifier.sendYoutubeDigest).not.toHaveBeenCalled();
         expect(mattermostNotifier.sendYoutubeDigest).not.toHaveBeenCalled();
+        // An empty run must NOT overwrite the last recorded digest.
+        expect(ytRepo.recordDigest).not.toHaveBeenCalled();
         expect(ytRepo.setDigestLastRun).toHaveBeenCalled();
     });
 

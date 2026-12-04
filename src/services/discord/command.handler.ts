@@ -3,9 +3,12 @@ import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
 import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../../utils/streamerList';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
+import { YouTubeStateRepository } from '../../youtubeStateRepository';
+import { getEnvPrefix } from '../../utils/env';
 
 export class DiscordCommandHandler {
     private smalltalk = new Smalltalk();
+    private ytRepo: YouTubeStateRepository | null = null;
 
     constructor(private stateRepo: any, private twitchClient: any) {}
 
@@ -92,7 +95,7 @@ export class DiscordCommandHandler {
             }, { url: '/discord/chat' })
                 .catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
 
-            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'setup', 'privacy'];
+            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'setup', 'privacy'];
             let commandIndex = -1;
             let matchedKeyword = '';
 
@@ -135,6 +138,7 @@ export class DiscordCommandHandler {
 - \`!check <username>\`: Check a specific streamer
 - \`!uptime <username>\`: How long a streamer has been live
 - \`!schedule\`: View the current stream schedule
+- \`!digest\`: Show the most recent YouTube digest
 - \`!setup\`: Automatically create the announcement channel
 - \`!privacy\`: Bot privacy policy & terms
 - \`!help\`: Show this menu`);
@@ -153,6 +157,8 @@ Washodo Ward only stores what it needs to run — server/channel configuration a
                 const schedule = setting?.value || 'No schedule configured.';
                 await message.reply(`📅 **Current Schedule**
 ${schedule}`);
+            } else if (command === '!digest') {
+                await this.handleDigest(message);
             } else if (command === '!streamers') {
                 await this.handleListStreamers(message);
             } else if (command === '!live') {
@@ -211,6 +217,54 @@ Managed by: <@${message.author.id}>`);
         } catch (error) {
             Logger.error('DiscordNotifier', 'Setup error:', error);
             await message.reply('❌ Failed to create the announcement channel. Please ensure I have the `Manage Channels` permission.');
+        }
+    }
+
+    private async getYtRepo(): Promise<YouTubeStateRepository> {
+        if (!this.ytRepo) {
+            this.ytRepo = new YouTubeStateRepository();
+            await this.ytRepo.init();
+        }
+        return this.ytRepo;
+    }
+
+    /**
+     * `!digest` — replay the MOST RECENT digest that was actually sent (the
+     * `youtube_digest_log` row recorded by sendDigest when it delivered items).
+     * Read-only: never consumes the pending queue and never re-sends, so the
+     * scheduled daily digest is unaffected.
+     */
+    private async handleDigest(message: any): Promise<void> {
+        try {
+            const repo = await this.getYtRepo();
+            const last = await repo.getLastDigest();
+            if (!last || !last.items?.length) {
+                await message.reply('📅 No YouTube digest has been sent yet.');
+                return;
+            }
+
+            const lines = last.items.map((i: any) =>
+                `- **${i.title || 'Untitled video'}** — ${i.url || ''} (${i.channel_name || i.channel_id || ''})`);
+
+            // Discord text messages are capped at 2000 chars; drop whole lines
+            // past the cap and say how many were hidden.
+            const CAP = 1900;
+            let shown = lines;
+            let used = 0;
+            const fitting: string[] = [];
+            for (const line of lines) {
+                if (used + line.length + 1 > CAP) break;
+                fitting.push(line);
+                used += line.length + 1;
+            }
+            const hidden = lines.length - fitting.length;
+            shown = fitting;
+            if (hidden > 0) shown = shown.concat(`…and ${hidden} more`);
+
+            await message.reply(`${getEnvPrefix()}📅 **YouTube Digest**\n${shown.join('\n')}`);
+        } catch (error: any) {
+            Logger.error('DiscordNotifier', 'Error fetching digest:', error);
+            await message.reply('❌ Error fetching the latest YouTube digest.');
         }
     }
 

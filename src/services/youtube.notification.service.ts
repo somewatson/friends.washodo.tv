@@ -148,6 +148,12 @@ export class YouTubeNotificationService {
             this.mattermostNotifier.sendYoutubeDigest?.(items),
         ]);
 
+        // Persist the sent digest so chat (`!digest`) and admin can replay the
+        // most recent one exactly as it was delivered. Non-critical: a history
+        // write failure must never fail the digest itself.
+        await Promise.resolve(this.ytRepo.recordDigest?.(items)).catch((err: any) =>
+            Logger.warn('YOUTUBE_DIGEST', `Failed to record digest history. | Context: ${err?.message}`));
+
         for (const item of items) {
             await this.ytRepo.clearPendingForChannel(item.channel_id);
             await this.ytRepo.updateChannelLastDigestVideoByChannelId(item.channel_id, item.video_id);
