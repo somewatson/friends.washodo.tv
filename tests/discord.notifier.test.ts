@@ -29,7 +29,7 @@ function buildMockStateRepo(overrides: Record<string, any> = {}) {
         markDiscordIntegrationInactive: jest.fn(),
         saveDiscordLog: jest.fn().mockResolvedValue(undefined),
         getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
-        getBotSetting: jest.fn().mockResolvedValue({ value: 'My schedule' }),
+        getBotSetting: jest.fn((key: string) => Promise.resolve(key === 'schedule_text' ? { value: 'My schedule' } : null)),
         ...overrides,
     };
 }
@@ -101,14 +101,22 @@ describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
         expect(mockMessage.reply).not.toHaveBeenCalled();
     });
 
-    it('should not reply if no trigger is present', async () => {
-        const mockMessage = buildMockMessage('hello bot');
+    it('should not reply to a message with no trigger and no greeting', async () => {
+        const mockMessage = buildMockMessage('the stream is starting soon');
         await handler.handleCommand(mockMessage);
         expect(mockMessage.reply).not.toHaveBeenCalled();
+        expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
     });
 
-    it('does not log general conversation', async () => {
-        const mockMessage = buildMockMessage('hello everyone, who is streaming tonight?', false);
+    it('chats back to a short greeting without logging it', async () => {
+        const mockMessage = buildMockMessage('hello!', false);
+        await handler.handleCommand(mockMessage);
+        expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringMatching(/👋|Hey|Hello|heyo|hi|heyyo/i));
+        expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
+    });
+
+    it('does not log or answer general conversation that is not a greeting', async () => {
+        const mockMessage = buildMockMessage('who wants to squad up tonight?', false);
         await handler.handleCommand(mockMessage);
         expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
         expect(mockMessage.reply).not.toHaveBeenCalled();

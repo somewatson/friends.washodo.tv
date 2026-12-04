@@ -2,8 +2,11 @@ import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
 import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../../utils/streamerList';
+import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
 
 export class DiscordCommandHandler {
+    private smalltalk = new Smalltalk();
+
     constructor(private stateRepo: any, private twitchClient: any) {}
 
     async handleCommand(message: any): Promise<void> {
@@ -26,7 +29,24 @@ export class DiscordCommandHandler {
             const startsWithPrefix = text.startsWith('!');
             const startsWithMention = text.startsWith('<@');
 
-            if (!startsWithPrefix && !isBotMentioned) return;
+            if (!startsWithPrefix && !isBotMentioned) {
+                // Friendly chat-back for short greetings/pleasantries. Never
+                // written to discord_logs; scope + cooldown come from the admin
+                // "/warden/bot" chat-rule settings.
+                try {
+                    const chatConfig = await loadChatConfig(this.stateRepo);
+                    this.smalltalk.configure(chatConfig);
+                    const mentionsOther = /<@|\b@(everyone|here)\b/i.test(text);
+                    const channelKey = message.guild?.id || 'DM';
+                    if (chatConfig.enabled && chatConfig.scope === 'any' && !mentionsOther) {
+                        const chat = this.smalltalk.maybeReply(text, channelKey);
+                        if (chat) await message.reply(chat);
+                    }
+                } catch (error: any) {
+                    Logger.debug('DiscordCommandHandler', `Chat-back skipped: ${error.message}`);
+                }
+                return;
+            }
 
             const parts = text.split(/\s+/);
 
@@ -78,6 +98,14 @@ export class DiscordCommandHandler {
 
             if (commandIndex === -1) {
                 if (isBotMentioned) {
+                    // "@washodoward hi"-style message: chat back if the greeting
+                    // rules match (any scope), otherwise the generic hint.
+                    try {
+                        const chatConfig = await loadChatConfig(this.stateRepo);
+                        this.smalltalk.configure(chatConfig);
+                        const chat = this.smalltalk.maybeReply(text, message.guild?.id || 'DM');
+                        if (chatConfig.enabled && chat) { await message.reply(chat); return; }
+                    } catch { /* fall through to the hint */ }
                     Logger.info('DiscordCommandHandler', 'Bot mentioned but no command found.');
                     await message.reply(`I heard you mention me, but I don't recognize a command. Try \`!help\`.`);
                 }

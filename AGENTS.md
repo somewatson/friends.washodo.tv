@@ -41,6 +41,7 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
   - **Bot Runner**: The dedicated process in `src/services/discord/bot-runner.ts` handles all Gateway connections and `discord.js` client lifecycles. It stays alive even when the main application restarts.
   - **DiscordNotifier Proxy**: The `DiscordNotifier` class acts as a proxy, sending requests to the Bot Runner rather than interacting with the Discord API directly.
   - **Rate Limit Compliance**: Login attempts are governed by a cooldown period (`COOLDOWN_PERIOD`) after repeated failures.
+  - **Chat behaviour**: The bot only responds to messages that address it (a `!` command, or a mention of the bot by its user ID) plus short greetings. Greeting/chat-back rules (enabled, where to chat, pleasantries, cooldown) are editable on `/warden/bot` and persisted in the `bot_settings` table. Shared rules live in `src/utils/smalltalk.ts`, used by both the Discord command handler and the Mattermost interactive receiver. General conversation and `@everyone`/`@here` are ignored and never logged.
   - All Discord interactions are handled via the `discord.js` library to ensure proper rate limiting and type safety.
 
 

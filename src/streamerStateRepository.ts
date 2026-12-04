@@ -193,6 +193,14 @@ export class StreamerStateRepository {
             )
         `);
 
+        // Small key/value store for bot behaviour settings (chat rules etc.).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS bot_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        `);
+
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS reach_metrics (
                 source TEXT PRIMARY KEY,
@@ -577,6 +585,19 @@ export class StreamerStateRepository {
         const timestamp = new Date().toISOString();
         this.db.prepare('INSERT INTO discord_global_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
         this.db.prepare('INSERT INTO discord_global_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(`${key}_timestamp`, timestamp);
+    }
+
+    /** Read a bot behaviour setting (e.g. chat rules). Returns { value } | null. */
+    async getBotSetting(key: string): Promise<{ value: string } | null> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare('SELECT value FROM bot_settings WHERE key = ?').get(key) as { value: string } | undefined;
+        return row ? { value: row.value } : null;
+    }
+
+    /** Write a bot behaviour setting (upsert). */
+    async setBotSetting(key: string, value: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('INSERT INTO bot_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
     }
     
     async clearNotificationsForStreamer(username: string) {

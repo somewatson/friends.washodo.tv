@@ -6,6 +6,7 @@ import { UmamiAnalytics } from '../services/umami.service';
 import dotenv from 'dotenv';
 import axios from 'axios';
 import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../utils/streamerList';
+import { Smalltalk, loadChatConfig } from '../utils/smalltalk';
 
 dotenv.config();
 
@@ -20,6 +21,7 @@ export class InteractiveReceiver {
   private twitchClient: TwitchClient;
   private stateRepo: any;
   private servers: Map<string, ServerConfig> = new Map();
+  private smalltalk = new Smalltalk();
 
   constructor(twitchClient: TwitchClient, stateRepo: any) {
     this.app = express();
@@ -125,6 +127,23 @@ export class InteractiveReceiver {
 
     const parts = trimmedText.split(/\s+/);
     const lowerParts = parts.map(p => p.toLowerCase());
+
+    // Friendly chat-back for short greetings/pleasantries (scope 'any' only —
+    // Mattermost outgoing-webhooks don't expose mention data reliably, so we
+    // never guess from text). Respects /warden/bot chat-rule settings.
+    try {
+      const chatConfig = await loadChatConfig(this.stateRepo);
+      this.smalltalk.configure(chatConfig);
+      if (chatConfig.enabled && chatConfig.scope === 'any') {
+        const chat = this.smalltalk.maybeReply(trimmedText, channelId);
+        if (chat) {
+          await this.sendResponse(channelId, chat, serverConfig, rootId, false);
+          return 'chat';
+        }
+      }
+    } catch (error: any) {
+      Logger.debug('Receiver', `Chat-back skipped: ${error.message}`);
+    }
 
     // 1. Define recognized command keywords (without prefix)
     const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule'];
