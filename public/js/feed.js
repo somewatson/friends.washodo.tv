@@ -344,8 +344,15 @@
                 Array.prototype.forEach.call(timeline.querySelectorAll('.feed-card'), function (el) {
                     existing[el.getAttribute('data-event-id')] = true;
                 });
+                // Items already buffered behind the pill are "pending", not yet in
+                // the DOM — without this check every poll would re-add them and the
+                // count would snowball (and "load" would repeat them on click).
+                var pendingIds = {};
+                if (state.pending && state.pending.length) {
+                    state.pending.forEach(function (it) { pendingIds[String(it.id)] = true; });
+                }
                 var fresh = (data.items || []).filter(function (item) {
-                    return !existing[String(item.id)];
+                    return !existing[String(item.id)] && !pendingIds[String(item.id)];
                 });
                 // Buffer instead of prepending: show a "load new items" pill so
                 // the page never jars the reader or swallows what changed.

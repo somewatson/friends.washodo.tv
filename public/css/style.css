@@ -142,12 +142,25 @@ img {
 }
 
 .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
     font-family: var(--font-headline);
     font-size: var(--fs-headline-md);
     font-weight: 600;
     color: var(--color-primary);
     letter-spacing: -0.02em;
     white-space: nowrap;
+}
+
+/* Round brand mark in the header wordmark: a berry-red circle (the favicon's
+   #C62341) with the favicon's hand-drawn "W" as an inline SVG path, so it
+   stays crisp at any size with no extra image request. */
+.logo-mark {
+    width: 26px;
+    height: 26px;
+    flex: none;
+    display: block;
 }
 
 .logo:hover {
@@ -504,7 +517,8 @@ img {
     letter-spacing: 0.05em;
 }
 
-/* Join Section */
+/* Join Section: two CTAs — join the Washodo community, or build your own
+   friend stream network (email sign-up). */
 .join-section {
     width: 100%;
     max-width: var(--container-max);
@@ -516,12 +530,43 @@ img {
     border: 1px solid var(--color-outline-variant);
 }
 
-.join-text {
-    font-size: var(--fs-headline-md);
+.join-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: var(--spacing-lg);
+    text-align: left;
+}
+
+.join-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 20px;
+    padding: var(--spacing-lg);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+}
+
+.join-card-kicker {
+    font-size: var(--fs-label-md);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--color-secondary);
+    font-weight: 700;
+}
+
+.join-card-title {
     font-family: var(--font-headline);
-    color: var(--color-on-background);
-    margin-bottom: var(--spacing-lg);
-    font-weight: 600;
+    font-size: var(--fs-headline-md);
+    margin: 0;
+}
+
+.join-card-sub {
+    color: var(--color-on-surface-variant);
+    line-height: 1.65;
+    margin: 0;
+    flex: 1;
 }
 
 .join-button {
@@ -530,10 +575,13 @@ img {
     gap: var(--spacing-sm);
     background-color: var(--color-primary);
     color: var(--color-on-primary);
-    padding: 14px 32px;
+    padding: 12px 26px;
     border-radius: 100px;
     text-decoration: none;
     font-weight: 700;
+    border: none;
+    cursor: pointer;
+    font-size: 0.95rem;
     transition: all 0.2s ease;
     box-shadow: 0 8px 20px rgb(0 0 0 / 20%);
 }
@@ -542,6 +590,73 @@ img {
     transform: scale(1.04);
     background-color: var(--color-secondary);
     box-shadow: 0 12px 25px rgb(182 0 118 / 35%);
+}
+
+.join-button-secondary {
+    background-color: var(--color-secondary-container);
+    color: var(--color-on-secondary-container);
+}
+
+.join-button-secondary:hover {
+    background-color: var(--color-secondary);
+    color: var(--color-on-secondary);
+}
+
+.join-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    width: 100%;
+}
+
+.join-input {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 12px 16px;
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 100px;
+    font-size: var(--fs-body-md);
+    font-family: var(--font-body);
+    background: var(--color-surface);
+}
+
+.join-input:focus {
+    outline: 2px solid var(--color-secondary);
+    outline-offset: 1px;
+    border-color: transparent;
+}
+
+.join-honeypot {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.join-msg {
+    margin: var(--spacing-xs) 0 0;
+    font-size: var(--fs-body-md);
+    font-weight: 600;
+}
+
+.join-msg-success {
+    color: var(--color-secondary);
+}
+
+.join-msg-error {
+    color: var(--color-error);
+}
+
+.join-privacy {
+    font-size: var(--fs-label-md);
+    color: var(--color-outline);
+    margin: 0;
+}
+
+.join-privacy a {
+    color: var(--color-secondary);
+    font-weight: 600;
 }
 
 /* ----- Streamer Detail ----- */
@@ -1262,6 +1377,12 @@ img {
     .logo {
         font-size: 0.95rem;
         letter-spacing: -0.01em;
+        gap: 7px;
+    }
+
+    .logo-mark {
+        width: 22px;
+        height: 22px;
     }
 
     .main-nav {

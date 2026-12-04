@@ -15,6 +15,8 @@ import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 import { FeedEvent, FeedEventType } from './feedRepository';
 import { linkifyMentions } from './utils/feedText';
 import { buildFeedRss, RssFeedItem } from './utils/feedRss';
+import { loadJoinConfig, publicJoinConfig } from './utils/joinConfig';
+import { JoinService } from './services/join.service';
 
 dotenv.config();
 
@@ -105,6 +107,7 @@ export class ApiServer {
     private stateRepo: StreamerStateRepository;
     private server: any;
     private mainApp: any;
+    private joinService: JoinService;
 
     private WARDEN_ROUTES = {
         'warden-dashboard': '/warden-access',
@@ -125,6 +128,7 @@ export class ApiServer {
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
         this.stateRepo = stateRepo;
         this.mainApp = mainApp;
+        this.joinService = new JoinService(stateRepo);
         this.setupMiddleware();
         this.setupRoutes(interactiveReceiver?.getApp());
     }
@@ -159,6 +163,8 @@ export class ApiServer {
                 '/feed.xml',
                 '/privacy',
                 '/terms',
+                '/about',
+                '/api/join/network',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -633,6 +639,7 @@ export class ApiServer {
                     members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                     friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                     alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                    join: publicJoinConfig(await loadJoinConfig(this.stateRepo)),
                 });
             } catch (error) {
                 Logger.error('Status Page', 'Error rendering status page:', error);
@@ -644,6 +651,25 @@ export class ApiServer {
                     ...this.umamiLocals(),
                     bodyAttrs: '',
                 });
+            }
+        });
+
+        // Public email sign-up for the homepage "build your own network" CTA.
+        // Validates, stores the lead, then pings the configured Mattermost
+        // channel (fire-and-forget — a slow MM target never blocks the visitor).
+        this.app.post('/api/join/network', async (req, res) => {
+            try {
+                // Behind a proxy req.ip is the proxy's address — prefer the
+                // first X-Forwarded-For entry so rate limiting buckets the
+                // actual visitor, not the whole site.
+                const xff = req.headers['x-forwarded-for'];
+                const forwarded = typeof xff === 'string' ? (xff.split(',')[0] || '').trim() : '';
+                const clientIp = forwarded || req.ip || req.socket?.remoteAddress || '';
+                const result = await this.joinService.submit({ email: req.body?.email, ip: clientIp });
+                res.status(result.ok ? 200 : 400).json(result);
+            } catch (error: any) {
+                Logger.error('Join', `Error handling join request: ${error.message}`);
+                res.status(500).json({ ok: false, error: 'Something went wrong — please try again.' });
             }
         });
 
@@ -945,6 +971,18 @@ export class ApiServer {
                 ...this.umamiLocals(),
                 bodyAttrs: ' data-loaded="true" data-route="terms"',
                 activeNav: '',
+            });
+        });
+
+        // About page (no auth — public, linked from the top nav and footer).
+        this.app.get('/about', (req, res) => {
+            res.render('about', {
+                title: 'About | Washodo Friends',
+                description: 'What Washodo Friends is — a live-status hub and notification bot for the Washodo community.',
+                env: this.getEnv(),
+                ...this.umamiLocals(),
+                bodyAttrs: ' data-loaded="true" data-route="about"',
+                activeNav: 'about',
             });
         });
 

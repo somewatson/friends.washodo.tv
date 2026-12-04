@@ -11,6 +11,8 @@ import { extractMentions } from '../utils/feedText';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
+import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
+import { postJoinMessage } from '../services/join.service';
 
 /**
  * Database health for the System page: resolved file path, existence,
@@ -245,6 +247,30 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // Homepage "build your own network" join CTA: email sign-up config +
+    // collected submissions (the public status page reads the same settings).
+    router.get('/warden/join', requireAuth(async (req, res) => {
+        const cfg = await loadJoinConfig(stateRepo);
+        const requests = await stateRepo.getJoinRequests(50).catch(() => []);
+        let mmRows: any[] = [];
+        try {
+            const rows = await stateRepo.getMattermostConfigs?.();
+            if (Array.isArray(rows)) mmRows = rows;
+        } catch { /* fall back to empty */ }
+        const mmServers = mmRows
+            .filter((c: any) => Number(c.is_active) !== 0 && c.bot_token && c.server_url)
+            .map((c: any) => ({
+                serverUrl: String(c.server_url),
+                label: String(c.label || '').trim() || String(c.server_url),
+            }));
+        const chosen = mmServers.find((s: any) => s.serverUrl === cfg.botServer) || mmServers[0] || null;
+        const botHint = chosen ? `${chosen.label} — ${chosen.serverUrl}` : '';
+        res.render('admin/join', {
+            env: getEnv(), active: 'join', pageTitle: 'Join CTA | Washodo Ward',
+            cfg, requests, botHint, mmServers,
+        });
+    }));
+
     // ----- feed moderation (delete / hide individual activity events) -----------
 
     router.get('/warden/feed', requireAuth(async (req, res) => {
@@ -471,6 +497,70 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save chat settings', details: error.message });
+        }
+    });
+
+    // Save the homepage "build your own network" sign-up settings from
+    // /warden/join (copy + delivery target; stored in bot_settings).
+    router.post('/api/admin/join/settings', async (req, res) => {
+        try {
+            const { enabled, mode, title, sub, cta, success, webhook, channel, server, mention } = req.body || {};
+            const deliveryMode = mode === 'bot' ? 'bot' : 'webhook';
+            await stateRepo.setBotSetting('join_network_enabled', enabled ? '1' : '0');
+            await stateRepo.setBotSetting('join_network_mode', deliveryMode);
+            await stateRepo.setBotSetting('join_network_title', String(title || '').trim().slice(0, 80));
+            await stateRepo.setBotSetting('join_network_sub', String(sub || '').trim().slice(0, 300));
+            await stateRepo.setBotSetting('join_network_cta', String(cta || '').trim().slice(0, 40));
+            await stateRepo.setBotSetting('join_network_success', String(success || '').trim().slice(0, 140));
+            await stateRepo.setBotSetting('join_network_mm_webhook', String(webhook || '').trim());
+            await stateRepo.setBotSetting('join_network_mm_channel', String(channel || '').trim());
+            await stateRepo.setBotSetting('join_network_mm_server', String(server || '').trim());
+            await stateRepo.setBotSetting('join_network_mm_mention', String(mention || '').trim().slice(0, 60));
+            resetJoinConfigCache();
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save join settings', details: error.message });
+        }
+    });
+
+    // Send a test message via the current delivery settings typed in the
+    // /warden/join form (tests the target as-is, before it's saved).
+    router.post('/api/admin/join/test', async (req, res) => {
+        try {
+            const { webhook, mention, mode, channel, server } = req.body || {};
+            const deliveryMode = mode === 'bot' ? 'bot' : 'webhook';
+            const url = String(webhook || '').trim();
+            if (deliveryMode !== 'bot') {
+                if (!url) return res.status(400).json({ error: 'Paste a webhook URL first.' });
+                if (!/^https?:\/\//.test(url)) return res.status(400).json({ error: 'The webhook must be a full https:// URL.' });
+            } else if (!String(channel || '').trim()) {
+                return res.status(400).json({ error: 'Enter the bot account channel ID first.' });
+            }
+            const envPrefix = getEnvPrefix();
+            const text = `${envPrefix}Join CTA test`;
+            await postJoinMessage(stateRepo, {
+                mode: deliveryMode,
+                webhook: url,
+                channel: String(channel || '').trim(),
+                server: String(server || '').trim(),
+                mention: String(mention || '').trim(),
+                text,
+                attachments: [{
+                    color: '#b60076',
+                    title: '🧪 Join CTA test',
+                    fallback: 'Join CTA test — new join-request emails will land in this channel.',
+                    text: 'New join-request emails will land in this channel.',
+                }],
+            });
+            res.json({ success: true, message: 'Test message sent — check your Mattermost channel.' });
+        } catch (error: any) {
+            const status = error?.response?.status ? ` (HTTP ${error.response.status})` : '';
+            let detail = error?.message || 'unknown error';
+            const data = error?.response?.data;
+            if (data && typeof data === 'object') detail = data.message || data.error || JSON.stringify(data);
+            else if (data) detail = String(data);
+            Logger.error('Warden Join', `Join delivery test failed: ${detail}${status}`);
+            res.status(500).json({ error: `Test failed: ${detail}${status}` });
         }
     });
 
@@ -940,7 +1030,17 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // ----- mattermost ------------------------------------------------------------
 
     router.get('/api/admin/mattermost', async (req, res) => res.json(await stateRepo.getMattermostConfigs()));
-    router.post('/api/admin/mattermost', async (req, res) => { await stateRepo.addMattermostConfig(req.body); res.json({ success: true }); });
+    router.post('/api/admin/mattermost', async (req, res) => {
+        const { server_url, webhook_token, bot_token, channel_id, label } = req.body || {};
+        await stateRepo.addMattermostConfig({
+            server_url,
+            webhook_token: String(webhook_token || '').trim(),
+            bot_token,
+            channel_id,
+            label,
+        });
+        res.json({ success: true });
+    });
     router.delete('/api/admin/mattermost/:id', async (req, res) => {
         await stateRepo.removeMattermostConfig(parseInt(String(req.params.id), 10));
         res.json({ success: true });
@@ -953,9 +1053,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const env = process.env.APP_ENV;
             const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
             const notifier = new (require('../services/mattermost.notifier').MattermostNotifier)(stateRepo);
-            await notifier.sendMattermostTest(`${prefix}Test message from Washodo Ward Admin Panel!`, config);
+            const message = `${prefix}🧪 **Test from Washodo Ward Admin**\n\nIf you can read this, alerts and digests for this server will use this channel.`;
+            await notifier.sendMattermostTest(message, config);
             res.json({ success: true });
-        } catch (error: any) { res.status(500).json({ error: 'Mattermost test failed', details: error.message }); }
+        } catch (error: any) {
+            Logger.error('Warden MM', `Mattermost test failed: ${error.message}`);
+            res.status(500).json({ error: error.message || 'Mattermost test failed' });
+        }
     });
 
     router.post('/api/admin/mattermost/toggle', async (req, res) => {

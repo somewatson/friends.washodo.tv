@@ -78,7 +78,12 @@ export class MattermostNotifier {
       });
       Logger.info('MattermostNotifier', `Test message sent to ${config.label || serverUrl} (Channel: ${config.channel_id})`);
     } catch (error: any) {
-      throw new Error(`Mattermost test failed: ${error.response?.data || error.message}`);
+      const data = error?.response?.data;
+      let detail = error?.message || 'Unknown error';
+      if (data && typeof data === 'object') detail = data.message || data.error || JSON.stringify(data);
+      else if (data) detail = String(data);
+      const status = error?.response?.status ? ` (HTTP ${error.response.status})` : '';
+      throw new Error(`Mattermost test failed: ${detail}${status}`);
     }
   }
 

@@ -16,12 +16,30 @@
 
             <div class="card">
                 <form class="form-group" action="/api/admin/mattermost" method="post" data-form="record">
-                    <div><label for="mm-label">Label</label><input id="mm-label" type="text" name="label" placeholder="e.g. Main Server"></div>
-                    <div><label for="mm-url">Server URL</label><input id="mm-url" type="text" name="server_url" placeholder="https://..." required></div>
-                    <div><label for="mm-webhook">Webhook Token</label><input id="mm-webhook" type="text" name="webhook_token" placeholder="Webhook token" required></div>
-                    <div><label for="mm-bot">Bot Token</label><input id="mm-bot" type="text" name="bot_token" placeholder="Bot token"></div>
-                    <div><label for="mm-channel">Channel ID</label><input id="mm-channel" type="text" name="channel_id" placeholder="Channel ID" required></div>
-                    <button class="btn-primary" type="submit">Add Config</button>
+                    <p style="grid-column:1/-1; margin:0 0 4px; color:#6b7280; font-size:0.85rem;">
+                        To send alerts (and Join CTA emails) you only need the <strong>Server URL</strong>, <strong>Channel ID</strong>, and the bot's <strong>Access Token</strong>. The <strong>Outgoing Webhook Token</strong> is only for Mattermost &rarr; bot chat (commands &amp; chat-back) — leave it blank if you don't use that.
+                    </p>
+                    <div class="input-wrapper">
+                        <label for="mm-url">Server URL</label>
+                        <input id="mm-url" type="text" name="server_url" placeholder="https://mattermost.example.com" required>
+                    </div>
+                    <div class="input-wrapper">
+                        <label for="mm-label">Label</label>
+                        <input id="mm-label" type="text" name="label" placeholder="e.g. Main Server">
+                    </div>
+                    <div class="input-wrapper">
+                        <label for="mm-channel">Channel ID</label>
+                        <input id="mm-channel" type="text" name="channel_id" placeholder="Channel ID" required>
+                    </div>
+                    <div class="input-wrapper">
+                        <label for="mm-bot">Bot Access Token</label>
+                        <input id="mm-bot" type="text" name="bot_token" placeholder="The bot's access token (not the token ID)" required>
+                    </div>
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="mm-webhook">Outgoing Webhook Token (optional)</label>
+                        <input id="mm-webhook" type="text" name="webhook_token" placeholder="Only for Mattermost → bot chat (commands / chat-back)">
+                    </div>
+                    <button class="btn-primary" type="submit" style="width:auto;">Add Config</button>
                 </form>
 
                 <% if (!configs.length) { %>
@@ -64,7 +82,10 @@
                                             </label>
                                         </td>
                                         <td>
-                                            <button class="btn-success" data-action="post" data-url="/api/admin/mattermost/test/<%= m.id %>" data-redirect="/warden/mattermost">Test</button>
+                                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                                                <button class="btn-success" data-test-mm="<%= m.id %>">Test</button>
+                                                <span class="mm-test-status" role="status" hidden style="font-size:0.8rem; font-weight:600;"></span>
+                                            </div>
                                             <button class="btn-danger" data-action="del" data-url="/api/admin/mattermost/<%= m.id %>" data-confirm="Remove this configuration?" data-redirect="/warden/mattermost">Remove</button>
                                         </td>
                                     </tr>
@@ -76,5 +97,50 @@
             </div>
         </div>
     </div>
+
+    <script>
+        // "Test" button on each Mattermost config row — inline feedback so a bad
+        // token (401 etc.) is obvious and stays visible until the next test.
+        (function () {
+            function cleanErr(err) {
+                var msg = (err && err.message) || 'Test failed';
+                try {
+                    var parsed = JSON.parse(msg);
+                    if (parsed && parsed.error) msg = parsed.error;
+                } catch (_) { /* plain text */ }
+                if (/^\s*</.test(msg)) msg = 'Server error (HTTP 500) \u2014 see the logs for "Mattermost test failed".';
+                return msg;
+            }
+
+            document.addEventListener('click', async function (e) {
+                var btn = e.target.closest('[data-test-mm]');
+                if (!btn) return;
+                e.preventDefault();
+                var status = btn.parentElement.querySelector('.mm-test-status');
+                function setStatus(text, isError) {
+                    if (!status) return;
+                    status.textContent = text;
+                    status.style.color = isError ? '#ba1a1a' : '#1e7e34';
+                    status.hidden = false;
+                }
+                var original = btn.textContent;
+                btn.disabled = true;
+                btn.textContent = 'Sending\u2026';
+                setStatus('Sending test message\u2026', false);
+                try {
+                    await api('/api/admin/mattermost/test/' + btn.getAttribute('data-test-mm'), 'POST', null);
+                    setStatus('✅ Test message sent \u2014 check the channel.', false);
+                    notify('Test message sent', 'success');
+                } catch (err) {
+                    var msg = cleanErr(err);
+                    setStatus('⚠️ ' + msg, true);
+                    notify(msg, 'error');
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = original;
+                }
+            });
+        })();
+    </script>
 
     <%- include('partials/footer') %>

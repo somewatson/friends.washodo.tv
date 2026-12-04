@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-join">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Join CTA</h2>
+                <p>The homepage &ldquo;build your own network&rdquo; sign-up: copy, the Mattermost channel emails land in, and the collected submissions.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">📧 Email sign-up form</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">When enabled, the status page shows a second join card where visitors can leave their email. Each submission is saved below and delivered to Mattermost (incoming webhook or as the Washodo Ward bot) so you get pinged. Emails are stored in the local SQLite database and are never shared.</p>
+
+                <form class="form-group" action="/api/admin/join/settings" method="post" data-form="record" data-redirect="/warden/join">
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Enable sign-up</span>
+                            <label class="switch">
+                                <input type="checkbox" name="enabled" <%= cfg.enabled ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">Show the &ldquo;build your own network&rdquo; card on the homepage join section.</span>
+                        </div>
+                    </div>
+
+                    <div class="input-wrapper">
+                        <label for="join-title" style="font-weight:600;">Card title</label>
+                        <input id="join-title" type="text" name="title" value="<%= cfg.title %>" maxlength="80">
+                    </div>
+
+                    <div class="input-wrapper">
+                        <label for="join-cta" style="font-weight:600;">Button label</label>
+                        <input id="join-cta" type="text" name="cta" value="<%= cfg.cta %>" maxlength="40">
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="join-sub" style="font-weight:600;">Description</label>
+                        <textarea id="join-sub" name="sub" rows="3" maxlength="300"><%= cfg.sub %></textarea>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="join-success" style="font-weight:600;">Success message</label>
+                        <input id="join-success" type="text" name="success" value="<%= cfg.success %>" maxlength="140">
+                    </div>
+
+                    <h4 style="grid-column:1/-1; margin:8px 0 4px;">Mattermost delivery</h4>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="join-mode" style="font-weight:600;">Delivery method</label>
+                        <select id="join-mode" name="mode">
+                            <option value="webhook" <%= cfg.mode === 'bot' ? '' : 'selected' %>>Incoming webhook</option>
+                            <option value="bot" <%= cfg.mode === 'bot' ? 'selected' : '' %>>Bot account (<%= botHint || 'Washodo Ward' %>)</option>
+                        </select>
+                        <span style="font-size:0.85em; color:#6b7280;">Webhooks post under the identity your server allows (often the creator — see Mattermost &ldquo;Enable integrations to override usernames&rdquo;). The bot account always posts as Washodo Ward with a <code>BOT</code> marker, no server setting needed.</span>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;" id="join-webhook-wrap">
+                        <label for="join-webhook" style="font-weight:600;">Incoming webhook URL</label>
+                        <input id="join-webhook" type="url" name="webhook" value="<%= cfg.webhook %>" placeholder="https://mattermost.example.com/hooks/xxxx">
+                        <span style="font-size:0.85em; color:#6b7280;">Create an incoming webhook in the channel you want emails to land in. Leave blank to collect emails without notifying Mattermost.</span>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;<%= cfg.mode === 'bot' ? '' : 'display:none;' %>" id="join-server-wrap">
+                        <label for="join-server" style="font-weight:600;">Mattermost server</label>
+                        <select id="join-server" name="server">
+                            <% (mmServers || []).forEach(function (s) { %>
+                            <option value="<%= s.serverUrl %>" data-label="<%= s.label %>" <%= ((cfg.botServer || (mmServers && mmServers.length ? mmServers[0].serverUrl : '')) === s.serverUrl) ? 'selected' : '' %>><%= s.label %> — <%= s.serverUrl %></option>
+                            <% }) %>
+                            <% if (!mmServers || !mmServers.length) { %>
+                            <option value="">No Mattermost bot configured</option>
+                            <% } %>
+                        </select>
+                        <span style="font-size:0.85em; color:#6b7280;">Your configured Mattermost bots in Warden &rarr; Mattermost. Shown as <em>name — server</em> so you can tell servers with the same bot apart.</span>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;<%= cfg.mode === 'bot' ? '' : 'display:none;' %>" id="join-bot-wrap">
+                        <label for="join-channel" style="font-weight:600;">Bot account channel ID</label>
+                        <input id="join-channel" type="text" name="channel" value="<%= cfg.botChannel %>" placeholder="e.g. 9q8x1g5y83b1pjqmwc7gqg8mty">
+                        <% if (botHint) { %>
+                        <span id="join-bot-hint" style="font-size:0.85em; color:#6b7280;">Will post as: <strong><%= botHint %></strong> — the bot must be a member of this channel.</span>
+                        <% } else { %>
+                        <span id="join-bot-hint" style="font-size:0.85em; color:#6b7280;">No active Mattermost bot configured — add one under Warden &rarr; Mattermost first.</span>
+                        <% } %>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="join-mention" style="font-weight:600;">Ping (optional)</label>
+                        <input id="join-mention" type="text" name="mention" value="<%= cfg.mention %>" placeholder="@yourname" maxlength="60">
+                        <span style="font-size:0.85em; color:#6b7280;">Text prepended to the Mattermost post so you get notified, e.g. <code>@someone</code>.</span>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <button type="button" class="btn-primary" data-test-join style="width:auto;">Send test message</button>
+                            <span style="font-size:0.85em; color:#6b7280;">Posts a 🧪 test message using the delivery method above (including the ping).</span>
+                        </div>
+                        <p id="join-test-status" role="status" hidden style="margin:10px 0 0; font-weight:600; font-size:0.9rem;"></p>
+                    </div>
+
+                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save Settings</button>
+                </form>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 12px;">📥 Collected emails</h3>
+                <% if (requests && requests.length) { %>
+                <div class="table-responsive" style="margin-top:0;">
+                    <table>
+                        <thead><tr><th>#</th><th>Email</th><th>Source</th><th>Submitted (UTC)</th></tr></thead>
+                        <tbody>
+                            <% requests.forEach(function (r) { %>
+                            <tr>
+                                <td><%= r.id %></td>
+                                <td><code><%= r.email %></code></td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;"><%= r.source %></span></td>
+                                <td><%= r.created_at %></td>
+                            </tr>
+                            <% }) %>
+                        </tbody>
+                    </table>
+                </div>
+                <% } else { %>
+                <p style="color:#6b7280; margin:0;">No submissions yet. Enable the sign-up and they&rsquo;ll appear here.</p>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Delivery-method toggle: show only the fields for the mode in use.
+        (function () {
+            var modeSel = document.getElementById('join-mode');
+            var webhookWrap = document.getElementById('join-webhook-wrap');
+            var serverWrap = document.getElementById('join-server-wrap');
+            var botWrap = document.getElementById('join-bot-wrap');
+            function syncJoinMode() {
+                var bot = !!modeSel && modeSel.value === 'bot';
+                if (webhookWrap) webhookWrap.style.display = bot ? 'none' : '';
+                if (serverWrap) serverWrap.style.display = bot ? '' : 'none';
+                if (botWrap) botWrap.style.display = bot ? '' : 'none';
+            }
+            if (modeSel) { syncJoinMode(); modeSel.addEventListener('change', syncJoinMode); }
+
+            // Keep the "will post as" hint in sync with the chosen server.
+            var serverSel = document.getElementById('join-server');
+            var botHint = document.getElementById('join-bot-hint');
+            if (serverSel && botHint) {
+                serverSel.addEventListener('change', function () {
+                    var opt = serverSel.options[serverSel.selectedIndex];
+                    if (opt && opt.value) {
+                        botHint.innerHTML = 'Will post as: <strong>' + opt.getAttribute('data-label') + ' \u2014 ' + opt.value + '</strong> \u2014 the bot must be a member of this channel.';
+                    }
+                });
+            }
+        })();
+
+        // "Send test message" — tests the current delivery settings, before saving.
+        // Feedback is shown inline (persistent until the next test) and as a toast.
+        (function () {
+            var statusEl = document.getElementById('join-test-status');
+            function setStatus(text, isError) {
+                if (!statusEl) return;
+                statusEl.textContent = text;
+                statusEl.style.color = isError ? '#ba1a1a' : '#1e7e34';
+                statusEl.hidden = false;
+            }
+            function cleanErr(err) {
+                var msg = (err && err.message) || 'Test failed';
+                try {
+                    var parsed = JSON.parse(msg);
+                    if (parsed && parsed.error) msg = parsed.error;
+                } catch (_) { /* plain text */ }
+                if (/^\s*</.test(msg)) msg = 'Server error (HTTP 500) \u2014 see the server logs for "Join delivery test failed".';
+                return msg;
+            }
+
+            document.addEventListener('click', async function (e) {
+                var btn = e.target.closest('[data-test-join]');
+                if (!btn) return;
+                e.preventDefault();
+                var modeSel = document.getElementById('join-mode');
+                var mode = modeSel && modeSel.value === 'bot' ? 'bot' : 'webhook';
+                var webhook = document.getElementById('join-webhook');
+                var channel = document.getElementById('join-channel');
+                var serverSel = document.getElementById('join-server');
+                if (mode === 'webhook' && (!webhook || !webhook.value.trim())) {
+                    setStatus('⚠️ Paste a webhook URL first.', true); return notify('Paste a webhook URL first.', 'error');
+                }
+                if (mode === 'bot' && (!channel || !channel.value.trim())) {
+                    setStatus('⚠️ Enter the bot account channel ID first.', true); return notify('Enter the bot account channel ID first.', 'error');
+                }
+                btn.disabled = true;
+                var original = btn.textContent;
+                btn.textContent = 'Sending\u2026';
+                setStatus('Sending test message\u2026', false);
+                try {
+                    var data = await api('/api/admin/join/test', 'POST', {
+                        mode: mode,
+                        webhook: (webhook && webhook.value.trim()) || '',
+                        channel: (channel && channel.value.trim()) || '',
+                        server: (serverSel && serverSel.value) || '',
+                        mention: (document.getElementById('join-mention') || {}).value || ''
+                    });
+                    var ok = data.message || 'Test message sent \u2014 check your channel.';
+                    setStatus('✅ ' + ok, false);
+                    notify(ok, 'success');
+                } catch (err) {
+                    var msg = cleanErr(err);
+                    setStatus('⚠️ ' + msg, true);
+                    notify(msg, 'error');
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = original;
+                }
+            });
+        })();
+    </script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

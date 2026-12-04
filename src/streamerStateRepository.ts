@@ -201,6 +201,17 @@ export class StreamerStateRepository {
             )
         `);
 
+        // Homepage "build your own network" email submissions.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS join_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'network',
+                ip_hash TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+        `);
+
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS reach_metrics (
                 source TEXT PRIMARY KEY,
@@ -598,6 +609,20 @@ export class StreamerStateRepository {
     async setBotSetting(key: string, value: string) {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('INSERT INTO bot_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+    }
+
+    /** Record a homepage "build your own network" email submission. */
+    async addJoinRequest(email: string, source = 'network', ipHash = '') {
+        if (!this.db) throw new Error('Database not initialized');
+        const clean = String(email || '').trim().toLowerCase();
+        this.db.prepare('INSERT INTO join_requests (email, source, ip_hash) VALUES (?, ?, ?)').run(clean, source, ipHash);
+    }
+
+    /** Most recent join-request emails (for the Warden "Join CTA" page). */
+    async getJoinRequests(limit = 50): Promise<Array<{ id: number, email: string, source: string, created_at: string }>> {
+        if (!this.db) return [];
+        const rows = this.db.prepare('SELECT id, email, source, created_at FROM join_requests ORDER BY id DESC LIMIT ?').all(limit);
+        return rows as unknown as Array<{ id: number, email: string, source: string, created_at: string }>;
     }
     
     async clearNotificationsForStreamer(username: string) {

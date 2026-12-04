@@ -53,12 +53,88 @@
             </div>
 
             <div class="join-section">
-                <div class="join-text">Want to be included here?</div>
-                <a href="https://washodo.tv" target="_blank" class="join-button">Apply to join at washodo.tv</a>
+                <div class="join-grid">
+                    <div class="join-card">
+                        <div class="join-card-kicker">For streamers</div>
+                        <h3 class="join-card-title">Join the Washodo community</h3>
+                        <p class="join-card-sub">Are you a streamer who wants to be part of Washodo? Apply and get listed here on the homepage.</p>
+                        <a href="https://washodo.tv" target="_blank" class="join-button">Apply to join at washodo.tv</a>
+                    </div>
+
+                    <% if (typeof join !== 'undefined' && join.enabled) { %>
+                    <div class="join-card join-card-network">
+                        <div class="join-card-kicker">For your own crew</div>
+                        <h3 class="join-card-title"><%= join.title %></h3>
+                        <p class="join-card-sub"><%= join.sub %></p>
+                        <form class="join-form" data-join-network novalidate>
+                            <input type="email" name="email" class="join-input" placeholder="you@example.com" aria-label="Your email address" required>
+                            <input type="text" name="website" class="join-honeypot" tabindex="-1" autocomplete="off" aria-hidden="true">
+                            <button type="submit" class="join-button join-button-secondary"><%= join.cta %></button>
+                        </form>
+                        <p class="join-msg" role="status" hidden></p>
+                        <p class="join-privacy">We only use this to reply to you. See our <a href="/privacy">Privacy Policy</a>.</p>
+                    </div>
+                    <% } %>
+                </div>
             </div>
         </div>
     </main>
 
     <%- include('partials/footer') %>
+
+    <script>
+        // Homepage "build your own network" sign-up: POST the email and swap
+        // the form for an in-page status message (no alerts/modals per the UI
+        // guidelines). The hidden "website" field is a honeypot for bots.
+        (function () {
+            var form = document.querySelector('[data-join-network]');
+            if (!form) return;
+            var emailInput = form.querySelector('input[name=email]');
+            var btn = form.querySelector('button[type=submit]');
+            var msg = form.parentElement.querySelector('.join-msg');
+            var btnLabel = btn ? btn.textContent : '';
+
+            function showMsg(text, isError) {
+                if (!msg) return;
+                msg.textContent = text;
+                msg.className = 'join-msg ' + (isError ? 'join-msg-error' : 'join-msg-success');
+                msg.hidden = false;
+            }
+
+            form.addEventListener('submit', function (e) {
+                e.preventDefault();
+                var honeypot = form.querySelector('input[name=website]');
+                if (honeypot && honeypot.value) { showMsg('Thanks!', false); form.hidden = true; return; }
+                var email = (emailInput.value || '').trim();
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 254) {
+                    showMsg('Please enter a valid email address.', true);
+                    emailInput.focus();
+                    return;
+                }
+                if (!btn) return;
+                btn.disabled = true;
+                btn.textContent = 'Sending\u2026';
+                fetch('/api/join/network', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: email })
+                })
+                    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+                    .then(function (res) {
+                        if (res.ok) {
+                            // Clear the form (it stays usable) and echo the
+                            // email back so the visitor sees it confirmed.
+                            emailInput.value = '';
+                            showMsg(email + ' \u2014 ' + (res.data.message || 'Thanks!'), false);
+                            if (window.trackSiteEvent) window.trackSiteEvent('Join Network Submit');
+                        } else {
+                            showMsg(res.data.error || 'Something went wrong \u2014 please try again.', true);
+                        }
+                    })
+                    .catch(function () { showMsg('Something went wrong \u2014 please try again.', true); })
+                    .finally(function () { btn.disabled = false; btn.textContent = btnLabel; });
+            });
+        })();
+    </script>
 </body>
 </html>

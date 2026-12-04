@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+    <style>
+        /* About page shares the public-site design tokens (light "rice paper"
+           theme, serif headlines, pink secondary accent), like the legal pages. */
+        .about-container {
+            max-width: 780px;
+            margin: 0 auto;
+            padding: var(--spacing-xl) var(--spacing-gutter) var(--spacing-2xl, var(--spacing-xl));
+        }
+        .about-hero {
+            text-align: center;
+            margin-bottom: var(--spacing-xl);
+        }
+        .about-hero .hero-badge {
+            margin-bottom: var(--spacing-sm);
+        }
+        .about-container h1 {
+            font-size: var(--fs-headline-lg);
+            margin-bottom: var(--spacing-sm);
+        }
+        .about-container h2 {
+            font-size: var(--fs-headline-md);
+            margin-top: var(--spacing-xl);
+            margin-bottom: var(--spacing-sm);
+        }
+        .about-container h3 {
+            font-family: var(--font-body);
+            font-weight: 700;
+            margin-top: var(--spacing-lg);
+            margin-bottom: var(--spacing-xs);
+        }
+        .about-container p,
+        .about-container li {
+            font-size: var(--fs-body-md);
+            color: var(--color-on-surface-variant);
+            line-height: 1.7;
+            margin-bottom: var(--spacing-sm);
+        }
+        .about-container ul {
+            list-style: disc;
+            padding-left: var(--spacing-lg);
+        }
+        .about-container a {
+            color: var(--color-secondary);
+            font-weight: 600;
+        }
+        .about-container a:hover {
+            text-decoration: underline;
+        }
+        .about-meta {
+            color: var(--color-outline);
+            font-size: var(--fs-label-md);
+            margin-bottom: var(--spacing-xl);
+        }
+        .about-lead {
+            font-size: var(--fs-body-lg);
+            color: var(--color-on-background);
+            line-height: 1.7;
+        }
+        .about-note {
+            background: var(--color-surface-container);
+            border-left: 3px solid var(--color-secondary);
+            border-radius: 8px;
+            padding: var(--spacing-md) var(--spacing-lg);
+            margin: var(--spacing-lg) 0;
+        }
+        .about-cta {
+            margin: var(--spacing-lg) 0 var(--spacing-xs);
+        }
+        .about-cta-hint {
+            color: var(--color-outline);
+            font-size: var(--fs-label-md);
+            margin-top: var(--spacing-sm);
+        }
+        .back-to-home {
+            display: inline-block;
+            color: var(--color-on-surface-variant);
+            font-weight: 600;
+            font-size: var(--fs-label-md);
+            margin-bottom: var(--spacing-md);
+        }
+        .back-to-home:hover {
+            color: var(--color-secondary);
+        }
+    </style>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <div class="about-container">
+            <a href="/" class="back-to-home">← Back to home</a>
+
+            <div class="about-hero">
+                <div class="hero-badge">About Washodo Friends</div>
+                <h1>A tiny hub for the Washodo crew</h1>
+                <p class="about-lead">
+                    Washodo Friends is a community-run live-status page for the Washodo circle —
+                    see who's streaming right now, catch up on what you missed in the feed, and
+                    let our bot ping your server the moment someone goes live.
+                </p>
+            </div>
+
+            <h2>What this is</h2>
+            <p>
+                Instead of checking each streamer's Twitch page one by one, Washodo Friends
+                keeps an eye on everyone in one place. The <a href="/">homepage</a> shows who
+                is live right now — what they're playing, their stream title, and how long
+                they've been up — while the <a href="/feed">Feed</a> surfaces the community's
+                recent activity: go-live announcements, new uploads, and milestones.
+            </p>
+            <p>
+                Everything updates in real time, straight from the public Twitch and YouTube
+                APIs, so what you see is what's happening.
+            </p>
+
+            <h2>Who's on the homepage</h2>
+            <p>The status page sorts the community into three rows:</p>
+            <ul>
+                <li><strong>Washodo Members</strong> — the core Washodo roster: the people who make up the community day to day.</li>
+                <li><strong>Washodo Friends</strong> — the wider circle of friends and regular collaborators who hang out with the crew.</li>
+                <li><strong>24/7 Streamers</strong> — always-on channels (music, art, ambient) that stream around the clock.</li>
+            </ul>
+            <div class="about-note">
+                A few extra channels are tracked for notifications but aren't shown on the
+                public homepage — so if you notice someone missing, they may simply be a
+                &ldquo;notifications only&rdquo; member.
+            </div>
+
+            <h2>The bot: Washodo Ward</h2>
+            <p>
+                Washodo Ward is the community's notification bot. Invite it to a Discord server
+                and it will post the moment one of these streamers goes live — with the stream
+                title, the game, and a link to watch. It can also send recurring reminders to
+                catch long sessions, post community-wide broadcasts, and answer a few
+                small-talk greetings in chat.
+            </p>
+            <ul>
+                <li>Live alerts the moment a tracked streamer goes live.</li>
+                <li>Recurring reminders for long-running streams.</li>
+                <li>Community broadcasts and announcements.</li>
+                <li>Friendly small talk when you address it.</li>
+            </ul>
+            <div class="about-cta">
+                <a class="btn-primary btn-lg btn-pink" href="/discord-setup">Add the bot to your Discord server</a>
+            </div>
+            <p class="about-cta-hint">Set-up takes about a minute — the bot handles channel creation and permissions for you.</p>
+
+            <h2>How it works</h2>
+            <p>
+                The site polls the public Twitch and YouTube APIs for each streamer's status,
+                stream title, thumbnail, and uptime, then serves everything from a small
+                Node.js backend. The whole project is open source —
+                <a href="https://github.com/SomeWatson/friends.washodo.tv" target="_blank">browse the code on GitHub</a> —
+                released under the MIT license.
+            </p>
+
+            <h2>Join &amp; contribute</h2>
+            <p>Washodo Friends is a hobby project run by the community, for the community.</p>
+            <ul>
+                <li><strong>Want your channel listed?</strong> Get in touch through <a href="https://washodo.tv" target="_blank">washodo.tv</a> — anyone in the circle can be added.</li>
+                <li><strong>Found a bug or have an idea?</strong> Open an issue on <a href="https://github.com/SomeWatson/friends.washodo.tv/issues" target="_blank">GitHub</a>.</li>
+                <li><strong>Feel like contributing?</strong> The code is MIT-licensed and pull requests are welcome.</li>
+            </ul>
+
+            <h2>Credits &amp; contact</h2>
+            <p>
+                Built and maintained by <a href="https://somewatson.com" target="_blank">Some Watson</a>
+                with the help of the Washodo community and opencode, an AI software engineering
+                agent. Questions? Reach out through GitHub issues or
+                <a href="https://washodo.tv" target="_blank">washodo.tv</a>.
+            </p>
+
+            <div class="about-note">
+                See also our <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.
+            </div>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+</body>
+</html>
