@@ -17,11 +17,11 @@
         </section>
 
         <% if (liveNow && liveNow.length) { %>
-        <section class="feed-live-strip" aria-labelledby="feed-live-now-title">
+        <section class="feed-live-strip" id="feed-live-now" aria-labelledby="feed-live-now-title">
             <h2 class="feed-section-title" id="feed-live-now-title">Live now</h2>
             <div class="live-strip-scroll">
                 <% liveNow.forEach(function (s) { %>
-                    <a class="live-strip-card" href="/streamer/<%= s.user_login %>">
+                    <a class="live-strip-card" href="/streamer/<%= s.user_login %>" data-user-login="<%= s.user_login %>">
                         <span class="live-strip-avatar">
                             <% if (s.profile_image_url) { %><img src="<%= s.profile_image_url %>" alt=""><% } %>
                             <span class="live-strip-dot" aria-hidden="true"></span>
@@ -34,6 +34,28 @@
         </section>
         <% } %>
 
+        <% if (community && community.length) { %>
+        <section class="feed-community" aria-labelledby="feed-community-title">
+            <h2 class="feed-section-title" id="feed-community-title">📢 Community</h2>
+            <div class="feed-community-items">
+                <% community.forEach(function (c) { %>
+                    <div class="feed-community-card"><%= c.text %></div>
+                <% }) %>
+            </div>
+        </section>
+        <% } %>
+
+        <% if (pinnedItems && pinnedItems.length) { %>
+        <section class="feed-pinned" aria-labelledby="feed-pinned-title">
+            <h2 class="feed-section-title" id="feed-pinned-title">📌 Pinned</h2>
+            <div class="feed-day-items">
+                <% pinnedItems.forEach(function (item) { %>
+                    <%- include('partials/event-card', { item }) %>
+                <% }) %>
+            </div>
+        </section>
+        <% } %>
+
         <div class="feed-toolbar">
             <div class="feed-filters" role="group" aria-label="Filter the feed">
                 <button type="button" class="feed-chip <%= activeFilter === '' ? 'active' : '' %>" data-feed-type="">All</button>
@@ -41,8 +63,17 @@
                 <button type="button" class="feed-chip <%= activeFilter === 'youtube_upload' ? 'active' : '' %>" data-feed-type="youtube_upload">Videos</button>
                 <button type="button" class="feed-chip <%= activeFilter === 'milestone' ? 'active' : '' %>" data-feed-type="milestone">Milestones</button>
             </div>
-            <span class="feed-hint">New items appear automatically.</span>
+            <span class="feed-hint">New items appear automatically · <a href="/feed.xml" title="Subscribe in your feed reader">RSS</a></span>
         </div>
+
+        <% if (activeActor) { %>
+        <div class="feed-actor-banner">
+            <span>Showing activity for <b><%= activeActor.split(',').map(function (u) { return '@' + u; }).join(' ') %></b></span>
+            <a class="feed-actor-clear" href="/feed<%= activeFilter ? '?type=' + encodeURIComponent(activeFilter) : '' %>">Clear</a>
+        </div>
+        <% } %>
+
+        <button type="button" id="feed-new-pill" class="feed-new-pill" hidden>⬆ <span id="feed-new-count">0</span> new item(s) — load</button>
 
         <section class="feed-timeline" id="feed-timeline" aria-live="polite">
             <% if (groups && groups.length) { %>
@@ -68,6 +99,7 @@
     </main>
 
     <%- include('partials/footer') %>
+    <script>window.FEED_AVATARS = <%- JSON.stringify(feedAvatars || {}).replace(/</g, '\\u003c') %>;</script>
     <script src="/js/feed.js" defer></script>
 </body>
 </html>

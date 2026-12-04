@@ -21,6 +21,7 @@ afterAll(() => {
 beforeEach(async () => {
     const cleaner = new DatabaseSync(tmpPath);
     cleaner.exec('DELETE FROM feed_events');
+    cleaner.exec('DELETE FROM feed_milestone_state');
     cleaner.close();
 });
 
@@ -111,12 +112,49 @@ describe('FeedRepository.getFeed', () => {
         expect(actorFiltered.items.map((i) => i.actor)).toEqual(['a', 'a']);
     });
 
-    it('caps the limit at 100', async () => {
-        for (let i = 0; i < 120; i++) {
+    it('records admin posts as normal events (moderatable like the rest)', async () => {
+        const recorded = await repo.recordEvent({
+            type: 'admin_post',
+            actor: 'warden',
+            payload: { text: 'Community night Friday!', url: null, author: 'Washodo Ward' },
+            dedupKey: 'post:123:abc',
+        });
+        expect(recorded).toBe(true);
+
+        const { items } = await repo.getFeed({ types: ['admin_post'] });
+        expect(items).toHaveLength(1);
+        expect(items[0].actor).toBe('warden');
+        expect(items[0].payload.text).toBe('Community night Friday!');
+    });
+
+    it('looks up an event by id and merges payload patches (preview backfill)', async () => {
+        await repo.recordEvent({
+            type: 'admin_post',
+            actor: 'warden',
+            payload: { text: 'Old post', url: 'https://example.com/x' },
+            dedupKey: 'post:old:1',
+        });
+        const { items } = await repo.getFeed({ types: ['admin_post'] });
+        const id = items[0].id;
+
+        const found = await repo.getEventById(id);
+        expect(found).not.toBeNull();
+        expect(found!.type).toBe('admin_post');
+        expect(await repo.getEventById(9999)).toBeNull();
+
+        expect(await repo.updateEventPayload(id, { meta: { title: 'Example', iconUrl: 'https://example.com/i.png' } })).toBe(true);
+        const updated = await repo.getEventById(id);
+        expect(updated!.payload.meta).toEqual({ title: 'Example', iconUrl: 'https://example.com/i.png' });
+        expect(updated!.payload.text).toBe('Old post'); // untouched fields preserved
+        expect(await repo.updateEventPayload(9999, { meta: {} })).toBe(false);
+    });
+
+    it('caps the limit at 200', async () => {
+        for (let i = 0; i < 220; i++) {
             await repo.recordEvent({ type: 'twitch_offline', actor: 'a', dedupKey: `c${i}` });
         }
         const page = await repo.getFeed({ limit: 1000 });
-        expect(page.items).toHaveLength(100);
+        expect(page.items).toHaveLength(200);
         expect(page.nextBefore).not.toBeNull();
     });
 });
@@ -135,13 +173,61 @@ describe('FeedRepository.recordMilestone', () => {
         expect(await repo.count()).toBe(2);
     });
 
+    it('does not emit milestones for historic counts on the first observation', async () => {
+        // Exactly the "switched the feed on for the first time" case: everyone
+        // already has a follower count, so no milestone events may be fabricated.
+        expect(await repo.recordMilestone('veteran', 'twitch', 5000)).toBe(false);
+        expect(await repo.recordMilestone('veteran', 'youtube', 12000)).toBe(false);
+        expect(await repo.count()).toBe(0);
+
+        // Growth past those baselines DOES emit a milestone.
+        expect(await repo.recordMilestone('veteran', 'twitch', 10000)).toBe(true);
+        expect(await repo.recordMilestone('veteran', 'youtube', 25000)).toBe(true);
+        const { items } = await repo.getFeed({ types: ['milestone'] });
+        expect(items.map((i) => i.payload.value)).toEqual(expect.arrayContaining([10000, 25000]));
+    });
+
+    it('establishes a baseline even below the first rung', async () => {
+        // A small channel is first seen at 50 followers: baseline 0, no event.
+        expect(await repo.recordMilestone('small', 'twitch', 50)).toBe(false);
+        // Crossing 100 later is real, trackable growth -> event.
+        expect(await repo.recordMilestone('small', 'twitch', 150)).toBe(true);
+        const { items } = await repo.getFeed({ types: ['milestone'] });
+        expect(items[0].payload.value).toBe(100);
+    });
+
     it('tracks twitch and youtube sources independently', async () => {
-        await repo.recordMilestone('c', 'twitch', 500);
+        await repo.recordMilestone('c', 'twitch', 100);
         await repo.recordMilestone('c', 'youtube', 500);
+        await repo.recordMilestone('c', 'twitch', 1200);
+        await repo.recordMilestone('c', 'youtube', 2600);
 
         const { items } = await repo.getFeed({ types: ['milestone'] });
         expect(items).toHaveLength(2);
-        expect(new Set(items.map((i) => i.dedupKey))).toEqual(new Set(['twitch:500', 'youtube:500']));
+        expect(new Set(items.map((i) => i.dedupKey))).toEqual(new Set(['twitch:1000', 'youtube:2500']));
+    });
+});
+
+describe('FeedRepository pinned posts', () => {
+    it('defaults to unpinned, filters pinnedOnly, and toggles via setPinned', async () => {
+        await repo.recordEvent({ type: 'admin_post', actor: 'warden', payload: { text: 'A' }, dedupKey: 'p1' });
+        const all = await repo.getFeed({ types: ['admin_post'] });
+        expect(all.items[0].pinned).toBe(0);
+
+        expect((await repo.getFeed({ types: ['admin_post'], pinnedOnly: true })).items).toHaveLength(0);
+        expect(await repo.setPinned(all.items[0].id, true)).toBe(true);
+        expect((await repo.getFeed({ types: ['admin_post'], pinnedOnly: true })).items).toHaveLength(1);
+        expect(await repo.setPinned(all.items[0].id, false)).toBe(true);
+        expect((await repo.getFeed({ types: ['admin_post'], pinnedOnly: true })).items).toHaveLength(0);
+        expect(await repo.setPinned(999999, true)).toBe(false);
+    });
+
+    it('still respects the visible/hidden filter for pinned posts', async () => {
+        await repo.recordEvent({ type: 'admin_post', actor: 'warden', payload: { text: 'A' }, dedupKey: 'p2' });
+        const { items } = await repo.getFeed({ types: ['admin_post'] });
+        await repo.setPinned(items[0].id, true);
+        await repo.setHidden(items[0].id, true);
+        expect((await repo.getFeed({ types: ['admin_post'], pinnedOnly: true })).items).toHaveLength(0);
     });
 });
 

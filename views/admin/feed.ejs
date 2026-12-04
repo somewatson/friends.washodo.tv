@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-feed">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Feed Moderation</h2>
+                <p>Review the public activity feed. Hide or delete individual events; hidden events disappear from /feed immediately.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 12px;">What's tracked</h3>
+                <p style="color:#6b7280; margin:0 0 12px;">The feed is a single chronological timeline of streamer activity, built from the checks the app already runs. It contains:</p>
+                <ul style="margin:0 0 12px; padding-left:20px; color:#1b1c19;">
+                    <li><b>🔴 Live</b> — a streamer just went live, on Twitch or YouTube (title, game/category, and viewer count at first detection).</li>
+                    <li><b>⬛ Ended</b> — a streamer's broadcast ended, with how long they were live.</li>
+                    <li><b>▶️ Video / 🎬 Short</b> — a new YouTube upload or short on a tracked channel.</li>
+                    <li><b>🏆 Milestone</b> — a streamer crossed a round follower/subscriber milestone (100 → 250 → 500 → 1k → 2.5k → 5k → 10k…). Milestones only fire when a count <i>grows past</i> a rung <b>after</b> the streamer is first tracked — historic counts never produce events, so turning the feed on doesn't fake a flood of milestones.</li>
+                    <li><b>📣 Note</b> — admin-authored posts you publish from this page.</li>
+                </ul>
+                <p style="color:#6b7280; margin:0 0 12px;">Where events come from: the Twitch poll (every 5 minutes), the YouTube scan (every 30 minutes), and the hourly reach-metrics pass (milestones).</p>
+                <p style="color:#6b7280; margin:0 0 12px;"><b>Dedup</b> — every event has a natural key (Twitch stream id, YouTube video id, or milestone source+rung), so the same activity is never posted twice even across overlapping checks.</p>
+                <p style="color:#6b7280; margin:0 0 12px;"><b>Retention</b> — the feed automatically keeps the newest 2,000 events, so it never grows unbounded.</p>
+                <p style="color:#6b7280; margin:0;"><b>Moderation</b> — <b>Hide</b> removes an event from /feed instantly but keeps the record here (toggle it back on to restore); <b>Delete</b> removes it permanently — hidden or deleted events are never re-delivered by the dedup system, and clear-all blanks the entire feed.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">📣 Post to the feed</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Publish a community note that appears in the public feed timeline (newest first), with an optional link. Notes are subject to the same hide/delete controls above.</p>
+                <form data-form action="/api/admin/feed/post" data-redirect="/warden/feed">
+                    <div style="position:relative;">
+                        <textarea id="feed-post-text" name="text" rows="3" maxlength="1000" required placeholder='e.g. "Community night this Friday — see you there!"' style="width:100%; box-sizing:border-box; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px;"></textarea>
+                    </div>
+                    <p style="color:#6b7280; margin:6px 0 0; font-size:0.85rem;">Tip: type <b>@</b> in the text to mention a streamer — mentions become links to their profile page on /feed.</p>
+                    <div style="display:flex; gap:12px; margin-top:10px; align-items:center; flex-wrap:wrap;">
+                        <input name="url" type="url" placeholder="Optional link (https://…)" style="flex:1; min-width:220px; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px;">
+                        <button class="btn-primary" type="submit">Post to feed</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="card">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:12px; margin-bottom:16px;">
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Total events</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= Number(stats.total || 0).toLocaleString() %></div>
+                    </div>
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Visible</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= Number((stats.total || 0) - (stats.hidden || 0)).toLocaleString() %></div>
+                    </div>
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Hidden</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= Number(stats.hidden || 0).toLocaleString() %></div>
+                    </div>
+                </div>
+
+                <div style="display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                    <a class="btn-primary" href="<%= currentUrl %>">⟳ Refresh</a>
+                    <button class="btn-danger" data-action="post" data-url="/api/admin/feed/clear" data-confirm="Delete ALL feed events? This cannot be undone." data-redirect="/warden/feed" data-flash="{cleared} feed event(s) cleared">Clear all events</button>
+                </div>
+
+                <% if (!events || !events.length) { %>
+                    <div class="empty-state">
+                        <div class="icon">📰</div>
+                        <h3>No Feed Events</h3>
+                        <p>Activity appears here once streamers go live, upload, or hit a milestone.</p>
+                    </div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Type</th>
+                                    <th>Event</th>
+                                    <th>Occurred (UTC · local)</th>
+                                    <th class="text-center">Hidden</th>
+                                    <th class="text-center">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <% events.forEach(function (e) {
+                                    const meta = {
+                                        twitch_live:     ['Live',  '#dc2626'],
+                                        twitch_offline:  ['Ended', '#6b7280'],
+                                        youtube_live:    ['YT Live', '#dc2626'],
+                                        youtube_upload:  ['YouTube', '#2563eb'],
+                                        milestone:       ['Milestone', '#b7791f'],
+                                        admin_post:      ['Note', '#b60076'],
+                                    }[e.type] || [e.type, '#6b7280'];
+                                    const utc = new Date(e.occurredAt).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '') + ' UTC';
+                                    const local = new Date(e.occurredAt).toLocaleString();
+                                %>
+                                    <tr data-feed-id="<%= e.id %>" style="<%= e.hidden ? 'opacity:0.55;' : '' %>">
+                                        <td><span class="status-pill" style="--pill-color: <%= meta[1] %>;"><%= meta[0] %></span></td>
+                                        <td>
+                                            <strong><%= e.actor %></strong>
+                                            <% if (e.pinned) { %><span class="status-pill" style="--pill-color:#b60076; margin-left:6px;">📌 Pinned</span><% } %>
+                                            <div style="color:#6b7280; font-size:0.85rem; word-break:break-word;"><%= e.summary || '—' %></div>
+                                        </td>
+                                        <td style="white-space:nowrap;" title="<%= e.occurredAt %>">
+                                            <%= utc %><br>
+                                            <span style="color:#6b7280; font-size:0.8rem;"><%= local %></span>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= e.hidden ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/feed/<%= e.id %>/hide" data-params='<%- JSON.stringify({ hidden: '__CHECKED__' }) %>' data-redirect="<%= currentUrl %>" title="ON hides this event from the public feed">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="text-center">
+                                            <% if (e.type === 'admin_post' && e.payload && e.payload.url && !e.payload.meta) { %>
+                                                <button class="btn-primary" data-action="post" data-url="/api/admin/feed/<%= e.id %>/refresh" data-redirect="<%= currentUrl %>" data-flash="{message}" title="Fetch the link preview metadata for this post now">🔎 Fetch preview</button>
+                                            <% } %>
+                                            <% if (e.type === 'admin_post') { %>
+                                                <% if (e.pinned) { %>
+                                                    <button class="btn-success" data-action="post" data-url="/api/admin/feed/<%= e.id %>/pin" data-params='<%- JSON.stringify({ pinned: false }) %>' data-redirect="<%= currentUrl %>" data-flash="Unpinned from the top">Unpin</button>
+                                                <% } else { %>
+                                                    <button class="btn-primary" data-action="post" data-url="/api/admin/feed/<%= e.id %>/pin" data-params='<%- JSON.stringify({ pinned: true }) %>' data-redirect="<%= currentUrl %>" data-flash="Pinned to the top">📌 Pin</button>
+                                                <% } %>
+                                                <button class="btn-primary" data-feed-edit="<%= e.id %>" title="Edit this post">✏️</button>
+                                            <% } %>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/feed/<%= e.id %>" data-confirm="Delete this feed event permanently? This cannot be undone." data-redirect="<%= currentUrl %>">Delete</button>
+                                        </td>
+                                    </tr>
+                                    <% if (e.type === 'admin_post') { %>
+                                    <tr id="feed-edit-<%= e.id %>" hidden class="feed-edit-row">
+                                        <td colspan="5">
+                                            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start;">
+                                                <textarea name="text" rows="2" maxlength="1000" style="flex:2; min-width:240px; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px;"><%- (e.payload && e.payload.text) || '' %></textarea>
+                                                <input name="url" type="url" placeholder="Optional link (https://…)" value="<%= (e.payload && e.payload.url) || '' %>" style="flex:1; min-width:180px; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px;">
+                                                <div style="display:flex; flex-direction:column; gap:6px;">
+                                                    <button class="btn-success" data-feed-save="<%= e.id %>">Save</button>
+                                                    <button class="btn-primary" data-feed-cancel="<%= e.id %>">Cancel</button>
+                                                </div>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    <% } %>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <% if (hasBefore || nextBefore) { %>
+                        <div style="display:flex; gap:12px; margin-top:16px;">
+                            <% if (hasBefore) { %><a class="btn-primary" href="/warden/feed">← Newest events</a><% } %>
+                            <% if (nextBefore) { %><a class="btn-primary" href="/warden/feed?before=<%= nextBefore %>">Older events →</a><% } %>
+                        </div>
+                    <% } %>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <script>window.FEED_STREAMERS = <%- JSON.stringify(feedStreamers || []).replace(/</g, '\\u003c') %>;</script>
+    <%- include('partials/footer') %>
+</body>
+</html>

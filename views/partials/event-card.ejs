@@ -6,6 +6,7 @@
     const isYtLive = type === 'youtube_live';
     const isYtUpload = type === 'youtube_upload';
     const isMilestone = type === 'milestone';
+    const isPost = type === 'admin_post';
 
     let badge = '';
     let badgeMod = '';
@@ -13,6 +14,7 @@
     else if (isYtUpload) { badge = payload.is_short ? 'SHORT' : 'VIDEO'; badgeMod = 'feed-badge-yt'; }
     else if (isMilestone) { badge = 'MILESTONE'; badgeMod = 'feed-badge-milestone'; }
     else if (isOffline) { badge = 'ENDED'; badgeMod = 'feed-badge-off'; }
+    else if (isPost) { badge = 'NOTE'; badgeMod = 'feed-badge-post'; }
 
     const viewCount = Number(payload.view_count) || 0;
     const viewers = Number(payload.viewer_count) || 0;
@@ -24,19 +26,54 @@
     const avatar = item.profilePic || 'https://api.dicebear.com/7.x/bottts/svg?seed=' + encodeURIComponent(item.actor);
     const profileHref = '/streamer/' + item.actor;
 %>
-<article class="feed-card" data-event-type="<%= type %>" data-event-id="<%= item.id %>">
-    <a class="feed-card-avatar" href="<%= profileHref %>" aria-label="<%= item.displayName %>">
-        <img src="<%= avatar %>" alt="" loading="lazy">
-    </a>
+<article class="feed-card<%= isPost ? ' feed-card-post' : '' %>" data-event-type="<%= type %>" data-event-id="<%= item.id %>" data-actor="<%= item.actor %>">
+    <% if (isPost) { %>
+        <span class="feed-card-avatar feed-card-avatar-post" aria-hidden="true">📣</span>
+    <% } else { %>
+        <a class="feed-card-avatar" href="/feed?actor=<%= encodeURIComponent(item.actor) %>" title="View <%= item.actor %>'s activity" aria-label="<%= item.displayName %>">
+            <img src="<%= avatar %>" alt="" loading="lazy">
+        </a>
+    <% } %>
 
     <div class="feed-card-body">
         <div class="feed-card-head">
-            <a class="feed-card-actor" href="<%= profileHref %>"><%= item.displayName %></a>
+            <% if (isPost) { %>
+                <span class="feed-card-actor"><%= item.displayName %></span>
+            <% } else { %>
+                <a class="feed-card-actor" href="<%= profileHref %>"><%= item.displayName %></a>
+            <% } %>
             <span class="feed-badge<%= badgeMod ? ' ' + badgeMod : '' %>"><%= badge %></span>
             <span class="feed-card-time" title="<%= item.occurredAt %>"><%= item.relative %></span>
         </div>
 
-        <% if (isLive) { %>
+        <% if (isPost) { %>
+            <div class="feed-card-text feed-card-post-text">
+                <span class="feed-card-title"><%- (typeof item.textHtml !== 'undefined' && item.textHtml) ? item.textHtml : payload.text %></span>
+                <% if (payload.url) { %>
+                    <%
+                        const pMeta = payload.meta || null;
+                        let pUrlHost = '';
+                        try { pUrlHost = new URL(String(payload.url)).host; } catch { pUrlHost = String(payload.url); }
+                        const pHasPreview = !!(pMeta && (pMeta.title || pMeta.description || pMeta.imageUrl || pMeta.iconUrl));
+                    %>
+                    <% if (pHasPreview) { %>
+                        <a class="feed-post-preview social-link-card" href="<%= payload.url %>" target="_blank" rel="noopener">
+                            <span class="social-link-icon-wrap">
+                                <% if (pMeta.imageUrl || pMeta.iconUrl) { %><img src="<%= pMeta.imageUrl || pMeta.iconUrl %>" alt="" class="social-link-icon" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';"><% } %>
+                                <span class="social-link-icon social-link-fallback" aria-hidden="true">🔗</span>
+                            </span>
+                            <span class="social-link-body">
+                                <span class="social-link-title"><%= pMeta.title || pUrlHost %></span>
+                                <% if (pMeta.description) { %><span class="social-link-desc"><%= pMeta.description %></span><% } %>
+                                <span class="social-link-host"><%= pUrlHost %></span>
+                            </span>
+                        </a>
+                    <% } else { %>
+                        <a class="btn-outline-primary feed-card-post-link" href="<%= payload.url %>" target="_blank" rel="noopener" style="margin-top:8px; padding:6px 14px; font-size:0.9rem; display:inline-flex;">Open link ↗</a>
+                    <% } %>
+                <% } %>
+            </div>
+        <% } else if (isLive) { %>
             <div class="feed-card-text">
                 <a class="feed-card-title" href="https://twitch.tv/<%= item.actor %>" target="_blank" rel="noopener"><%= payload.title || ('Now streaming') %></a>
                 <div class="feed-card-meta">

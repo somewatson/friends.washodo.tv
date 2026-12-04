@@ -21,7 +21,7 @@ function decodeEntities(s: string): string {
         .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
 }
 
-export async function fetchLinkMetadata(rawUrl: string): Promise<LinkMetadata | null> {
+export async function fetchLinkMetadata(rawUrl: string, timeoutMs = 10000): Promise<LinkMetadata | null> {
     let url: URL;
     try { url = new URL(rawUrl); } catch { return null; }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
@@ -33,7 +33,7 @@ export async function fetchLinkMetadata(rawUrl: string): Promise<LinkMetadata | 
                 'User-Agent': 'Mozilla/5.0 (compatible; WashodoWard-LinkBot/1.0)',
                 'Accept-Language': 'en',
             },
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) return null;
         const html = (await res.text()).slice(0, 200000);

@@ -6,7 +6,8 @@ import { Logger } from '../services/logger.service';
 import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg, prepDashboardStats, prepTargets } from '../services/warden-data';
 import { AnnouncementAssembler } from '../services/announcement.assembler';
 import { getEnvPrefix } from '../utils/env';
-import { fetchLinkMetadata } from '../services/link-metadata.service';
+import { fetchLinkMetadata, LinkMetadata } from '../services/link-metadata.service';
+import { extractMentions } from '../utils/feedText';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
@@ -56,7 +57,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     const feedRepo = () => mainApp?.feedRepo;
     const wd = () => ({ stateRepo, twitch, mainApp, ytRepo });
 
-    const FEED_TYPES = ['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone'];
+    const FEED_TYPES = ['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post'];
     const parseAdminFeedTypes = (raw: string | undefined): string[] | undefined => {
         if (!raw) return undefined;
         const types = String(raw).split(',').map(s => s.trim()).filter(t => FEED_TYPES.includes(t));
@@ -76,6 +77,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             case 'youtube_live': return `Live · ${p.title || 'YouTube live'}`;
             case 'youtube_upload': return `${p.is_short ? 'Short' : 'Video'} · ${p.title || 'YouTube upload'}`;
             case 'milestone': return `Reached ${Number(p.value || 0).toLocaleString()} ${p.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers'}`;
+            case 'admin_post': return p.text ? String(p.text) : 'Community note';
             default: return String(item.type);
         }
     };
@@ -254,15 +256,25 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const page = await repo.getFeed({ limit: 100, beforeId: before, includeHidden: true });
             events = page.items.map((it: any) => ({
                 id: it.id, type: it.type, actor: it.actor,
-                occurredAt: it.occurredAt, hidden: it.hidden,
+                occurredAt: it.occurredAt, hidden: it.hidden, pinned: it.pinned,
                 payload: it.payload, summary: feedSummary(it),
             }));
             nextBefore = page.nextBefore;
             stats = (await repo.getStats?.()) || stats;
         }
+
+        // Tracked streamers for the @mention autocomplete in the post form.
+        const streamers = await stateRepo.getStreamers();
+        const feedStreamers = (streamers || [])
+            .filter((s: any) => Number(s.is_active) !== 0)
+            .map((s: any) => String(s.username || '').toLowerCase())
+            .filter(Boolean)
+            .sort();
+
         res.render('admin/feed', {
             env: getEnv(), active: 'feed', pageTitle: 'Feed Moderation | Washodo Ward',
-            events, stats, nextBefore,
+            events, stats, nextBefore, hasBefore: Boolean(req.query.before),
+            feedStreamers,
             currentUrl: String(req.originalUrl || '/warden/feed'),
         });
     }));
@@ -303,6 +315,92 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         } catch (error: any) { res.status(500).json({ error: 'Failed to delete feed event', details: error.message }); }
     });
 
+    // Backfill/refresh the link preview on an existing admin post. Keeps posts
+    // created before the preview feature (or ones whose first fetch failed) able
+    // to gain a preview without being re-posted.
+    router.post('/api/admin/feed/:id/refresh', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.getEventById || !repo?.updateEventPayload) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const id = Number(req.params.id);
+            const event = await repo.getEventById(id);
+            if (!event) return res.status(404).json({ error: `Feed event ${id} not found` });
+            if (event.type !== 'admin_post') return res.status(400).json({ error: 'Only admin posts have link previews' });
+            if (!event.payload.url) return res.status(400).json({ error: 'This post has no link to preview' });
+
+            const meta = await fetchLinkMetadata(String(event.payload.url), 5000).catch(() => null);
+            const changed = await repo.updateEventPayload(id, { meta });
+            if (!changed) return res.status(404).json({ error: `Feed event ${id} not found` });
+            Logger.info('Warden Feed', `Refreshed link preview for feed event ${id}. | Context: hasMeta=${Boolean(meta)}`);
+            res.json({ success: true, hasMeta: Boolean(meta), message: meta ? 'Link preview fetched' : 'No metadata found for that link' });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to refresh link preview', details: error.message }); }
+    });
+
+    // Pin/unpin an admin post (pinned posts stick to the top of the public feed).
+    router.post('/api/admin/feed/:id/pin', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.setPinned) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const id = Number(req.params.id);
+            const body = req.body || {};
+            const pinned = body.pinned === true || body.pinned === 1 || body.pinned === 'true';
+            const changed = await repo.setPinned(id, pinned);
+            if (!changed) return res.status(404).json({ error: `Feed event ${id} not found` });
+            res.json({ success: true, pinned });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to update pin state', details: error.message }); }
+    });
+
+    // In-place edit of an admin post: re-validates text/URL, re-extracts
+    // mentions, and re-fetches the link preview (bounded; keeps the old
+    // metadata if the fetch fails but the URL is unchanged).
+    router.post('/api/admin/feed/:id/edit', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.getEventById || !repo?.updateEventPayload) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const id = Number(req.params.id);
+            const event = await repo.getEventById(id);
+            if (!event) return res.status(404).json({ error: `Feed event ${id} not found` });
+            if (event.type !== 'admin_post') return res.status(400).json({ error: 'Only admin posts can be edited' });
+
+            const body = req.body || {};
+            const text = String(body.text || '').trim();
+            if (!text) return res.status(400).json({ error: 'Post text is required' });
+            if (text.length > 1000) return res.status(400).json({ error: 'Post text is limited to 1,000 characters' });
+
+            let url: string | null = event.payload.url ? String(event.payload.url) : null;
+            if (body.url !== undefined) {
+                if (body.url) {
+                    try {
+                        const u = new URL(String(body.url));
+                        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('scheme');
+                        url = u.toString();
+                    } catch {
+                        return res.status(400).json({ error: 'URL must be a valid http(s) link' });
+                    }
+                } else {
+                    url = null;
+                }
+            }
+
+            let meta = (event.payload.meta as LinkMetadata | null | undefined) || null;
+            if (url) {
+                const fetched = await fetchLinkMetadata(url, 5000).catch(() => null);
+                if (fetched) meta = fetched;
+            } else {
+                meta = null;
+            }
+
+            const tracked = await stateRepo.getStreamers();
+            const trackedSet = new Set((tracked || []).map((s: any) => String(s.username || '').toLowerCase()));
+            const mentions = extractMentions(text).filter((u) => trackedSet.has(u));
+
+            const changed = await repo.updateEventPayload(id, { text, url, mentions, meta });
+            if (!changed) return res.status(404).json({ error: `Feed event ${id} not found` });
+            Logger.info('Warden Feed', `Edited feed event ${id}.`);
+            res.json({ success: true, message: 'Post updated' });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to edit feed post', details: error.message }); }
+    });
+
     router.post('/api/admin/feed/clear', async (req, res) => {
         try {
             const repo = feedRepo();
@@ -310,6 +408,52 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const cleared = await repo.clearAll();
             res.json({ success: true, cleared });
         } catch (error: any) { res.status(500).json({ error: 'Failed to clear feed', details: error.message }); }
+    });
+
+    // Post an admin-authored note (announcement-style) into the feed timeline.
+    router.post('/api/admin/feed/post', async (req, res) => {
+        try {
+            const repo = feedRepo();
+            if (!repo?.recordEvent) return res.status(500).json({ error: 'Feed repository not initialized' });
+            const body = req.body || {};
+            const text = String(body.text || '').trim();
+            if (!text) return res.status(400).json({ error: 'Post text is required' });
+            if (text.length > 1000) return res.status(400).json({ error: 'Post text is limited to 1,000 characters' });
+
+            let url: string | null = null;
+            if (body.url) {
+                try {
+                    const u = new URL(String(body.url));
+                    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('scheme');
+                    url = u.toString();
+                } catch {
+                    return res.status(400).json({ error: 'URL must be a valid http(s) link' });
+                }
+            }
+
+            // Best-effort link preview (OG/title/desc + icon), like profile link
+            // cards. Bounded to 5s and isolated: a slow or unreachable target
+            // never blocks the post — the card just falls back to "Open link".
+            let meta: LinkMetadata | null = null;
+            if (url) {
+                try { meta = await fetchLinkMetadata(url, 5000); } catch { meta = null; }
+            }
+
+            // @mentions are only stored when they match a tracked streamer, so
+            // the rendered links are always safe and never point nowhere.
+            const tracked = await stateRepo.getStreamers();
+            const trackedSet = new Set((tracked || []).map((s: any) => String(s.username || '').toLowerCase()));
+            const mentions = extractMentions(text).filter((u) => trackedSet.has(u));
+
+            await repo.recordEvent({
+                type: 'admin_post',
+                actor: 'warden',
+                payload: { text, url, author: 'Washodo Ward', meta, mentions },
+                dedupKey: `post:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+            });
+            Logger.info('Warden Feed', `Admin posted to the activity feed. | Context: ${text.slice(0, 60)}${mentions.length ? ` mentions: [${mentions.join(', ')}]` : ''}`);
+            res.json({ success: true, message: 'Posted to the feed' });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to post to the feed', details: error.message }); }
     });
 
     // Save the chat-rule settings from /warden/bot.

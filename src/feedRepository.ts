@@ -6,7 +6,8 @@ export type FeedEventType =
     | 'twitch_offline'
     | 'youtube_live'
     | 'youtube_upload'
-    | 'milestone';
+    | 'milestone'
+    | 'admin_post';
 
 export type MilestoneSource = 'twitch' | 'youtube';
 
@@ -19,6 +20,7 @@ export interface FeedEventRow {
     occurred_at: string;
     dedup_key: string;
     hidden: number;
+    pinned: number;
 }
 
 /** A feed event with its payload parsed into an object. */
@@ -31,6 +33,8 @@ export interface FeedEvent {
     dedupKey: string;
     /** 1 = hidden from the public feed by an admin. */
     hidden: number;
+    /** 1 = admin post pinned to the top of the public feed. */
+    pinned: number;
 }
 
 export interface RecordFeedEventInput {
@@ -51,6 +55,8 @@ export interface FeedQuery {
     beforeId?: number;
     /** Include admin-hidden events (admin views). Defaults to false. */
     includeHidden?: boolean;
+    /** Return only pinned events (admin posts pinned to the top). */
+    pinnedOnly?: boolean;
 }
 
 /** Round-number follower/subscriber milestone ladder (per platform: Twitch followers / YouTube subs). */
@@ -102,6 +108,8 @@ export class FeedRepository {
 
         // Migration for databases created before the moderation column existed.
         try { this.db.exec('ALTER TABLE feed_events ADD COLUMN hidden INTEGER DEFAULT 0'); } catch { /* column already exists */ }
+        // Migration for the admin-post "pin to top" flag.
+        try { this.db.exec('ALTER TABLE feed_events ADD COLUMN pinned INTEGER DEFAULT 0'); } catch { /* column already exists */ }
 
         // Per-(actor, source) milestone baselines. The first observation only
         // records where a streamer currently is; milestones are emitted only
@@ -217,6 +225,9 @@ export class FeedRepository {
         if (!query.includeHidden) {
             conditions.push('hidden = 0');
         }
+        if (query.pinnedOnly) {
+            conditions.push('pinned = 1');
+        }
         if (query.types && query.types.length) {
             conditions.push(`type IN (${query.types.map(() => '?').join(', ')})`);
             params.push(...query.types);
@@ -248,6 +259,7 @@ export class FeedRepository {
                 occurredAt: row.occurred_at,
                 dedupKey: row.dedup_key,
                 hidden: Number(row.hidden) || 0,
+                pinned: Number(row.pinned) || 0,
             };
         });
         const nextBefore = rows.length > limit ? page[page.length - 1]?.id ?? null : null;
@@ -275,7 +287,38 @@ export class FeedRepository {
             occurredAt: row.occurred_at,
             dedupKey: row.dedup_key,
             hidden: Number(row.hidden) || 0,
+            pinned: Number(row.pinned) || 0,
         };
+    }
+
+    /** Look up a single event by id, regardless of hidden state (admin use). */
+    async getEventById(id: number): Promise<FeedEvent | null> {
+        const db = this.requireDb();
+        const row = db.prepare('SELECT * FROM feed_events WHERE id = ?').get(Number(id)) as unknown as FeedEventRow | undefined;
+        if (!row) return null;
+        let payload: Record<string, unknown> = {};
+        try { payload = JSON.parse(row.payload || '{}'); } catch { /* keep {} */ }
+        return {
+            id: Number(row.id),
+            type: row.type,
+            actor: row.actor,
+            payload,
+            occurredAt: row.occurred_at,
+            dedupKey: row.dedup_key,
+            hidden: Number(row.hidden) || 0,
+            pinned: Number(row.pinned) || 0,
+        };
+    }
+
+    /** Merge a patch into an event's JSON payload (e.g. backfilled link metadata). */
+    async updateEventPayload(id: number, patch: Record<string, unknown>): Promise<boolean> {
+        const db = this.requireDb();
+        const event = await this.getEventById(id);
+        if (!event) return false;
+        const merged = { ...event.payload, ...(patch || {}) };
+        const result = db.prepare('UPDATE feed_events SET payload = ? WHERE id = ?')
+            .run(JSON.stringify(merged), Number(id));
+        return Number(result.changes) > 0;
     }
 
     /** Number of stored events (diagnostics/tests). */
@@ -289,6 +332,13 @@ export class FeedRepository {
     async setHidden(id: number, hidden: boolean): Promise<boolean> {
         const db = this.requireDb();
         const result = db.prepare('UPDATE feed_events SET hidden = ? WHERE id = ?').run(hidden ? 1 : 0, Number(id));
+        return Number(result.changes) > 0;
+    }
+
+    /** Pin or unpin an event (pinned admin posts stick to the top of the public feed). */
+    async setPinned(id: number, pinned: boolean): Promise<boolean> {
+        const db = this.requireDb();
+        const result = db.prepare('UPDATE feed_events SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, Number(id));
         return Number(result.changes) > 0;
     }
 

@@ -59,6 +59,11 @@ describe('EJS views render without error', () => {
             ...base,
             bodyAttrs: ' data-loaded="true" data-route="feed"',
             activeNav: 'feed',
+            activeFilter: '',
+            activeActor: '',
+            feedAvatars: { a: 'https://example.com/a.png' },
+            pinnedItems: [],
+            community: [{ text: 'Community night this Friday!' }],
             liveNow: [{ user_login: 'a', displayName: 'A', title: 'Live stream', profile_image_url: '', thumb: '' }],
             groups: [
                 {
@@ -74,6 +79,18 @@ describe('EJS views render without error', () => {
                             displayName: 'B', profilePic: '', thumb: '',
                             payload: { source: 'twitch', value: 1000 },
                         },
+                        {
+                            id: 3, type: 'admin_post', actor: 'warden', occurredAt: new Date().toISOString(), relative: '1h ago',
+                            displayName: 'Washodo Ward', profilePic: '', thumb: '',
+                            textHtml: 'Come watch <a class="feed-mention" href="/streamer/shodesu">@shodesu</a> Friday!',
+                            payload: {
+                                text: 'Come watch @shodesu Friday!',
+                                url: 'https://www.youtube.com/watch?v=abcdefghijk',
+                                author: 'Washodo Ward',
+                                mentions: ['shodesu'],
+                                meta: { title: 'A Great Video', description: 'Watch this thing', iconUrl: 'https://example.com/icon.png', imageUrl: null },
+                            },
+                        },
                     ],
                 },
             ],
@@ -85,7 +102,70 @@ describe('EJS views render without error', () => {
         expect(html).toContain('feed-card');
         expect(html).toContain('MILESTONE');
         expect(html).toContain('Evening stream');
+        expect(html).toContain('Washodo Ward');
+        // Community broadcasts strip + new-items pill + RSS link.
+        expect(html).toContain('Community night this Friday!');
+        expect(html).toContain('feed-community-card');
+        expect(html).toContain('id="feed-new-pill"');
+        expect(html).toContain('href="/feed.xml"');
+        // Admin post: @mention link + link preview card (metadata-driven).
+        expect(html).toContain('href="/streamer/shodesu"');
+        expect(html).toContain('feed-post-preview');
+        expect(html).toContain('A Great Video');
+        expect(html).toContain('window.FEED_AVATARS');
         expect(html).toContain('/js/feed.js');
+    });
+
+    it('admin/feed.ejs', async () => {
+        const html = await render('admin/feed.ejs', {
+            env: 'development',
+            active: 'feed',
+            pageTitle: 'Feed Moderation | Washodo Ward',
+            stats: { total: 2, hidden: 1, byType: { milestone: 1, twitch_live: 1 } },
+            events: [
+                {
+                    id: 1, type: 'twitch_live', actor: 'shodesu',
+                    occurredAt: '2026-12-04T10:00:00.000Z', hidden: 0,
+                    payload: { title: 'Evening stream' }, summary: 'Evening stream',
+                },
+                {
+                    id: 2, type: 'milestone', actor: 'puddotv',
+                    occurredAt: '2026-12-04T09:00:00.000Z', hidden: 1,
+                    payload: { source: 'twitch', value: 1000 }, summary: 'Reached 1,000 Twitch followers',
+                },
+                {
+                    id: 3, type: 'admin_post', actor: 'warden',
+                    occurredAt: '2026-12-04T08:00:00.000Z', hidden: 0, pinned: 1,
+                    payload: { text: 'Old note', url: 'https://example.com/x' },
+                    summary: 'Old note',
+                },
+            ],
+            nextBefore: null,
+            hasBefore: false,
+            currentUrl: '/warden/feed',
+            feedStreamers: ['shodesu', 'puddotv'],
+        });
+        expect(html).toContain('Feed Moderation');
+        expect(html).toContain('data-route="warden-feed"');
+        expect(html).toContain("What's tracked");
+        expect(html).toContain('Post to the feed');
+        expect(html).toContain('name="text"');
+        expect(html).toContain('name="url"');
+        expect(html).toContain('id="feed-post-text"');
+        expect(html).toContain('mention a streamer');
+        expect(html).toContain('window.FEED_STREAMERS');
+        expect(html).toContain('"shodesu"');
+        expect(html).toContain('⟳ Refresh');
+        expect(html).toContain('data-url="/api/admin/feed/1/hide"');
+        expect(html).toContain('data-url="/api/admin/feed/2"');
+        expect(html).toContain('/api/admin/feed/3/refresh');
+        expect(html).toContain('Fetch preview');
+        expect(html).toContain('data-url="/api/admin/feed/3/pin"');
+        expect(html).toContain('data-feed-edit="3"');
+        expect(html).toContain('feed-edit-3');
+        expect(html).toContain('📌 Pinned');
+        expect(html).toContain('Clear all events');
+        expect(html).toContain('Milestone');
     });
 
     it('discord-setup.ejs', async () => {

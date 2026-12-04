@@ -660,6 +660,142 @@ function initYtVerify() {
     });
 }
 
+// Mentions autocomplete for the feed post form: typing @ in the post textarea
+// pops a picker of tracked streamers. Click or ArrowUp/Down + Enter/Tab inserts
+// "@username". Only initializes when the feed post textarea is present.
+function initMentionsPicker() {
+    var textarea = document.getElementById('feed-post-text');
+    if (!textarea) return;
+    var host = [];
+
+    var wrapper = document.createElement('div');
+    wrapper.style.position = 'relative';
+    textarea.parentNode.insertBefore(wrapper, textarea);
+    wrapper.appendChild(textarea);
+
+    var picker = document.createElement('div');
+    picker.className = 'feed-mention-picker';
+    picker.setAttribute('role', 'listbox');
+    picker.hidden = true;
+    wrapper.appendChild(picker);
+
+    var matches = [];
+    var selected = 0;
+
+    // The partial @query right before the caret, or null when not in a mention.
+    function currentQuery() {
+        var before = textarea.value.slice(0, textarea.selectionStart);
+        var at = before.lastIndexOf('@');
+        if (at === -1) return null;
+        var tail = before.slice(at + 1);
+        if (!/^[A-Za-z0-9_]*$/.test(tail)) return null;
+        return tail.toLowerCase();
+    }
+
+    function close() {
+        picker.hidden = true;
+        picker.innerHTML = '';
+        matches = [];
+    }
+
+    function insert(username) {
+        if (!username) return;
+        var before = textarea.value.slice(0, textarea.selectionStart);
+        var at = before.lastIndexOf('@');
+        if (at === -1) return;
+        textarea.value = before.slice(0, at) + '@' + username + ' ' + textarea.value.slice(textarea.selectionStart);
+        textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+        close();
+        textarea.focus();
+        notify('Mentioned @' + username);
+    }
+
+    function highlight() {
+        Array.prototype.forEach.call(picker.children, function (el, i) {
+            el.classList.toggle('selected', i === selected);
+        });
+    }
+
+    function render() {
+        // Read lazily so the picker works regardless of script order (the admin
+        // bundle runs before the FEED_STREAMERS embed on some pages).
+        var streamers = window.FEED_STREAMERS;
+        host = (Array.isArray(streamers) ? streamers : []).filter(Boolean);
+
+        var q = currentQuery();
+        if (q === null) { close(); return; }
+        matches = host.filter(function (u) { return u.indexOf(q) === 0; }).slice(0, 8);
+        if (!matches.length) { close(); return; }
+        selected = 0;
+        picker.innerHTML = '';
+        matches.forEach(function (u) {
+            var option = document.createElement('button');
+            option.type = 'button';
+            option.className = 'feed-mention-option';
+            option.setAttribute('role', 'option');
+            option.textContent = '@' + u;
+            option.addEventListener('mousedown', function (e) { e.preventDefault(); insert(u); });
+            picker.appendChild(option);
+        });
+        highlight();
+        picker.hidden = false;
+    }
+
+    textarea.addEventListener('input', render);
+
+    textarea.addEventListener('keydown', function (e) {
+        if (picker.hidden) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); selected = (selected + 1) % matches.length; highlight(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); selected = (selected - 1 + matches.length) % matches.length; highlight(); }
+        else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); insert(matches[selected]); }
+        else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+
+    textarea.addEventListener('blur', function () { setTimeout(close, 120); });
+}
+
+// In-place editing for admin posts in the feed moderation table: toggles an
+// inline edit row (✏️), Save posts to /api/admin/feed/:id/edit and reloads.
+function initFeedPostEdit() {
+    document.querySelectorAll('[data-feed-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var row = document.getElementById('feed-edit-' + btn.getAttribute('data-feed-edit'));
+            if (!row) return;
+            row.hidden = !row.hidden;
+            if (!row.hidden) {
+                var first = row.querySelector('[name="text"]');
+                if (first) first.focus();
+            }
+        });
+    });
+
+    document.addEventListener('click', async function (e) {
+        var save = e.target.closest('[data-feed-save]');
+        if (!save) return;
+        var row = document.getElementById('feed-edit-' + save.getAttribute('data-feed-save'));
+        if (!row) return;
+        var text = (row.querySelector('[name="text"]').value || '').trim();
+        var url = (row.querySelector('[name="url"]').value || '').trim();
+        if (!text) return notify('Post text is required', 'error');
+        save.disabled = true;
+        try {
+            await api('/api/admin/feed/' + save.getAttribute('data-feed-save') + '/edit', 'POST', { text: text, url: url || null });
+            rememberFlash('Post updated');
+            window.location.reload();
+        } catch (err) {
+            save.disabled = false;
+            notify(err.message, 'error');
+        }
+    });
+
+    document.addEventListener('click', function (e) {
+        var cancel = e.target.closest('[data-feed-cancel]');
+        if (!cancel) return;
+        var row = document.getElementById('feed-edit-' + cancel.getAttribute('data-feed-cancel'));
+        if (row) row.hidden = true;
+    });
+}
+
 initDigestTimezone();
 initTimezoneClocks();
 initAnnouncementTimezone();
@@ -670,3 +806,5 @@ initLivePreview();
 initYtLivePreview();
 initYtVerify();
 initAnalyticsRefresh();
+initMentionsPicker();
+initFeedPostEdit();
