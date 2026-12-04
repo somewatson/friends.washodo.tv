@@ -137,6 +137,7 @@ img {
     justify-content: space-between;
     align-items: center;
     gap: var(--spacing-md);
+    flex-wrap: wrap;
 }
 
 .logo {
@@ -153,14 +154,14 @@ img {
 }
 
 .main-nav {
-    display: none;
-    gap: var(--spacing-lg);
+    display: flex;
+    gap: var(--spacing-md);
     align-items: center;
 }
 
 @media (width >= 768px) {
     .main-nav {
-        display: flex;
+        gap: var(--spacing-lg);
     }
 }
 
@@ -1562,6 +1563,45 @@ a.feed-card-title:hover {
 .feed-load-status {
     font-size: var(--fs-label-md);
     color: var(--color-on-surface-variant);
+}
+
+/* Admin-authored "Note" posts */
+.feed-card-post {
+    border-left: 4px solid var(--color-secondary);
+    background: linear-gradient(180deg, var(--color-secondary-fixed) 0%, var(--color-surface) 65%);
+}
+
+.feed-badge-post {
+    background: var(--color-secondary);
+    color: var(--color-on-secondary);
+}
+
+.feed-card-avatar-post {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--color-secondary-fixed);
+    font-size: 24px;
+    flex: none;
+}
+
+.feed-card-post-text .feed-card-title {
+    white-space: pre-wrap;
+    font-weight: 500;
+}
+
+/* Mention links inside admin post text */
+.feed-mention {
+    color: var(--color-secondary);
+    font-weight: 600;
+}
+
+/* Link preview inside admin post cards (reuses the profile link-card look) */
+.feed-post-preview {
+    margin-top: 10px;
 }
 
 @media (width <= 620px) {
