@@ -15,24 +15,37 @@ export class DiscordCommandHandler {
 
             if (!text) return;
 
-            // Log Discord interaction to Database
+            // The bot only reacts to messages that are "for" it: a command
+            // starting with `!`, or a message that specifically mentions THIS
+            // bot by its user ID. Broad mentions (@everyone/@here) and mentions
+            // of other users never count as addressing the bot — discord.js
+            // resolves those separately, so mentions.users.has(botUser.id) is
+            // the reliable check.
+            const botUser = message.client.user;
+            const isBotMentioned = Boolean(message.mentions?.users?.has(botUser.id));
+            const startsWithPrefix = text.startsWith('!');
+            const startsWithMention = text.startsWith('<@');
+
+            if (!startsWithPrefix && !isBotMentioned) return;
+
+            const parts = text.split(/\s+/);
+
+            // Log Discord interaction to Database (bot-directed only).
             await this.stateRepo.saveDiscordLog({
                 username: message.author.tag,
                 guild_name: message.guild?.name || 'DM',
                 channel_name: message.channel?.name || 'DM',
                 content: text,
-                command: (text.startsWith('!') || text.startsWith('<@')) ? text.split(/\s+/)[0] : null
+                command: startsWithPrefix
+                    ? parts[0]
+                    : (parts.find((p: string) => p.startsWith('!')) || 'mention')
             });
 
-
-            const botUser = message.client.user;
-            const isBotMentioned = message.mentions.users.has(botUser.id);
-            const startsWithPrefix = text.startsWith('!');
-            const startsWithMention = text.startsWith('<@');
-
+            // Run commands only for explicit triggers at the START of the
+            // message: `!cmd` or a leading mention such as `<@id> !streamers`.
+            // A mid-sentence mention is logged for the audit trail but not answered.
             if (!startsWithPrefix && !startsWithMention) return;
 
-            const parts = text.split(/\s+/);
             const lowerParts = parts.map((p: string) => p.toLowerCase());
 
             // Track bot-directed interactions in Umami (after the trigger

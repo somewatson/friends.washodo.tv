@@ -106,6 +106,59 @@ describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
         await handler.handleCommand(mockMessage);
         expect(mockMessage.reply).not.toHaveBeenCalled();
     });
+
+    it('does not log general conversation', async () => {
+        const mockMessage = buildMockMessage('hello everyone, who is streaming tonight?', false);
+        await handler.handleCommand(mockMessage);
+        expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
+        expect(mockMessage.reply).not.toHaveBeenCalled();
+    });
+
+    it('logs commands that address the bot', async () => {
+        const mockMessage = buildMockMessage('!help', false);
+        await handler.handleCommand(mockMessage);
+        expect(mockStateRepo.saveDiscordLog).toHaveBeenCalledWith(
+            expect.objectContaining({ content: '!help', command: '!help' })
+        );
+    });
+
+    it('logs a mention-addressed message even without a command, but does not reply', async () => {
+        const mockMessage = buildMockMessage('hey everyone <@1234567890> up for checking the stream?', true);
+        await handler.handleCommand(mockMessage);
+        expect(mockStateRepo.saveDiscordLog).toHaveBeenCalledWith(
+            expect.objectContaining({ command: 'mention', content: 'hey everyone <@1234567890> up for checking the stream?' })
+        );
+        expect(mockMessage.reply).not.toHaveBeenCalled();
+    });
+
+    it('runs and logs a command after a leading bot mention', async () => {
+        const mockMessage = buildMockMessage('<@1569610235470151700> !help', true);
+        await handler.handleCommand(mockMessage);
+        expect(mockStateRepo.saveDiscordLog).toHaveBeenCalledWith(
+            expect.objectContaining({ content: '<@1569610235470151700> !help', command: '!help' })
+        );
+        expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringContaining('Bot Help Menu'));
+    });
+
+    it('saves a bare command without any mention', async () => {
+        const mockMessage = buildMockMessage('!streamers', false);
+        await handler.handleCommand(mockMessage);
+        expect(mockStateRepo.saveDiscordLog).toHaveBeenCalledTimes(1);
+        expect(mockStateRepo.saveDiscordLog).toHaveBeenCalledWith(
+            expect.objectContaining({ content: '!streamers', command: '!streamers' })
+        );
+    });
+
+    it.each([
+        ['@everyone !streamers', false],
+        ['@here anything', false],
+        ['<@999999999999999999> hello there', false],
+    ])('ignores broad/other-user mentions that do not address the bot: %s', async (content, mentioned) => {
+        const mockMessage = buildMockMessage(content, mentioned);
+        await handler.handleCommand(mockMessage);
+        expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
+        expect(mockMessage.reply).not.toHaveBeenCalled();
+    });
 });
 
 describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
