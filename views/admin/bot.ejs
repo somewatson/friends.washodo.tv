@@ -60,6 +60,69 @@
             </div>
 
             <div class="card">
+                <h3 style="margin:0 0 4px;">⌨️ Commands</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Everything the 📯-ward bot understands in chat. Commands always take priority over chat-back — the settings above only govern friendly greetings.</p>
+
+                <div class="table-responsive" style="margin-top:0;">
+                    <table>
+                        <thead><tr><th>Command</th><th>What it does</th><th>Platform</th></tr></thead>
+                        <tbody>
+                            <tr>
+                                <td><code>!status</code></td>
+                                <td>Bot health and tracking summary.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!streamers</code></td>
+                                <td>Lists all tracked streamers and their status.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!live</code></td>
+                                <td>Who is live right now.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!check &lt;username&gt;</code></td>
+                                <td>Checks a specific streamer&rsquo;s status.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!uptime &lt;username&gt;</code></td>
+                                <td>How long a streamer has been live.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!schedule</code></td>
+                                <td>Shows the current stream schedule.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!digest</code></td>
+                                <td>Shows the most recent YouTube digest (read-only; it never consumes the pending queue).</td>
+                                <td><span class="status-pill" style="--pill-color:#38bdf8;">Discord only</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!setup</code></td>
+                                <td>Creates the 📯-ward-bot announcement channel.</td>
+                                <td><span class="status-pill" style="--pill-color:#38bdf8;">Discord only</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!privacy</code></td>
+                                <td>Privacy policy and terms.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                            <tr>
+                                <td><code>!help</code></td>
+                                <td>Shows this command list in chat.</td>
+                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
                 <h3 style="margin:0 0 4px;">🤖 How the bot chats</h3>
                 <p style="color:#6b7280; margin:0 0 16px;">Same behaviour on Discord and Mattermost. Greetings only work in short messages (a few words); paragraphs are ignored.</p>
 

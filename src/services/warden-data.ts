@@ -108,7 +108,22 @@ export async function prepTargets(deps: { stateRepo: any, mainApp?: any }, flag:
     };
 }
 
-export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
+/**
+ * Real-time live logins for all tracked streamers (lowercased, deduped),
+ * queried from Twitch exactly like the public homepage (`getLiveStreamers`),
+ * so the admin list and the stat card can never drift from what visitors see.
+ * A precomputed set is passed in from the route when the caller already has
+ * it, avoiding a duplicate API call per page view.
+ */
+async function liveSetFor(deps: WardenDataDeps, provided?: Set<string>): Promise<Set<string>> {
+    if (provided) return provided;
+    const streamers = await deps.stateRepo.getStreamers().catch(() => []);
+    const usernames = (streamers || []).map((s: any) => String(s.username || '')).filter(Boolean);
+    const liveList = await deps.twitch.getLiveStreamers(usernames).catch(() => []);
+    return new Set((liveList || []).map((s: any) => String(s.user_login || s.user_name || '').toLowerCase()).filter(Boolean));
+}
+
+export async function prepStreamers(deps: WardenDataDeps, liveSetOverride?: Set<string>): Promise<any[]> {
     const streamers = await deps.stateRepo.getStreamers();
     const usernames = (streamers || []).map((s: any) => String(s.username || '')).filter(Boolean);
     const userMap = new Map<string, any>();
@@ -120,10 +135,7 @@ export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
     const metricBySource: Record<string, any> = {};
     for (const m of metrics || []) metricBySource[String(m.source)] = m;
 
-    // Cached live state from streamer_status so the list is glanceable without
-    // an extra Twitch API call.
-    const liveRows = await deps.stateRepo.getLiveStatuses().catch(() => []);
-    const liveSet = new Set(liveRows.filter((r: any) => r.is_live).map((r: any) => String(r.username).toLowerCase()));
+    const liveSet = await liveSetFor(deps, liveSetOverride);
 
     return (streamers || []).map((s: any) => {
         const lowerUser = String(s.username || '').toLowerCase();
@@ -142,11 +154,10 @@ export async function prepStreamers(deps: WardenDataDeps): Promise<any[]> {
     });
 }
 
-/** At-a-glance numbers for the top of the streamers page (all local DB reads). */
-export async function prepDashboardStats(deps: WardenDataDeps): Promise<any> {
-    const [streamers, statuses, channels, pending, integrations] = await Promise.all([
+/** At-a-glance numbers for the top of the streamers page (all local DB reads except the real-time live count). */
+export async function prepDashboardStats(deps: WardenDataDeps, liveSetOverride?: Set<string>): Promise<any> {
+    const [streamers, channels, pending, integrations] = await Promise.all([
         deps.stateRepo.getStreamers(),
-        deps.stateRepo.getLiveStatuses().catch(() => []),
         (deps.ytRepo?.getAllChannels?.() || Promise.resolve([])),
         (deps.ytRepo?.getPendingCountsByStreamer?.() || Promise.resolve({})),
         deps.stateRepo.getDiscordIntegrations(),
@@ -154,7 +165,7 @@ export async function prepDashboardStats(deps: WardenDataDeps): Promise<any> {
     const pendingUploads = Object.values(pending).reduce((s: number, n: any) => s + Number(n), 0);
     return {
         tracked: (streamers || []).length,
-        live: (statuses || []).filter((r: any) => r.is_live).length,
+        live: (await liveSetFor(deps, liveSetOverride)).size,
         youtubeChannels: (channels || []).length,
         pendingUploads,
         discordServers: (integrations || []).filter((i: any) => i.is_active).length,

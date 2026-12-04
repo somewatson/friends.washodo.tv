@@ -128,10 +128,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden-access', requireAuth((req, res) => res.redirect('/warden/streamers')));
 
     router.get('/warden/streamers', requireAuth(async (req, res) => {
-        const [streamers, stats] = await Promise.all([
-            prepStreamers(wd()),
-            prepDashboardStats(wd()),
-        ]);
+        // prepStreamers resolves the real-time live set internally; reuse it for
+        // the stat card so the page makes only ONE Twitch live query.
+        const streamers = await prepStreamers(wd());
+        const liveSet = new Set(streamers.filter((s: any) => s.isLive).map((s: any) => String(s.username || '').toLowerCase()));
+        const stats = await prepDashboardStats(wd(), liveSet);
         res.render('admin/streamers', { env: getEnv(), active: 'streamers', pageTitle: 'Manage Streamers | Washodo Ward', streamers, stats });
     }));
 
