@@ -52,8 +52,8 @@ describe('DiscordNotifier', () => {
         await flushAsync();
         const configs = (notifier as any).configs;
         expect(configs).toHaveLength(2);
-        expect(configs[0]).toEqual({ token: 'token1', channelId: 'channel1', isActive: true, notifyTwitch: true, notifyYoutube: false });
-        expect(configs[1]).toEqual({ token: 'token2', channelId: 'channel2', isActive: true, notifyTwitch: true, notifyYoutube: false });
+        expect(configs[0]).toEqual({ token: 'token1', channelId: 'channel1', isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true });
+        expect(configs[1]).toEqual({ token: 'token2', channelId: 'channel2', isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true });
     });
 
     it('should ignore invalid server configs', async () => {
@@ -166,5 +166,29 @@ describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
 
         expect(mockedAxios.post).not.toHaveBeenCalled();
         expect(mockStateRepo.recordNotification).not.toHaveBeenCalled();
+    });
+});
+
+describe('DiscordNotifier.broadcast', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        process.env.DISCORD_BOTS = '';
+        mockedAxios.post.mockResolvedValue({ data: {} });
+    });
+
+    it('only sends broadcasts to servers with broadcasts enabled', async () => {
+        const stateRepo = buildMockStateRepo();
+        stateRepo.getDiscordIntegrations = jest.fn().mockResolvedValue([
+            { guild_id: 'g1', channel_id: 'on', bot_token: 't1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            { guild_id: 'g2', channel_id: 'off', bot_token: 't2', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 0 },
+        ]);
+        const notifier = new DiscordNotifier(stateRepo, {});
+        await flushAsync();
+
+        await notifier.broadcast('Scheduled announcement');
+
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]) === 'http://localhost:3001/send');
+        expect(sends).toHaveLength(1);
+        expect(sends[0][1]).toEqual(expect.objectContaining({ channelId: 'on' }));
     });
 });

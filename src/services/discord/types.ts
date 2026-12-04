@@ -4,6 +4,7 @@ export interface DiscordConfig {
     isActive: boolean;
     notifyTwitch: boolean;
     notifyYoutube: boolean;
+    notifyBroadcasts: boolean;
 }
 
 export interface DiscordSessionInfo {

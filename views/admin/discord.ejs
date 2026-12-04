@@ -54,9 +54,12 @@
                         <p>Connect your Discord servers to start sending automated live notifications.</p>
                     </div>
                 <% } else { %>
+                    <p style="color:#6b7280; font-size:0.9em; margin:0 0 8px;">
+                        <strong>Active</strong> turns the server on/off entirely. The <strong>Go Live</strong>, <strong>YouTube</strong>, and <strong>Broadcasts</strong> toggles pick which message types a server receives (Twitch go-live, YouTube content, scheduled announcements).
+                    </p>
                     <div class="table-responsive">
                         <table>
-                            <thead><tr><th>Server</th><th>Channel ID</th><th>Members</th><th>Owner</th><th class="text-center">Active</th><th class="text-center">YouTube</th><th>Actions</th></tr></thead>
+                            <thead><tr><th>Server</th><th>Channel ID</th><th>Members</th><th>Owner</th><th class="text-center">Active</th><th class="text-center">Go Live</th><th class="text-center">YouTube</th><th class="text-center">Broadcasts</th><th>Actions</th></tr></thead>
                             <tbody>
                                 <% integrations.forEach(function (d) { %>
                                     <tr>
@@ -75,7 +78,19 @@
                                         </td>
                                         <td class="col-toggle text-center">
                                             <label class="switch">
+                                                <input type="checkbox" <%= d.notify_twitch ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/discord/toggle-twitch" data-params='<%- JSON.stringify({ guildId: d.guild_id, active: '__CHECKED__' }) %>' data-redirect="/warden/discord">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
                                                 <input type="checkbox" <%= d.notify_youtube ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/discord/toggle-youtube" data-params='<%- JSON.stringify({ guildId: d.guild_id, active: '__CHECKED__' }) %>' data-redirect="/warden/discord">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= d.notify_broadcasts ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/discord/toggle-broadcasts" data-params='<%- JSON.stringify({ guildId: d.guild_id, active: '__CHECKED__' }) %>' data-redirect="/warden/discord">
                                                 <span class="slider"></span>
                                             </label>
                                         </td>

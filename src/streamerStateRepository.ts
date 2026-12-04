@@ -51,6 +51,7 @@ export class StreamerStateRepository {
                 is_active INTEGER DEFAULT 1,
                 notify_twitch INTEGER DEFAULT 1,
                 notify_youtube INTEGER DEFAULT 0,
+                notify_broadcasts INTEGER DEFAULT 1,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         `);
@@ -65,7 +66,8 @@ export class StreamerStateRepository {
                 label TEXT,
                 is_active INTEGER DEFAULT 1,
                 notify_twitch INTEGER DEFAULT 1,
-                notify_youtube INTEGER DEFAULT 0
+                notify_youtube INTEGER DEFAULT 0,
+                notify_broadcasts INTEGER DEFAULT 1
             )
         `);
 
@@ -246,6 +248,10 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding notify_youtube column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_youtube INTEGER DEFAULT 0');
         }
+        if (!discordColumnNames.includes('notify_broadcasts')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_broadcasts column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_broadcasts INTEGER DEFAULT 1');
+        }
 
         const trackedColumns = this.db.prepare('PRAGMA table_info(tracked_entities)').all() as any[];
         const trackedColumnNames = trackedColumns.map(col => col.name);
@@ -278,6 +284,10 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding notify_youtube column to mattermost_configs...');
             this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_youtube INTEGER DEFAULT 0');
         }
+        if (!mattermostColumnNames.includes('notify_broadcasts')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding notify_broadcasts column to mattermost_configs...');
+            this.db.exec('ALTER TABLE mattermost_configs ADD COLUMN notify_broadcasts INTEGER DEFAULT 1');
+        }
 
         const youtubeColumns = this.db.prepare('PRAGMA table_info(youtube_channels)').all() as any[];
         const youtubeColumnNames = youtubeColumns.map(col => col.name);
@@ -307,6 +317,12 @@ export class StreamerStateRepository {
         if (!this.db) throw new Error('Database not initialized');
         const row = this.db.prepare('SELECT is_live FROM streamer_status WHERE username = ?').get(username.toLowerCase());
         return row ? Boolean(row.is_live) : false;
+    }
+
+    /** All cached live/offline states (for at-a-glance lists and dashboards). */
+    async getLiveStatuses(): Promise<{ username: string, is_live: number }[]> {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT username, is_live FROM streamer_status').all() as unknown as { username: string, is_live: number }[];
     }
 
     async getLiveSince(username: string): Promise<string | null> {
@@ -450,6 +466,18 @@ export class StreamerStateRepository {
             .run(enabled ? 1 : 0, guildId);
     }
 
+    async toggleDiscordTwitchNotifications(guildId: string, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE discord_integrations SET notify_twitch = ? WHERE guild_id = ?')
+            .run(enabled ? 1 : 0, guildId);
+    }
+
+    async toggleDiscordBroadcastNotifications(guildId: string, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE discord_integrations SET notify_broadcasts = ? WHERE guild_id = ?')
+            .run(enabled ? 1 : 0, guildId);
+    }
+
     async toggleMattermostConfig(id: number, active: boolean) {
         if (!this.db) throw new Error('Database not initialized');
         // We need to add is_active to mattermost_configs table if it doesn't exist.
@@ -461,6 +489,18 @@ export class StreamerStateRepository {
     async toggleMattermostYouTubeNotifications(id: number, enabled: boolean) {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('UPDATE mattermost_configs SET notify_youtube = ? WHERE id = ?')
+            .run(enabled ? 1 : 0, id);
+    }
+
+    async toggleMattermostTwitchNotifications(id: number, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE mattermost_configs SET notify_twitch = ? WHERE id = ?')
+            .run(enabled ? 1 : 0, id);
+    }
+
+    async toggleMattermostBroadcastNotifications(id: number, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE mattermost_configs SET notify_broadcasts = ? WHERE id = ?')
             .run(enabled ? 1 : 0, id);
     }
 

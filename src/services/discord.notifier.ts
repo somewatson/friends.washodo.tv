@@ -28,7 +28,8 @@ export class DiscordNotifier {
                     channelId: i.channel_id,
                     isActive: Boolean(i.is_active),
                     notifyTwitch: Boolean(i.notify_twitch),
-                    notifyYoutube: Boolean(i.notify_youtube)
+                    notifyYoutube: Boolean(i.notify_youtube),
+                    notifyBroadcasts: i.notify_broadcasts === undefined ? true : Boolean(i.notify_broadcasts)
                 })).filter((c: any) => c.token && c.channelId) as DiscordConfig[];
  
                 if (this.configs.length > 0) {
@@ -48,7 +49,7 @@ export class DiscordNotifier {
                 Logger.warn('DiscordNotifier', `Invalid server config found in env: ${str}`);
                 return null;
             }
-            return { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false };
+            return { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true };
         }).filter((c): c is DiscordConfig => c !== null);
     }
 
@@ -59,7 +60,10 @@ export class DiscordNotifier {
         const dbConfigs = integrations.map((i: any) => ({
             token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
             channelId: i.channel_id,
-            isActive: Boolean(i.is_active)
+            isActive: Boolean(i.is_active),
+            notifyTwitch: Boolean(i.notify_twitch),
+            notifyYoutube: Boolean(i.notify_youtube),
+            notifyBroadcasts: i.notify_broadcasts === undefined ? true : Boolean(i.notify_broadcasts),
         })).filter((c: any) => c.token && c.channelId);
 
         const allConfigs = [...this.configs, ...dbConfigs];
@@ -287,9 +291,9 @@ export class DiscordNotifier {
 
         await this.syncConfigsFromDb();
 
-        const activeConfigs = this.configs.filter(c => c.isActive);
+        const activeConfigs = this.configs.filter(c => c.isActive && c.notifyBroadcasts !== false);
         if (activeConfigs.length === 0) {
-            Logger.warn('DiscordNotifier', 'No active servers configured for broadcast');
+            Logger.warn('DiscordNotifier', 'No active servers with broadcasts enabled; skipping broadcast');
             return;
         }
 
@@ -321,11 +325,66 @@ export class DiscordNotifier {
         }
     }
 
+    /**
+     * One daily digest message per streamer (bundling all their channels' new
+     * non-live uploads). Delivered to every config with `notifyYoutube` enabled.
+     * Unlike `notify()`, there is NO per-message cooldown bookkeeping — the
+     * "once per day per streamer" contract is enforced by the digest scheduler
+     * and by consuming the pending queue after sending.
+     */
+    async sendYoutubeDigest(streamer: string, items: any[]): Promise<void> {
+        if (!items || !items.length) return;
+        await this.syncConfigsFromDb();
+
+        const targets = this.configs.filter(c => c.isActive && c.notifyYoutube);
+        if (!targets.length) {
+            Logger.info('DiscordNotifier', `No Discord servers with YouTube notifications enabled; skipping digest for ${streamer}.`);
+            return;
+        }
+        if (await this.isRateLimited()) {
+            Logger.warn('DiscordNotifier', 'Skipping YouTube digest due to global rate limit.');
+            return;
+        }
+
+        const distinctChannels = new Set(items.map(i => String(i.channel_name || '').trim()).filter(Boolean)).size;
+        const lines = items.map(i => {
+            const tag = distinctChannels > 1 && i.channel_name ? ` — ${i.channel_name}` : '';
+            return `• [${i.title || 'Untitled video'}](${i.url || ''})${tag}`;
+        });
+        const description = lines.join('\n').slice(0, 4000);
+        const thumbnail = items[0]?.thumbnail || null;
+
+        for (const config of targets) {
+            try {
+                await withRetry(
+                    async () => {
+                        await axios.post(`${BOT_RUNNER_URL}/send`, {
+                            token: config.token,
+                            channelId: config.channelId,
+                            embed: {
+                                color: 0xa970ff,
+                                title: `${getEnvPrefix()}📅 YouTube Digest — ${streamer}`,
+                                description,
+                                thumbnail: thumbnail || null
+                            }
+                        });
+                        Logger.info('DiscordNotifier', `Sent YouTube digest for ${streamer} to channel ${config.channelId}`);
+                    },
+                    3,
+                    1000,
+                    (err, attempt) => Logger.info('DiscordNotifier', `Digest retry ${attempt} for ${config.channelId}: ${err.message}`)
+                );
+            } catch (error: any) {
+                Logger.error('DiscordNotifier', `Digest failed for ${config.channelId}:`, error);
+            }
+        }
+    }
+
     async getActiveTargets() {
         await this.syncConfigsFromDb();
         const targets = [];
         for (const config of this.configs) {
-            if (config.isActive) {
+            if (config.isActive && config.notifyBroadcasts !== false) {
                 try {
                     const response = await axios.get(`${BOT_RUNNER_URL}/channel/${config.channelId}`, {
                         params: { token: config.token },

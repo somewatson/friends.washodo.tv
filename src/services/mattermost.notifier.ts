@@ -12,6 +12,7 @@ interface ServerConfig {
   isActive: boolean;
   notifyTwitch?: boolean;
   notifyYoutube?: boolean;
+  notifyBroadcasts?: boolean;
   label?: string;
 }
 
@@ -36,6 +37,7 @@ export class MattermostNotifier {
             isActive: Boolean(cfg.is_active),
             notifyTwitch: Boolean(cfg.notify_twitch),
             notifyYoutube: Boolean(cfg.notify_youtube),
+            notifyBroadcasts: cfg.notify_broadcasts === undefined ? true : Boolean(cfg.notify_broadcasts),
             label: cfg.label
           }));
           return;
@@ -164,9 +166,9 @@ export class MattermostNotifier {
     }
     
     // Filter active servers first to ensure we are iterating through only enabled ones
-    const activeServers = this.servers.filter(s => s.isActive);
+    const activeServers = this.servers.filter(s => s.isActive && s.notifyBroadcasts !== false);
     if (activeServers.length === 0) {
-      Logger.warn('MattermostNotifier', 'No active servers configured for broadcast');
+      Logger.warn('MattermostNotifier', 'No active servers with broadcasts enabled; skipping broadcast');
       return;
     }
     
@@ -193,11 +195,56 @@ export class MattermostNotifier {
     }
   }
 
+  /**
+   * One daily digest message per streamer (bundling all their channels' new
+   * non-live uploads). Delivered to every server with `notifyYoutube` enabled.
+   * No per-message cooldown bookkeeping — the "once per day per streamer"
+   * contract is enforced by the digest scheduler + pending-queue consumption.
+   */
+  async sendYoutubeDigest(streamer: string, items: any[]): Promise<void> {
+    if (!items || !items.length) return;
+    await this.initializeServers();
+
+    const targets = this.servers.filter(s => s.isActive && s.notifyYoutube);
+    if (!targets.length) {
+      Logger.info('MattermostNotifier', `No Mattermost servers with YouTube notifications enabled; skipping digest for ${streamer}.`);
+      return;
+    }
+
+    const distinctChannels = new Set(items.map((i: any) => String(i.channel_name || '').trim()).filter(Boolean)).size;
+    const lines = items.map((i: any) => {
+      const tag = distinctChannels > 1 && i.channel_name ? ` (${i.channel_name})` : '';
+      return `- **${i.title || 'Untitled video'}** — ${i.url}${tag}`;
+    });
+    const envPrefix = getEnvPrefix();
+    const message = `${envPrefix}📅 **YouTube Digest — ${streamer}**\n${lines.join('\n')}`.slice(0, 4000);
+
+    for (const server of targets) {
+      try {
+        await withRetry(
+          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
+            channel_id: server.channelId,
+            message: message,
+          }, {
+            headers: { 'Authorization': `Bearer ${server.botToken}` },
+            timeout: 10000
+          }),
+          3,
+          1000,
+          (err, attempt) => Logger.info('MattermostNotifier', `Digest retry ${attempt} for ${server.serverUrl}: ${err.message}`)
+        );
+        Logger.info('MattermostNotifier', `Sent YouTube digest for ${streamer} to ${server.label || server.serverUrl}`);
+      } catch (error: any) {
+        Logger.error('MattermostNotifier', `Digest failed for ${server.serverUrl}:`, error.response?.data || error.message);
+      }
+    }
+  }
+
   async getActiveTargets() {
     // Ensure servers are up-to-date from the database before returning targets
     await this.initializeServers();
     return this.servers
-      .filter(s => s.isActive)
+      .filter(s => s.isActive && s.notifyBroadcasts !== false)
       .map(s => ({
         label: s.label || 'Unnamed Server',
         channelId: s.channelId,
