@@ -31,15 +31,33 @@ https://<your-tunnel>.ngrok-free.dev                ← public entry to the loca
 | Script | What it does |
 | --- | --- |
 | `verify-connection.js` | Stepwise connectivity probe: route manifest → browserless → page load → (`--login`) warden login + `data-route` check. |
-| `local-capture.js` | Full audit: discover routes from `/api/visual-loop/routes`, log in once per viewport, capture every route × viewport into `screenshots/audit-<ts>/` (+ `latest/` mirror). `node local-capture.js <route>` for one route. |
+| `local-capture.js` | Full audit: discover routes from `/api/visual-loop/routes`, log in once per viewport, capture every route × viewport into `screenshots/audit-<ts>/` (+ `latest/` mirror). `node local-capture.js <route>` for one route. Full-page shots wider than 1024px also get a downscaled `-1024.png` vision copy. |
+| `resize-png.js` | Dependency-free PNG downscaler (Node `zlib` only): `node resize-png.js <src.png> <out.png> [maxWidth=1024] [maxHeight=0]`. Copies when nothing to do. Used by `local-capture.js` for the vision copies and by hand to compress an existing archive shot for a vision pass. |
 
 ## 👁 Vision reviews (image size)
 
-For agent-side visual checks, send the **`*-viewport.png`** captures (one screen,
-small). The vision subagent has an image token cap (~2048), so full-page PNGs
-(hundreds/thousands of px tall) get truncated or rejected. Full-page files stay
-in the archive and are meant for human review. `layout-audit.js` covers the
-objective fallback (overflow, contrast, tap targets) when vision is unavailable.
+The vision subagent's cost scales with image size — Qwen-VL lays an image out on
+~28px patches, so a shot costs roughly `(w/28) × (h/28)` tokens, capped server-side
+by llama.cpp's `IMAGE_MAX_TOKENS` (set to **4096**; raise for dense small text,
+lower for speed). Small images are *not* padded up, so viewport shots stay cheap.
+The round-trip cost is encoder prefill, which grows faster than the token count on
+this server (~130 tok/s CPU; a 1080p screenshot at 2048 is "readable", a
+1920×4000 full page would want ~10K+ ≈ minutes of prefill).
+
+So:
+
+1. **Single-screen checks** (default): pass the **`*-viewport.png`** capture.
+2. **Full-page checks** (only when the section you care about is below the fold):
+   pass the **`*-1024.png`** vision copy, never the archive PNG. `local-capture.js`
+   generates it automatically next to any full-page shot wider than 1024px
+   (narrow pages — mobile/tablet columns — are already within budget and get no
+   copy). The archive PNG `<name>.png` stays for human review.
+3. **Compress on demand**: actually sent more than you planned? Downscale any
+   captured PNG yourself with `node resize-png.js <src> <out> [maxWidth]`
+   (e.g. width 1024 keeps a full page ≈ 2–4K tokens ≈ fast).
+
+`layout-audit.js` covers the objective fallback (overflow, contrast, tap targets)
+when vision is unavailable.
 
 ## 🔐 Login checks — the redirect gotcha
 

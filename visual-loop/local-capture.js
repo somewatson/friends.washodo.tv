@@ -24,6 +24,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const png = require('./resize-png');
 require('dotenv').config();
 
 const APP_URL = (process.env.APP_URL || 'https://washodofriends.somewatson.com').replace(/\/$/, '');
@@ -49,6 +50,8 @@ const CORE_ROUTES = [
 ];
 
 const SCREENSHOT_ROOT = path.join(__dirname, 'screenshots');
+// Vision copy width cap for full-page PNGs (see resize-png.js header).
+const VISION_MAX_WIDTH = 1024;
 
 function browserlessWs() {
   // https -> wss (ngrok terminates TLS), http -> ws (LAN has no TLS of its own).
@@ -124,6 +127,19 @@ async function saveArtifacts(baseDir, routeName, vpName, page) {
     page.screenshot({ path: path.join(dir, `${base}-viewport.png`), fullPage: false }),
     page.content().then((c) => fs.writeFileSync(path.join(dir, `${base}.html`), c)),
   ]);
+  // Vision copy: full-page shots wider than the vision-friendly cap get a
+  // downscaled copy (-1024.png) so the vision subagent can read the whole page
+  // without blowing its image-token budget (server IMAGE_MAX_TOKENS=4096).
+  // The original PNG stays as the archive copy for human review.
+  const fullPath = path.join(dir, `${base}.png`);
+  try {
+    const { width: fullW } = png.pngSizeSync(fullPath);
+    if (fullW > VISION_MAX_WIDTH) {
+      png.resizePngSync(fullPath, path.join(dir, `${base}-1024.png`), VISION_MAX_WIDTH, 0);
+    }
+  } catch (err) {
+    console.log(`   ⚠️ vision copy skipped for ${base}: ${String(err.message || err).slice(0, 120)}`);
+  }
   return path.join(dir, `${base}.png`);
 }
 
