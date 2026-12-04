@@ -42,6 +42,7 @@
     --spacing-xl: 48px;
     --spacing-gutter: 24px;
     --container-max: 1100px;
+    --feed-col-max: 760px;
 
     /* Typography */
     --font-body: 'Inter', -apple-system, blinkmacsystemfont, "Segoe UI", roboto, helvetica, arial, sans-serif;
@@ -1303,19 +1304,16 @@ img {
 }
 
 .live-strip-scroll {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: var(--spacing-md);
-    overflow-x: auto;
-    padding-bottom: var(--spacing-sm);
-    scroll-snap-type: x proximity;
 }
 
 .live-strip-card {
-    flex: 0 0 200px;
-    scroll-snap-align: start;
     display: flex;
-    flex-direction: column;
+    align-items: center;
     gap: var(--spacing-sm);
+    min-width: 0;
     background: var(--color-surface);
     border: 1px solid var(--color-outline-variant);
     border-radius: 12px;
@@ -1333,6 +1331,15 @@ img {
     position: relative;
     width: 48px;
     height: 48px;
+    flex: none;
+}
+
+.live-strip-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
 .live-strip-avatar img {
@@ -1421,10 +1428,11 @@ img {
     color: var(--color-on-surface-variant);
 }
 
-/* Timeline */
+/* Timeline (constrains posts to a comfortable reading column; the Live-now
+   strip and toolbar above stay full-width for contrast) */
 .feed-timeline {
     width: 100%;
-    max-width: var(--container-max);
+    max-width: var(--feed-col-max);
     margin: 0 auto;
 }
 
@@ -1562,10 +1570,11 @@ a.feed-card-title:hover {
     overflow: hidden;
 }
 
+/* Keep the true 16:9 thumbnail shape instead of a wide cropped strip. */
 .feed-card-media img {
     display: block;
     width: 100%;
-    max-height: 260px;
+    aspect-ratio: 16 / 9;
     object-fit: cover;
 }
 
@@ -1595,7 +1604,7 @@ a.feed-card-title:hover {
 
 .feed-more {
     width: 100%;
-    max-width: var(--container-max);
+    max-width: var(--feed-col-max);
     margin: var(--spacing-lg) auto var(--spacing-xl);
     display: flex;
     align-items: center;
@@ -1655,7 +1664,7 @@ a.feed-card-title:hover {
 /* Community broadcasts strip */
 .feed-community {
     width: 100%;
-    max-width: var(--container-max);
+    max-width: var(--feed-col-max);
     margin: 0 auto var(--spacing-lg);
 }
 
@@ -1677,14 +1686,14 @@ a.feed-card-title:hover {
 /* Pinned admin posts sit above the timeline */
 .feed-pinned {
     width: 100%;
-    max-width: var(--container-max);
+    max-width: var(--feed-col-max);
     margin: 0 auto var(--spacing-lg);
 }
 
 /* Per-streamer filter banner */
 .feed-actor-banner {
     width: 100%;
-    max-width: var(--container-max);
+    max-width: var(--feed-col-max);
     margin: 0 auto var(--spacing-md);
     display: flex;
     align-items: center;
@@ -1711,7 +1720,7 @@ a.feed-actor-clear:hover {
 .feed-new-pill {
     display: block;
     width: 100%;
-    max-width: var(--container-max);
+    max-width: var(--feed-col-max);
     margin: 0 auto var(--spacing-md);
     text-align: center;
     font-family: var(--font-body);
@@ -1746,8 +1755,8 @@ a.feed-actor-clear:hover {
         height: 40px;
     }
 
-    .live-strip-card {
-        flex-basis: 160px;
+    .live-strip-scroll {
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     }
 
     .feed-toolbar {

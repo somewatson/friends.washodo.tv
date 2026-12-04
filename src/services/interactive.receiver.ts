@@ -7,6 +7,8 @@ import dotenv from 'dotenv';
 import axios from 'axios';
 import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../utils/streamerList';
 import { Smalltalk, loadChatConfig } from '../utils/smalltalk';
+import { YouTubeStateRepository } from '../youtubeStateRepository';
+import { EMPTY_DIGEST_MESSAGE, buildDigestChatMessage } from '../utils/digestMessage';
 
 dotenv.config();
 
@@ -22,6 +24,7 @@ export class InteractiveReceiver {
   private stateRepo: any;
   private servers: Map<string, ServerConfig> = new Map();
   private smalltalk = new Smalltalk();
+  private ytRepo: YouTubeStateRepository | null = null;
 
   constructor(twitchClient: TwitchClient, stateRepo: any) {
     this.app = express();
@@ -146,7 +149,7 @@ export class InteractiveReceiver {
     }
 
     // 1. Define recognized command keywords (without prefix)
-    const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'privacy'];
+    const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'privacy'];
     
     // 2. Verify if the bot was actually triggered (starts with !)
     // Note: Mattermost webhooks don't give us a "mentions" list like Discord, 
@@ -183,7 +186,7 @@ export class InteractiveReceiver {
     const args = parts.slice(commandIndex + 1);
 
     if (command === '!help') {
-      await this.sendResponse(channelId, '🤖 **Bot Help Menu**\n- `!status`: Bot health + tracking summary\n- `!streamers`: Show all tracked streamers and their status\n- `!live`: Who is live right now\n- `!check <username>`: Check a specific streamer\n- `!uptime <username>`: How long a streamer has been live\n- `!schedule`: View the current stream schedule\n- `!privacy`: Bot privacy policy & terms\n- `!help`: Show this menu', serverConfig, rootId, true);
+      await this.sendResponse(channelId, '🤖 **Bot Help Menu**\n- `!status`: Bot health + tracking summary\n- `!streamers`: Show all tracked streamers and their status\n- `!live`: Who is live right now\n- `!check <username>`: Check a specific streamer\n- `!uptime <username>`: How long a streamer has been live\n- `!schedule`: View the current stream schedule\n- `!digest`: Show the most recent YouTube digest\n- `!privacy`: Bot privacy policy & terms\n- `!help`: Show this menu', serverConfig, rootId, true);
     } else if (command === '!privacy') {
       const site = process.env.BASE_URL || 'https://friends.washodo.tv';
       await this.sendResponse(channelId, `🔒 **Privacy & Terms**\n• Privacy Policy: ${site}/privacy\n• Terms of Service: ${site}/terms\n\nWashodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`, serverConfig, rootId, true);
@@ -193,6 +196,8 @@ export class InteractiveReceiver {
     } else if (command === '!schedule') {
       const schedule = process.env.BOT_SCHEDULE_TEXT || 'No schedule configured.';
       await this.sendResponse(channelId, `📅 **Current Schedule**\n${schedule}`, serverConfig, rootId, false);
+    } else if (command === '!digest') {
+      await this.handleDigest(channelId, serverConfig, rootId);
     } else if (command === '!streamers') {
       await this.handleListStreamers(channelId, serverConfig, rootId);
     } else if (command === '!live') {
@@ -275,6 +280,35 @@ export class InteractiveReceiver {
     } catch (error) {
       Logger.error('Receiver', 'Error checking uptime:', error);
       await this.sendResponse(channelId, `❌ Error checking uptime for ${username}.`, serverConfig, rootId, false);
+    }
+  }
+
+  private async getYtRepo(): Promise<YouTubeStateRepository> {
+    if (!this.ytRepo) {
+      this.ytRepo = new YouTubeStateRepository();
+      await this.ytRepo.init();
+    }
+    return this.ytRepo;
+  }
+
+  /**
+   * `!digest` — replay the MOST RECENT digest that was actually sent (the
+   * `youtube_digest_log` row recorded by sendDigest when it delivered items).
+   * Mirrors the Discord command; the shared builder keeps both platforms in
+   * lockstep. Read-only: never consumes the pending queue or re-sends.
+   */
+  private async handleDigest(channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
+    try {
+      const repo = await this.getYtRepo();
+      const last = await repo.getLastDigest();
+      if (!last || !last.items?.length) {
+        await this.sendResponse(channelId, EMPTY_DIGEST_MESSAGE, serverConfig, rootId, false);
+        return;
+      }
+      await this.sendResponse(channelId, buildDigestChatMessage(last.items, 4000), serverConfig, rootId, true);
+    } catch (error: any) {
+      Logger.error('Receiver', 'Error fetching digest:', error);
+      await this.sendResponse(channelId, '❌ Error fetching the latest YouTube digest.', serverConfig, rootId, false);
     }
   }
 

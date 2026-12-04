@@ -26,8 +26,10 @@
                             <% if (s.profile_image_url) { %><img src="<%= s.profile_image_url %>" alt=""><% } %>
                             <span class="live-strip-dot" aria-hidden="true"></span>
                         </span>
-                        <span class="live-strip-name"><%= s.displayName %></span>
-                        <span class="live-strip-title"><%= s.title %></span>
+                        <span class="live-strip-text">
+                            <span class="live-strip-name"><%= s.displayName %></span>
+                            <span class="live-strip-title"><%= s.title %></span>
+                        </span>
                     </a>
                 <% }) %>
             </div>

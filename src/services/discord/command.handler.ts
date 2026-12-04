@@ -4,7 +4,7 @@ import { Logger } from '../logger.service';
 import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../../utils/streamerList';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
 import { YouTubeStateRepository } from '../../youtubeStateRepository';
-import { getEnvPrefix } from '../../utils/env';
+import { EMPTY_DIGEST_MESSAGE, buildDigestChatMessage } from '../../utils/digestMessage';
 
 export class DiscordCommandHandler {
     private smalltalk = new Smalltalk();
@@ -239,29 +239,10 @@ Managed by: <@${message.author.id}>`);
             const repo = await this.getYtRepo();
             const last = await repo.getLastDigest();
             if (!last || !last.items?.length) {
-                await message.reply('📅 No YouTube digest has been sent yet.');
+                await message.reply(EMPTY_DIGEST_MESSAGE);
                 return;
             }
-
-            const lines = last.items.map((i: any) =>
-                `- **${i.title || 'Untitled video'}** — ${i.url || ''} (${i.channel_name || i.channel_id || ''})`);
-
-            // Discord text messages are capped at 2000 chars; drop whole lines
-            // past the cap and say how many were hidden.
-            const CAP = 1900;
-            let shown = lines;
-            let used = 0;
-            const fitting: string[] = [];
-            for (const line of lines) {
-                if (used + line.length + 1 > CAP) break;
-                fitting.push(line);
-                used += line.length + 1;
-            }
-            const hidden = lines.length - fitting.length;
-            shown = fitting;
-            if (hidden > 0) shown = shown.concat(`…and ${hidden} more`);
-
-            await message.reply(`${getEnvPrefix()}📅 **YouTube Digest**\n${shown.join('\n')}`);
+            await message.reply(buildDigestChatMessage(last.items, 1900));
         } catch (error: any) {
             Logger.error('DiscordNotifier', 'Error fetching digest:', error);
             await message.reply('❌ Error fetching the latest YouTube digest.');
