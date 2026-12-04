@@ -1,7 +1,7 @@
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
-import { buildStreamersMessage, getCategoryCounts } from '../../utils/streamerList';
+import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../../utils/streamerList';
 
 export class DiscordCommandHandler {
     constructor(private stateRepo: any, private twitchClient: any) {}
@@ -48,7 +48,7 @@ export class DiscordCommandHandler {
             }, { url: '/discord/chat' })
                 .catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
 
-            const commandKeywords = ['help', 'status', 'streamers', 'check', 'schedule', 'setup'];
+            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'setup'];
             let commandIndex = -1;
             let matchedKeyword = '';
 
@@ -77,17 +77,17 @@ export class DiscordCommandHandler {
 
             if (command === '!help') {
                 await message.reply(`🤖 **Bot Help Menu**
-- \`!status\`: Check current monitoring status
+- \`!status\`: Bot health + tracking summary
 - \`!streamers\`: Show all tracked streamers and their status
+- \`!live\`: Who is live right now
 - \`!check <username>\`: Check a specific streamer
+- \`!uptime <username>\`: How long a streamer has been live
 - \`!schedule\`: View the current stream schedule
 - \`!setup\`: Automatically create the announcement channel
 - \`!help\`: Show this menu`);
             } else if (command === '!status') {
-                const counts = await getCategoryCounts(this.stateRepo);
-                const fmt = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-                await message.reply(`✅ Bot is active and monitoring streamers!
-👥 Tracking: ${fmt(counts.members, 'member')}, ${fmt(counts.friends, 'friend')}, ${fmt(counts.alwaysOn, '24/7 streamer')}`);
+                const statusMessage = await buildStatusMessage(this.stateRepo, this.twitchClient);
+                await message.reply(statusMessage);
             } else if (command === '!schedule') {
                 const setting = await this.stateRepo.getBotSetting('schedule_text');
                 const schedule = setting?.value || 'No schedule configured.';
@@ -95,12 +95,20 @@ export class DiscordCommandHandler {
 ${schedule}`);
             } else if (command === '!streamers') {
                 await this.handleListStreamers(message);
+            } else if (command === '!live') {
+                await this.handleListLive(message);
             } else if (command === '!check') {
                 if (args.length === 0) {
                     await message.reply('❌ Please provide a username. Usage: `!check <username>`');
                     return;
                 }
                 await this.handleCheckStreamer(args[0], message);
+            } else if (command === '!uptime') {
+                if (args.length === 0) {
+                    await message.reply('❌ Please provide a username. Usage: `!uptime <username>`');
+                    return;
+                }
+                await this.handleCheckUptime(args[0], message);
             } else if (command === '!setup') {
                 await this.handleSetup(message);
             }
@@ -165,6 +173,25 @@ Managed by: <@${message.author.id}>`);
         }
     }
 
+    private async handleListLive(message: any): Promise<void> {
+        if (!this.twitchClient) {
+            await message.reply('❌ Twitch client not initialized.');
+            return;
+        }
+
+        try {
+            const response = await buildLiveMessage(this.stateRepo, this.twitchClient);
+            if (response === null) {
+                await message.reply('💤 Nobody is live right now.');
+                return;
+            }
+            await message.reply(response);
+        } catch (error) {
+            Logger.error('DiscordNotifier', 'Error listing live streamers:', error);
+            await message.reply('❌ Error fetching live statuses.');
+        }
+    }
+
     private async handleCheckStreamer(username: string, message: any): Promise<void> {
         if (!this.twitchClient) {
             await message.reply('❌ Twitch client not initialized.');
@@ -185,6 +212,21 @@ Link: https://twitch.tv/${stream.user_login}`);
         } catch (error) {
             Logger.error('DiscordNotifier', 'Error checking streamer:', error);
             await message.reply(`❌ Error checking status for ${username}.`);
+        }
+    }
+
+    private async handleCheckUptime(username: string, message: any): Promise<void> {
+        if (!this.twitchClient) {
+            await message.reply('❌ Twitch client not initialized.');
+            return;
+        }
+
+        try {
+            const response = await buildUptimeMessage(this.twitchClient, username);
+            await message.reply(response);
+        } catch (error) {
+            Logger.error('DiscordNotifier', 'Error checking uptime:', error);
+            await message.reply(`❌ Error checking uptime for ${username}.`);
         }
     }
 }

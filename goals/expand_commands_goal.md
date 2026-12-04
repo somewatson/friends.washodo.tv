@@ -14,11 +14,19 @@ The objective is to expand the interactive capabilities of the Mattermost bot by
     - Fetches all tracked streamers grouped by category (`member`, `friend`, `247`) from the database via `src/utils/streamerList.ts` (shared with the Discord handler).
     - Queries the `TwitchClient` for current live status.
     - Returns a formatted list with indicators (🔴 Live / ⚪ Offline).
-2. **`!check <username>`**:
+2. **`!live`**:
+    - Same grouped fetch as `!streamers`, but only shows streamers currently live.
+    - Replies "Nobody is live right now" when the list is empty.
+3. **`!check <username>`**:
     - Parses the provided username.
     - Queries `TwitchClient` for that specific user's status.
     - Returns a detailed response with a link to the channel if live.
-3. **`!schedule`**:
+4. **`!uptime <username>`**:
+    - Parses the provided username.
+    - Queries `TwitchClient` and computes how long the stream has been live from the stream's `started_at` timestamp (e.g. `2h 15m`).
+5. **`!status`**:
+    - Bot health + per-tier tracking counts plus a live-now count.
+6. **`!schedule`**:
     - Returns the text stored in `BOT_SCHEDULE_TEXT`.
 
 ### Architectural Changes

@@ -17,7 +17,7 @@ This document outlines the automated tests to be written for features that have 
     - **Objective:** Verify that `DISCORD_BOTS` environment variable (token|channelId) is parsed correctly into internal config objects.
     - **Method:** Unit test `DiscordNotifier` by mocking `process.env` and inspecting the `configs` array.
 - [ ] **Test: Command Handling (Logic)**
-    - **Objective:** Verify that `handleCommand` correctly identifies commands like `!help`, `!status`, `!schedule`, `!streamers`, and `!check`.
+    - **Objective:** Verify that `handleCommand` correctly identifies commands like `!help`, `!status`, `!live`, `!schedule`, `!streamers`, `!uptime`, and `!check`.
     - **Method:** Unit test `handleCommand` by mocking the `message` object and asserting the response sent via `message.reply`.
 - [ ] **Test: Notification Dispatch Logic**
     - **Objective:** Verify that `notify()` checks the `stateRepo` before sending and sends a rich embed via the Discord client.
@@ -29,7 +29,7 @@ This document outlines the automated tests to be written for features that have 
     - **Objective:** Verify that `/mattermost/webhook` only accepts requests with a valid token from `MATTERMOST_BOTS`.
     - **Method:** Use `supertest` to send POST requests with valid and invalid tokens; assert 200 OK vs 401 Unauthorized.
 - [ ] **Test: Command Routing**
-    - **Objective:** Verify that the bot responds correctly to `!help`, `!status`, `!schedule`, `!streamers`, and `!check`.
+    - **Objective:** Verify that the bot responds correctly to `!help`, `!status`, `!live`, `!schedule`, `!streamers`, `!uptime`, and `!check`.
     - **Method:** Use `supertest` to send commands via the webhook; mock the `axios.post` call to the Mattermost API and assert the message content.
 - [ ] **Test: Truth-Confirming Logic**
     - **Objective:** Verify that messages containing both "true" and "?" trigger the specific "Of course..." response.
