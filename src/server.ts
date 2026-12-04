@@ -58,6 +58,7 @@ export class ApiServer {
         'warden-system': '/warden/system',
         'warden-logs': '/warden/logs',
         'warden-analytics': '/warden/analytics',
+        'warden-bot': '/warden/bot',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-bot">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Chat Rules</h2>
+                <p>How the 📯-ward bot talks in Discord and Mattermost.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">⚙️ Chat-back settings</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Controls the friendly replies the bot gives to greetings. Commands and mentions always take priority — these settings only govern chat-back.</p>
+
+                <form class="form-group" action="/api/admin/bot/settings" method="post" data-form="record" data-redirect="/warden/bot">
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Chat back</span>
+                            <label class="switch">
+                                <input type="checkbox" name="enabled" <%= settings.enabled ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">When on, the bot answers short greetings (<em>hello</em>, <em>hey</em>, <em>yo</em>, …).</span>
+                        </div>
+                    </div>
+
+                    <div class="input-wrapper">
+                        <label for="bot-scope" style="font-weight:600;">Where it chats back</label>
+                        <select id="bot-scope" name="scope">
+                            <option value="any" <%= settings.scope === 'any' ? 'selected' : '' %>>Any channel the bot can see</option>
+                            <option value="mentioned" <%= settings.scope === 'mentioned' ? 'selected' : '' %>>Only when the bot is mentioned</option>
+                        </select>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Pleasantries</span>
+                            <label class="switch">
+                                <input type="checkbox" name="pleasantries" <%= settings.pleasantries ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">Also answer <em>thanks</em>, <em>bye</em>, and <em>how are you</em> — not just greetings.</span>
+                        </div>
+                    </div>
+
+                    <div class="input-wrapper">
+                        <label for="bot-cooldown" style="font-weight:600;">Chat-back cooldown (seconds)</label>
+                        <input id="bot-cooldown" type="number" name="cooldown" min="5" max="1800" step="5" value="<%= settings.cooldownSeconds %>">
+                        <span style="font-size:0.85em; color:#6b7280;">At most one chat-back per channel per this many seconds.</span>
+                    </div>
+
+                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save Chat Rules</button>
+                </form>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">🤖 How the bot chats</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Same behaviour on Discord and Mattermost. Greetings only work in short messages (a few words); paragraphs are ignored.</p>
+
+                <div class="table-responsive" style="margin-top:0;">
+                    <table>
+                        <thead><tr><th>Message type</th><th>What happens</th></tr></thead>
+                        <tbody>
+                            <tr>
+                                <td><code>!streamers</code> — any command</td>
+                                <td>Runs the command and is saved in the interaction log.</td>
+                            </tr>
+                            <tr>
+                                <td><code>@washodoward !streamers</code> — mention + command</td>
+                                <td>Runs the command and is saved in the interaction log.</td>
+                            </tr>
+                            <tr>
+                                <td><code>@washodoward hello</code> — mention, no command</td>
+                                <td>Saved in the interaction log; the bot chats back if it's a greeting.</td>
+                            </tr>
+                            <tr>
+                                <td><code>hello</code> / <code>hey</code> / <code>good morning</code> — short greeting</td>
+                                <td>Chats back (<em>if</em> chat-back is on and the scope allows it). Not written to the log.</td>
+                            </tr>
+                            <tr>
+                                <td><code>thanks</code>, <code>bye</code>, <code>how are you</code> — pleasantries</td>
+                                <td>Chats back when "Pleasantries" is on.</td>
+                            </tr>
+                            <tr>
+                                <td>Everything else — general chat, lengthy messages</td>
+                                <td>Ignored entirely. Not logged, not answered.</td>
+                            </tr>
+                            <tr>
+                                <td><code>@everyone</code> / <code>@here</code> / pinging another user</td>
+                                <td>Ignored — never treated as addressing the bot (matched by user ID, not name).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-top:16px; border:1px solid #e4e2dd; background:rgba(56,189,248,0.07);">
+                    <span class="status-pill" style="--pill-color:#38bdf8;">Cooldown</span>
+                    <span style="font-size:0.85rem; color:#374151;">To avoid spam, the bot replies to at most one chat-back greeting per channel every <%= settings.cooldownSeconds %>s (set above). Commands are never cooldown-limited.</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

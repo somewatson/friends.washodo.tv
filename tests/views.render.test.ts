@@ -113,6 +113,20 @@ describe('EJS views render without error', () => {
         expect(html).toContain('/api/admin/mattermost/toggle-broadcasts');
     });
 
+    it('admin/bot.ejs', async () => {
+        const html = await render('admin/bot.ejs', {
+            env: 'development',
+            active: 'bot',
+            pageTitle: 'Chat Rules | Washodo Ward',
+            settings: { enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60 },
+        });
+        expect(html).toContain('data-route="warden-bot"');
+        expect(html).toContain('Chat Rules');
+        expect(html).toContain('name="scope"');
+        expect(html).toContain('name="cooldown"');
+        expect(html).toContain('name="pleasantries"');
+    });
+
     it('admin/logs.ejs', async () => {
         const html = await render('admin/logs.ejs', {
             env: 'development',

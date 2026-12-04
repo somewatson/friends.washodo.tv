@@ -9,6 +9,7 @@ import { getEnvPrefix } from '../utils/env';
 import { fetchLinkMetadata } from '../services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
+import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
 
 /**
  * Database health for the System page: resolved file path, existence,
@@ -206,6 +207,32 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const logs = Logger.getLogs(type);
         res.render('admin/logs', { env: getEnv(), active: 'logs', pageTitle: 'Application Logs | Washodo Ward', logs, type: type || '' });
     }));
+
+    // Chat-rule settings + behaviour documentation for the bot (Discord & Mattermost).
+    router.get('/warden/bot', requireAuth(async (req, res) => {
+        const settings = await loadChatConfig(stateRepo);
+        res.render('admin/bot', {
+            env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
+            settings,
+        });
+    }));
+
+    // Save the chat-rule settings from /warden/bot.
+    router.post('/api/admin/bot/settings', async (req, res) => {
+        try {
+            const { enabled, scope, pleasantries, cooldown } = req.body || {};
+            const settingsScope = scope === 'mentioned' ? 'mentioned' : 'any';
+            const cooldownSeconds = Math.min(1800, Math.max(5, Math.round(Number(cooldown) || 60)));
+            await stateRepo.setBotSetting('smalltalk_enabled', enabled ? '1' : '0');
+            await stateRepo.setBotSetting('smalltalk_scope', settingsScope);
+            await stateRepo.setBotSetting('smalltalk_pleasantries', pleasantries ? '1' : '0');
+            await stateRepo.setBotSetting('smalltalk_cooldown', String(cooldownSeconds));
+            resetChatConfigCache();
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save chat settings', details: error.message });
+        }
+    });
 
     // YouTube channels + daily digest management (dedicated page + APIs). Mounted
     // here, before the /warden/* catch-all, so /warden/youtube resolves to the
