@@ -7,6 +7,8 @@
         <span>•</span>
         <a href="https://github.com/SomeWatson/friends.washodo.tv" target="_blank" class="footer-link">Source Code</a>
         <span>•</span>
+        <a href="https://ko-fi.com/washodo" target="_blank" rel="noopener" class="footer-link ko-fi-link">☕ Support us on Ko-fi</a>
+        <span>•</span>
         <a href="/about" class="footer-link">About</a>
         <span>•</span>
         <a href="/privacy" class="footer-link">Privacy Policy</a>
@@ -72,6 +74,10 @@
         // Track Join Button clicks
         else if (target.classList.contains('join-button')) {
             window.trackSiteEvent('Join Click');
+        }
+        // Track Ko-fi support links (footer, header ☕, About page, homepage)
+        else if (target.classList.contains('ko-fi-link')) {
+            window.trackSiteEvent('Ko-fi Click');
         }
         // Track Feed interactions: live-strip cards, and activity card clicks
         // (watch on Twitch/YouTube, streamer name, avatar filter, @mentions).

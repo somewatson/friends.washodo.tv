@@ -95,7 +95,7 @@ export class DiscordCommandHandler {
             }, { url: '/discord/chat' })
                 .catch(err => Logger.error('Umami', `Discord chat tracking failed: ${err.message}`));
 
-            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'setup', 'privacy'];
+            const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'setup', 'support', 'privacy'];
             let commandIndex = -1;
             let matchedKeyword = '';
 
@@ -140,6 +140,7 @@ export class DiscordCommandHandler {
 - \`!schedule\`: View the current stream schedule
 - \`!digest\`: Show the most recent YouTube digest
 - \`!setup\`: Automatically create the announcement channel
+- \`!support\`: Support Washodo on Ko-fi
 - \`!privacy\`: Bot privacy policy & terms
 - \`!help\`: Show this menu`);
             } else if (command === '!privacy') {
@@ -149,6 +150,13 @@ export class DiscordCommandHandler {
 • Terms of Service: ${site}/terms
 
 Washodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`);
+            } else if (command === '!support') {
+                await message.reply(`💜 **Support Washodo** — thank you! ☕
+Ko-fi tips go straight to the art, editing, and the hours that never make it into a stream.
+
+☕ Tip or become a member: https://ko-fi.com/washodo
+
+No pressure — your chats and views already mean a lot.`);
             } else if (command === '!status') {
                 const statusMessage = await buildStatusMessage(this.stateRepo, this.twitchClient);
                 await message.reply(statusMessage);

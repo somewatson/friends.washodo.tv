@@ -149,7 +149,7 @@ export class InteractiveReceiver {
     }
 
     // 1. Define recognized command keywords (without prefix)
-    const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'privacy'];
+    const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'support', 'privacy'];
     
     // 2. Verify if the bot was actually triggered (starts with !)
     // Note: Mattermost webhooks don't give us a "mentions" list like Discord, 
@@ -186,10 +186,12 @@ export class InteractiveReceiver {
     const args = parts.slice(commandIndex + 1);
 
     if (command === '!help') {
-      await this.sendResponse(channelId, '🤖 **Bot Help Menu**\n- `!status`: Bot health + tracking summary\n- `!streamers`: Show all tracked streamers and their status\n- `!live`: Who is live right now\n- `!check <username>`: Check a specific streamer\n- `!uptime <username>`: How long a streamer has been live\n- `!schedule`: View the current stream schedule\n- `!digest`: Show the most recent YouTube digest\n- `!privacy`: Bot privacy policy & terms\n- `!help`: Show this menu', serverConfig, rootId, true);
+      await this.sendResponse(channelId, '🤖 **Bot Help Menu**\n- `!status`: Bot health + tracking summary\n- `!streamers`: Show all tracked streamers and their status\n- `!live`: Who is live right now\n- `!check <username>`: Check a specific streamer\n- `!uptime <username>`: How long a streamer has been live\n- `!schedule`: View the current stream schedule\n- `!digest`: Show the most recent YouTube digest\n- `!support`: Support Washodo on Ko-fi\n- `!privacy`: Bot privacy policy & terms\n- `!help`: Show this menu', serverConfig, rootId, true);
     } else if (command === '!privacy') {
       const site = process.env.BASE_URL || 'https://friends.washodo.tv';
       await this.sendResponse(channelId, `🔒 **Privacy & Terms**\n• Privacy Policy: ${site}/privacy\n• Terms of Service: ${site}/terms\n\nWashodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`, serverConfig, rootId, true);
+    } else if (command === '!support') {
+      await this.sendResponse(channelId, '💜 **Support Washodo** — thank you! ☕\nKo-fi tips go straight to the art, editing, and the hours that never make it into a stream.\n\n☕ Tip or become a member: https://ko-fi.com/washodo\n\nNo pressure — your chats and views already mean a lot.', serverConfig, rootId, true);
     } else if (command === '!status') {
       const statusMessage = await buildStatusMessage(this.stateRepo, this.twitchClient);
       await this.sendResponse(channelId, statusMessage, serverConfig, rootId, true);
