@@ -14,10 +14,11 @@
                 <div class="detail-user-info">
                     <div class="detail-username"><%= username %></div>
                     <div class="detail-status-label <%= isLive ? 'live' : 'offline' %>"><%= isLive ? 'LIVE' + (uptimeText ? uptimeText : '') : 'Offline' %></div>
-                    <% if (typeof twitchFollowers !== 'undefined' && (Number(twitchFollowers) > 0 || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0))) { %>
+                    <% if (typeof twitchFollowers !== 'undefined' && (Number(twitchFollowers) > 0 || (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) || (typeof youtubeViews !== 'undefined' && Number(youtubeViews) > 0))) { %>
                     <div class="profile-stat-pills">
                         <% if (Number(twitchFollowers) > 0) { %><span class="profile-pill"><%- include('partials/twitch-icon', { size: 13 }) %> <b><%= Number(twitchFollowers).toLocaleString() %></b> Twitch followers</span><% } %>
                         <% if (typeof youtubeSubscribers !== 'undefined' && Number(youtubeSubscribers) > 0) { %><span class="profile-pill profile-pill-yt"><%- include('partials/youtube-icon', { size: 13 }) %> <b><%= Number(youtubeSubscribers).toLocaleString() %></b> YouTube subscribers</span><% } %>
+                        <% if (typeof youtubeViews !== 'undefined' && Number(youtubeViews) > 0) { %><span class="profile-pill profile-pill-yt"><%- include('partials/youtube-icon', { size: 13 }) %> <b><%= Number(youtubeViews).toLocaleString() %></b> YouTube views</span><% } %>
                     </div>
                     <% } %>
                 </div>
@@ -51,7 +52,8 @@
                                                 <a href="<%= ch.url %>" target="_blank" class="yt-channel-link"><%= ch.channel_name %></a>
                                                 <div class="yt-meta">
                                                     <% if (ch.subscriberCount) { %><span><%= Number(ch.subscriberCount).toLocaleString() %> subscribers</span><% } %>
-                                                    <% if (ch.videoCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
+                                                    <% if (ch.viewCount) { %><% if (ch.subscriberCount) { %> · <% } %><span><%= Number(ch.viewCount).toLocaleString() %> views</span><% } %>
+                                                    <% if (ch.videoCount) { %><% if (ch.subscriberCount || ch.viewCount) { %> · <% } %><span><%= Number(ch.videoCount).toLocaleString() %> videos</span><% } %>
                                                 </div>
                                                 <% if (ch.description) { %><div class="yt-description"><%= ch.description %></div><% } %>
                                             </div>

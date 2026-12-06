@@ -268,8 +268,8 @@ export class ApiServer {
 
     /**
      * Compute the stats-bar data (labels + formatted values). Zero-value boxes
-     * are dropped. Order: Streamers, Twitch, YouTube, Discord - YouTube sits
-     * right after Twitch followers. Rendering: views/partials/stats-bar.ejs.
+     * are dropped. Order: Streamers, Twitch, YouTube (subs, views, videos),
+     * Discord. Rendering: views/partials/stats-bar.ejs.
      */
     private async computeStats(): Promise<{ stats: Array<{ label: string, metric: string, value: string }>, updatedNote: string }> {
         try {
@@ -281,6 +281,8 @@ export class ApiServer {
                 { label: 'Streamers Tracked', metric: 'streamers', display: this.formatNumber(summary.streamers), value: summary.streamers },
                 { label: 'Twitch Followers', metric: 'twitchFollowers', display: this.formatNumber(summary.twitchFollowers), value: summary.twitchFollowers },
                 { label: 'YouTube Subscribers', metric: 'youtubeSubscribers', display: this.formatNumber(summary.youtubeSubscribers), value: summary.youtubeSubscribers },
+                { label: 'YouTube Views', metric: 'youtubeViews', display: this.formatNumber(summary.youtubeViews), value: summary.youtubeViews },
+                { label: 'YouTube Videos', metric: 'youtubeVideos', display: this.formatNumber(summary.youtubeVideos), value: summary.youtubeVideos },
                 { label: `Discord Members${discordSub}`, metric: 'discordMembers', display: this.formatNumber(summary.discordMembers), value: summary.discordMembers },
             ].filter(s => Number(s.value) > 0).map(s => ({ label: s.label, metric: s.metric, value: s.display }));
 
@@ -476,6 +478,8 @@ export class ApiServer {
                     .map((ch: any) => ({
                         ...ch,
                         subscriberCount: metricBySource[`youtube:${ch.channel_id}`] ? Number(metricBySource[`youtube:${ch.channel_id}`].value) || 0 : 0,
+                        viewCount: metricBySource[`youtube:${ch.channel_id}:views`] ? Number(metricBySource[`youtube:${ch.channel_id}:views`].value) || 0 : 0,
+                        videoCount: metricBySource[`youtube:${ch.channel_id}:videos`] ? Number(metricBySource[`youtube:${ch.channel_id}:videos`].value) || 0 : 0,
                     }));
                 const links = await ytRepo.getLinksByStreamer(username);
 
@@ -498,6 +502,7 @@ export class ApiServer {
                 // which made the pill render 0 (hidden) while the card showed
                 // the real count.
                 let youtubeSubscribers = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
+                let youtubeViews = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.viewCount) || 0), 0);
 
                 // Enrich with live YouTube API data (about/description, video
                 // count, newest upload). Best-effort: failures keep what we have.
@@ -517,6 +522,7 @@ export class ApiServer {
                             }
                             ch.description = cached.details.description || '';
                             ch.videoCount = cached.details.videoCount || 0;
+                            ch.viewCount = cached.details.viewCount || 0;
                             ch.subscriberCount = cached.details.subscriberCount || 0;
                             ch.latestVideo = cached.data.latest;
                             ch.shorts = cached.data.shorts || [];
@@ -537,10 +543,12 @@ export class ApiServer {
 
                 // Prefer the live subscriber counts the enrichment just wrote
                 // into each channel; keep the metrics-cache baseline only when
-                // the API returned nothing usable.
+                // the API returned nothing usable. Same for the views aggregate.
                 {
                     const ytSubLive = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.subscriberCount) || 0), 0);
                     if (ytSubLive > 0) youtubeSubscribers = ytSubLive;
+                    const ytViewsLive = (youtubeChannels || []).reduce((sum: number, ch: any) => sum + (Number(ch.viewCount) || 0), 0);
+                    if (ytViewsLive > 0) youtubeViews = ytViewsLive;
                 }
 
                 const stream = liveList[0];
@@ -578,6 +586,7 @@ export class ApiServer {
                     twitchUrl,
                     twitchFollowers,
                     youtubeSubscribers,
+                    youtubeViews,
                     youtubeChannels,
                     links,
                 });

@@ -35,13 +35,22 @@ export async function prepYoutube(deps: { stateRepo: any, ytRepo: any, mainApp?:
 
     const channels = (allChannels || []).map((c: any) => {
         const owner = ownerMap.get(String(c.streamer_id || '').toLowerCase()) || null;
-        const metric = metricBySource[`youtube:${String(c.channel_id || '')}`];
+        const id = String(c.channel_id || '');
+        const subMetric = metricBySource[`youtube:${id}`];
+        const viewsMetric = metricBySource[`youtube:${id}:views`];
+        const videosMetric = metricBySource[`youtube:${id}:videos`];
+        const subscriberCount = subMetric ? Number(subMetric.value) || 0 : 0;
+        const viewCount = viewsMetric ? Number(viewsMetric.value) || 0 : 0;
+        const videoCount = videosMetric ? Number(videosMetric.value) || 0 : 0;
         return {
             ...c,
             owner_name: owner?.username || c.streamer_id,
             owner_category: owner?.category || null,
-            has_metric: Boolean(metric),
-            subscriberCount: metric ? Number(metric.value) || 0 : 0,
+            has_metric: Boolean(subMetric) || Boolean(viewsMetric) || Boolean(videosMetric),
+            subscriberCount,
+            viewCount,
+            videoCount,
+            viewsPerSubscriber: subscriberCount > 0 ? viewCount / subscriberCount : 0,
         };
     });
 
@@ -240,11 +249,28 @@ export async function analyticsReport(deps: WardenDataDeps): Promise<any> {
 
     const youtube = (youtubeChannels || []).map((c: any) => {
         const id = String(c.channel_id || '');
-        const metric = metricBySource[`youtube:${id}`];
-        return { channelId: id, channelName: c.channel_name || id, subscribers: metric ? Number(metric.value) || 0 : 0 };
+        const subMetric = metricBySource[`youtube:${id}`];
+        const viewsMetric = metricBySource[`youtube:${id}:views`];
+        const videosMetric = metricBySource[`youtube:${id}:videos`];
+        const subscribers = subMetric ? Number(subMetric.value) || 0 : 0;
+        const views = viewsMetric ? Number(viewsMetric.value) || 0 : 0;
+        const videos = videosMetric ? Number(videosMetric.value) || 0 : 0;
+        return { channelId: id, channelName: c.channel_name || id, subscribers, views, videos, ratio: subscribers > 0 ? views / subscribers : 0 };
     }).sort((a: any, b: any) => b.subscribers - a.subscribers);
 
-    return { summary, followers, discord, youtube, snapshots: (snapshots || []).slice(0, 30) };
+    // Self-tracked Twitch streaming analytics (hours streamed, viewer stats).
+    // Best-effort: the repo is optional and failures never break the report.
+    let twitchStreams: any[] = [];
+    let liveSessions: any[] = [];
+    try {
+        const streamStatsRepo = deps.mainApp?.streamStatsRepo;
+        if (streamStatsRepo) {
+            twitchStreams = (await streamStatsRepo.getStats().catch(() => [])) || [];
+            liveSessions = (await streamStatsRepo.getLiveSessions().catch(() => [])) || [];
+        }
+    } catch { /* keep empty */ }
+
+    return { summary, followers, discord, youtube, snapshots: (snapshots || []).slice(0, 30), twitchStreams, liveSessions };
 }
 
 export function buildTrendSvg(snapshots: any[]): string {
@@ -253,6 +279,7 @@ export function buildTrendSvg(snapshots: any[]): string {
         { key: 'twitch_followers', color: '#b60076' },
         { key: 'discord_members', color: '#3c86d9' },
         { key: 'youtube_subscribers', color: '#a16207' },
+        { key: 'youtube_views', color: '#dc2626' },
     ].filter(m => data.some(d => Number(d[m.key]) > 0));
     if (data.length < 2 || series.length === 0) return '';
 
@@ -270,7 +297,7 @@ export function buildTrendSvg(snapshots: any[]): string {
         parts.push(`<text x="${padL - 4}" y="${(yy + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#9aa0a6">${Math.round(p * 100)}</text>`);
     });
     // Legend.
-    const LEGEND: Record<string, string> = { twitch_followers: 'Twitch', discord_members: 'Discord', youtube_subscribers: 'YouTube' };
+    const LEGEND: Record<string, string> = { twitch_followers: 'Twitch', discord_members: 'Discord', youtube_subscribers: 'YouTube', youtube_views: 'YouTube views' };
     let lx = padL;
     for (const m of series) {
         const label = LEGEND[m.key] || m.key;

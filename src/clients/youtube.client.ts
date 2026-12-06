@@ -36,6 +36,7 @@ export class YouTubeClient {
             description: item.snippet.description || '',
             uploadsPlaylistId: item.contentDetails.relatedPlaylists.uploads,
             subscriberCount: Number(item.statistics?.subscriberCount) || 0,
+            viewCount: Number(item.statistics?.viewCount) || 0,
             videoCount: Number(item.statistics?.videoCount) || 0
         };
     }
@@ -210,18 +211,33 @@ export class YouTubeClient {
         return results;
     }
 
-    async fetchSubscriberCounts(channelIds: string[]): Promise<Map<string, number>> {
-        const map = new Map<string, number>();
+    /**
+     * Per-channel subscriber / view / video counts for a batch of channel ids.
+     * One API call per 50 ids (the `statistics` part of the channels endpoint
+     * already carries all three numbers, so there is no extra cost).
+     */
+    async fetchChannelMetrics(channelIds: string[]): Promise<Map<string, { subscriberCount: number, viewCount: number, videoCount: number }>> {
+        const map = new Map<string, { subscriberCount: number, viewCount: number, videoCount: number }>();
         if (!channelIds || channelIds.length === 0) return map;
         try {
             const items = await this.batchFetchChannelDetails(channelIds);
             for (const item of items) {
-                const count = Number(item.statistics?.subscriberCount) || 0;
-                map.set(item.id, count);
+                map.set(item.id, {
+                    subscriberCount: Number(item.statistics?.subscriberCount) || 0,
+                    viewCount: Number(item.statistics?.viewCount) || 0,
+                    videoCount: Number(item.statistics?.videoCount) || 0,
+                });
             }
         } catch (error: any) {
-            Logger.error('YouTubeClient', 'Error fetching subscriber counts:', error.response?.data || error.message);
+            Logger.error('YouTubeClient', 'Error fetching channel metrics:', error.response?.data || error.message);
         }
+        return map;
+    }
+
+    async fetchSubscriberCounts(channelIds: string[]): Promise<Map<string, number>> {
+        const map = new Map<string, number>();
+        const metrics = await this.fetchChannelMetrics(channelIds);
+        for (const [id, m] of metrics) map.set(id, m.subscriberCount);
         return map;
     }
 }

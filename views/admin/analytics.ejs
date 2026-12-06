@@ -40,6 +40,10 @@
                         <div style="font-size:2em; font-weight:bold; color:#a16207;"><%= Number(summary.youtubeSubscribers).toLocaleString() %></div>
                     </div>
                     <div style="background:#f5f3ee; padding:20px; border-radius:16px; border:1px solid #e4e2dd; text-align:center;">
+                        <div style="color:#6b7280; font-size:0.85em; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">YouTube Views</div>
+                        <div style="font-size:2em; font-weight:bold; color:#dc2626;"><%= Number(summary.youtubeViews || 0).toLocaleString() %></div>
+                    </div>
+                    <div style="background:#f5f3ee; padding:20px; border-radius:16px; border:1px solid #e4e2dd; text-align:center;">
                         <div style="color:#6b7280; font-size:0.85em; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">Streamers</div>
                         <div style="font-size:2em; font-weight:bold; color:#1b1c19;"><%= summary.streamers %></div>
                     </div>
@@ -82,16 +86,71 @@
             </div>
 
             <div class="card">
+                <h3 style="margin:0 0 8px;">📺 YouTube Channels</h3>
+                <p style="color:#6b7280; margin:0 0 12px; font-size:0.85em;">Subscribers, views, videos, and the views-per-subscriber ratio per channel. The ratio is an admin-only metric.</p>
+                <div class="table-responsive table-compact">
+                    <table>
+                        <thead><tr><th>Channel</th><th style="text-align:right;">Subs</th><th style="text-align:right;">Views</th><th style="text-align:right;">Videos</th><th style="text-align:right;">Views / sub</th></tr></thead>
+                        <tbody>
+                            <% (youtube || []).forEach(function (y) { %>
+                                <tr>
+                                    <td><a href="https://www.youtube.com/channel/<%= y.channelId %>" target="_blank" style="color:#111; font-weight:bold;"><%= y.channelName %></a></td>
+                                    <td style="text-align:right;"><%= Number(y.subscribers).toLocaleString() %></td>
+                                    <td style="text-align:right;"><%= Number(y.views).toLocaleString() %></td>
+                                    <td style="text-align:right;"><%= Number(y.videos).toLocaleString() %></td>
+                                    <td style="text-align:right;"><%= Number(y.subscribers) > 0 ? Number(y.ratio).toFixed(1) + '×' : '—' %></td>
+                                </tr>
+                            <% }) %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">🎬 Streaming Activity
+                    <span style="display:inline-block; vertical-align:middle; margin-left:8px; padding:2px 10px; border-radius:999px; font-size:0.7rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; background:rgba(56,189,248,0.12); color:#0369a1;">self-tracked</span>
+                </h3>
+                <p style="color:#6b7280; margin:0 0 12px; font-size:0.85em;">Hours streamed and concurrent-viewer stats are accumulated locally from the status-check polling — Twitch's public API does not expose watch time. Figures cover all completed streams since tracking began.</p>
+                <% if (liveSessions && liveSessions.length) { %>
+                <div style="margin-bottom:12px; display:flex; flex-wrap:wrap; gap:8px;">
+                    <% liveSessions.forEach(function (ls) { %>
+                        <span class="status-pill" style="--pill-color:#16a34a;">🔴 <%= ls.username %> · live</span>
+                    <% }) %>
+                </div>
+                <% } %>
+                <div class="table-responsive table-compact">
+                    <table>
+                        <thead><tr><th>Streamer</th><th style="text-align:right;">Streams</th><th style="text-align:right;">Hours streamed</th><th style="text-align:right;">Avg length</th><th style="text-align:right;">Avg peak</th><th style="text-align:right;">Avg concurrent</th></tr></thead>
+                        <tbody>
+                            <% (twitchStreams || []).forEach(function (s) { %>
+                                <tr>
+                                    <td><a href="https://twitch.tv/<%= s.username %>" target="_blank" style="color:#111; font-weight:bold;"><%= s.username %></a></td>
+                                    <td style="text-align:right;"><%= Number(s.streams).toLocaleString() %></td>
+                                    <td style="text-align:right;"><%= Math.floor(Number(s.totalSeconds) / 3600) %>h <%= String(Math.floor((Number(s.totalSeconds) % 3600) / 60)).padStart(2, '0') %>m</td>
+                                    <td style="text-align:right;"><%= Math.floor(Number(s.avgSeconds) / 3600) %>h <%= String(Math.floor((Number(s.avgSeconds) % 3600) / 60)).padStart(2, '0') %>m</td>
+                                    <td style="text-align:right;"><%= Number(s.avgPeakViewers).toLocaleString() %></td>
+                                    <td style="text-align:right;"><%= Number(s.avgViewers).toLocaleString() %></td>
+                                </tr>
+                            <% }) %>
+                            <% if (!twitchStreams || !twitchStreams.length) { %>
+                                <tr><td colspan="6" style="color:#6b7280;">No completed streams tracked yet. Sessions open when a streamer goes live.</td></tr>
+                            <% } %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
                 <h3 style="margin:0 0 8px;">Reach over time</h3>
                 <p style="color:#6b7280; margin:0 0 12px; font-size:0.85em;">Daily aggregate reach. Normalized per metric for readability.</p>
                 <% if (trendSvg) { %><%- trendSvg %><% } else { %><p style="color:#6b7280;">A trend line needs at least two daily snapshots. Snapshots are recorded once per day as metrics are collected.</p><% } %>
 
                 <div class="table-responsive">
                     <table>
-                        <thead><tr><th>Date</th><th style="text-align:right;">Twitch</th><th style="text-align:right;">Discord</th><th style="text-align:right;">YouTube</th></tr></thead>
+                        <thead><tr><th>Date</th><th style="text-align:right;">Twitch</th><th style="text-align:right;">Discord</th><th style="text-align:right;">YT Subs</th><th style="text-align:right;">YT Views</th></tr></thead>
                         <tbody>
                             <% (snapshots || []).forEach(function (sp) { %>
-                                <tr><td><%= sp.date %></td><td style="text-align:right;"><%= Number(sp.twitch_followers).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.discord_members).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.youtube_subscribers).toLocaleString() %></td></tr>
+                                <tr><td><%= sp.date %></td><td style="text-align:right;"><%= Number(sp.twitch_followers).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.discord_members).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.youtube_subscribers).toLocaleString() %></td><td style="text-align:right;"><%= Number(sp.youtube_views || 0).toLocaleString() %></td></tr>
                             <% }) %>
                         </tbody>
                     </table>

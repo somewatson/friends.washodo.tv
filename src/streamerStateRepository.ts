@@ -228,6 +228,8 @@ export class StreamerStateRepository {
                 twitch_followers INTEGER NOT NULL DEFAULT 0,
                 discord_members INTEGER NOT NULL DEFAULT 0,
                 youtube_subscribers INTEGER NOT NULL DEFAULT 0,
+                youtube_views INTEGER NOT NULL DEFAULT 0,
+                youtube_videos INTEGER NOT NULL DEFAULT 0,
                 streamers INTEGER NOT NULL DEFAULT 0,
                 servers INTEGER NOT NULL DEFAULT 0,
                 youtube_channels INTEGER NOT NULL DEFAULT 0
@@ -320,6 +322,10 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding last_digest_video_id column to youtube_channels...');
             this.db.exec('ALTER TABLE youtube_channels ADD COLUMN last_digest_video_id TEXT');
         }
+
+        // Migration for databases created before the YouTube views/videos snapshot columns existed.
+        try { this.db.exec('ALTER TABLE reach_snapshots ADD COLUMN youtube_views INTEGER NOT NULL DEFAULT 0'); } catch { /* column already exists */ }
+        try { this.db.exec('ALTER TABLE reach_snapshots ADD COLUMN youtube_videos INTEGER NOT NULL DEFAULT 0'); } catch { /* column already exists */ }
 
         // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.
         // Legacy rows can all share order_index 0 (added before the column existed or via
@@ -767,6 +773,8 @@ export class StreamerStateRepository {
         let twitchFollowers = 0;
         let discordMembers = 0;
         let youtubeSubscribers = 0;
+        let youtubeViews = 0;
+        let youtubeVideos = 0;
         let latestUpdated: string | null = null;
 
         for (const row of rows) {
@@ -777,7 +785,14 @@ export class StreamerStateRepository {
                 twitchFollowers += value;
             }
             else if (row.source_type === 'discord') discordMembers += value;
-            else if (row.source_type === 'youtube') youtubeSubscribers += value;
+            else if (row.source_type === 'youtube') {
+                // Each channel has one row per metric kind (subscribers, views,
+                // videos); sum per kind so views/videos never leak into subs.
+                const metricType = String(row.metric_type || 'subscribers');
+                if (metricType === 'views') youtubeViews += value;
+                else if (metricType === 'videos') youtubeVideos += value;
+                else youtubeSubscribers += value;
+            }
             if (row.updated_at && (!latestUpdated || row.updated_at > latestUpdated)) {
                 latestUpdated = row.updated_at as string;
             }
@@ -797,6 +812,8 @@ export class StreamerStateRepository {
             twitchFollowers,
             discordMembers,
             youtubeSubscribers,
+            youtubeViews,
+            youtubeVideos,
             streamers: streamersRow?.count || 0,
             servers: serversRow?.count || 0,
             youtubeChannels: channelsRow?.count || 0,
@@ -804,20 +821,22 @@ export class StreamerStateRepository {
         };
     }
 
-    async saveReachSnapshot(snapshot: { twitchFollowers: number, discordMembers: number, youtubeSubscribers: number, streamers: number, servers: number, youtubeChannels: number }) {
+    async saveReachSnapshot(snapshot: { twitchFollowers: number, discordMembers: number, youtubeSubscribers: number, youtubeViews?: number, youtubeVideos?: number, streamers: number, servers: number, youtubeChannels: number }) {
         if (!this.db) throw new Error('Database not initialized');
         const today = new Date().toISOString().slice(0, 10);
         this.db.prepare(`
-            INSERT INTO reach_snapshots (date, twitch_followers, discord_members, youtube_subscribers, streamers, servers, youtube_channels)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO reach_snapshots (date, twitch_followers, discord_members, youtube_subscribers, youtube_views, youtube_videos, streamers, servers, youtube_channels)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(date) DO UPDATE SET
                 twitch_followers = excluded.twitch_followers,
                 discord_members = excluded.discord_members,
                 youtube_subscribers = excluded.youtube_subscribers,
+                youtube_views = excluded.youtube_views,
+                youtube_videos = excluded.youtube_videos,
                 streamers = excluded.streamers,
                 servers = excluded.servers,
                 youtube_channels = excluded.youtube_channels
-        `).run(today, snapshot.twitchFollowers, snapshot.discordMembers, snapshot.youtubeSubscribers, snapshot.streamers, snapshot.servers, snapshot.youtubeChannels);
+        `).run(today, snapshot.twitchFollowers, snapshot.discordMembers, snapshot.youtubeSubscribers, snapshot.youtubeViews || 0, snapshot.youtubeVideos || 0, snapshot.streamers, snapshot.servers, snapshot.youtubeChannels);
     }
 
     async getReachSnapshots(limit = 90) {

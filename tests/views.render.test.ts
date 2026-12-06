@@ -263,6 +263,8 @@ describe('EJS views render without error', () => {
             youtube: [],
             snapshots: [],
             trendSvg: '',
+            twitchStreams: [],
+            liveSessions: [],
         });
         expect(html).toContain('Network Impact');
         // Async refresh: button is hand-rolled (spinner + poll) not a flash-redirect action.
@@ -289,6 +291,9 @@ describe('EJS views render without error', () => {
                 owner_category: 'member',
                 has_metric: true,
                 subscriberCount: 1234,
+                viewCount: 250000,
+                videoCount: 40,
+                viewsPerSubscriber: 202.6,
             }],
             digestSettings: { cron_schedule: '0 21 * * *', is_enabled: true, last_run_at: null },
             pendingCounts: { shodesu: 2 },

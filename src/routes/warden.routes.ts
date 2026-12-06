@@ -218,6 +218,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             env: getEnv(), active: 'analytics', pageTitle: 'Network Analytics | Washodo Ward',
             summary: report.summary, followers: report.followers, discord: report.discord,
             youtube: report.youtube, snapshots: report.snapshots, trendSvg,
+            twitchStreams: report.twitchStreams || [], liveSessions: report.liveSessions || [],
         });
     }));
 

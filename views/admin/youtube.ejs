@@ -92,7 +92,7 @@
                     <div class="table-responsive">
                         <table>
                             <thead><tr>
-                                <th>Streamer</th><th>Channel</th><th style="text-align:right;">Subscribers</th><th class="text-center">Alerts</th><th class="text-center">Visible</th><th class="text-center">Notify</th><th>Actions</th>
+                                <th>Streamer</th><th>Channel</th><th style="text-align:right;">Subscribers</th><th style="text-align:right;">Views</th><th style="text-align:right;">Videos</th><th style="text-align:right;">Views / sub</th><th class="text-center">Alerts</th><th class="text-center">Visible</th><th class="text-center">Notify</th><th>Actions</th>
                             </tr></thead>
                             <tbody>
                                 <% channels.forEach(function (c) { %>
@@ -106,6 +106,9 @@
                                         <div style="color:#6b7280; font-size:0.8em;"><%= c.channel_id %></div>
                                     </td>
                                     <td style="text-align:right;"><%= c.has_metric ? Number(c.subscriberCount).toLocaleString() : '—' %></td>
+                                    <td style="text-align:right;"><%= c.has_metric ? Number(c.viewCount).toLocaleString() : '—' %></td>
+                                    <td style="text-align:right;"><%= c.has_metric ? Number(c.videoCount).toLocaleString() : '—' %></td>
+                                    <td style="text-align:right;"><%= c.has_metric && Number(c.subscriberCount) > 0 ? Number(c.viewsPerSubscriber).toFixed(1) + '×' : '—' %></td>
                                     <td class="text-center">
                                         <div style="display:flex; gap:4px; justify-content:center;">
                                             <button class="<%= c.notification_type === 'live' ? 'btn-icon btn-primary' : 'btn-icon' %>" title="Live streams alert immediately" data-action="post" data-url="/api/admin/streamers/<%= c.streamer_id %>/youtube/<%= c.id %>/notification-type" data-params='<%- JSON.stringify({ notification_type: 'live' }) %>' data-redirect="/warden/youtube">Live</button>

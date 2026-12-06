@@ -16,6 +16,7 @@ import { Logger } from './services/logger.service';
 import { YouTubeStateRepository } from './youtubeStateRepository';
 import { YouTubeNotificationService } from './services/youtube.notification.service';
 import { YouTubeClient } from './clients/youtube.client';
+import { StreamStatsRepository } from './streamStatsRepository';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -175,7 +176,8 @@ class WashodoWardApp {
         twitchChatClient: TwitchChatClient,
         stateManager: StateManager,
         stateRepo: StreamerStateRepository,
-        feedRepo?: FeedRepository
+        feedRepo?: FeedRepository,
+        streamStatsRepo?: StreamStatsRepository
     ) {
         await Logger.info('STREAMER_CHECK', 'Starting streamer status check cycle...');
         Logger.info('STREAMER_CHECK', 'Checking streamers...');
@@ -238,6 +240,30 @@ class WashodoWardApp {
                     }
                 }
 
+                // Self-tracked streaming analytics: open a session on the first
+                // observation of a live stream (covers restarts where
+                // streamer_status.is_live survived the reboot — Twitch's own
+                // started_at is authoritative), sample peak/concurrent viewers
+                // every cycle, and close on the offline transition. Local SQLite
+                // writes only; a transient failure never breaks the poll loop.
+                if (streamStatsRepo) {
+                    try {
+                        if (justWentOffline) {
+                            await streamStatsRepo.endSession(username, new Date().toISOString());
+                        } else if (currentlyLive && streamData) {
+                            const viewers = Number(streamData.viewer_count) || 0;
+                            const open = await streamStatsRepo.getLiveSession(username);
+                            if (open) {
+                                await streamStatsRepo.sampleLive(username, viewers);
+                            } else {
+                                await streamStatsRepo.startSession(username, streamData.started_at || new Date().toISOString(), viewers);
+                            }
+                        }
+                    } catch (err: any) {
+                        Logger.warn('STREAM_STATS', `Session tracking failed for ${username}. | Context: ${err?.message}`);
+                    }
+                }
+
                 if (currentlyLive && entity.notify_enabled) {
                     const isRecurring = !!previouslyLive;
                     
@@ -291,6 +317,11 @@ class WashodoWardApp {
             await feedRepo.init();
             (this as any).feedRepo = feedRepo;
 
+            // Initialize self-tracked streaming stats (hours streamed, viewers).
+            const streamStatsRepo = new StreamStatsRepository();
+            await streamStatsRepo.init();
+            (this as any).streamStatsRepo = streamStatsRepo;
+
             // Initialize Logger
             Logger.init();
             await Logger.info('BOOT', 'Application bootstrapping started...');
@@ -340,7 +371,7 @@ class WashodoWardApp {
 
             // Set up the cron job with the initialized services
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
-            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo));
+            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo));
             
             // Schedule YouTube check (env-configurable interval, default every 30 min)
             const ytCheckInterval = process.env.YOUTUBE_CHECK_INTERVAL || '*/30 * * * *';
@@ -359,7 +390,7 @@ class WashodoWardApp {
             // Schedule the daily YouTube digest (DB-configured cron, stored in UTC)
             await this.scheduleYoutubeDigest();
 
-            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo);
+            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo);
             
             // Initial YouTube check on startup
             await ytNotificationService.checkAllChannels();

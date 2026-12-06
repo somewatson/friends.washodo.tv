@@ -101,16 +101,19 @@ const requireAuth = (fn: (req: any, res: any) => Promise<void> | void) =>
     };
 
 /**
- * Best-effort: seed reach_metrics with the channel's CURRENT subscriber count
- * so a freshly added channel shows a real number immediately instead of "—"
- * until the next hourly metrics cycle. Never throws; the collector backfills.
+ * Best-effort: seed reach_metrics with the channel's CURRENT subscriber / view
+ * / video counts so a freshly added channel shows real numbers immediately
+ * instead of "—" until the next hourly metrics cycle. Never throws; the
+ * collector backfills.
  */
-async function seedSubscriberMetric(ytClient: any, stateRepo: any, channelId: string) {
+async function seedChannelMetrics(ytClient: any, stateRepo: any, channelId: string) {
     try {
-        const counts = await ytClient.fetchSubscriberCounts([channelId]);
-        const count = counts.get(channelId);
-        if (count !== undefined) {
-            await stateRepo.saveReachMetric(`youtube:${channelId}`, 'youtube', 'subscribers', count);
+        const metrics = await ytClient.fetchChannelMetrics([channelId]);
+        const m = metrics.get(channelId);
+        if (m) {
+            await stateRepo.saveReachMetric(`youtube:${channelId}`, 'youtube', 'subscribers', m.subscriberCount);
+            await stateRepo.saveReachMetric(`youtube:${channelId}:views`, 'youtube', 'views', m.viewCount);
+            await stateRepo.saveReachMetric(`youtube:${channelId}:videos`, 'youtube', 'videos', m.videoCount);
         }
     } catch { /* non-fatal */ }
 }
@@ -178,7 +181,7 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
                 notification_type: notification_type === 'all' ? 'all' : 'live',
             });
             // Show a real subscriber count right away (non-fatal on failure).
-            await seedSubscriberMetric(ytClient, stateRepo, channel_id);
+            await seedChannelMetrics(ytClient, stateRepo, channel_id);
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save YouTube channel', details: error.message });
@@ -341,7 +344,7 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
                 channel_name: channel_name ? String(channel_name) : null,
                 url: url ? String(url) : null,
             });
-            await seedSubscriberMetric(ytClient, stateRepo, nextId);
+            await seedChannelMetrics(ytClient, stateRepo, nextId);
             res.json({ success: true, message: 'Channel repointed to the resolved channel' });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to repoint channel', details: error.message });
@@ -364,7 +367,7 @@ export function createYoutubeRouter(deps: YoutubeRouterDeps): Router {
             await ytRepo.saveChannel({ ...req.body, streamer_id: req.params.username.toLowerCase() });
             // Show a real subscriber count right away (non-fatal on failure).
             if ((req.body as any)?.channel_id) {
-                await seedSubscriberMetric(ytClient, stateRepo, String((req.body as any).channel_id));
+                await seedChannelMetrics(ytClient, stateRepo, String((req.body as any).channel_id));
             }
             res.json({ success: true });
         } catch (error: any) {

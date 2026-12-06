@@ -211,12 +211,15 @@ export class MetricsCollector {
             return;
         }
 
-        const counts = await this.ytClient.fetchSubscriberCounts(channelIds);
+        const metrics = await this.ytClient.fetchChannelMetrics(channelIds);
         let recorded = 0;
         for (const channel of channels) {
             const id = String(channel.channel_id || '');
-            const count = counts.get(id) ?? 0;
+            const m = metrics.get(id);
+            const count = m?.subscriberCount ?? 0;
             await this.stateRepo.saveReachMetric(`youtube:${id}`, 'youtube', 'subscribers', count);
+            await this.stateRepo.saveReachMetric(`youtube:${id}:views`, 'youtube', 'views', m?.viewCount ?? 0);
+            await this.stateRepo.saveReachMetric(`youtube:${id}:videos`, 'youtube', 'videos', m?.videoCount ?? 0);
 
             // Milestone feed event (crossed 1,000 subscribers etc.). Non-critical.
             await Promise.resolve(this.feedRepo?.recordMilestone?.(channel.streamer_id, 'youtube', count)).catch((err: any) =>
@@ -226,6 +229,6 @@ export class MetricsCollector {
             recorded++;
         }
 
-        Logger.info('MetricsCollector', `YouTube subscriber collection finished: ${recorded}/${channels.length} channels recorded.`);
+        Logger.info('MetricsCollector', `YouTube metric collection finished: ${recorded}/${channels.length} channels recorded (subs/views/videos).`);
     }
 }

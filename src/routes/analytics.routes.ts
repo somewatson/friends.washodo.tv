@@ -60,6 +60,8 @@ export function createAnalyticsRouter(deps: {
                 discord,
                 youtube: report.youtube,
                 snapshots: report.snapshots,
+                twitchStreams: report.twitchStreams || [],
+                liveSessions: report.liveSessions || [],
                 refreshedAt: new Date().toISOString()
             });
         } catch (error: any) {
