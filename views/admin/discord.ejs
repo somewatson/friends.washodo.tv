@@ -38,6 +38,22 @@
             </div>
 
             <div class="card">
+                <h3 style="margin:0;">➕ Share the Invite Link</h3>
+                <p style="margin:12px 0 0; line-height:1.6; color:var(--muted-color);">
+                    To add the bot to another server, share this link with someone who has <strong style="color:var(--text-color);">Manage Server</strong> on that server. That permission is the only thing the moderator needs — the invite adds the bot with <strong style="color:var(--text-color);">Administrator</strong>, which it uses solely to create its <code>#📯-ward-bot</code> channel and post stream alerts. It does not read general conversation.
+                </p>
+                <div style="display:flex; gap:10px; align-items:center; margin-top:14px; flex-wrap:wrap;">
+                    <button class="btn-primary" id="discordGetInvite" type="button">Get Invite Link</button>
+                    <input id="discordInviteUrl" type="text" readonly placeholder="Invite link appears here…" style="flex:1; min-width:280px; padding:10px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-subtle); color:var(--text-color); font-family:Menlo, Consolas, monospace; font-size:0.85rem;">
+                    <button class="btn-success" id="discordCopyInvite" type="button" disabled>Copy</button>
+                    <span id="discordInviteFeedback" style="color:var(--muted-color); font-size:0.9em;"></span>
+                </div>
+                <div style="margin-top:14px; padding:14px 16px; border-radius:8px; background:rgb(169 112 255 / 8%); border:1px solid rgb(169 112 255 / 30%); line-height:1.6; font-size:0.95rem; color:var(--text-color);">
+                    <strong>Who can add the bot?</strong> Any user with <strong>Manage Server</strong> on the target server (usually a moderator or admin). That's the standard Discord requirement for adding any bot — no extra configuration is needed, because the invite already includes every permission the bot needs.
+                </div>
+            </div>
+
+            <div class="card">
                 <p>Integrated servers creating the #📯-ward-bot channel.</p>
                 <form class="form-group" action="/api/admin/discord/manual" method="post" data-form="record">
                     <div><label for="dg-guild">Guild ID</label><input id="dg-guild" type="text" name="guild_id" placeholder="Guild ID" required></div>
@@ -108,5 +124,48 @@
             </div>
         </div>
     </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const getBtn = document.getElementById('discordGetInvite');
+            const urlInput = document.getElementById('discordInviteUrl');
+            const copyBtn = document.getElementById('discordCopyInvite');
+            const feedback = document.getElementById('discordInviteFeedback');
+            if (!getBtn || !urlInput || !copyBtn) return;
+
+            getBtn.addEventListener('click', async () => {
+                getBtn.disabled = true;
+                if (feedback) feedback.textContent = 'Generating link…';
+                try {
+                    const res = await fetch('/api/discord/invite');
+                    if (!res.ok) throw new Error('Failed to fetch invite link');
+                    const data = await res.json();
+                    if (!data || !data.url) throw new Error('No invite URL in response');
+                    urlInput.value = data.url;
+                    copyBtn.disabled = false;
+                    if (feedback) feedback.textContent = 'Link ready — copy it and send to the moderator.';
+                } catch (err) {
+                    if (feedback) feedback.textContent = 'Error: ' + err.message;
+                } finally {
+                    getBtn.disabled = false;
+                }
+            });
+
+            copyBtn.addEventListener('click', async () => {
+                if (!urlInput.value) return;
+                try {
+                    if (navigator.clipboard && window.isSecureContext) {
+                        await navigator.clipboard.writeText(urlInput.value);
+                    } else {
+                        urlInput.select();
+                        document.execCommand('copy');
+                    }
+                    if (feedback) feedback.textContent = 'Copied to clipboard.';
+                } catch (err) {
+                    if (feedback) feedback.textContent = 'Clipboard blocked — select the link and copy manually.';
+                }
+            });
+        });
+    </script>
 
     <%- include('partials/footer') %>

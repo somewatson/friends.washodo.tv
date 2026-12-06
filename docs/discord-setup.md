@@ -52,6 +52,8 @@ Once the server is running:
 4. Complete the Discord authorization.
 5. The bot will automatically create a channel named `📯-ward-bot` in that server and save the integration to the database.
 
+**Invite permissions:** The invite link built by `getInviteUrl()` in `src/services/discord.notifier.ts` requests the `bot` + `applications.commands` scopes and grants the bot **Administrator** (`permissions=8`). Administrator is what lets it create the `#📯-ward-bot` channel (`MANAGE_CHANNELS`) and post alerts in any channel without per-channel overrides. The person authorizing only needs **Manage Server** on the target server — the bot's own permissions travel with the invite, so no manual permission configuration is required.
+
 ## ❓ Troubleshooting
 
 ### `invalid_oauth2_redirect_uri`

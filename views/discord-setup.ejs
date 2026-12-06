@@ -62,27 +62,30 @@
             flex-shrink: 0;
             font-size: 0.9rem;
         }
-        .permissions-table {
-            width: 100%;
-            border-collapse: collapse;
+        .perm-box {
+            border-radius: 16px;
+            padding: 20px;
             margin-top: 20px;
-            font-size: 0.95rem;
+            color: #444748;
+            line-height: 1.6;
         }
-        .permissions-table th, .permissions-table td {
-            text-align: left;
-            padding: 12px;
-            border-bottom: 1px solid #e4e2dd;
-        }
-        .permissions-table th {
-            color: #6b7280;
-            font-weight: 600;
-            text-transform: uppercase;
-            font-size: 0.8rem;
-            letter-spacing: 0.05em;
-        }
-        .permission-name {
+        .perm-box .perm-title {
+            display: block;
             color: #1b1c19;
+            font-size: 1.05rem;
             font-weight: 600;
+            margin-bottom: 8px;
+        }
+        .perm-box p { margin: 0; }
+        .perm-box ul { margin: 10px 0 0 20px; padding: 0; }
+        .perm-box li { margin-bottom: 6px; }
+        .need-box {
+            background-color: rgb(56 189 248 / 8%);
+            border: 1px solid rgb(56 189 248 / 30%);
+        }
+        .bot-box {
+            background-color: rgb(169 112 255 / 8%);
+            border: 1px solid rgb(169 112 255 / 30%);
         }
         .privacy-box {
             background-color: rgb(253 78 174 / 6%);
@@ -153,11 +156,11 @@
                 </li>
                 <li class="step-item">
                     <div class="step-number">2</div>
-                    <div>Select the server where you wish to add the bot from the dropdown menu. (You must have <strong>Manage Server</strong> permissions).</div>
+                    <div>Select the server where you wish to add the bot from the dropdown menu. You must have <strong>Manage Server</strong> permission on that server — it's the only requirement.</div>
                 </li>
                 <li class="step-item">
                     <div class="step-number">3</div>
-                    <div>Review the requested permissions on the Discord authorization screen.</div>
+                    <div>Review the requested permissions on the Discord authorization screen. The bot is added with <strong>Administrator</strong>, used only to post stream alerts and manage its own channel (details below).</div>
                 </li>
                 <li class="step-item">
                     <div class="step-number">4</div>
@@ -168,37 +171,23 @@
 
         <div class="card">
             <div class="section-title">🛡️ Permissions & Privacy</div>
-            <p>We only request the permissions necessary for the bot to function correctly. Here is exactly why we need them:</p>
-            <table class="permissions-table">
-                <thead>
-                    <tr>
-                        <th>Permission</th>
-                        <th>Why we need it</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td class="permission-name">View Channels</td>
-                        <td>Required to find the channels where you've asked for our help or where notifications should be posted.</td>
-                    </tr>
-                    <tr>
-                        <td class="permission-name">Send Messages</td>
-                        <td>Allows the bot to respond to your commands and post live stream alerts.</td>
-                    </tr>
-                    <tr>
-                        <td class="permission-name">Send Messages in Threads</td>
-                        <td>Essential for the bot to participate in organized discussions and respond within threads.</td>
-                    </tr>
-                    <tr>
-                        <td class="permission-name">Read Message History</td>
-                        <td>Helps the bot understand the context of a conversation when it is mentioned.</td>
-                    </tr>
-                    <tr>
-                        <td class="permission-name">Embed Links</td>
-                        <td>Allows us to send beautifully formatted "Embed" messages with stream thumbnails and links.</td>
-                    </tr>
-                </tbody>
-            </table>
+            <p>Here's what's required to add the bot — and exactly what the bot can do once it's in your server.</p>
+
+            <div class="perm-box need-box">
+                <span class="perm-title">What you need</span>
+                <p><strong>Manage Server</strong> permission on the server you choose. This is the standard Discord requirement for adding any bot, and it's the only permission you need on your side. If your server doesn't appear in the dropdown, ask a server moderator or admin to generate the invite for you.</p>
+            </div>
+
+            <div class="perm-box bot-box">
+                <span class="perm-title">What the bot gets</span>
+                <p>The bot is added with <strong>Administrator</strong> on your server — a broad Discord permission — but it only uses that access for three things:</p>
+                <ul>
+                    <li>Create a dedicated <code>#📯-ward-bot</code> announcement channel.</li>
+                    <li>Post live stream alerts as rich embed messages (with thumbnails and links).</li>
+                    <li>Read message history so it can answer commands and mentions addressed to it, like <code>!streamers</code>.</li>
+                </ul>
+                <p style="margin-top:10px;">What it posts, and when, is controlled entirely by the server's configuration.</p>
+            </div>
 
             <div class="privacy-box">
                 <strong>Privacy:</strong> Washodo Ward is designed to be unobtrusive. The bot only responds to messages addressed to it — a command such as <code>!streamers</code>, a mention of the bot — plus very short greetings like <code>hello</code> (which it answers and logs; at most one per channel per cooldown). General conversation is otherwise ignored. Full chat rules are on the admin "Chat Rules" page.
