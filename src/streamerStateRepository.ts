@@ -484,6 +484,19 @@ export class StreamerStateRepository {
             .run(active ? 1 : 0, guildId);
     }
 
+    async markDiscordIntegrationInactive(guildId: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        // Room to store and surface BOTH the guild id and the channel id: the
+        // notifier passes whatever it has, so update whichever column matches.
+        const result = this.db.prepare('UPDATE discord_integrations SET is_active = 0 WHERE guild_id = ? OR channel_id = ?')
+            .run(guildId, guildId);
+        if (result.changes === 0) {
+            Logger.warn('StreamerStateRepository', `markDiscordIntegrationInactive: no integration matched (${guildId})`);
+        } else {
+            Logger.info('StreamerStateRepository', `Marked Discord integration inactive (${guildId}).`);
+        }
+    }
+
     async toggleDiscordYouTubeNotifications(guildId: string, enabled: boolean) {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('UPDATE discord_integrations SET notify_youtube = ? WHERE guild_id = ?')

@@ -1,5 +1,6 @@
 export interface DiscordConfig {
     token: string;
+    guildId?: string;
     channelId: string;
     isActive: boolean;
     notifyTwitch: boolean;

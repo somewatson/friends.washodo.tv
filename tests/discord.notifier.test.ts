@@ -232,6 +232,52 @@ describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
         expect(mockedAxios.post).not.toHaveBeenCalled();
         expect(mockStateRepo.recordNotification).not.toHaveBeenCalled();
     });
+
+    it('picks up integrations added to the DB after construction (no restart needed)', async () => {
+        // Simulate production: the app booted with 2 guilds, then a 3rd was
+        // added via !setup/OAuth/admin while the process was still running.
+        process.env.DISCORD_BOTS = '';
+        mockStateRepo.getDiscordIntegrations
+            .mockResolvedValueOnce([
+                { guild_id: 'g1', channel_id: 'ch1', bot_token: 't1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+                { guild_id: 'g2', channel_id: 'ch2', bot_token: 't2', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            ])
+            .mockResolvedValueOnce([
+                { guild_id: 'g1', channel_id: 'ch1', bot_token: 't1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+                { guild_id: 'g2', channel_id: 'ch2', bot_token: 't2', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+                { guild_id: 'g3', channel_id: 'ch3', bot_token: 't3', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            ]);
+        const freshNotifier = new DiscordNotifier(mockStateRepo, {});
+        await flushAsync();
+        mockStateRepo.shouldNotify.mockResolvedValue(true);
+        mockedAxios.post.mockResolvedValue({ data: {} });
+
+        await freshNotifier.notify({ user_name: 'Test Streamer', user_login: 'testuser', title: 'T', thumbnail_url: '' });
+
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]) === 'http://localhost:3001/send');
+        expect(sends).toHaveLength(3);
+        expect(sends.map((s) => (s[1] as any).channelId).sort()).toEqual(['ch1', 'ch2', 'ch3']);
+        expect(mockStateRepo.recordNotification).toHaveBeenCalledWith('testuser', 'discord', 'ch3');
+    });
+
+    it('logs a skip reason when a config has notifyTwitch disabled', async () => {
+        process.env.DISCORD_BOTS = '';
+        mockStateRepo.getDiscordIntegrations.mockResolvedValue([
+            { guild_id: 'g1', channel_id: 'ch1', bot_token: 't1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            { guild_id: 'g2', channel_id: 'ch2', bot_token: 't2', is_active: 1, notify_twitch: 0, notify_youtube: 0, notify_broadcasts: 1 },
+        ]);
+        const freshNotifier = new DiscordNotifier(mockStateRepo, {});
+        await flushAsync();
+        mockStateRepo.shouldNotify.mockResolvedValue(true);
+        mockedAxios.post.mockResolvedValue({ data: {} });
+
+        await freshNotifier.notify({ user_name: 'Test Streamer', user_login: 'testuser', title: 'T', thumbnail_url: '' }, false, '', 'TWITCH_LIVE');
+
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]) === 'http://localhost:3001/send');
+        expect(sends).toHaveLength(1);
+        expect((sends[0][1] as any).channelId).toBe('ch1');
+        expect(mockStateRepo.recordNotification).not.toHaveBeenCalledWith('testuser', 'discord', 'ch2');
+    });
 });
 
 describe('DiscordNotifier.broadcast', () => {

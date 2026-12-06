@@ -25,6 +25,7 @@ export class DiscordNotifier {
             if (integrations && integrations.length > 0) {
                 this.configs = integrations.map((i: any) => ({
                     token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
+                    guildId: i.guild_id,
                     channelId: i.channel_id,
                     isActive: Boolean(i.is_active),
                     notifyTwitch: Boolean(i.notify_twitch),
@@ -59,6 +60,7 @@ export class DiscordNotifier {
 
         const dbConfigs = integrations.map((i: any) => ({
             token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
+            guildId: i.guild_id,
             channelId: i.channel_id,
             isActive: Boolean(i.is_active),
             notifyTwitch: Boolean(i.notify_twitch),
@@ -195,6 +197,13 @@ export class DiscordNotifier {
     }
 
     async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
+        // Refresh from the DB each cycle so guilds added after boot (e.g. via
+        // !setup, OAuth, or the admin panel) are picked up without a restart.
+        await this.syncConfigsFromDb();
+
+        const activeConfigs = this.configs.filter(c => c.isActive);
+        Logger.info('DiscordNotifier', `notify called for ${streamer.user_name}. Configs found: ${this.configs.length} (${activeConfigs.length} active)`);
+
         if (this.configs.length === 0) {
             Logger.warn('DiscordNotifier', 'No servers configured in database or DISCORD_BOTS');
             return;
@@ -207,15 +216,19 @@ export class DiscordNotifier {
 
         for (const config of this.configs) {
             if (!config.isActive) {
-                if (process.env.DEBUG === 'true') {
-                    Logger.debug('DiscordNotifier', `Skipping inactive config for channel ${config.channelId}`);
-                }
+                Logger.info('DiscordNotifier', `Skipping inactive config for channel ${config.channelId} while notifying ${streamer.user_name}.`);
                 continue;
             }
 
             // Route based on event type
-            if (eventType === 'TWITCH_LIVE' && !config.notifyTwitch) continue;
-            if (eventType === 'YOUTUBE_VIDEO' && !config.notifyYoutube) continue;
+            if (eventType === 'TWITCH_LIVE' && !config.notifyTwitch) {
+                Logger.info('DiscordNotifier', `Skipping Twitch notification for ${streamer.user_name} on channel ${config.channelId}: notifyTwitch is disabled.`);
+                continue;
+            }
+            if (eventType === 'YOUTUBE_VIDEO' && !config.notifyYoutube) {
+                Logger.info('DiscordNotifier', `Skipping YouTube notification for ${streamer.user_name} on channel ${config.channelId}: notifyYoutube is disabled.`);
+                continue;
+            }
 
             try {
                 const cooldown = resolveCooldownMinutes(category, isRecurring);
@@ -227,12 +240,10 @@ export class DiscordNotifier {
                     cooldown
                 );
 
-                    if (!shouldNotify) {
-                        if (process.env.DEBUG === 'true') {
-                            Logger.debug('DiscordNotifier', `Cooldown active for ${streamer.user_login} on channel ${config.channelId}; skipping.`);
-                        }
-                        continue;
-                    }
+                if (!shouldNotify) {
+                    Logger.info('DiscordNotifier', `Cooldown active for ${streamer.user_login} on channel ${config.channelId}; skipping.`);
+                    continue;
+                }
 
                 if (await this.isRateLimited()) {
                     Logger.warn('DiscordNotifier', `Skipping notification for ${config.channelId} due to global rate limit.`);
@@ -270,8 +281,9 @@ export class DiscordNotifier {
                     error.code === 10003;
 
                 if (isPermanentFailure) {
-                    Logger.error('DiscordNotifier', `Permanent failure detected for channel ${config.channelId}. Marking as inactive.`);
-                    await this.stateRepo.markDiscordIntegrationInactive(config.channelId);
+                    const targetId = config.guildId || config.channelId;
+                    Logger.error('DiscordNotifier', `Permanent failure detected for channel ${config.channelId} (guild ${targetId}). Marking as inactive.`);
+                    await this.stateRepo.markDiscordIntegrationInactive(targetId);
                     this.configs = this.configs.filter(c => c.channelId !== config.channelId);
                 }
 

@@ -53,3 +53,29 @@ describe('StreamerStateRepository.getDiscordLogs', () => {
         expect(logs[0].timestamp).toBeTruthy();
     });
 });
+
+describe('StreamerStateRepository.markDiscordIntegrationInactive', () => {
+    let repo: StreamerStateRepository;
+
+    beforeEach(async () => {
+        repo = new StreamerStateRepository();
+        await repo.init();
+        await repo.saveDiscordIntegration('guild-a', 'channel-a', 'owner-a', 'token-a');
+    });
+
+    it('marks a guild inactive by guild_id', async () => {
+        await repo.markDiscordIntegrationInactive('guild-a');
+        const row: any = await repo.getDiscordIntegration('guild-a');
+        expect(row.is_active).toBe(0);
+    });
+
+    it('marks a guild inactive by channel_id (notifier fallback path)', async () => {
+        await repo.markDiscordIntegrationInactive('channel-a');
+        const row: any = await repo.getDiscordIntegration('guild-a');
+        expect(row.is_active).toBe(0);
+    });
+
+    it('does not throw when no integration matches', async () => {
+        await expect(repo.markDiscordIntegrationInactive('nonexistent')).resolves.toBeUndefined();
+    });
+});

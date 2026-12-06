@@ -89,7 +89,8 @@ export class MattermostNotifier {
 
     async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
       await this.initializeServers();
-      Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length}`);
+      const activeCount = this.servers.filter(s => s.isActive).length;
+      Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length} (${activeCount} active)`);
       if (this.servers.length === 0) {
         Logger.warn('MattermostNotifier', 'No servers configured in database or MATTERMOST_BOTS');
         return;
@@ -106,15 +107,19 @@ export class MattermostNotifier {
     // Process servers sequentially to avoid unbounded concurrency and DB pressure
     for (const server of this.servers) {
       if (!server.isActive) {
-        if (process.env.DEBUG === 'true') {
-          Logger.debug('MattermostNotifier', `Skipping inactive server ${server.label || server.serverUrl}`);
-        }
+        Logger.info('MattermostNotifier', `Skipping inactive server ${server.label || server.serverUrl} while notifying ${streamer.user_name}.`);
         continue;
       }
 
       // Route based on event type
-      if (eventType === 'TWITCH_LIVE' && !server.notifyTwitch) continue;
-      if (eventType === 'YOUTUBE_VIDEO' && !server.notifyYoutube) continue;
+      if (eventType === 'TWITCH_LIVE' && !server.notifyTwitch) {
+        Logger.info('MattermostNotifier', `Skipping Twitch notification for ${streamer.user_name} on ${server.label || server.serverUrl}: notifyTwitch is disabled.`);
+        continue;
+      }
+      if (eventType === 'YOUTUBE_VIDEO' && !server.notifyYoutube) {
+        Logger.info('MattermostNotifier', `Skipping YouTube notification for ${streamer.user_name} on ${server.label || server.serverUrl}: notifyYoutube is disabled.`);
+        continue;
+      }
 
       try {
         const cooldown = resolveCooldownMinutes(category, isRecurring);
