@@ -40,6 +40,12 @@
                     <% } %>
                 </div>
 
+                <div style="margin:0 0 14px; padding:12px 14px; border-radius:8px; background:rgb(182 0 118 / 6%); border:1px solid rgb(182 0 118 / 25%); font-size:0.9rem; line-height:1.7; color:var(--text-color);">
+                    <strong>Before connecting (one-time):</strong> in the <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">Twitch Developer Console</a> → your app → <strong>OAuth Redirect URLs</strong>, add
+                    <code><%= (typeof callbackUri !== 'undefined' && callbackUri) ? callbackUri : 'https://friends.washodo.tv/api/twitch/callback' %></code>
+                    (and <code>http://localhost:3000/api/twitch/callback</code> for local dev), then save. Connect and authorize as the dedicated chatbot account.
+                </div>
+
                 <div style="display:flex; gap:16px 28px; flex-wrap:wrap; margin-bottom:14px; font-size:0.9em;">
                     <div><span class="status-pill" style="--pill-color: <%= runnerInfo.connected ? '#16a34a' : '#6b7280' %>"><%= runnerInfo.connected ? 'IRC connected' : 'IRC offline' %></span></div>
                     <div>Channels joined: <strong><%= runnerInfo.channelCount != null ? runnerInfo.channelCount : '—' %></strong></div>

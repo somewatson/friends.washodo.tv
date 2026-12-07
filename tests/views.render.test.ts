@@ -263,6 +263,23 @@ describe('EJS views render without error', () => {
         expect(html).toContain('data-embeds-list');
     });
 
+    it('digest.ejs', async () => {
+        const html = await render('digest.ejs', {
+            ...base,
+            bodyAttrs: ' data-loaded="true" data-route="digest"',
+            activeNav: '',
+            last: {
+                sent_at: '2026-12-07T00:00:00.000Z',
+                total_items: 1,
+                items: [{ channel_name: 'Alpha', title: 'Vid One', url: 'https://youtu.be/v1', is_short: false }],
+            },
+            upcoming: [],
+        });
+        expect(html).toContain('data-route="digest"');
+        expect(html).toContain('Vid One');
+        expect(html).toContain('Alpha');
+    });
+
     it('admin/logs.ejs', async () => {
         const html = await render('admin/logs.ejs', {
             env: 'development',

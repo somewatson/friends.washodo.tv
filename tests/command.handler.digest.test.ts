@@ -55,20 +55,17 @@ describe('DiscordCommandHandler — !digest', () => {
         handler = new DiscordCommandHandler(stateRepo, twitchClient);
     });
 
-    it('replies with the most recent digest content', async () => {
+    it('replies with a text-only pointer to the styled public digest page', async () => {
         const message = makeMessage('!digest');
         await handler.handleCommand(message as any);
 
         expect(message.reply).toHaveBeenCalledTimes(1);
         const text = message.reply.mock.calls[0][0];
-        expect(text).toContain('**YouTube Digest**');
-        expect(text).toContain('Vid One');
-        expect(text).toContain('Alpha');
-        expect(text).toContain('Vid Two');
-        expect(text).toContain('Beta');
+        expect(text).toContain('digest is on the site');
+        expect(text).toContain('/digest');
     });
 
-    it('replies with a friendly message when no digest has been sent yet', async () => {
+    it('points to the digest page even when no digest has been delivered yet', async () => {
         const db = new DatabaseSync(tmpPath);
         db.exec('DELETE FROM youtube_digest_log');
         db.close();
@@ -76,6 +73,7 @@ describe('DiscordCommandHandler — !digest', () => {
         const message = makeMessage('!digest');
         await handler.handleCommand(message as any);
 
-        expect(message.reply).toHaveBeenCalledWith('📅 No YouTube digest has been sent yet.');
+        expect(message.reply).toHaveBeenCalledTimes(1);
+        expect(String(message.reply.mock.calls[0][0])).toContain('/digest');
     });
 });

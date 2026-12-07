@@ -2367,3 +2367,60 @@ a.feed-actor-clear:hover {
         height: 260px;
     }
 }
+
+/* Public YouTube digest page (/digest) */
+
+.digest-meta {
+    margin: 0 0 14px;
+    font-size: 0.85rem;
+    color: var(--color-on-surface-variant, #444748);
+}
+
+.digest-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.digest-item {
+    display: block;
+    padding: 14px 16px;
+    border: 1px solid var(--color-outline-variant, #c4c7c7);
+    border-radius: 12px;
+    background: var(--color-surface-container-low, #f5f3ee);
+    color: var(--color-on-surface, #1b1c19);
+    text-decoration: none;
+    transition: border-color 0.15s;
+}
+
+.digest-item:hover {
+    border-color: var(--color-secondary, #b60076);
+}
+
+.digest-item-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.digest-channel {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--color-secondary, #b60076);
+}
+
+.digest-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--color-secondary-fixed, #ffd8e6);
+    color: var(--color-secondary, #b60076);
+}
+
+.digest-title {
+    font: 600 1rem var(--font-body, Inter);
+    color: var(--color-on-surface, #1b1c19);
+}

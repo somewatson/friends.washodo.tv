@@ -5,10 +5,8 @@ import { Logger } from '../services/logger.service';
 import { UmamiAnalytics } from '../services/umami.service';
 import dotenv from 'dotenv';
 import axios from 'axios';
-import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../utils/streamerList';
 import { Smalltalk, loadChatConfig } from '../utils/smalltalk';
-import { YouTubeStateRepository } from '../youtubeStateRepository';
-import { EMPTY_DIGEST_MESSAGE, buildDigestChatMessage } from '../utils/digestMessage';
+import { COMMAND_KEYWORDS, isCommandAllowed, respondToCommand } from './command.responder';
 
 dotenv.config();
 
@@ -24,7 +22,6 @@ export class InteractiveReceiver {
   private stateRepo: any;
   private servers: Map<string, ServerConfig> = new Map();
   private smalltalk = new Smalltalk();
-  private ytRepo: YouTubeStateRepository | null = null;
 
   constructor(twitchClient: TwitchClient, stateRepo: any) {
     this.app = express();
@@ -148,8 +145,10 @@ export class InteractiveReceiver {
       Logger.debug('Receiver', `Chat-back skipped: ${error.message}`);
     }
 
-    // 1. Define recognized command keywords (without prefix)
-    const commandKeywords = ['help', 'status', 'streamers', 'live', 'check', 'uptime', 'schedule', 'digest', 'support', 'privacy'];
+    // 1. Define recognized command keywords (without prefix) — single source of
+    // truth is the shared command responder (gated per platform; `setup` is
+    // Discord-only and thus not usable in Mattermost).
+    const commandKeywords = COMMAND_KEYWORDS.filter((k) => isCommandAllowed('mattermost', k));
     
     // 2. Verify if the bot was actually triggered (starts with !)
     // Note: Mattermost webhooks don't give us a "mentions" list like Discord, 
@@ -185,133 +184,17 @@ export class InteractiveReceiver {
     const command = `!${matchedKeyword}`;
     const args = parts.slice(commandIndex + 1);
 
-    if (command === '!help') {
-      await this.sendResponse(channelId, '🤖 **Bot Help Menu**\n- `!status`: Bot health + tracking summary\n- `!streamers`: Show all tracked streamers and their status\n- `!live`: Who is live right now\n- `!check <username>`: Check a specific streamer\n- `!uptime <username>`: How long a streamer has been live\n- `!schedule`: View the current stream schedule\n- `!digest`: Show the most recent YouTube digest\n- `!support`: Support Washodo on Ko-fi\n- `!privacy`: Bot privacy policy & terms\n- `!help`: Show this menu', serverConfig, rootId, true);
-    } else if (command === '!privacy') {
-      const site = process.env.BASE_URL || 'https://friends.washodo.tv';
-      await this.sendResponse(channelId, `🔒 **Privacy & Terms**\n• Privacy Policy: ${site}/privacy\n• Terms of Service: ${site}/terms\n\nWashodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`, serverConfig, rootId, true);
-    } else if (command === '!support') {
-      await this.sendResponse(channelId, '💜 **Support Washodo** — thank you! ☕\nKo-fi tips go straight to the art, editing, and the hours that never make it into a stream.\n\n☕ Tip or become a member: https://ko-fi.com/washodo\n\nNo pressure — your chats and views already mean a lot.', serverConfig, rootId, true);
-    } else if (command === '!status') {
-      const statusMessage = await buildStatusMessage(this.stateRepo, this.twitchClient);
-      await this.sendResponse(channelId, statusMessage, serverConfig, rootId, true);
-    } else if (command === '!schedule') {
-      const schedule = process.env.BOT_SCHEDULE_TEXT || 'No schedule configured.';
-      await this.sendResponse(channelId, `📅 **Current Schedule**\n${schedule}`, serverConfig, rootId, false);
-    } else if (command === '!digest') {
-      await this.handleDigest(channelId, serverConfig, rootId);
-    } else if (command === '!streamers') {
-      await this.handleListStreamers(channelId, serverConfig, rootId);
-    } else if (command === '!live') {
-      await this.handleListLive(channelId, serverConfig, rootId);
-    } else if (command === '!check') {
-      if (args.length === 0) {
-        await this.sendResponse(channelId, '❌ Please provide a username. Usage: `!check <username>`', serverConfig, rootId, false);
-        return matchedKeyword;
-      }
-      await this.handleCheckStreamer(args[0] || '', channelId, serverConfig, rootId);
-    } else if (command === '!uptime') {
-      if (args.length === 0) {
-        await this.sendResponse(channelId, '❌ Please provide a username. Usage: `!uptime <username>`', serverConfig, rootId, false);
-        return matchedKeyword;
-      }
-      await this.handleCheckUptime(args[0] || '', channelId, serverConfig, rootId);
+    // Shared responder: identical reply text on every platform. `includePromo`
+    // keeps the old per-command "🌐 status page" footer behavior.
+    const reply = await respondToCommand('mattermost', command, args, {
+      stateRepo: this.stateRepo,
+      twitch: this.twitchClient,
+    });
+    if (reply) {
+      const includePromo = ['!help', '!privacy', '!support', '!status', '!digest'].indexOf(command) !== -1;
+      await this.sendResponse(channelId, reply, serverConfig, rootId, includePromo);
     }
-
     return matchedKeyword || null;
-  }
-
-  private async handleListStreamers(channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
-    if (!this.stateRepo) {
-      await this.sendResponse(channelId, '❌ Database repository not initialized.', serverConfig, rootId, false);
-      return;
-    }
-
-    try {
-      const message = await buildStreamersMessage(this.stateRepo, this.twitchClient);
-      if (message === null) {
-        await this.sendResponse(channelId, 'No streamers are currently being tracked.', serverConfig, rootId, false);
-        return;
-      }
-      await this.sendResponse(channelId, message, serverConfig, rootId, true);
-    } catch (error) {
-      Logger.error('Receiver', 'Error listing streamers:', error);
-      await this.sendResponse(channelId, '❌ Error fetching streamer statuses.', serverConfig, rootId, false);
-    }
-  }
-
-  private async handleListLive(channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
-    if (!this.stateRepo) {
-      await this.sendResponse(channelId, '❌ Database repository not initialized.', serverConfig, rootId, false);
-      return;
-    }
-
-    try {
-      const message = await buildLiveMessage(this.stateRepo, this.twitchClient);
-      if (message === null) {
-        await this.sendResponse(channelId, '💤 Nobody is live right now.', serverConfig, rootId, false);
-        return;
-      }
-      await this.sendResponse(channelId, message, serverConfig, rootId, true);
-    } catch (error) {
-      Logger.error('Receiver', 'Error listing live streamers:', error);
-      await this.sendResponse(channelId, '❌ Error fetching live statuses.', serverConfig, rootId, false);
-    }
-  }
-
-  private async handleCheckStreamer(username: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
-    try {
-      const liveStreams = await this.twitchClient.getStreamStatus([username]);
-      const stream = liveStreams[0];
-
-      if (stream) {
-        await this.sendResponse(channelId, `🔴 **${stream.user_name}** is currently LIVE!\nTitle: ${stream.title}\nLink: https://twitch.tv/${stream.user_login}`, serverConfig, rootId, false);
-      } else {
-        await this.sendResponse(channelId, `⚪ **${username}** is currently offline.`, serverConfig, rootId, false);
-      }
-    } catch (error) {
-      Logger.error('Receiver', 'Error checking streamer:', error);
-      await this.sendResponse(channelId, `❌ Error checking status for ${username}.`, serverConfig, rootId, false);
-    }
-  }
-
-  private async handleCheckUptime(username: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
-    try {
-      const message = await buildUptimeMessage(this.twitchClient, username);
-      await this.sendResponse(channelId, message, serverConfig, rootId, false);
-    } catch (error) {
-      Logger.error('Receiver', 'Error checking uptime:', error);
-      await this.sendResponse(channelId, `❌ Error checking uptime for ${username}.`, serverConfig, rootId, false);
-    }
-  }
-
-  private async getYtRepo(): Promise<YouTubeStateRepository> {
-    if (!this.ytRepo) {
-      this.ytRepo = new YouTubeStateRepository();
-      await this.ytRepo.init();
-    }
-    return this.ytRepo;
-  }
-
-  /**
-   * `!digest` — replay the MOST RECENT digest that was actually sent (the
-   * `youtube_digest_log` row recorded by sendDigest when it delivered items).
-   * Mirrors the Discord command; the shared builder keeps both platforms in
-   * lockstep. Read-only: never consumes the pending queue or re-sends.
-   */
-  private async handleDigest(channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<void> {
-    try {
-      const repo = await this.getYtRepo();
-      const last = await repo.getLastDigest();
-      if (!last || !last.items?.length) {
-        await this.sendResponse(channelId, EMPTY_DIGEST_MESSAGE, serverConfig, rootId, false);
-        return;
-      }
-      await this.sendResponse(channelId, buildDigestChatMessage(last.items, 4000), serverConfig, rootId, true);
-    } catch (error: any) {
-      Logger.error('Receiver', 'Error fetching digest:', error);
-      await this.sendResponse(channelId, '❌ Error fetching the latest YouTube digest.', serverConfig, rootId, false);
-    }
   }
 
   private async sendResponse(channelId: string, message: string, serverConfig: ServerConfig, rootId?: string, includePromo: boolean = true): Promise<void> {

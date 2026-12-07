@@ -1,14 +1,11 @@
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
-import { buildLiveMessage, buildStatusMessage, buildStreamersMessage, buildUptimeMessage } from '../../utils/streamerList';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
-import { YouTubeStateRepository } from '../../youtubeStateRepository';
-import { EMPTY_DIGEST_MESSAGE, buildDigestChatMessage } from '../../utils/digestMessage';
+import { respondToCommand } from '../command.responder';
 
 export class DiscordCommandHandler {
     private smalltalk = new Smalltalk();
-    private ytRepo: YouTubeStateRepository | null = null;
 
     constructor(private stateRepo: any, private twitchClient: any) {}
 
@@ -130,61 +127,17 @@ export class DiscordCommandHandler {
             const args = parts.slice(commandIndex + 1);
             Logger.info('DiscordCommandHandler', `Matched command: ${command} with args: ${args}`);
 
-            if (command === '!help') {
-                await message.reply(`🤖 **Bot Help Menu**
-- \`!status\`: Bot health + tracking summary
-- \`!streamers\`: Show all tracked streamers and their status
-- \`!live\`: Who is live right now
-- \`!check <username>\`: Check a specific streamer
-- \`!uptime <username>\`: How long a streamer has been live
-- \`!schedule\`: View the current stream schedule
-- \`!digest\`: Show the most recent YouTube digest
-- \`!setup\`: Automatically create the announcement channel
-- \`!support\`: Support Washodo on Ko-fi
-- \`!privacy\`: Bot privacy policy & terms
-- \`!help\`: Show this menu`);
-            } else if (command === '!privacy') {
-                const site = process.env.BASE_URL || 'https://friends.washodo.tv';
-                await message.reply(`🔒 **Privacy & Terms**
-• Privacy Policy: ${site}/privacy
-• Terms of Service: ${site}/terms
-
-Washodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`);
-            } else if (command === '!support') {
-                await message.reply(`💜 **Support Washodo** — thank you! ☕
-Ko-fi tips go straight to the art, editing, and the hours that never make it into a stream.
-
-☕ Tip or become a member: https://ko-fi.com/washodo
-
-No pressure — your chats and views already mean a lot.`);
-            } else if (command === '!status') {
-                const statusMessage = await buildStatusMessage(this.stateRepo, this.twitchClient);
-                await message.reply(statusMessage);
-            } else if (command === '!schedule') {
-                const setting = await this.stateRepo.getBotSetting('schedule_text');
-                const schedule = setting?.value || 'No schedule configured.';
-                await message.reply(`📅 **Current Schedule**
-${schedule}`);
-            } else if (command === '!digest') {
-                await this.handleDigest(message);
-            } else if (command === '!streamers') {
-                await this.handleListStreamers(message);
-            } else if (command === '!live') {
-                await this.handleListLive(message);
-            } else if (command === '!check') {
-                if (args.length === 0) {
-                    await message.reply('❌ Please provide a username. Usage: `!check <username>`');
-                    return;
-                }
-                await this.handleCheckStreamer(args[0], message);
-            } else if (command === '!uptime') {
-                if (args.length === 0) {
-                    await message.reply('❌ Please provide a username. Usage: `!uptime <username>`');
-                    return;
-                }
-                await this.handleCheckUptime(args[0], message);
-            } else if (command === '!setup') {
+            // `!setup` is a Discord-only side-effect command (creates the
+            // announcement channel); everything else goes through the shared
+            // command responder so all platforms reply identically.
+            if (command === '!setup') {
                 await this.handleSetup(message);
+            } else {
+                const reply = await respondToCommand('discord', command, args, {
+                    stateRepo: this.stateRepo,
+                    twitch: this.twitchClient,
+                });
+                if (reply) await message.reply(reply);
             }
         } catch (error: any) {
             Logger.error('DiscordCommandHandler', `Error handling command: ${error.message}`);
@@ -225,111 +178,6 @@ Managed by: <@${message.author.id}>`);
         } catch (error) {
             Logger.error('DiscordNotifier', 'Setup error:', error);
             await message.reply('❌ Failed to create the announcement channel. Please ensure I have the `Manage Channels` permission.');
-        }
-    }
-
-    private async getYtRepo(): Promise<YouTubeStateRepository> {
-        if (!this.ytRepo) {
-            this.ytRepo = new YouTubeStateRepository();
-            await this.ytRepo.init();
-        }
-        return this.ytRepo;
-    }
-
-    /**
-     * `!digest` — replay the MOST RECENT digest that was actually sent (the
-     * `youtube_digest_log` row recorded by sendDigest when it delivered items).
-     * Read-only: never consumes the pending queue and never re-sends, so the
-     * scheduled daily digest is unaffected.
-     */
-    private async handleDigest(message: any): Promise<void> {
-        try {
-            const repo = await this.getYtRepo();
-            const last = await repo.getLastDigest();
-            if (!last || !last.items?.length) {
-                await message.reply(EMPTY_DIGEST_MESSAGE);
-                return;
-            }
-            await message.reply(buildDigestChatMessage(last.items, 1900));
-        } catch (error: any) {
-            Logger.error('DiscordNotifier', 'Error fetching digest:', error);
-            await message.reply('❌ Error fetching the latest YouTube digest.');
-        }
-    }
-
-    private async handleListStreamers(message: any): Promise<void> {
-        if (!this.twitchClient) {
-            await message.reply('❌ Twitch client not initialized.');
-            return;
-        }
-
-        try {
-            const response = await buildStreamersMessage(this.stateRepo, this.twitchClient);
-            if (response === null) {
-                await message.reply('No streamers are currently being tracked.');
-                return;
-            }
-            await message.reply(response);
-        } catch (error) {
-            Logger.error('DiscordNotifier', 'Error listing streamers:', error);
-            await message.reply('❌ Error fetching streamer statuses.');
-        }
-    }
-
-    private async handleListLive(message: any): Promise<void> {
-        if (!this.twitchClient) {
-            await message.reply('❌ Twitch client not initialized.');
-            return;
-        }
-
-        try {
-            const response = await buildLiveMessage(this.stateRepo, this.twitchClient);
-            if (response === null) {
-                await message.reply('💤 Nobody is live right now.');
-                return;
-            }
-            await message.reply(response);
-        } catch (error) {
-            Logger.error('DiscordNotifier', 'Error listing live streamers:', error);
-            await message.reply('❌ Error fetching live statuses.');
-        }
-    }
-
-    private async handleCheckStreamer(username: string, message: any): Promise<void> {
-        if (!this.twitchClient) {
-            await message.reply('❌ Twitch client not initialized.');
-            return;
-        }
-
-        try {
-            const liveStreams = await this.twitchClient.getStreamStatus([username]);
-            const stream = liveStreams[0];
-
-            if (stream) {
-                await message.reply(`🔴 **${stream.user_name}** is currently LIVE!
-Title: ${stream.title || 'No title provided'}
-Link: https://twitch.tv/${stream.user_login}`);
-            } else {
-                await message.reply(`⚪ **${username}** is currently offline.`);
-            }
-        } catch (error) {
-            Logger.error('DiscordNotifier', 'Error checking streamer:', error);
-            await message.reply(`❌ Error checking status for ${username}.`);
-        }
-    }
-
-    private async handleCheckUptime(username: string, message: any): Promise<void> {
-        if (!this.twitchClient) {
-            await message.reply('❌ Twitch client not initialized.');
-            return;
-        }
-
-        try {
-            const response = await buildUptimeMessage(this.twitchClient, username);
-            await message.reply(response);
-        } catch (error) {
-            Logger.error('DiscordNotifier', 'Error checking uptime:', error);
-            await message.reply(`❌ Error checking uptime for ${username}.`);
         }
     }
 }

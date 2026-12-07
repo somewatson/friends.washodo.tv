@@ -3,8 +3,10 @@ import tmi from 'tmi.js';
 import dotenv from 'dotenv';
 import { Logger } from '../logger.service';
 import { StreamerStateRepository } from '../../streamerStateRepository';
+import { TwitchClient } from '../../clients/twitch.client';
 import { TwitchChatbotService } from '../twitch-chatbot.service';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
+import { isCommandAllowed, respondToCommand } from '../command.responder';
 
 /**
  * Twitch Chat Runner — a decoupled process (mirrors the Discord bot-runner)
@@ -32,6 +34,11 @@ app.use(express.json());
 const stateRepo = new StreamerStateRepository();
 const chatbotService = new TwitchChatbotService(stateRepo);
 const smalltalk = new Smalltalk();
+// API-backed commands (!status/!streamers/!live/!check/!uptime) need Helix.
+const twitchApi = new TwitchClient({
+    clientId: process.env.TWITCH_CLIENT_ID || '',
+    clientSecret: process.env.TWITCH_CLIENT_SECRET || '',
+});
 
 let client: tmi.Client | null = null;
 let identity: { login: string, userId: string | null, accessToken: string } | null = null;
@@ -145,7 +152,27 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
         const cfg = await loadChatConfig(stateRepo);
         smalltalk.configure(cfg);
         const text = String(message || '');
-        if (text.startsWith('!')) return; // commands take priority (handled elsewhere)
+        // Commands take priority: same shared responder as Discord/Mattermost,
+        // gated to the Twitch-appropriate set (no !setup). Reply in a channel
+        // only where the bot is modded, from the source room (never a mirror).
+        if (text.startsWith('!')) {
+            const m = String(text).match(/^!([^\s!]+)\s*([\s\S]*)$/);
+            const keyword = ((m && m[1]) || '').toLowerCase();
+            if (isCommandAllowed('twitch', keyword)) {
+                const rest = (m && m[2]) || '';
+                const args = rest.trim().split(/\s+/).filter(Boolean);
+                try {
+                    const reply = await respondToCommand('twitch', keyword, args, { stateRepo, twitch: twitchApi });
+                    if (reply && client && connected) {
+                        const replyMsg = reply.length > 500 ? `${reply.slice(0, 497)}…` : reply;
+                        await client.say(room, replyMsg);
+                    }
+                } catch (error: any) {
+                    Logger.debug('ChatRunner', `Command handling failed in #${room} | Context: ${error?.message}`);
+                }
+            }
+            return; // commands answered above; chat-back never fires for them
+        }
         const mentioned = mentionsBot(text, identity?.login || '', identity?.userId || null);
         if (cfg.scope === 'mentioned' && !mentioned) return;
         const reply = smalltalk.maybeReply(text, room);

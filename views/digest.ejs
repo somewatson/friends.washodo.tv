@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+    <meta name="robots" content="noindex, nofollow">
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <section class="hero-section">
+            <div class="hero-badge">Washodo YouTube Digest</div>
+            <h1 class="hero-title">Today's Digest</h1>
+            <p class="hero-description">The Washodo crew's latest uploads in one place — nicer than text can ever be in chat.</p>
+        </section>
+
+        <div class="container">
+            <% if (last && last.items && last.items.length) { %>
+                <div class="digest-meta">Delivered <%= new Date(last.sent_at).toLocaleString() %> · <%= last.total_items %> video(s)</div>
+                <div class="digest-list">
+                    <% last.items.forEach(function (i) { %>
+                        <a class="digest-item" href="<%= i.url || '#' %>" target="_blank" rel="noopener">
+                            <div class="digest-item-head">
+                                <span class="digest-channel"><%= i.channel_name || i.channel_id || 'Washodo' %></span>
+                                <% if (i.is_short) { %><span class="digest-badge">SHORT</span><% } %>
+                            </div>
+                            <div class="digest-title"><%= i.title || 'Untitled video' %></div>
+                        </a>
+                    <% }) %>
+                </div>
+            <% } else if (upcoming && upcoming.length) { %>
+                <div class="digest-meta">No digest has been delivered yet — here's what's queued for the next one.</div>
+                <div class="digest-list">
+                    <% upcoming.forEach(function (i) { %>
+                        <a class="digest-item" href="<%= i.url || '#' %>" target="_blank" rel="noopener">
+                            <div class="digest-item-head">
+                                <span class="digest-channel"><%= i.channel_name || i.channel_id || 'Washodo' %></span>
+                                <% if (i.is_short) { %><span class="digest-badge">SHORT</span><% } %>
+                            </div>
+                            <div class="digest-title"><%= i.title || 'Untitled video' %></div>
+                        </a>
+                    <% }) %>
+                </div>
+            <% } else { %>
+                <div class="empty-state">
+                    <div class="icon">📅</div>
+                    <h3>No digest yet</h3>
+                    <p>The daily digest hasn't run yet — check back after one is delivered.</p>
+                </div>
+            <% } %>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

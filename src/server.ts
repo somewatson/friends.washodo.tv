@@ -166,6 +166,7 @@ export class ApiServer {
                 '/privacy',
                 '/terms',
                 '/about',
+                '/digest',
                 '/api/join/network',
                 '/chat',
             ];
@@ -1037,6 +1038,39 @@ export class ApiServer {
                 bodyAttrs: ' data-loaded="true" data-route="about"',
                 activeNav: 'about',
             });
+        });
+
+        // Styled public YouTube digest (`!digest` in chat links here — text
+        // chat can only do so much; the page renders the full digest nicely).
+        this.app.get('/digest', async (req, res) => {
+            try {
+                const ytRepo = (this.mainApp as any)?.ytRepo;
+                const last = await ytRepo?.getLastDigest?.().catch(() => null) || null;
+                let upcoming: any[] = [];
+                try {
+                    upcoming = (await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.()) || [];
+                } catch { /* fall back to empty */ }
+                res.render('digest', {
+                    title: 'YouTube Digest | Washodo Community',
+                    description: 'The Washodo crew\u2019s latest YouTube uploads in one place.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: ' data-loaded="true" data-route="digest"',
+                    activeNav: '',
+                    last,
+                    upcoming,
+                });
+            } catch (error: any) {
+                Logger.error('Digest Page', `Error rendering /digest | Context: ${error?.message}`, error);
+                res.status(500).render('message', {
+                    title: 'Internal Server Error',
+                    description: 'Failed to load the digest.',
+                    body: 'An unexpected error occurred while loading the digest.',
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: '',
+                });
+            }
         });
 
         this.app.get('/api/thumbnail/:username', async (req, res) => {

@@ -1,0 +1,152 @@
+import { Logger } from './logger.service';
+import { buildStatusMessage, buildStreamersMessage, buildLiveMessage, buildUptimeMessage } from '../utils/streamerList';
+import { getEnvPrefix } from '../utils/env';
+
+/**
+ * Shared command responder — one command set, one reply implementation, used by
+ * the Discord handler, the Mattermost interactive receiver, and the Twitch chat
+ * runner so every platform answers identically.
+ *
+ * Platform gating (COMMANDS_BY_PLATFORM) decides which commands make sense on
+ * each platform. `!setup` (creates a Discord announcement channel) is
+ * Discord-only; the text-reply commands run everywhere. `!digest` is
+ * intentionally a TEXT-ONLY reply that links to the styled public digest page
+ * (`/digest`) — the page can render more than a chat message ever could.
+ */
+
+export type CommandPlatform = 'discord' | 'mattermost' | 'twitch';
+
+export interface CommandDeps {
+    stateRepo: any;
+    twitch: any;
+}
+
+/** The canonical command keywords (lowercase, no `!`). */
+export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedule', 'streamers', 'live', 'check', 'uptime', 'digest', 'setup'];
+
+/** Per-platform gating: which commands are allowed on each platform. */
+export const COMMANDS_BY_PLATFORM: Record<CommandPlatform, ReadonlySet<string>> = {
+    discord: new Set(COMMAND_KEYWORDS),
+    mattermost: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'setup')),
+    twitch: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'setup')),
+};
+
+export function isCommandAllowed(platform: CommandPlatform, keyword: string): boolean {
+    return COMMANDS_BY_PLATFORM[platform]?.has(String(keyword || '').toLowerCase().replace(/^!/, '')) ?? false;
+}
+
+export function siteUrl(): string {
+    return process.env.BASE_URL || 'https://friends.washodo.tv';
+}
+
+/** `!help` — lists only the commands allowed on this platform. */
+export function helpText(platform: CommandPlatform): string {
+    const lines = [
+        '🤖 **Bot Help Menu**',
+        '- `!status`: Bot health + tracking summary',
+        '- `!streamers`: Show all tracked streamers and their status',
+        '- `!live`: Who is live right now',
+        '- `!check <username>`: Check a specific streamer',
+        '- `!uptime <username>`: How long a streamer has been live',
+        '- `!schedule`: View the current stream schedule',
+        '- `!digest`: Today\u2019s YouTube digest on the site',
+    ];
+    if (isCommandAllowed(platform, 'support')) lines.push('- `!support`: Support Washodo on Ko-fi');
+    if (isCommandAllowed(platform, 'privacy')) lines.push('- `!privacy`: Bot privacy policy & terms');
+    if (isCommandAllowed(platform, 'setup')) lines.push('- `!setup`: Automatically create the announcement channel');
+    lines.push('- `!help`: Show this menu');
+    return lines.join('\n');
+}
+
+/** Text-only `!digest` reply → the styled public digest page. */
+export function digestLinkReply(): string {
+    return `${getEnvPrefix()}📅 Today\u2019s YouTube digest is on the site: ${siteUrl()}/digest`;
+}
+
+/**
+ * Produce the reply text for a command on a platform, or `null` when the
+ * command is not recognized / not allowed here (`!setup` returns null — it is
+ * handled locally by the Discord handler, which performs the side effects).
+ */
+export async function respondToCommand(platform: CommandPlatform, command: string, args: string[], deps: CommandDeps): Promise<string | null> {
+    const name = String(command || '').toLowerCase().replace(/^!/, '');
+    if (!name || !COMMAND_KEYWORDS.includes(name)) return null;
+    if (!isCommandAllowed(platform, name)) return null;
+
+    const { stateRepo, twitch } = deps;
+    const arg0 = String(args && args[0] ? args[0] : '').trim();
+
+    switch (name) {
+        case 'help':
+            return helpText(platform);
+
+        case 'privacy': {
+            const site = siteUrl();
+            return `🔒 **Privacy & Terms**\n• Privacy Policy: ${site}/privacy\n• Terms of Service: ${site}/terms\n\nWashodo Ward only stores what it needs to run — server/channel configuration and logs of bot-directed commands. General conversation is never read or stored.`;
+        }
+
+        case 'support':
+            return '💜 **Support Washodo** — thank you! ☕\nKo-fi tips go straight to the art, editing, and the hours that never make it into a stream.\n\n☕ Tip or become a member: https://ko-fi.com/washodo\n\nNo pressure — your chats and views already mean a lot.';
+
+        case 'status':
+            return buildStatusMessage(stateRepo, twitch);
+
+        case 'schedule': {
+            const setting = await stateRepo?.getBotSetting?.('schedule_text');
+            const schedule = setting?.value || process.env.BOT_SCHEDULE_TEXT || 'No schedule configured.';
+            return `📅 **Current Schedule**\n${schedule}`;
+        }
+
+        case 'digest':
+            return digestLinkReply();
+
+        case 'streamers': {
+            try {
+                return (await buildStreamersMessage(stateRepo, twitch)) ?? 'No streamers are currently being tracked.';
+            } catch (error: any) {
+                Logger.warn('CommandResponder', `!streamers failed | Context: ${error?.message}`);
+                return '❌ Error fetching streamer statuses.';
+            }
+        }
+
+        case 'live': {
+            try {
+                return (await buildLiveMessage(stateRepo, twitch)) ?? '💤 Nobody is live right now.';
+            } catch (error: any) {
+                Logger.warn('CommandResponder', `!live failed | Context: ${error?.message}`);
+                return '❌ Error fetching live statuses.';
+            }
+        }
+
+        case 'check': {
+            if (!arg0) return '❌ Please provide a username. Usage: `!check <username>`';
+            try {
+                const liveStreams = await twitch.getStreamStatus([arg0]);
+                const stream = liveStreams && liveStreams[0];
+                if (stream) {
+                    return `🔴 **${stream.user_name}** is currently LIVE!\nTitle: ${stream.title || 'No title provided'}\nLink: https://twitch.tv/${stream.user_login}`;
+                }
+                return `⚪ **${arg0}** is currently offline.`;
+            } catch (error: any) {
+                Logger.warn('CommandResponder', `!check ${arg0} failed | Context: ${error?.message}`);
+                return `❌ Error checking status for ${arg0}.`;
+            }
+        }
+
+        case 'uptime': {
+            if (!arg0) return '❌ Please provide a username. Usage: `!uptime <username>`';
+            try {
+                return await buildUptimeMessage(twitch, arg0);
+            } catch (error: any) {
+                Logger.warn('CommandResponder', `!uptime ${arg0} failed | Context: ${error?.message}`);
+                return `❌ Error checking uptime for ${arg0}.`;
+            }
+        }
+
+        case 'setup':
+            return null; // Discord-only side-effect command (handled locally there)
+
+        default:
+            return null;
+    }
+}

@@ -52,7 +52,7 @@ describe('InteractiveReceiver — !digest', () => {
         mockedAxios.post.mockResolvedValue({ data: {} });
     });
 
-    it('replies with the most recent digest content over Mattermost', async () => {
+    it('replies with a text-only pointer to the styled public digest page', async () => {
         const { app } = makeReceiver();
 
         await request(app)
@@ -62,14 +62,11 @@ describe('InteractiveReceiver — !digest', () => {
         const call = postsCall();
         expect(call).toBeDefined();
         const message = String((call![1] as any).message);
-        expect(message).toContain('**YouTube Digest**');
-        expect(message).toContain('Vid One');
-        expect(message).toContain('Alpha');
-        expect(message).toContain('Vid Two');
-        expect(message).toContain('Beta');
+        expect(message).toContain('digest is on the site');
+        expect(message).toContain('/digest');
     });
 
-    it('replies with a friendly message when no digest has been sent yet', async () => {
+    it('points to the digest page even when no digest has been delivered yet', async () => {
         const db = new DatabaseSync(tmpPath);
         db.exec('DELETE FROM youtube_digest_log');
         db.close();
@@ -82,6 +79,6 @@ describe('InteractiveReceiver — !digest', () => {
 
         const call = postsCall();
         expect(call).toBeDefined();
-        expect(String((call![1] as any).message)).toBe('📅 No YouTube digest has been sent yet.');
+        expect(String((call![1] as any).message)).toContain('/digest');
     });
 });

@@ -267,6 +267,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             runner,
             modded,
             awaitingMod,
+            baseUrl: process.env.BASE_URL || 'https://friends.washodo.tv',
+            callbackUri: `${process.env.BASE_URL || 'https://friends.washodo.tv'}/api/twitch/callback`,
         });
     }));
 
