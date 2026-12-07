@@ -135,11 +135,22 @@ export class YouTubeNotificationService {
      * into the next digest.
      */
     async sendDigest(): Promise<{ sent: number, totalItems: number }> {
-        const items = await this.buildDigestPayload();
-        if (!items.length) {
+        const raw = await this.buildDigestPayload();
+        if (!raw.length) {
             Logger.info('YOUTUBE_DIGEST', 'No new videos to digest; skipping.');
             await Promise.resolve(this.ytRepo.setDigestLastRun?.()).catch(() => {});
             return { sent: 0, totalItems: 0 };
+        }
+
+        // Enrich with video stats/thumbnails/duration so the recorded digest
+        // history is rich and self-contained (the /digest page renders it with
+        // no extra API calls). Non-critical: a failure sends unenriched.
+        let items = raw;
+        try {
+            const details = await this.ytClient.getVideoDetails(raw.map((i: any) => i.video_id));
+            items = YouTubeNotificationService.mergeVideoDetails(raw, details);
+        } catch (error: any) {
+            Logger.warn('YOUTUBE_DIGEST', `Digest enrichment failed; sending unenriched. | Context: ${error?.message}`);
         }
 
         Logger.info('YOUTUBE_DIGEST', `Sending digest with ${items.length} channel(s).`);
@@ -161,6 +172,28 @@ export class YouTubeNotificationService {
         await Promise.resolve(this.ytRepo.setDigestLastRun?.()).catch(() => {});
         Logger.info('YOUTUBE_DIGEST', `Digest complete: ${items.length} channel(s) included.`);
         return { sent: 1, totalItems: items.length };
+    }
+
+    /**
+     * Merge YouTube Data API video details into digest payload items (pure,
+     * exported for tests). `details` is the Map from `getVideoDetails`. Any
+     * item without a match is returned unchanged.
+     */
+    static mergeVideoDetails(items: any[], details: Map<string, any>): any[] {
+        return (items || []).map((it: any) => {
+            const d = details && details.get(String(it.video_id || ''));
+            if (!d) return it;
+            return {
+                ...it,
+                thumbnail: d.thumbnail || it.thumbnail || null,
+                duration_seconds: d.durationSeconds,
+                is_short: d.isShort || it.is_short || false,
+                published_at: d.publishedAt || it.published_at || null,
+                view_count: d.viewCount,
+                like_count: d.likeCount,
+                comment_count: d.commentCount,
+            };
+        });
     }
 
     /**

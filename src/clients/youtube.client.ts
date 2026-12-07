@@ -80,6 +80,49 @@ export class YouTubeClient {
         };
     }
 
+    /**
+     * Video stats + thumbnails + durations for up to 50 ids per `videos.list`
+     * call (`part=snippet,contentDetails,statistics`). Used to enrich the
+     * recorded daily digest so `/digest` shows a rich, self-contained history.
+     * Returns a Map keyed by video id; never throws (returns an empty map).
+     */
+    async getVideoDetails(ids: string[]): Promise<Map<string, any>> {
+        const out = new Map<string, any>();
+        const unique = [...new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean))];
+        if (unique.length === 0 || !this.apiKey) return out;
+        try {
+            for (let i = 0; i < unique.length; i += 50) {
+                const chunk = unique.slice(i, i + 50);
+                const res = await axios.get(`${this.baseUrl}/videos`, {
+                    params: { part: 'snippet,contentDetails,statistics', id: chunk.join(','), key: this.apiKey },
+                    timeout: 10000,
+                });
+                for (const v of (res.data?.items || []) as any[]) {
+                    if (!v?.id) continue;
+                    const th = v.snippet?.thumbnails?.maxres
+                        || v.snippet?.thumbnails?.high
+                        || v.snippet?.thumbnails?.medium
+                        || v.snippet?.thumbnails?.default;
+                    const secs = YouTubeClient.durationSeconds(v.contentDetails?.duration);
+                    out.set(String(v.id), {
+                        video_id: String(v.id),
+                        title: v.snippet?.title || '',
+                        thumbnail: th?.url || null,
+                        durationSeconds: secs,
+                        isShort: secs !== null && secs <= 180,
+                        publishedAt: v.snippet?.publishedAt || null,
+                        viewCount: Number(v.statistics?.viewCount) || 0,
+                        likeCount: Number(v.statistics?.likeCount) || 0,
+                        commentCount: Number(v.statistics?.commentCount) || 0,
+                    });
+                }
+            }
+        } catch (error: any) {
+            Logger.warn('YouTubeClient', `getVideoDetails failed | Context: ${error?.message}`);
+        }
+        return out;
+    }
+
     /** ISO-8601 duration (PT#H#M#S) in total seconds, or null if unparseable. */
     private static durationSeconds(iso?: string): number | null {
         if (!iso) return null;

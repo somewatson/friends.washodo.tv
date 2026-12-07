@@ -31,7 +31,7 @@ Feature owner: Some Watson / crew. Status: in progress (Build mode).
 | Broadcast defaults | New announcements default **Twitch=on, Discord/Mattermost=off**; existing rows untouched |
 | Broadcast UX | Header text, platform chips, "will reach N chats", last-sent summary, chatbot-connected notice box |
 | Commands (shared) | One shared command responder (`command.responder.ts`) for Discord + Mattermost + Twitch, with **per-platform gating** (`COMMANDS_BY_PLATFORM`): `!setup` is **Discord-only**; the rest (help/privacy/support/status/schedule/streamers/live/check/uptime/digest) run everywhere. Twitch replies are mod-gated + source-room only |
-| Digest page | `!digest` is a **text-only reply linking to `/digest`** — a styled public page showing the most recent delivered digest (`youtube_digest_log`) with a queued-upcoming fallback. `noindex` |
+| Digest page | `!digest` is a **text-only reply linking to `/digest`** — a **daily digest feed** over `youtube_digest_log` (newest-first cards, `?before=` paging, queued-upcoming fallback, `noindex`). Items are **enriched at digest time** via the YouTube Data API (maxres thumbnail, duration, views/likes/comments) so the history is rich and API-free at render. Homepage shows a **"Latest digest" strip card** with the newest thumbnails |
 | Internal wiring | `TwitchChatClient` = HTTP proxy to chat-runner internal API (like `DiscordNotifier` → bot-runner, port 3002) |
 
 ## Out of scope (this round)

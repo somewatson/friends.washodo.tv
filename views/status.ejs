@@ -19,6 +19,20 @@
 
         <%- include('partials/stats-bar', { stats, updatedNote }) %>
 
+        <% if (typeof latestDigest !== 'undefined' && latestDigest.length) { %>
+            <div class="container">
+                <a class="digest-strip" href="/digest">
+                    <span class="digest-strip-title">Latest YouTube digest</span>
+                    <span class="digest-strip-thumbs">
+                        <% latestDigest.forEach(function (v) { %>
+                            <% if (v.thumbnail) { %><img src="<%= v.thumbnail %>" alt="" loading="lazy"><% } %>
+                        <% }) %>
+                    </span>
+                    <span class="digest-strip-cta">View the digest feed &rarr;</span>
+                </a>
+            </div>
+        <% } %>
+
         <div class="container">
             <div class="tier-section">
                 <div class="tier-title">Washodo Members</div>

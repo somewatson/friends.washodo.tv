@@ -36,6 +36,33 @@ function relativeTime(iso: string): string {
     return `${Math.floor(months / 12)}y ago`;
 }
 
+/** 1234 → "1.2K", 3450000 → "3.5M" (used by the digest feed). */
+function compactNumber(n: number): string {
+    const x = Number(n) || 0;
+    if (x >= 1e6) return `${(x / 1e6).toFixed(x >= 1e7 ? 0 : 1).replace(/\.0$/, '')}M`;
+    if (x >= 1e3) return `${(x / 1e3).toFixed(x >= 1e4 ? 0 : 1).replace(/\.0$/, '')}K`;
+    return String(x);
+}
+
+/** Seconds → "1:02:33" / "4:05" (digest video card duration chip). */
+function durationLabel(secs: number | null | undefined): string {
+    const s = Number(secs) || 0;
+    if (!s) return '';
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (h) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+    return `${m}:${String(sec).padStart(2, '0')}`;
+}
+
+/** ISO date → "7 Dec" (digest video card published date). */
+function shortDate(iso: string | null | undefined): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 // Short-TTL cache for public-profile YouTube enrichment (description, video
 // count, newest upload, latest shorts). Keeps profile renders from hammering the YouTube API.
 const ytProfileCache = new Map<string, { at: number, details: any, data: { latest: any, shorts: any[] } }>();
@@ -681,6 +708,20 @@ export class ApiServer {
                     userMap[u.login.toLowerCase()] = u;
                 });
 
+                // Latest delivered digest → homepage strip card (3 recent thumbs).
+                let latestDigest: any[] = [];
+                try {
+                    const last = await (this.mainApp as any)?.ytRepo?.getLastDigest?.().catch(() => null);
+                    if (last && last.items?.length) {
+                        latestDigest = last.items.slice(0, 3).map((i: any) => ({
+                            url: i.url || '#',
+                            thumbnail: i.thumbnail || '',
+                            channel_name: i.channel_name || '',
+                            title: i.title || '',
+                        }));
+                    }
+                } catch { /* non-critical */ }
+
                 const { stats, updatedNote } = await this.computeStats();
                 res.render('status', {
                     title: 'Washodo Stream Status | Who\'s Live?',
@@ -690,6 +731,7 @@ export class ApiServer {
                     bodyAttrs: ' data-loaded="true" data-route="status"',
                     stats,
                     updatedNote,
+                    latestDigest,
                     members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                     friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                     alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks),
@@ -1040,24 +1082,52 @@ export class ApiServer {
             });
         });
 
-        // Styled public YouTube digest (`!digest` in chat links here — text
-        // chat can only do so much; the page renders the full digest nicely).
+        // Styled public YouTube digest feed (`!digest` in chat links here).
+        // One card per delivered digest (`youtube_digest_log`), newest first,
+        // with ?before= paging. Enriched items (thumbnail/views/likes/comments/
+        // duration) were captured at digest time, so rendering is API-free.
         this.app.get('/digest', async (req, res) => {
             try {
                 const ytRepo = (this.mainApp as any)?.ytRepo;
-                const last = await ytRepo?.getLastDigest?.().catch(() => null) || null;
+                const pageSize = 10;
+                const beforeId = req.query.before ? Number(req.query.before) : null;
+                const page = (await ytRepo?.getDigests?.({ limit: pageSize + 1, beforeId }) || []);
+                const hasOlder = page.length > pageSize;
+                const digests = page.slice(0, pageSize);
+                const nextBefore = (hasOlder && digests.length) ? digests[digests.length - 1].id : null;
+
+                const decorate = (i: any) => ({
+                    ...i,
+                    viewsLabel: compactNumber(i.view_count),
+                    likesLabel: compactNumber(i.like_count),
+                    commentsLabel: compactNumber(i.comment_count),
+                    durationText: durationLabel(i.duration_seconds),
+                    publishedLabel: shortDate(i.published_at),
+                });
+                const feed = digests.map((d: any) => ({ ...d, items: (d.items || []).map(decorate) }));
+
+                // Before the first digest ever runs, show what's queued.
                 let upcoming: any[] = [];
-                try {
-                    upcoming = (await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.()) || [];
-                } catch { /* fall back to empty */ }
+                if (!beforeId && feed.length === 0) {
+                    try {
+                        upcoming = ((await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.()) || [])
+                            .map((i: any) => ({
+                                ...i,
+                                viewsLabel: '', likesLabel: '', commentsLabel: '',
+                                durationText: '', publishedLabel: shortDate(i.published_at),
+                            }));
+                    } catch { /* fall back to empty */ }
+                }
+
                 res.render('digest', {
                     title: 'YouTube Digest | Washodo Community',
-                    description: 'The Washodo crew\u2019s latest YouTube uploads in one place.',
+                    description: 'The Washodo crew\u2019s latest YouTube uploads, one digest per day.',
                     env: this.getEnv(),
                     ...this.umamiLocals(),
                     bodyAttrs: ' data-loaded="true" data-route="digest"',
                     activeNav: '',
-                    last,
+                    digests: feed,
+                    nextBefore,
                     upcoming,
                 });
             } catch (error: any) {

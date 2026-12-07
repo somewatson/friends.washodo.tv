@@ -268,15 +268,29 @@ describe('EJS views render without error', () => {
             ...base,
             bodyAttrs: ' data-loaded="true" data-route="digest"',
             activeNav: '',
-            last: {
+            digests: [{
+                id: 2,
                 sent_at: '2026-12-07T00:00:00.000Z',
                 total_items: 1,
-                items: [{ channel_name: 'Alpha', title: 'Vid One', url: 'https://youtu.be/v1', is_short: false }],
-            },
+                items: [{
+                    channel_name: 'Alpha',
+                    title: 'Vid One',
+                    url: 'https://youtu.be/v1',
+                    thumbnail: 'https://img.example/th.jpg',
+                    is_short: false,
+                    viewsLabel: '1.2K',
+                    likesLabel: '34',
+                    commentsLabel: '5',
+                    durationText: '4:05',
+                    publishedLabel: '7 Dec',
+                }],
+            }],
+            nextBefore: null,
             upcoming: [],
         });
         expect(html).toContain('data-route="digest"');
         expect(html).toContain('Vid One');
+        expect(html).toContain('👁');
         expect(html).toContain('Alpha');
     });
 

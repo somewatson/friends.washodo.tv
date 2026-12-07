@@ -242,6 +242,23 @@ export class YouTubeStateRepository {
         return { id: row.id, sent_at: row.sent_at, total_items: row.total_items, items };
     }
 
+    /** The most recent `limit` sent digests, newest first, with `beforeId` paging. */
+    async getDigests(opts: { limit?: number, beforeId?: number | null } = {}): Promise<Array<{ id: number, sent_at: string, total_items: number, items: any[] }>> {
+        if (!this.db) return [];
+        const limit = Math.min(Math.max(1, Number(opts.limit) || 20), 100);
+        let sql = 'SELECT * FROM youtube_digest_log';
+        const params: any[] = [];
+        if (opts.beforeId) { sql += ' WHERE id < ?'; params.push(Number(opts.beforeId)); }
+        sql += ' ORDER BY id DESC LIMIT ?';
+        params.push(limit);
+        const rows = this.db.prepare(sql).all(...params) as unknown as Array<{ id: number, sent_at: string, total_items: number, items_json: string }>;
+        return (rows || []).map((row) => {
+            let items: any[];
+            try { items = JSON.parse(row.items_json || '[]'); } catch { items = []; }
+            return { id: row.id, sent_at: row.sent_at, total_items: Number(row.total_items) || 0, items };
+        });
+    }
+
     async saveChannel(channel: Partial<YouTubeChannel>) {
         if (!this.db) throw new Error('Database not initialized');
         
