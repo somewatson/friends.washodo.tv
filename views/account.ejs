@@ -8,7 +8,10 @@
     <%- include('partials/env-banner', { env }) %>
     <%- include('partials/header') %>
     <main class="page-content">
-        <div class="account-shell" data-account data-csrf="<%= csrf %>" data-created-at="<%= user.createdAt %>">
+        <div class="account-shell" data-account data-csrf="<%= csrf %>" data-created-at="<%= user.createdAt %>"
+             data-vapid-public="<%= typeof vapidPublicKey !== 'undefined' ? vapidPublicKey : '' %>"
+             data-push-enabled="<%= (typeof pushEnabled !== 'undefined' && pushEnabled) ? '1' : '0' %>"
+             data-email-alerts="<%= (typeof emailAlerts !== 'undefined' && emailAlerts) ? '1' : '0' %>">
             <h1 class="account-title">My account</h1>
 
             <% if (typeof flash !== 'undefined' && flash.verified) { %>
@@ -75,6 +78,62 @@
                     <% }); %>
                 </section>
             <% } %>
+
+            <section class="account-card">
+                <h2 class="account-card-title">Notifications</h2>
+                <div class="account-row">
+                    <span class="account-label">Email alerts</span>
+                    <span class="account-value">Live alerts to <%= user.email %><% if (!user.emailVerified) { %> <span class="badge-unverified">verify to enable</span><% } %></span>
+                    <label class="toggle"><input type="checkbox" id="email-alerts-toggle" <%= (typeof emailAlerts !== 'undefined' && emailAlerts) ? 'checked' : '' %> <%= user.emailVerified ? '' : 'disabled' %>><span class="toggle-slider"></span></label>
+                </div>
+                <div class="account-row">
+                    <span class="account-label">Browser push</span>
+                    <span class="account-value">Alerts on this device</span>
+                    <span class="account-actions">
+                        <button type="button" class="btn-plain" id="push-subscribe" hidden>Enable</button>
+                        <button type="button" class="btn-plain" id="push-unsubscribe" hidden>Disable</button>
+                        <span id="push-state" class="account-muted"></span>
+                    </span>
+                </div>
+                <div class="account-row">
+                    <span class="account-label">Test it</span>
+                    <span class="account-value">Send a sample alert to the channels above</span>
+                    <button type="button" class="btn-plain" id="test-notification">Send test</button>
+                </div>
+            </section>
+
+            <section class="account-card">
+                <h2 class="account-card-title">Following</h2>
+                <% if (typeof follows !== 'undefined' && follows && follows.length) { %>
+                    <% follows.forEach(function (f) { %>
+                        <div class="account-row follow-row" data-streamer="<%= f.streamer %>">
+                            <span class="account-label"><a class="follow-name" href="/streamer/<%= f.streamer %>"><%= f.streamer %></a></span>
+                            <span class="account-value">
+                                <label class="toggle toggle-sm"><input type="checkbox" class="follow-twitch" <%= f.notifyTwitch ? 'checked' : '' %>><span class="toggle-slider"></span></label>
+                                <span class="follow-toggle-label">Twitch</span>
+                                <label class="toggle toggle-sm"><input type="checkbox" class="follow-youtube" <%= f.notifyYoutube ? 'checked' : '' %>><span class="toggle-slider"></span></label>
+                                <span class="follow-toggle-label">YouTube</span>
+                            </span>
+                            <button type="button" class="btn-plain follow-remove">Unfollow</button>
+                        </div>
+                    <% }); %>
+                <% } else { %>
+                    <p class="account-muted">You're not following anyone yet. Add a streamer below.</p>
+                <% } %>
+                <form class="follow-add" id="follow-add">
+                    <label class="auth-field follow-add-field">
+                        <span>Add a streamer</span>
+                        <input type="text" id="follow-input" list="tracked-streamers" placeholder="Streamer username" autocomplete="off">
+                        <datalist id="tracked-streamers">
+                            <% if (typeof trackedStreamers !== 'undefined' && trackedStreamers) { trackedStreamers.forEach(function (s) { %>
+                                <option value="<%= s.username %>">
+                            <% }); } %>
+                        </datalist>
+                    </label>
+                    <button type="submit" class="btn-plain">Follow</button>
+                    <p id="follow-status" class="auth-status" hidden></p>
+                </form>
+            </section>
 
             <% if (!user.emailVerified) { %>
                 <section class="account-card account-info">

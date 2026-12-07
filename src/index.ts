@@ -20,6 +20,8 @@ import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
 import { UserRepository } from './repositories/userRepository';
 import { AuthService } from './services/auth.service';
+import { PushService } from './services/push.service';
+import { NotificationDispatch } from './services/notification.dispatch';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -206,7 +208,8 @@ class WashodoWardApp {
         stateManager: StateManager,
         stateRepo: StreamerStateRepository,
         feedRepo?: FeedRepository,
-        streamStatsRepo?: StreamStatsRepository
+        streamStatsRepo?: StreamStatsRepository,
+        notificationDispatch?: NotificationDispatch
     ) {
         await Logger.info('STREAMER_CHECK', 'Starting streamer status check cycle...');
         Logger.info('STREAMER_CHECK', 'Checking streamers...');
@@ -246,6 +249,17 @@ class WashodoWardApp {
                         occurredAt: streamData.started_at || new Date().toISOString(),
                         dedupKey: String(streamData.id || streamData.started_at || ''),
                     })).catch((err: any) => Logger.warn('FEED', `Twitch live feed event failed for ${username}. | Context: ${err?.message}`));
+
+                    // Fan out live alerts to the users who follow this streamer.
+                    // Isolated: a dispatch failure never breaks the poll loop.
+                    Promise.resolve(notificationDispatch?.dispatch({
+                        type: 'twitch_live',
+                        streamerUsername: username,
+                        eventKey: String(streamData.id || streamData.started_at || ''),
+                        channelName: String(streamData.displayName || streamData.user_login || username),
+                        title: String(streamData.title || ''),
+                        url: `https://www.twitch.tv/${username}`,
+                    })).catch((err: any) => Logger.warn('NOTIFY_USERS', `Twitch live fan-out failed for ${username} | Context: ${err?.message}`));
                 } else if (justWentOffline) {
                     Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
                     await stateManager.setLastNotificationTime(username, null);
@@ -358,6 +372,14 @@ class WashodoWardApp {
             (this as any).userRepo = userRepo;
             (this as any).authService = authService;
 
+            // Web Push (VAPID) + fan-out of live alerts to followers.
+            const pushService = new PushService((endpoint) => {
+                userRepo.removePushSubscription(endpoint);
+            });
+            const notificationDispatch = new NotificationDispatch(userRepo, pushService);
+            (this as any).pushService = pushService;
+            (this as any).notificationDispatch = notificationDispatch;
+
             // Initialize Logger
             Logger.init();
             await Logger.info('BOOT', 'Application bootstrapping started...');
@@ -376,7 +398,7 @@ class WashodoWardApp {
             const twitchChatClient = new TwitchChatClient(stateRepo, twitchClient);
             
             // Initialize YouTube Notification Service
-            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, twitchChatClient, feedRepo);
+            const ytNotificationService = new YouTubeNotificationService(ytRepo, discordNotifier, mattermostNotifier, twitchChatClient, feedRepo, notificationDispatch);
 
             // Store them for the API server/forced broadcast
             (this as any).mattermostNotifier = mattermostNotifier;
@@ -407,7 +429,7 @@ class WashodoWardApp {
 
             // Set up the cron job with the initialized services
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
-            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo));
+            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch));
             
             // Schedule YouTube check (env-configurable interval, default every 30 min)
             const ytCheckInterval = process.env.YOUTUBE_CHECK_INTERVAL || '*/30 * * * *';
@@ -426,16 +448,20 @@ class WashodoWardApp {
             // Schedule the daily YouTube digest (DB-configured cron, stored in UTC)
             await this.scheduleYoutubeDigest();
 
-            // Account housekeeping: expired sessions + one-time tokens, daily and
-            // once at boot (fire-and-forget — never blocks bootstrap).
+            // Account housekeeping: expired sessions + one-time tokens + stale
+            // push subscriptions, daily and once at boot (whatever the state,
+            // it never blocks bootstrap).
             const authCleanup = () => {
-                Promise.all([userRepo.deleteExpiredSessions(), userRepo.deleteExpiredTokens()])
-                    .catch((err: any) => Logger.error('AUTH', `Cleanup job failed | Context: ${err?.message || err}`));
+                Promise.all([
+                    userRepo.deleteExpiredSessions(),
+                    userRepo.deleteExpiredTokens(),
+                    userRepo.pruneInactivePushSubscriptions(180),
+                ]).catch((err: any) => Logger.error('AUTH', `Cleanup job failed | Context: ${err?.message || err}`));
             };
             cron.schedule('17 3 * * *', authCleanup);
             authCleanup();
 
-            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo);
+            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch);
             
             // Initial YouTube check on startup
             await ytNotificationService.checkAllChannels();

@@ -2939,6 +2939,113 @@ a.feed-actor-clear:hover {
     margin: 0;
 }
 
+/* Toggle switch (project convention: toggles, not checkboxes) */
+
+.toggle {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex: none;
+    vertical-align: middle;
+}
+
+.toggle input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.toggle-slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--color-surface-dim);
+    transition: 0.2s;
+    cursor: pointer;
+}
+
+.toggle-slider::before {
+    content: '';
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    left: 3px;
+    top: 3px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+    transition: 0.2s;
+}
+
+.toggle input:checked + .toggle-slider {
+    background: var(--color-secondary);
+}
+
+.toggle input:checked + .toggle-slider::before {
+    transform: translateX(20px);
+}
+
+.toggle input:disabled + .toggle-slider {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.toggle-sm {
+    width: 36px;
+    height: 20px;
+}
+
+.toggle-sm .toggle-slider::before {
+    width: 14px;
+    height: 14px;
+    left: 3px;
+    top: 3px;
+}
+
+.toggle-sm input:checked + .toggle-slider::before {
+    transform: translateX(16px);
+}
+
+.follow-toggle-label {
+    margin: 0 12px 0 4px;
+    font-size: 0.78rem;
+    color: var(--color-on-surface-variant);
+    vertical-align: middle;
+}
+
+.follow-row .account-value {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+}
+
+.follow-name {
+    color: var(--color-secondary);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.follow-add {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+}
+
+.follow-add-field {
+    flex: 1 1 240px;
+}
+
+.account-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .badge-verified,
 .badge-unverified {
     display: inline-block;

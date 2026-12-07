@@ -1,6 +1,8 @@
-/* Account page: in-place display-name editing, password change and the
- * "resend verification" button. All state changes go through /api/account/*
- * with the CSRF token from the page's data-csrf attribute. */
+/* global atob */
+/* Account page: in-place display-name editing, password change, email/push
+ * notification prefs, streamer follows, resend verification, and destructive
+ * confirmations. State changes go through the /api endpoints with the CSRF
+ * token from the page's data-csrf attribute. */
 
 (function () {
     'use strict';
@@ -20,21 +22,21 @@
     }
 
     function showStatus(el, message, ok) {
+        if (!el) return;
         el.hidden = false;
         el.textContent = message;
         el.className = 'auth-status ' + (ok ? 'ok' : 'err');
         window.setTimeout(function () { el.hidden = true; }, 6000);
     }
 
-    // ---- "member since" (UTC, rendered client-side to stay in local tz) ----
+    var statusEl = document.getElementById('account-status');
+
+    // ---- "member since" (rendered client-side to stay in local tz) ----
     var memberSince = document.getElementById('member-since');
-    if (memberSince && memberSince.parentElement) {
-        var created = document.querySelector('[data-account]');
-        var createdAt = created ? created.getAttribute('data-created-at') : '';
-        if (createdAt) {
-            var d = new Date(createdAt);
-            memberSince.textContent = isNaN(d.getTime()) ? '' : d.toLocaleDateString();
-        }
+    var createdAt = root.getAttribute('data-created-at');
+    if (memberSince && createdAt) {
+        var d = new Date(createdAt);
+        memberSince.textContent = isNaN(d.getTime()) ? '' : d.toLocaleDateString();
     }
 
     // ---- display name (in-place edit) ---------------------------------------
@@ -43,7 +45,6 @@
     var editForm = document.getElementById('display-name-form');
     var nameInput = document.getElementById('display-name-input');
     var cancelBtn = document.getElementById('display-name-cancel');
-    var statusEl = document.getElementById('account-status');
 
     function showEdit(on) {
         editForm.hidden = !on;
@@ -67,12 +68,12 @@
                     var updated = (res.data.user && res.data.user.displayName) || value;
                     if (nameRow) nameRow.textContent = updated;
                     showEdit(false);
-                    if (statusEl) showStatus(statusEl, 'Display name updated.', true);
+                    showStatus(statusEl, 'Display name updated.', true);
                 } else {
-                    if (statusEl) showStatus(statusEl, (res.data && res.data.error) || 'Could not save.', false);
+                    showStatus(statusEl, (res.data && res.data.error) || 'Could not save.', false);
                 }
             }).catch(function () {
-                if (statusEl) showStatus(statusEl, 'Could not reach the server.', false);
+                showStatus(statusEl, 'Could not reach the server.', false);
             });
         });
     }
@@ -90,12 +91,12 @@
             }).then(function (res) {
                 if (res.status === 200 && res.data && res.data.ok) {
                     passwordForm.reset();
-                    if (passwordStatus) showStatus(passwordStatus, res.data.message || 'Password updated.', true);
+                    showStatus(passwordStatus, res.data.message || 'Password updated.', true);
                 } else {
-                    if (passwordStatus) showStatus(passwordStatus, (res.data && res.data.error) || 'Could not change your password.', false);
+                    showStatus(passwordStatus, (res.data && res.data.error) || 'Could not change your password.', false);
                 }
             }).catch(function () {
-                if (passwordStatus) showStatus(passwordStatus, 'Could not reach the server.', false);
+                showStatus(passwordStatus, 'Could not reach the server.', false);
             });
         });
     }
@@ -106,14 +107,201 @@
         resendBtn.addEventListener('click', function () {
             resendBtn.disabled = true;
             post('/api/account/email/resend', {}).then(function (res) {
-                if (statusEl) showStatus(statusEl, res.data && res.data.ok ? 'Verification email sent.' : ((res.data && res.data.error) || 'Could not resend.'), !!(res.data && res.data.ok));
+                showStatus(statusEl, res.data && res.data.ok ? 'Verification email sent.' : ((res.data && res.data.error) || 'Could not resend.'), !!(res.data && res.data.ok));
                 resendBtn.disabled = false;
             }).catch(function () {
-                if (statusEl) showStatus(statusEl, 'Could not reach the server.', false);
+                showStatus(statusEl, 'Could not reach the server.', false);
                 resendBtn.disabled = false;
             });
         });
     }
+
+    // ---- email alerts toggle --------------------------------------------------
+    var emailToggle = document.getElementById('email-alerts-toggle');
+    if (emailToggle) {
+        emailToggle.addEventListener('change', function () {
+            var enabled = emailToggle.checked ? 1 : 0;
+            post('/api/notifications/email/toggle', { enabled: enabled }).then(function (res) {
+                if (!(res.status === 200 && res.data && res.data.ok)) {
+                    emailToggle.checked = !emailToggle.checked; // revert
+                    showStatus(statusEl, (res.data && res.data.error) || 'Could not update your preferences.', false);
+                }
+            }).catch(function () {
+                emailToggle.checked = !emailToggle.checked;
+                showStatus(statusEl, 'Could not reach the server.', false);
+            });
+        });
+    }
+
+    // ---- browser push ------------------------------------------------------------
+    var pushSubscribe = document.getElementById('push-subscribe');
+    var pushUnsubscribe = document.getElementById('push-unsubscribe');
+    var pushState = document.getElementById('push-state');
+    var vapidPublic = root.getAttribute('data-vapid-public') || '';
+    var pushEnabledNow = root.getAttribute('data-push-enabled') === '1';
+
+    function urlBase64ToUint8Array(base64String) {
+        var padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        var raw = atob(base64);
+        var output = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; ++i) output[i] = raw.charCodeAt(i);
+        return output;
+    }
+
+    function refreshPushUi(on) {
+        pushEnabledNow = on;
+        if (pushSubscribe) pushSubscribe.hidden = on;
+        if (pushUnsubscribe) pushUnsubscribe.hidden = !on;
+        if (pushState) pushState.textContent = on ? 'On for this browser.' : 'Off. Enable to get alerts here.';
+    }
+
+    function applyPushSubscription(sub, subscribing) {
+        var payload = sub ? {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.toJSON().keys.p256dh, auth: sub.toJSON().keys.auth }
+        } : null;
+        return post(subscribing ? '/api/notifications/push/subscribe' : '/api/notifications/push/unsubscribe', payload)
+            .then(function (res) {
+                if (!(res.status === 200 && res.data && res.data.ok)) {
+                    throw new Error((res.data && res.data.error) || 'Push update failed.');
+                }
+                return res;
+            });
+    }
+
+    function subscribePush() {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !vapidPublic) {
+            if (pushState) pushState.textContent = "Push isn't available in this connection.";
+            return;
+        }
+        pushSubscribe.disabled = true;
+        navigator.serviceWorker.register('/sw.js').then(function (reg) {
+            return reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: urlBase64ToUint8Array(vapidPublic)
+            }).then(function (sub) {
+                return applyPushSubscription(sub, true).then(function () {
+                    refreshPushUi(true);
+                    showStatus(statusEl, 'Push notifications enabled.', true);
+                });
+            });
+        }).catch(function () {
+            if (pushState) pushState.textContent = 'Push is blocked or unavailable.';
+            showStatus(statusEl, 'Could not enable push notifications.', false);
+        }).finally(function () {
+            pushSubscribe.disabled = false;
+        });
+    }
+
+    function unsubscribePush() {
+        pushUnsubscribe.disabled = true;
+        navigator.serviceWorker.getRegistration('/').then(function (reg) {
+            if (!reg) return null;
+            return reg.pushManager.getSubscription().then(function (sub) {
+                if (!sub) return null;
+                var endpoint = sub.endpoint;
+                return sub.unsubscribe().then(function () {
+                    return applyPushSubscription({ endpoint: endpoint }, false);
+                });
+            });
+        }).then(function () {
+            refreshPushUi(false);
+            showStatus(statusEl, 'Push notifications disabled.', true);
+        }).catch(function () {
+            showStatus(statusEl, 'Could not disable push notifications.', false);
+        }).finally(function () {
+            pushUnsubscribe.disabled = false;
+        });
+    }
+
+    if (pushSubscribe) pushSubscribe.addEventListener('click', subscribePush);
+    if (pushUnsubscribe) pushUnsubscribe.addEventListener('click', unsubscribePush);
+    refreshPushUi(pushEnabledNow);
+
+    // ---- test notification --------------------------------------------------------
+    var testBtn = document.getElementById('test-notification');
+    if (testBtn) {
+        testBtn.addEventListener('click', function () {
+            testBtn.disabled = true;
+            post('/api/notifications/test', {}).then(function (res) {
+                var data = res.data || {};
+                if (data.ok) {
+                    var bits = [];
+                    if (data.pushSent) bits.push('push sent');
+                    if (data.emailSent) bits.push('email sent');
+                    if (data.detail && data.detail.length) bits = bits.concat(data.detail.map(function (d) { return d.toLowerCase(); }));
+                    showStatus(statusEl, (bits.length ? 'Test ' + bits.join(', ') + '.' : 'Nothing to send yet.'), bits.length > 0);
+                } else {
+                    showStatus(statusEl, (data.error) || 'Test failed.', false);
+                }
+                testBtn.disabled = false;
+            }).catch(function () {
+                showStatus(statusEl, 'Could not reach the server.', false);
+                testBtn.disabled = false;
+            });
+        });
+    }
+
+    // ---- follows ---------------------------------------------------------------------
+    var followAdd = document.getElementById('follow-add');
+    var followStatus = document.getElementById('follow-status');
+    if (followAdd) {
+        followAdd.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var input = document.getElementById('follow-input');
+            var streamer = input ? input.value.trim() : '';
+            if (!streamer) return;
+            post('/api/account/follows/add', { streamer: streamer }).then(function (res) {
+                if (res.status === 200 && res.data && res.data.ok) {
+                    window.location.reload();
+                } else {
+                    showStatus(followStatus, (res.data && res.data.error) || 'Could not follow that streamer.', false);
+                }
+            }).catch(function () {
+                showStatus(followStatus, 'Could not reach the server.', false);
+            });
+        });
+    }
+
+    document.querySelectorAll('.follow-remove').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var row = btn.closest('.follow-row');
+            var streamer = row ? row.getAttribute('data-streamer') : '';
+            if (!streamer || !window.confirm('Unfollow ' + streamer + "? You won't get their live alerts.")) return;
+            post('/api/account/follows/remove', { streamer: streamer }).then(function (res) {
+                if (res.status === 200 && res.data && res.data.ok) window.location.reload();
+                else showStatus(statusEl, (res.data && res.data.error) || 'Could not unfollow.', false);
+            }).catch(function () {
+                showStatus(statusEl, 'Could not reach the server.', false);
+            });
+        });
+    });
+
+    document.querySelectorAll('.follow-row input[type="checkbox"]').forEach(function (box) {
+        box.addEventListener('change', function () {
+            var row = box.closest('.follow-row');
+            var streamer = row ? row.getAttribute('data-streamer') : '';
+            if (!streamer) return;
+            var twitch = row.querySelector('.follow-twitch');
+            var youtube = row.querySelector('.follow-youtube');
+            var body = {};
+            if (box.classList.contains('follow-twitch')) body.notifyTwitch = box.checked ? 1 : 0;
+            if (box.classList.contains('follow-youtube')) body.notifyYoutube = box.checked ? 1 : 0;
+            post('/api/account/follows/' + encodeURIComponent(streamer) + '/settings', body).then(function (res) {
+                if (!(res.status === 200 && res.data && res.data.ok)) {
+                    // Revert both to the server-side truth is overkill; revert the one changed.
+                    box.checked = !box.checked;
+                    showStatus(statusEl, 'Could not update that toggle.', false);
+                }
+                void twitch;
+                void youtube;
+            }).catch(function () {
+                box.checked = !box.checked;
+                showStatus(statusEl, 'Could not reach the server.', false);
+            });
+        });
+    });
 
     // ---- destructive confirmations (e.g. disconnecting a sign-in method) ------
     document.querySelectorAll('form[data-confirm]').forEach(function (form) {

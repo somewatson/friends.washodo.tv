@@ -39,7 +39,12 @@ function buildApp() {
     app.use(express.json());
     app.use(sessionMiddleware(auth));
     app.use(createAuthRouter({ auth }));
-    app.use(createAccountRouter({ auth }));
+    app.use(createAccountRouter({
+        auth,
+        userRepo: repo,
+        getTrackedStreamers: async () => [],
+        getVapidPublicKey: () => '',
+    }));
     return app;
 }
 

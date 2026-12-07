@@ -23,6 +23,7 @@ export class YouTubeNotificationService {
     private mattermostNotifier: MattermostNotifier;
     private twitchChatClient: any;
     private feedRepo: any;
+    private notificationDispatch: any;
 
     /** Safety cap: if more channels have news than this, the rest roll over to the next digest. */
     private static DIGEST_ITEM_CAP = 60;
@@ -32,13 +33,15 @@ export class YouTubeNotificationService {
         discordNotifier: DiscordNotifier,
         mattermostNotifier: MattermostNotifier,
         twitchChatClient?: any,
-        feedRepo?: any
+        feedRepo?: any,
+        notificationDispatch?: any
     ) {
         this.ytRepo = ytRepo;
         this.discordNotifier = discordNotifier;
         this.mattermostNotifier = mattermostNotifier;
         this.twitchChatClient = twitchChatClient;
         this.feedRepo = feedRepo;
+        this.notificationDispatch = notificationDispatch;
         this.ytClient = new YouTubeClient();
     }
 
@@ -242,6 +245,19 @@ export class YouTubeNotificationService {
         // Echo YouTube lives to the streamer's Twitch chat (if connected).
         if (video.isLive && this.twitchChatClient?.sendMessage) {
             tasks.push(this.twitchChatClient.sendMessage(channel.streamer_id, `🔴 ${video.title} — ${video.url}`));
+        }
+
+        // Fan out live alerts to the users who follow this channel. Isolated:
+        // a subscriber failure must never fail the YouTube scan.
+        if (video.isLive && this.notificationDispatch?.dispatch) {
+            tasks.push(Promise.resolve(this.notificationDispatch.dispatch({
+                type: 'youtube_live',
+                streamerUsername: String(channel.streamer_id || '').toLowerCase(),
+                eventKey: String(video.videoId || ''),
+                channelName: String(channel.channel_name || channel.streamer_id || 'channel'),
+                title: String(video.title || ''),
+                url: String(video.url || ''),
+            })).catch((err: any) => Logger.warn('NOTIFY_USERS', `YouTube live fan-out failed | Context: ${err?.message}`)));
         }
 
         await Promise.allSettled(tasks);

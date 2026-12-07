@@ -64,7 +64,12 @@ function buildApp(gateway: OAuthGateway) {
     app.use(express.json());
     app.use(sessionMiddleware(auth));
     app.use(createAuthRouter({ auth }));
-    app.use(createAccountRouter({ auth }));
+    app.use(createAccountRouter({
+        auth,
+        userRepo: repo,
+        getTrackedStreamers: async () => [],
+        getVapidPublicKey: () => '',
+    }));
     app.use(createOAuthRouter({ auth }));
     return app;
 }

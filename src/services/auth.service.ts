@@ -56,6 +56,9 @@ export class AuthService {
         const passwordHash = await hashPassword(password.data);
         const row = await this.userRepo.createUser({ email: email.data, passwordHash, displayName });
         const user = toPublicUser(row);
+        // The email alert channel exists from day one; it only *delivers* once
+        // the address is verified (isEmailChannelActive requires verified_at).
+        this.userRepo.upsertEmailChannel(user.id, user.email, false);
 
         let verificationEmailSent = false;
         try {
@@ -108,7 +111,10 @@ export class AuthService {
         if (!password.success) throw new AuthError('Password must be 8–128 characters.');
         const userId = this.userRepo.getUserIdByToken(hashToken(token), 'password_reset');
         if (userId === undefined) throw new AuthError('This reset link is invalid or has expired.');
+        const row = this.userRepo.getUserById(userId);
+        if (!row) throw new AuthError('This reset link is invalid or has expired.');
         await this.userRepo.updateUser(userId, { passwordHash: await hashPassword(password.data), emailVerified: true });
+        this.userRepo.upsertEmailChannel(row.id, row.email, true);
         this.userRepo.markTokenUsed(hashToken(token));
         this.userRepo.deleteUserSessions(userId);
         const user = this.userRepo.getPublicUserById(userId);
@@ -119,7 +125,10 @@ export class AuthService {
     async verifyEmail(token: string): Promise<PublicUser> {
         const userId = this.userRepo.getUserIdByToken(hashToken(token), 'email_verification');
         if (userId === undefined) throw new AuthError('This verification link is invalid or has expired.');
+        const row = this.userRepo.getUserById(userId);
+        if (!row) throw new AuthError('This verification link is invalid or has expired.');
         await this.userRepo.updateUser(userId, { emailVerified: true });
+        this.userRepo.upsertEmailChannel(row.id, row.email, true);
         this.userRepo.markTokenUsed(hashToken(token));
         const user = this.userRepo.getPublicUserById(userId);
         if (!user) throw new AuthError('This verification link is invalid or has expired.');
@@ -199,6 +208,7 @@ export class AuthService {
                     throw new AuthError(`An account with this email already exists. Sign in and connect ${this.oauthLabel(provider)} from your account page instead.`);
                 }
                 this.userRepo.createOAuthIdentity(match.id, { ...this.identityFromProfile(profile) });
+                this.userRepo.upsertEmailChannel(match.id, match.email, true);
                 const user = toPublicUser(match);
                 const session = await this.userRepo.createSession(user.id, {});
                 return { token: session.token, user, created: false, linked: true };
@@ -209,6 +219,9 @@ export class AuthService {
         // synthetic fallback covers providers that returned none at all.
         const email = profile.email || `${profile.provider}-${profile.providerUserId}@oauth.local`;
         const row = await this.userRepo.createUser({ email, passwordHash: null, displayName: profile.displayName });
+        if (profile.email) {
+            this.userRepo.upsertEmailChannel(row.id, profile.email, Boolean(profile.emailVerified));
+        }
         if (profile.emailVerified && profile.email) {
             await this.userRepo.updateUser(row.id, { emailVerified: true });
         }

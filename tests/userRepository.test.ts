@@ -20,6 +20,11 @@ afterAll(() => {
 
 beforeEach(async () => {
     const cleaner = new DatabaseSync(tmpPath);
+    cleaner.exec('DELETE FROM user_notification_log');
+    cleaner.exec('DELETE FROM push_subscriptions');
+    cleaner.exec('DELETE FROM notification_channels');
+    cleaner.exec('DELETE FROM user_follows');
+    cleaner.exec('DELETE FROM user_oauth_identities');
     cleaner.exec('DELETE FROM auth_tokens');
     cleaner.exec('DELETE FROM user_sessions');
     cleaner.exec('DELETE FROM users');
@@ -138,5 +143,78 @@ describe('auth tokens (verify / reset one-time links)', () => {
 
         expect(repo.getUserIdByToken(hash, 'password_reset')).toBeUndefined();
         expect(repo.deleteExpiredTokens()).toBeGreaterThan(0);
+    });
+});
+
+describe('notification channels (email)', () => {
+    it('is inactive until verified, then toggleable', async () => {
+        const u = await repo.createUser({ email: 'nc@example.com', passwordHash: 'x', displayName: 'N' });
+        repo.upsertEmailChannel(u.id, 'nc@example.com', false);
+        expect(repo.isEmailChannelActive(u.id)).toBe(false);
+
+        repo.upsertEmailChannel(u.id, 'nc@example.com', true);
+        expect(repo.isEmailChannelActive(u.id)).toBe(true);
+
+        repo.setEmailChannelActive(u.id, false);
+        expect(repo.isEmailChannelActive(u.id)).toBe(false);
+    });
+});
+
+describe('push subscriptions', () => {
+    it('adds, updates, lists, removes and prunes subscriptions', async () => {
+        const u = await repo.createUser({ email: 'p@example.com', passwordHash: 'x', displayName: 'P' });
+        repo.addPushSubscription(u.id, { endpoint: 'https://push.example/1', p256dh: 'pk1', auth: 'ak1' });
+        repo.addPushSubscription(u.id, { endpoint: 'https://push.example/2', p256dh: 'pk2', auth: 'ak2' });
+        expect(repo.countPushSubscriptions(u.id)).toBe(2);
+        expect(repo.getPushSubscriptionsForUser(u.id)).toHaveLength(2);
+
+        // Re-subscribing the same endpoint is an update, not a new row.
+        repo.addPushSubscription(u.id, { endpoint: 'https://push.example/1', p256dh: 'new', auth: 'new' });
+        expect(repo.countPushSubscriptions(u.id)).toBe(2);
+
+        expect(repo.removePushSubscription('https://push.example/1')).toBe(true);
+        expect(repo.countPushSubscriptions(u.id)).toBe(1);
+
+        // Prune drops only stale subscriptions.
+        const db = new DatabaseSync(tmpPath);
+        db.prepare('UPDATE push_subscriptions SET last_active_at = ?').run(new Date(Date.now() - 400 * 86400000).toISOString());
+        db.close();
+        expect(repo.pruneInactivePushSubscriptions(180)).toBeGreaterThan(0);
+        expect(repo.countPushSubscriptions(u.id)).toBe(0);
+    });
+});
+
+describe('follows', () => {
+    it('adds (lowercased), respects per-platform flags, and toggles them', async () => {
+        const u = await repo.createUser({ email: 'f@example.com', passwordHash: 'x', displayName: 'F' });
+        repo.addFollow(u.id, 'Shodesu', {});
+        expect(repo.hasFollow(u.id, 'shodesu')).toBe(true);
+        expect(repo.hasFollow(u.id, 'SHODESU')).toBe(true);
+
+        const mine = repo.getFollowsForUser(u.id);
+        expect(mine).toHaveLength(1);
+        expect(mine[0].streamer).toBe('shodesu');
+        expect(mine[0].notifyTwitch).toBe(true);
+
+        expect(repo.getFollowsForStreamer('shodesu')).toEqual([{ user_id: u.id, notifyTwitch: true, notifyYoutube: true }]);
+
+        repo.updateFollowFlags(u.id, 'shodesu', { notifyTwitch: false });
+        expect(repo.getFollowsForStreamer('shodesu')[0].notifyTwitch).toBe(false);
+
+        // youtube_live deliveries key off notify_youtube.
+        repo.updateFollowFlags(u.id, 'shodesu', { notifyYoutube: false });
+        expect(repo.getFollowsForStreamer('shodesu')[0].notifyYoutube).toBe(false);
+
+        expect(repo.removeFollow(u.id, 'shodesu')).toBe(true);
+        expect(repo.hasFollow(u.id, 'shodesu')).toBe(false);
+    });
+});
+
+describe('user notification dedup', () => {
+    it('records once per (user, event, channel)', async () => {
+        const u = await repo.createUser({ email: 'd@example.com', passwordHash: 'x', displayName: 'D' });
+        expect(repo.recordUserNotification(u.id, 'twitch_live', 'stream-1', 'browser_push')).toBe(true);
+        expect(repo.recordUserNotification(u.id, 'twitch_live', 'stream-1', 'browser_push')).toBe(false);
+        expect(repo.recordUserNotification(u.id, 'twitch_live', 'stream-1', 'email')).toBe(true);
     });
 });

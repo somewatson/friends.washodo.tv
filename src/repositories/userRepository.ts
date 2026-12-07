@@ -131,6 +131,57 @@ export class UserRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_user_oauth_user ON user_oauth_identities (user_id)');
+
+        // Notification delivery. The email channel row gates live-alert emails;
+        // browser push is enabled by the mere presence of push_subscriptions.
+        // `mobile_push` rows keep the channel model future-proof for the app.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS notification_channels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                channel_type TEXT NOT NULL,
+                identifier TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                verified_at TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE (user_id, channel_type, identifier)
+            )
+        `);
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                endpoint TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent TEXT,
+                created_at TEXT NOT NULL,
+                last_active_at TEXT
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)');
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS user_follows (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                streamer_username TEXT NOT NULL,
+                notify_twitch INTEGER NOT NULL DEFAULT 1,
+                notify_youtube INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, streamer_username)
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_user_follows_streamer ON user_follows (streamer_username)');
+        // Per-user per-event dedup (mirrors notification_log for targets): a
+        // single go-live delivers at most once per user per channel.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS user_notification_log (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                event_type TEXT NOT NULL,
+                event_key TEXT NOT NULL,
+                channel_type TEXT NOT NULL,
+                sent_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, event_type, event_key, channel_type)
+            )
+        `);
     }
 
     private requireDb(): DatabaseSync {
@@ -320,6 +371,149 @@ export class UserRepository {
 
     deleteOAuthIdentity(userId: number, provider: string): boolean {
         const res = this.requireDb().prepare('DELETE FROM user_oauth_identities WHERE user_id = ? AND provider = ?').run(userId, provider);
+        return Number(res.changes) > 0;
+    }
+
+    // ----- notification channels -------------------------------------------------------
+
+    /** Create/refresh the user's email channel (verification sets verified_at). */
+    upsertEmailChannel(userId: number, email: string, verified: boolean, active = true): void {
+        const now = this.now();
+        this.requireDb().prepare(`
+            INSERT OR IGNORE INTO notification_channels (user_id, channel_type, identifier, is_active, verified_at, created_at)
+            VALUES (?, 'email', ?, ?, ?, ?)
+        `).run(userId, email, active ? 1 : 0, verified ? now : null, now);
+        if (verified) {
+            this.requireDb().prepare(`
+                UPDATE notification_channels SET verified_at = ?, is_active = 1 WHERE user_id = ? AND channel_type = 'email'
+            `).run(now, userId);
+        }
+    }
+
+    setEmailChannelActive(userId: number, active: boolean): boolean {
+        const res = this.requireDb().prepare(`
+            UPDATE notification_channels SET is_active = ? WHERE user_id = ? AND channel_type = 'email'
+        `).run(active ? 1 : 0, userId);
+        return Number(res.changes) > 0;
+    }
+
+    isEmailChannelActive(userId: number): boolean {
+        const row = this.requireDb().prepare(`
+            SELECT is_active, verified_at FROM notification_channels WHERE user_id = ? AND channel_type = 'email'
+        `).get(userId) as { is_active: number; verified_at: string | null } | undefined;
+        return Boolean(row && Number(row.is_active) === 1 && row.verified_at);
+    }
+
+    addPushSubscription(userId: number, sub: { endpoint: string; p256dh: string; auth: string; userAgent?: string }): boolean {
+        const now = this.now();
+        this.requireDb().prepare(`
+            INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, user_agent, created_at, last_active_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh,
+                auth = excluded.auth, last_active_at = excluded.last_active_at
+        `).run(sub.endpoint, userId, sub.p256dh, sub.auth, sub.userAgent || null, now, now);
+        return true;
+    }
+
+    removePushSubscription(endpoint: string): boolean {
+        const res = this.requireDb().prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+        return Number(res.changes) > 0;
+    }
+
+    getPushSubscriptionsForUser(userId: number): Array<{ endpoint: string; p256dh: string; auth: string }> {
+        const rows = this.requireDb().prepare(`
+            SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?
+        `).all(userId) as any[];
+        return (rows || []).map((r) => ({
+            endpoint: String(r.endpoint),
+            p256dh: String(r.p256dh),
+            auth: String(r.auth),
+        }));
+    }
+
+    countPushSubscriptions(userId: number): number {
+        const row = this.requireDb().prepare('SELECT COUNT(*) AS c FROM push_subscriptions WHERE user_id = ?').get(userId) as { c: number };
+        return Number(row?.c || 0);
+    }
+
+    pruneInactivePushSubscriptions(cutoffDays = 180): number {
+        const cutoff = new Date(Date.now() - cutoffDays * 24 * 3600 * 1000).toISOString();
+        const res = this.requireDb().prepare('DELETE FROM push_subscriptions WHERE last_active_at < ?').run(cutoff);
+        return Number(res.changes);
+    }
+
+    // ----- follows ---------------------------------------------------------------------
+
+    addFollow(userId: number, streamer: string, opts?: { notifyTwitch?: boolean; notifyYoutube?: boolean }): boolean {
+        const now = this.now();
+        const res = this.requireDb().prepare(`
+            INSERT OR IGNORE INTO user_follows (user_id, streamer_username, notify_twitch, notify_youtube, created_at)
+            VALUES (?, ?, ?, ?, ?)
+        `).run(
+            userId,
+            String(streamer || '').trim().toLowerCase(),
+            opts?.notifyTwitch === false ? 0 : 1,
+            opts?.notifyYoutube === false ? 0 : 1,
+            now,
+        );
+        return Number(res.changes) > 0;
+    }
+
+    removeFollow(userId: number, streamer: string): boolean {
+        const res = this.requireDb().prepare('DELETE FROM user_follows WHERE user_id = ? AND streamer_username = ?')
+            .run(userId, String(streamer || '').trim().toLowerCase());
+        return Number(res.changes) > 0;
+    }
+
+    hasFollow(userId: number, streamer: string): boolean {
+        const row = this.requireDb().prepare('SELECT 1 AS found FROM user_follows WHERE user_id = ? AND streamer_username = ?')
+            .get(userId, String(streamer || '').trim().toLowerCase()) as { found: number } | undefined;
+        return Boolean(row);
+    }
+
+    getFollowsForUser(userId: number): Array<{ streamer: string; notifyTwitch: boolean; notifyYoutube: boolean; createdAt: string }> {
+        const rows = this.requireDb().prepare(`
+            SELECT streamer_username, notify_twitch, notify_youtube, created_at FROM user_follows WHERE user_id = ?
+        `).all(userId) as any[];
+        return (rows || []).map((r) => ({
+            streamer: String(r.streamer_username),
+            notifyTwitch: Number(r.notify_twitch) === 1,
+            notifyYoutube: Number(r.notify_youtube) === 1,
+            createdAt: String(r.created_at),
+        }));
+    }
+
+    /** Every follower of a streamer, for the fan-out loop (lowercased match). */
+    getFollowsForStreamer(streamer: string): Array<{ user_id: number; notifyTwitch: boolean; notifyYoutube: boolean }> {
+        const rows = this.requireDb().prepare(`
+            SELECT user_id, notify_twitch, notify_youtube FROM user_follows WHERE streamer_username = ?
+        `).all(String(streamer || '').trim().toLowerCase()) as any[];
+        return (rows || []).map((r) => ({
+            user_id: Number(r.user_id),
+            notifyTwitch: Number(r.notify_twitch) === 1,
+            notifyYoutube: Number(r.notify_youtube) === 1,
+        }));
+    }
+
+    updateFollowFlags(userId: number, streamer: string, flags: { notifyTwitch?: boolean; notifyYoutube?: boolean }): boolean {
+        const sets: string[] = [];
+        const params: Array<string | number> = [];
+        if (flags.notifyTwitch !== undefined) { sets.push('notify_twitch = ?'); params.push(flags.notifyTwitch ? 1 : 0); }
+        if (flags.notifyYoutube !== undefined) { sets.push('notify_youtube = ?'); params.push(flags.notifyYoutube ? 1 : 0); }
+        if (!sets.length) return false;
+        params.push(userId, String(streamer || '').trim().toLowerCase());
+        const res = this.requireDb().prepare(`UPDATE user_follows SET ${sets.join(', ')} WHERE user_id = ? AND streamer_username = ?`).run(...params);
+        return Number(res.changes) > 0;
+    }
+
+    // ----- per-user notification dedup ---------------------------------------------------
+
+    /** Records a delivery. Returns true the FIRST time — later calls dedup to false. */
+    recordUserNotification(userId: number, eventType: string, eventKey: string, channelType: string): boolean {
+        const res = this.requireDb().prepare(`
+            INSERT OR IGNORE INTO user_notification_log (user_id, event_type, event_key, channel_type, sent_at)
+            VALUES (?, ?, ?, ?, ?)
+        `).run(userId, eventType, eventKey, channelType, this.now());
         return Number(res.changes) > 0;
     }
 }

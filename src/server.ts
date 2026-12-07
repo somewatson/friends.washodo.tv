@@ -23,8 +23,11 @@ import { JoinService } from './services/join.service';
 import { createAuthRouter } from './routes/auth.routes';
 import { createAccountRouter } from './routes/account.routes';
 import { createOAuthRouter } from './routes/oauth.routes';
+import { createNotificationRouter } from './routes/notification.routes';
 import { sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
+import { PushService } from './services/push.service';
+import { UserRepository } from './repositories/userRepository';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
 
 dotenv.config();
@@ -243,6 +246,7 @@ export class ApiServer {
                 '/reset-password',
                 '/api/auth',
                 '/api/account',
+                '/api/notifications',
             ];
 
             const isPublic = PUBLIC_ROUTES.includes(req.path) || 
@@ -411,10 +415,22 @@ export class ApiServer {
         // User accounts: sign-up / sign-in / verification / reset + the signed-in
         // account area (CSRF + session guarded inside the routers).
         const authService = (this.mainApp as any)?.authService as AuthService | undefined;
+        const pushService = (this.mainApp as any)?.pushService as PushService | undefined;
+        const userRepo = (this.mainApp as any)?.userRepo as UserRepository | undefined;
         if (authService) {
             this.app.use(createAuthRouter({ auth: authService }));
-            this.app.use(createAccountRouter({ auth: authService }));
             this.app.use(createOAuthRouter({ auth: authService }));
+            if (userRepo) {
+                this.app.use(createAccountRouter({
+                    auth: authService,
+                    userRepo,
+                    getTrackedStreamers: () => this.stateRepo.getStreamers(),
+                    getVapidPublicKey: () => pushService?.publicKey || '',
+                }));
+            }
+            if (userRepo && pushService) {
+                this.app.use(createNotificationRouter({ auth: authService, push: pushService, userRepo }));
+            }
         }
 
         this.app.get('/api/streamer/:username/profile', async (req, res) => {

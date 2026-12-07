@@ -81,6 +81,30 @@ export function passwordResetEmailHtml(displayName: string, url: string): string
     </div>`;
 }
 
+/** Live-alert mail — the email channel's body for followed go-lives/uploads. */
+export function liveAlertEmailHtml(event: { channelName: string; title: string; url: string; type: 'twitch_live' | 'youtube_live' }): string {    const platform = event.type === 'twitch_live' ? 'Twitch' : 'YouTube';
+    const accent = event.type === 'twitch_live' ? '#a970ff' : '#ff0000';
+    const headline = event.type === 'twitch_live' ? `🔴 ${escapeHtml(event.channelName)} is live on Twitch` : `🔴 ${escapeHtml(event.channelName)} is live on YouTube`;
+    const body = event.title ? escapeHtml(String(event.title)) : 'They just went live.';
+    return `
+    <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:520px;margin:0 auto;">
+      <h2 style="color:${accent};margin:0 0 8px;">${headline}</h2>
+      <p style="font-size:15px;">${body}</p>
+      <p style="margin:24px 0;"><a href="${escapeHtml(event.url)}" style="background:${accent};color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;">Watch on ${platform}</a></p>
+      <p style="color:#888;font-size:12px;">You're getting this because you follow ${escapeHtml(event.channelName)} and have live alerts on.</p>
+    </div>`;
+}
+
+/** "Notifications are working" test email (from the account page test button). */
+export function testEmailHtml(displayName: string): string {
+    return `
+    <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:520px;margin:0 auto;">
+      <h2 style="color:#a970ff;margin:0 0 12px;">Test notification ✅</h2>
+      <p>Hi ${escapeHtml(displayName || 'friend')}, this is a test email from Washodo Friends. Email alerts are working.</p>
+      <p style="color:#888;font-size:12px;">You'll get one like this when a streamer you follow goes live.</p>
+    </div>`;
+}
+
 function escapeHtml(value: string): string {
     return String(value)
         .replace(/&/g, '&amp;')

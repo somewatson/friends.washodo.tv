@@ -2,18 +2,26 @@ import { Router, Request, Response } from 'express';
 import { AuthError, AuthService, SESSION_COOKIE } from '../services/auth.service';
 import { csrfMiddleware, csrfTokenFor, requireUserApi, requireUserPage } from '../services/auth.middleware';
 import { OAuthProvider } from '../services/oauth.service';
+import { UserRepository } from '../repositories/userRepository';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 
 /**
- * The signed-in user's account area: profile, email verification state,
- * password management and connected sign-in methods. Session-guarded
+ * The signed-in user's account area: profile, email verification, password,
+ * sign-in methods, streamer follows and notification prefs. Session-guarded
  * (redirects to /login when signed out).
  */
-export function createAccountRouter(deps: { auth: AuthService }): Router {
-    const { auth } = deps;
+export function createAccountRouter(deps: {
+    auth: AuthService;
+    userRepo: UserRepository;
+    getTrackedStreamers: () => Promise<Array<{ username: string }>>;
+    getVapidPublicKey: () => string;
+}): Router {
+    const { auth, userRepo, getTrackedStreamers, getVapidPublicKey } = deps;
     const router = Router();
 
     const env = () => process.env.APP_ENV || 'development';
+
+    const trackedSet = async () => new Set((await getTrackedStreamers()).map((s) => String(s.username || '').toLowerCase()));
 
     // CSRF cookie on every request; validate on every POST.
     router.use(csrfMiddleware);
@@ -32,11 +40,12 @@ export function createAccountRouter(deps: { auth: AuthService }): Router {
                 avatarUrl: detail?.avatarUrl || '',
             };
         });
-        const flash = {
-            verified: req.query.verified === '1',
-            connected: req.query.connected === '1',
-            justSignedUp: req.query.justSignedUp === '1',
-        };
+
+        const [follows, trackedStreamers] = await Promise.all([
+            userRepo.getFollowsForUser(user.id),
+            getTrackedStreamers(),
+        ]);
+
         res.render('account', {
             env: env(),
             umamiWebsiteId: UMAMI_WEBSITE_ID,
@@ -45,8 +54,17 @@ export function createAccountRouter(deps: { auth: AuthService }): Router {
             activeNav: 'account',
             user,
             oauthConnections,
+            follows,
+            trackedStreamers,
+            pushEnabled: userRepo.countPushSubscriptions(user.id) > 0,
+            emailAlerts: userRepo.isEmailChannelActive(user.id),
+            vapidPublicKey: getVapidPublicKey(),
             csrf: csrfTokenFor(req),
-            flash,
+            flash: {
+                verified: req.query.verified === '1',
+                connected: req.query.connected === '1',
+                justSignedUp: req.query.justSignedUp === '1',
+            },
         });
     });
 
@@ -90,6 +108,38 @@ export function createAccountRouter(deps: { auth: AuthService }): Router {
         } catch (err) {
             res.status(400).json({ error: err instanceof AuthError ? err.message : 'Could not disconnect that sign-in method.' });
         }
+    });
+
+    // ----- follows ---------------------------------------------------------------
+
+    router.post('/api/account/follows/add', requireUserApi, async (req: Request, res: Response) => {
+        const streamer = String(req.body?.streamer || '').trim();
+        const low = streamer.toLowerCase();
+        if (!low || !(await trackedSet()).has(low)) {
+            return res.status(400).json({ error: 'That streamer is not on the network yet.' });
+        }
+        userRepo.addFollow((req as any).user.id, low);
+        res.json({ ok: true, streamer: low });
+    });
+
+    router.post('/api/account/follows/remove', requireUserApi, async (req: Request, res: Response) => {
+        const streamer = String(req.body?.streamer || '').trim();
+        if (!streamer) return res.status(400).json({ error: 'Missing streamer.' });
+        userRepo.removeFollow((req as any).user.id, streamer);
+        res.json({ ok: true });
+    });
+
+    router.post('/api/account/follows/:username/settings', requireUserApi, async (req: Request, res: Response) => {
+        const streamer = String(req.params.username || '').toLowerCase();
+        const body = (req.body || {}) as { notifyTwitch?: string | number; notifyYoutube?: string | number };
+        if (!streamer || !userRepo.hasFollow((req as any).user.id, streamer)) {
+            return res.status(404).json({ error: 'Not following that streamer.' });
+        }
+        const flags: { notifyTwitch?: boolean; notifyYoutube?: boolean } = {};
+        if (body.notifyTwitch !== undefined) flags.notifyTwitch = Number(body.notifyTwitch) === 1;
+        if (body.notifyYoutube !== undefined) flags.notifyYoutube = Number(body.notifyYoutube) === 1;
+        userRepo.updateFollowFlags((req as any).user.id, streamer, flags);
+        res.json({ ok: true });
     });
 
     return router;
