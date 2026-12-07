@@ -38,80 +38,75 @@
         this.following = true;
         this._bind();
         this.refresh();
-        setInterval((function (self) {
-            return function () { self._poll(); };
-        })(this), POLL_MS);
+        setInterval(() => { this._poll(); }, POLL_MS);
     }
 
     ChatFeed.prototype = {
-        channels: function () {
-            var list = (this.opts.getChannels ? this.opts.getChannels() : []) || [];
-            return list.map(function (c) { return String(c).toLowerCase(); }).filter(Boolean);
+        channels() {
+            const list = (this.opts.getChannels ? this.opts.getChannels() : []) || [];
+            return list.map((c) => String(c).toLowerCase()).filter(Boolean);
         },
-        filterText: function () {
+        filterText() {
             if (this.opts.filterEl) return String(this.opts.filterEl.value || '').trim().toLowerCase();
             return String(this.opts.getFilter ? this.opts.getFilter() : '').trim().toLowerCase();
         },
-        channelMeta: function (ch) {
+        channelMeta(ch) {
             return (this.opts.meta && this.opts.meta[ch]) || {};
         },
-        fetchList: function (chs, extra) {
+        fetchList(chs, extra) {
             return fetch(apiUrl(chs, extra || {}), { headers: { 'Accept': 'application/json' } })
-                .then(function (r) { if (!r.ok) throw new Error('bad status ' + r.status); return r.json(); });
+                .then((r) => { if (!r.ok) throw new Error('bad status ' + r.status); return r.json(); });
         },
-        ensure: function (ch) {
+        ensure(ch) {
             if (!this.cache[ch]) this.cache[ch] = new Map();
             return this.cache[ch];
         },
-        absorb: function (items) {
-            var self = this;
-            var n = 0;
-            (items || []).forEach(function (m) {
+        absorb(items) {
+            let n = 0;
+            (items || []).forEach((m) => {
                 if (!m || !m.channel) return;
-                var id = Number(m.id);
+                const id = Number(m.id);
                 if (!id) return;
-                self.ensure(String(m.channel).toLowerCase()).set(id, m);
-                if (id > self.globalMax) self.globalMax = id;
-                if (id < self.minRowId) self.minRowId = id;
+                this.ensure(String(m.channel).toLowerCase()).set(id, m);
+                if (id > this.globalMax) this.globalMax = id;
+                if (id < this.minRowId) this.minRowId = id;
                 n += 1;
             });
             return n;
         },
-        merged: function () {
-            var self = this;
-            var out = [];
-            this.channels().forEach(function (ch) {
-                var c = self.cache[ch];
-                if (c) c.forEach(function (m) { out.push(m); });
+        merged() {
+            const out = [];
+            this.channels().forEach((ch) => {
+                const c = this.cache[ch];
+                if (c) c.forEach((m) => out.push(m));
             });
-            out.sort(function (a, b) { return Number(a.id) - Number(b.id); });
-            var t = this.filterText();
+            out.sort((a, b) => Number(a.id) - Number(b.id));
+            const t = this.filterText();
             if (t) {
-                out = out.filter(function (m) {
-                    return String(m.message || '').toLowerCase().indexOf(t) !== -1 ||
-                        String(m.display_name || m.username || '').toLowerCase().indexOf(t) !== -1 ||
-                        String(m.channel || '').toLowerCase().indexOf(t) !== -1;
-                });
+                return out.filter((m) =>
+                    String(m.message || '').toLowerCase().indexOf(t) !== -1 ||
+                    String(m.display_name || m.username || '').toLowerCase().indexOf(t) !== -1 ||
+                    String(m.channel || '').toLowerCase().indexOf(t) !== -1);
             }
             return out;
         },
-        rowEl: function (m) {
-            var st = this.channelMeta(String(m.channel).toLowerCase());
-            var display = st.displayName || m.channel;
-            var row = document.createElement('div');
+        rowEl(m) {
+            const st = this.channelMeta(String(m.channel).toLowerCase());
+            const display = st.displayName || m.channel;
+            const row = document.createElement('div');
             row.className = 'chat-row';
 
-            var head = document.createElement('div');
+            const head = document.createElement('div');
             head.className = 'chat-row-head';
 
-            var avatar = document.createElement('span');
+            const avatar = document.createElement('span');
             avatar.className = 'chat-row-avatar';
             if (st.profilePic) {
-                var img = document.createElement('img');
+                const img = document.createElement('img');
                 img.src = st.profilePic;
                 img.alt = '';
                 img.loading = 'lazy';
-                img.addEventListener('error', function () {
+                img.addEventListener('error', () => {
                     img.style.display = 'none';
                     avatar.textContent = String((display || '?').charAt(0)).toUpperCase();
                 });
@@ -121,7 +116,7 @@
             }
             head.appendChild(avatar);
 
-            var ch = document.createElement('a');
+            const ch = document.createElement('a');
             ch.className = 'chat-row-channel';
             ch.href = 'https://twitch.tv/' + encodeURIComponent(m.channel);
             ch.target = '_blank';
@@ -129,29 +124,28 @@
             ch.textContent = '@' + display;
             head.appendChild(ch);
 
-            var user = document.createElement('span');
+            const user = document.createElement('span');
             user.className = 'chat-row-user';
             user.textContent = String(m.display_name || m.username || 'viewer');
             head.appendChild(user);
 
-            var time = document.createElement('span');
+            const time = document.createElement('span');
             time.className = 'chat-row-time';
             time.textContent = rel(m.tmi_sent_ts || (m.created_at ? new Date(m.created_at).getTime() : null)) || '';
             head.appendChild(time);
 
-            var body = document.createElement('div');
+            const body = document.createElement('div');
             body.className = 'chat-row-body';
             body.textContent = String(m.message || '');
             row.appendChild(head);
             row.appendChild(body);
             return row;
         },
-        render: function (forceFollow, preserveOlder) {
-            var before = this.el.scrollHeight;
-            var rows = this.merged();
-            var self = this;
+        render(forceFollow, preserveOlder) {
+            const before = this.el.scrollHeight;
+            const rows = this.merged();
             this.el.innerHTML = '';
-            rows.forEach(function (m) { self.el.appendChild(self.rowEl(m)); });
+            rows.forEach((m) => this.el.appendChild(this.rowEl(m)));
             if (this.opts.emptyEl) this.opts.emptyEl.hidden = rows.length > 0;
             if (this.opts.countEl) this.opts.countEl.textContent = rows.length + ' message(s)';
             if (this.opts.loadMoreEl) this.opts.loadMoreEl.disabled = !Number.isFinite(this.minRowId);
@@ -163,71 +157,65 @@
             }
         },
         /** Re-render + backfill any selected channel whose cache is empty. */
-        refresh: function () {
-            var self = this;
-            var toLoad = this.channels().filter(function (ch) {
-                return !self.cache[ch] || !self.cache[ch].size;
-            });
+        refresh() {
+            const toLoad = this.channels().filter((ch) =>
+                !this.cache[ch] || !this.cache[ch].size);
             if (!toLoad.length) {
                 this.render(true);
                 return;
             }
-            var jobs = toLoad.map(function (ch) {
-                return self.fetchList([ch], { limit: LIMIT }).then(function (data) { self.absorb(data.items); });
-            });
-            Promise.all(jobs).then(function () { self.render(true); }).catch(function () { self.render(true); });
+            const jobs = toLoad.map((ch) =>
+                this.fetchList([ch], { limit: LIMIT }).then((data) => this.absorb(data.items)));
+            Promise.all(jobs).then(() => this.render(true)).catch(() => this.render(true));
         },
-        loadOlder: function () {
-            var self = this;
-            var chs = this.channels();
+        loadOlder() {
+            const chs = this.channels();
             if (!chs.length || !Number.isFinite(this.minRowId)) return;
             this.fetchList(chs, { limit: LIMIT, before: this.minRowId - 1 })
-                .then(function (data) {
+                .then((data) => {
                     if (data.items && data.items.length) {
-                        self.absorb(data.items);
-                        self.render(false, true);
-                    } else if (self.opts.loadMoreEl) {
-                        self.opts.loadMoreEl.disabled = true;
+                        this.absorb(data.items);
+                        this.render(false, true);
+                    } else if (this.opts.loadMoreEl) {
+                        this.opts.loadMoreEl.disabled = true;
                     }
                 })
-                .catch(function () { /* transient */ });
+                .catch(() => { /* transient */ });
         },
-        setPaused: function (p) {
+        setPaused(p) {
             this.paused = !!p;
             if (this.opts.onPauseChange) this.opts.onPauseChange(this.paused);
         },
-        isPaused: function () { return this.paused; },
-        _poll: function () {
-            var self = this;
+        isPaused() { return this.paused; },
+        _poll() {
             if (this.paused || document.hidden || !this.channels().length) return;
             this.fetchList(this.channels(), { limit: LIMIT, after: this.globalMax })
-                .then(function (data) {
+                .then((data) => {
                     if (data.items && data.items.length) {
-                        self.absorb(data.items);
-                        self.render(false);
-                        if (self.opts.onNew) self.opts.onNew();
+                        this.absorb(data.items);
+                        this.render(false);
+                        if (this.opts.onNew) this.opts.onNew();
                     }
                 })
-                .catch(function () { /* next poll retries */ });
+                .catch(() => { /* next poll retries */ });
         },
-        _bind: function () {
-            var self = this;
-            this.el.addEventListener('scroll', function () {
-                self.following = self.el.scrollHeight - self.el.scrollTop - self.el.clientHeight < 60;
+        _bind() {
+            this.el.addEventListener('scroll', () => {
+                this.following = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 60;
             });
             if (this.opts.filterEl) {
-                this.opts.filterEl.addEventListener('input', function () { self.render(true); });
+                this.opts.filterEl.addEventListener('input', () => this.render(true));
             }
             if (this.opts.loadMoreEl) {
-                this.opts.loadMoreEl.addEventListener('click', function () { self.loadOlder(); });
+                this.opts.loadMoreEl.addEventListener('click', () => this.loadOlder());
             }
             if (this.opts.pauseToggleEl) {
-                this.opts.pauseToggleEl.addEventListener('click', function () { self.setPaused(!self.paused); });
+                this.opts.pauseToggleEl.addEventListener('click', () => this.setPaused(!this.paused));
             }
         },
     };
 
     window.ChatFeed = {
-        mount: function (opts) { return new ChatFeed(opts.feedEl, opts); },
+        mount(opts) { return new ChatFeed(opts.feedEl, opts); },
     };
 })();

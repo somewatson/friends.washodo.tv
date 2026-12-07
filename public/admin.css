@@ -1294,3 +1294,74 @@ a.btn-icon {
 .adm-chiprow-actions a:hover {
     text-decoration: underline;
 }
+
+/* Shared ChatFeed row styles (admin page uses these since it doesn't load the
+   public style sheet — mirrors /chat so both pages look identical). */
+
+.chat-row {
+    padding: 7px 2px;
+    border-bottom: 1px solid var(--border-color, #e4e2dd);
+    font-size: 0.9rem;
+}
+
+.chat-row:last-child {
+    border-bottom: 0;
+}
+
+.chat-row-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.chat-row-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    overflow: hidden;
+    flex: none;
+    background: #e4e2dd;
+    color: #444748;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+.chat-row-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.chat-row-channel {
+    color: var(--accent-color, #b60076);
+    font-weight: 700;
+    text-decoration: none;
+    font-size: 0.85rem;
+}
+
+.chat-row-channel:hover {
+    text-decoration: underline;
+}
+
+.chat-row-user {
+    font-weight: 600;
+    color: var(--text-color, #1b1c19);
+    font-size: 0.85rem;
+}
+
+.chat-row-time {
+    margin-left: auto;
+    color: var(--faint-color, #9ca3af);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.chat-row-body {
+    margin-top: 2px;
+    color: #374151;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

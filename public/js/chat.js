@@ -1,41 +1,46 @@
-/* Combined Chat — one live feed of captured messages from every selected
-   Washodo friend chat, in our own UI.
-   - URL (?channels=) is the source of truth; a cookie (wardo_chat, 400 days,
-     works logged-in or out) restores the last selection.
-   - Selection changes NEVER wipe loaded history: per-channel caches absorb
-     backfill + live polls and rows are merged/sorted on render.
-   - One poll (every 7s) fetches only messages newer than the highest seen
-     rowid, across all selected channels.
-   - "Live Twitch embeds" (official widgets, for typing) are a collapsed,
-     on-demand section. */
+/* Combined Chat (public) — shell around the shared ChatFeed component.
+   Owns the page's concerns: streamer picker, ?channels= URL + wardo_chat
+   cookie, "Live Twitch embeds" section, copy/clear. All feed behaviour (cache,
+   merge, newest-at-bottom, 7s poll, filter, scroll) lives in chat-feed.js. */
 (function () {
     'use strict';
-
     var CHAT_COOKIE = 'wardo_chat';
     var CHAT_COOKIE_DAYS = 400;
-    var POLL_MS = 7000;
-    var BACKFILL_LIMIT = 100;
     var data = window.CHAT_DATA || {};
     var MAX = Number(data.maxChats) || 12;
     var streamers = Array.isArray(data.streamers) ? data.streamers : [];
     var streamerSet = {};
-    streamers.forEach(function (s) { streamerSet[String(s.username).toLowerCase()] = s; });
+    streamers.forEach(function (s) {
+        var u = String(s.username).toLowerCase();
+        streamerSet[u] = { displayName: String(s.displayName || u), profilePic: String(s.profilePic || '') };
+    });
 
-    // ---- DOM refs -----------------------------------------------------------
     var picker = document.querySelector('[data-chat-picker]');
     var searchFriends = document.querySelector('[data-chat-search]');
     var counter = document.querySelector('[data-chat-counter]');
     var copyBtn = document.querySelector('[data-chat-copy]');
     var copyStatus = document.querySelector('[data-chat-copy-status]');
     var clearBtn = document.querySelector('[data-chat-clear]');
-    var feed = document.querySelector('[data-chat-feed]');
-    var emptyState = document.querySelector('[data-chat-empty]');
-    var feedSearch = document.querySelector('[data-feed-search]');
-    var livePulse = document.querySelector('[data-live-pulse]');
     var embeds = document.querySelector('.chat-embeds');
     var embedsList = document.querySelector('[data-embeds-list]');
+    var livePulse = document.querySelector('[data-live-pulse]');
 
-    // ---- helpers ------------------------------------------------------------
+    var selected = [];
+    var selSet = {};
+
+    var feed = window.ChatFeed.mount({
+        feedEl: document.querySelector('[data-chat-feed]'),
+        emptyEl: document.querySelector('[data-chat-empty]'),
+        filterEl: document.querySelector('[data-feed-search]'),
+        getChannels: function () { return selected.slice(); },
+        meta: streamerSet,
+        onNew: function () {
+            if (!livePulse) return;
+            livePulse.hidden = false;
+            setTimeout(function () { livePulse.hidden = true; }, 2500);
+        },
+    });
+
     function readCookie(name) {
         try {
             var m = document.cookie.match('(?:^|;\\s*)' + name + '=([^;]*)');
@@ -67,157 +72,6 @@
         return out;
     }
 
-    function relativeTime(ts) {
-        if (!ts) return '';
-        var diff = Date.now() - Number(ts);
-        var mins = Math.floor(diff / 60000);
-        if (mins < 1) return 'just now';
-        if (mins < 60) return mins + 'm ago';
-        var hrs = Math.floor(mins / 60);
-        if (hrs < 24) return hrs + 'h ago';
-        return Math.floor(hrs / 24) + 'd ago';
-    }
-
-    function apiUrl(channels, opts) {
-        var q = new URLSearchParams();
-        q.set('channels', channels.join(','));
-        q.set('limit', String(opts.limit || BACKFILL_LIMIT));
-        if (opts.after) q.set('after', String(opts.after));
-        if (opts.q) q.set('q', opts.q);
-        return '/api/chat/messages?' + q.toString();
-    }
-
-    function fetchMessages(channels, opts) {
-        return fetch(apiUrl(channels, opts), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) { if (!r.ok) throw new Error('bad status ' + r.status); return r.json(); });
-    }
-
-    // ---- state ---------------------------------------------------------------
-    // cache[channel] = { msg: Map(rowid -> message), maxRowId }
-    var cache = {};
-    var selected = [];      // ordered lowercase logins
-    var selSet = {};
-    var filterText = '';
-    var following = true;   // auto-scroll to newest
-
-    function ensureCache(ch) {
-        if (!cache[ch]) cache[ch] = { msg: new Map(), maxRowId: 0 };
-        return cache[ch];
-    }
-
-    function absorbItems(items) {
-        var count = 0;
-        (items || []).forEach(function (m) {
-            if (!m || !m.channel) return;
-            var c = ensureCache(String(m.channel).toLowerCase());
-            var rowid = Number(m.id);
-            if (!rowid) return;
-            c.msg.set(rowid, m);
-            if (rowid > c.maxRowId) c.maxRowId = rowid;
-            count += 1;
-        });
-        return count;
-    }
-
-    function globalMaxRowId() {
-        var gm = 0;
-        selected.forEach(function (ch) {
-            var c = cache[ch];
-            if (c && c.maxRowId > gm) gm = c.maxRowId;
-        });
-        return gm;
-    }
-
-    function mergedRows() {
-        var out = [];
-        selected.forEach(function (ch) {
-            var c = cache[ch];
-            if (!c) return;
-            c.msg.forEach(function (m) { out.push(m); });
-        });
-        out.sort(function (a, b) { return Number(a.id) - Number(b.id); });
-        var t = filterText.toLowerCase();
-        if (t) {
-            out = out.filter(function (m) {
-                return String(m.message || '').toLowerCase().indexOf(t) !== -1 ||
-                    String(m.display_name || m.username || '').toLowerCase().indexOf(t) !== -1 ||
-                    String(m.channel || '').toLowerCase().indexOf(t) !== -1;
-            });
-        }
-        return out;
-    }
-
-    // ---- feed rendering ------------------------------------------------------
-    function rowEl(m) {
-        var st = streamerSet[String(m.channel).toLowerCase()] || {};
-        var row = document.createElement('div');
-        row.className = 'chat-row';
-
-        var head = document.createElement('div');
-        head.className = 'chat-row-head';
-
-        var avatar = document.createElement('span');
-        avatar.className = 'chat-row-avatar';
-        if (st.profilePic) {
-            var img = document.createElement('img');
-            img.src = st.profilePic;
-            img.alt = '';
-            img.loading = 'lazy';
-            img.addEventListener('error', function () { img.style.display = 'none'; avatar.textContent = '@'; });
-            avatar.appendChild(img);
-        } else {
-            avatar.textContent = '@';
-        }
-        head.appendChild(avatar);
-
-        var chLink = document.createElement('a');
-        chLink.className = 'chat-row-channel';
-        chLink.href = 'https://twitch.tv/' + encodeURIComponent(m.channel);
-        chLink.target = '_blank';
-        chLink.rel = 'noopener';
-        chLink.textContent = '@' + String(st.displayName || m.channel);
-        head.appendChild(chLink);
-
-        var user = document.createElement('span');
-        user.className = 'chat-row-user';
-        user.textContent = String(m.display_name || m.username || 'viewer');
-        head.appendChild(user);
-
-        var time = document.createElement('span');
-        time.className = 'chat-row-time';
-        time.textContent = relativeTime(m.tmi_sent_ts || (m.created_at ? new Date(m.created_at).getTime() : null)) || '';
-        head.appendChild(time);
-
-        var body = document.createElement('div');
-        body.className = 'chat-row-body';
-        body.textContent = String(m.message || '');
-
-        row.appendChild(head);
-        row.appendChild(body);
-        return row;
-    }
-
-    function renderFeed(forceFollow) {
-        var rows = mergedRows();
-        var wasAtBottom = following || forceFollow;
-        feed.innerHTML = '';
-        rows.forEach(function (m) { feed.appendChild(rowEl(m)); });
-        emptyState.hidden = rows.length > 0;
-        if (wasAtBottom) {
-            feed.scrollTop = feed.scrollHeight;
-            following = true;
-        } else {
-            following = false;
-        }
-    }
-
-    function pulseLive() {
-        if (!livePulse) return;
-        livePulse.hidden = false;
-        setTimeout(function () { livePulse.hidden = true; }, 2500);
-    }
-
-    // ---- URL / cookie / chips --------------------------------------------------
     function syncUrl() {
         var url = new URL(window.location.href);
         if (selected.length) url.searchParams.set('channels', selected.join(','));
@@ -228,6 +82,7 @@
     }
 
     function syncChips() {
+        if (!picker) return;
         for (var i = 0; i < picker.children.length; i++) {
             var chip = picker.children[i];
             var input = chip.querySelector('input[type=checkbox]');
@@ -238,14 +93,14 @@
     }
 
     function updateCounter() {
-        counter.textContent = selected.length + ' / ' + MAX + ' selected';
+        if (counter) counter.textContent = selected.length + ' / ' + MAX + ' selected';
     }
 
-    // ---- embeds (live Twitch widgets, on demand) -------------------------------
+    // ---- live embeds (official Twitch widgets, on demand) -------------------
     function renderEmbeds() {
         if (!embedsList) return;
-        embedsList.innerHTML = '';
         var parent = window.location.hostname;
+        embedsList.innerHTML = '';
         selected.forEach(function (ch) {
             var st = streamerSet[ch] || {};
             var panel = document.createElement('div');
@@ -271,34 +126,18 @@
         });
     }
 
-    if (embeds) embeds.addEventListener('toggle', function () { if (embeds.open) renderEmbeds(); });
-
-    // ---- selection management (incremental — never wipes history) ---------------
-    function loadChannel(ch) {
-        return fetchMessages([ch], { limit: BACKFILL_LIMIT })
-            .then(function (data) { absorbItems(data.items); renderFeed(false); })
-            .catch(function () { /* channel may be quiet/offline — empty is fine */ });
+    function refreshEmbedsIfOpen() {
+        if (embeds && embeds.open) renderEmbeds();
     }
 
-    function catchUpChannel(ch) {
-        var c = cache[ch];
-        return fetchMessages([ch], { limit: BACKFILL_LIMIT, after: c ? c.maxRowId : 0 })
-            .then(function (data) { absorbItems(data.items); })
-            .catch(function () { /* non-critical */ });
-    }
-
+    // ---- selection management ------------------------------------------------
     function addChannel(u) {
         if (selSet[u] || selected.length >= MAX) return;
         selSet[u] = true;
         selected.push(u);
-        ensureCache(u);
-        if (cache[u].msg.size) {
-            catchUpChannel(u).then(function () { renderFeed(false); });
-        } else {
-            loadChannel(u);
-        }
         syncUrl(); updateCounter(); syncChips();
-        refreshEmbedsIfOpen(); // keep the live embeds in sync when they're open
+        feed.refresh();
+        refreshEmbedsIfOpen();
     }
 
     function removeChannel(u) {
@@ -306,8 +145,8 @@
         delete selSet[u];
         selected = selected.filter(function (x) { return x !== u; });
         syncUrl(); updateCounter(); syncChips();
-        renderFeed(false);
-        if (embeds && embeds.open) renderEmbeds();
+        feed.refresh();
+        refreshEmbedsIfOpen();
     }
 
     function setSelection(list) {
@@ -315,10 +154,8 @@
         selSet = {};
         selected.forEach(function (u) { selSet[u] = true; });
         syncUrl(); updateCounter(); syncChips();
-        Promise.all(selected.map(loadChannel)).then(function () {
-            renderFeed(true);
-            refreshEmbedsIfOpen();
-        });
+        feed.refresh();
+        refreshEmbedsIfOpen();
     }
 
     function clearSelection() {
@@ -326,27 +163,8 @@
         if (copyStatus) copyStatus.textContent = '';
     }
 
-    function refreshEmbedsIfOpen() {
-        if (embeds && embeds.open) renderEmbeds();
-    }
-
-    // ---- polling (one request, newer-than-seen only) ----------------------------
-    function pollTick() {
-        if (!selected.length || document.hidden) return;
-        var gm = globalMaxRowId();
-        fetchMessages(selected, { limit: 100, after: gm })
-            .then(function (data) {
-                if (data.items && data.items.length) {
-                    absorbItems(data.items);
-                    renderFeed(false);
-                    pulseLive();
-                }
-            })
-            .catch(function () { /* transient — next poll retries */ });
-    }
-
-    // ---- picker events ----------------------------------------------------------
-    picker.addEventListener('change', function (e) {
+    // ---- events ---------------------------------------------------------------
+    if (picker) picker.addEventListener('change', function (e) {
         var input = e.target;
         if (!input || input.type !== 'checkbox') return;
         if (input.checked) addChannel(input.value);
@@ -355,6 +173,7 @@
 
     if (searchFriends) searchFriends.addEventListener('input', function () {
         var q = String(searchFriends.value || '').toLowerCase();
+        if (!picker) return;
         for (var i = 0; i < picker.children.length; i++) {
             var chip = picker.children[i];
             var name = String(chip.getAttribute('data-chip') || '');
@@ -362,16 +181,17 @@
         }
     });
 
-    if (feedSearch) feedSearch.addEventListener('input', function () {
-        filterText = String(feedSearch.value || '');
-        renderFeed(true);
-    });
-
     if (copyBtn) copyBtn.addEventListener('click', function () {
         var target = window.location.href;
-        function done(msg) { if (copyStatus) { copyStatus.textContent = msg; setTimeout(function () { copyStatus.textContent = ''; }, 2000); } }
+        function done(msg) {
+            if (copyStatus) {
+                copyStatus.textContent = msg;
+                setTimeout(function () { copyStatus.textContent = ''; }, 2000);
+            }
+        }
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(target).then(function () { done('Link copied ✓'); }).catch(function () { done('Select the address bar link.'); });
+            navigator.clipboard.writeText(target).then(function () { done('Link copied ✓'); })
+                .catch(function () { done('Select the address bar link.'); });
         } else {
             var dummy = document.createElement('textarea');
             dummy.value = target;
@@ -383,34 +203,26 @@
     });
 
     if (clearBtn) clearBtn.addEventListener('click', clearSelection);
+    if (embeds) embeds.addEventListener('toggle', function () { if (embeds.open) renderEmbeds(); });
 
-    // Keep "following" honest: detect manual scroll-up.
-    feed.addEventListener('scroll', function () {
-        following = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
-    });
-
-    // Merge new messages while scrolled up: keep position by remembering how far
-    // the bottom moved. renderFeed above already preserves position when not following.
-
-    // ---- boot ---------------------------------------------------------------
+    // ---- boot -----------------------------------------------------------------
     (function init() {
         var fromUrl = parseChannels(urlChannels());
         if (fromUrl.length) {
             setSelection(fromUrl);
-        } else {
-            var fromCookie = parseChannels(readCookie(CHAT_COOKIE));
-            if (fromCookie.length) {
-                // restore + make the address bar the shareable link
-                var url = new URL(window.location.href);
-                url.searchParams.set('channels', fromCookie.join(','));
-                window.history.replaceState(null, '', url.toString());
-                writeCookie(CHAT_COOKIE, fromCookie.join(','));
-                setSelection(fromCookie);
-            } else {
-                syncUrl(); updateCounter(); syncChips();
-            }
+            return;
         }
-        renderFeed(true);
-        setInterval(pollTick, POLL_MS);
+        var fromCookie = parseChannels(readCookie(CHAT_COOKIE));
+        if (fromCookie.length) {
+            var url = new URL(window.location.href);
+            url.searchParams.set('channels', fromCookie.join(','));
+            window.history.replaceState(null, '', url.toString());
+            writeCookie(CHAT_COOKIE, fromCookie.join(','));
+            setSelection(fromCookie);
+            return;
+        }
+        updateCounter();
+        syncChips();
+        feed.refresh();
     })();
 })();

@@ -75,6 +75,7 @@
     <%- include('partials/footer') %>
 
     <script>window.CHAT_DATA = <%- JSON.stringify({ streamers, sharedChats, maxChats }) %>;</script>
+    <script defer src="/js/chat-feed.js"></script>
     <script defer src="/js/chat.js"></script>
 </body>
 </html>
