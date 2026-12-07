@@ -197,14 +197,25 @@ img {
 
 /* Buttons */
 
-/* The header CTA reads 'Add Bot to Discord' on desktop and a compact
-   'Discord' pill on small screens (see the mobile header block). */
+/* The header CTA reads 'Add Bot to Discord' on desktop, a compact 'Discord'
+   pill on small screens, and just the Discord glyph on the smallest screens
+   (see the mobile header block). */
 .btn-cta-full {
     display: inline;
 }
 
 .btn-cta-short {
     display: none;
+}
+
+.btn-cta-logo {
+    display: none;
+}
+
+.btn-cta-logo svg {
+    width: 18px;
+    height: 18px;
+    display: block;
 }
 
 .btn-primary {
@@ -1352,15 +1363,7 @@ img {
     100% { opacity: 1; }
 }
 
-/* Mobile fine-tuning: the header is a single tight sticky row, so the Digest
-   nav item hides at the smallest sizes (the homepage strip + footer still
-   reach it there). */
-@media (width <= 600px) {
-    :where(.main-nav) .nav-digest {
-        display: none;
-    }
-}
-
+/* ---- Mobile fine-tuning ---- */
 @media (width <= 768px) {
     :where(.main-nav) a {
         padding: 11px 14px;
@@ -1454,7 +1457,19 @@ img {
     }
 
     .btn-cta-short {
-        display: inline;
+        display: none;
+    }
+
+    .btn-cta-logo {
+        display: inline-flex;
+    }
+
+    .btn-discord {
+        padding: 8px;
+    }
+
+    .logo-text {
+        display: none;
     }
 }
 
@@ -2450,6 +2465,9 @@ a.feed-actor-clear:hover {
 }
 
 .digest-strip-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font: 700 0.9rem var(--font-body, Inter);
 }
 

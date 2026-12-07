@@ -21,7 +21,7 @@
         <% if (typeof latestDigest !== 'undefined' && latestDigest.length) { %>
             <div class="container">
                 <a class="digest-strip" href="/digest">
-                    <span class="digest-strip-title">Latest YouTube digest<% if (latestDigestQueued) { %> <small style="font-weight:400; color:#6b7280;">(queued)</small><% } %></span>
+                    <span class="digest-strip-title"><%- include('partials/youtube-icon', { size: 16 }) %> Latest YouTube digest<% if (latestDigestQueued) { %> <small style="font-weight:400; color:#6b7280;">(queued)</small><% } %></span>
                     <span class="digest-strip-thumbs">
                         <% latestDigest.forEach(function (v) { %>
                             <% if (v.thumbnail) { %><img src="<%= v.thumbnail %>" alt="" loading="lazy"><% } %>
