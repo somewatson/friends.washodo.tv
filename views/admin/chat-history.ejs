@@ -8,59 +8,33 @@
     <%- include('partials/nav', { active }) %>
 
     <div class="main-content">
-        <div class="container">
-            <div class="page-header">
-                <h2>Twitch Chat History</h2>
-                <p>Captured chat messages (30-day retention) from the chat-runner — newest first.</p>
+        <div class="container admin-chat">
+            <div class="admin-chat-toolbar">
+                <h2 class="admin-chat-title">🗣️&nbsp;Twitch Chat</h2>
+                <select id="adm-chat-channel" aria-label="Channel" class="admin-chat-select">
+                    <option value="__all__">All chats (<%= chatChannels.length %>)</option>
+                    <% chatChannels.forEach(function (ch) { %>
+                        <option value="<%= ch %>" <%= ch === channel && channel !== '' && chatChannels.length > 1 ? 'selected' : '' %>>@<%= ch %></option>
+                    <% }) %>
+                </select>
+                <input type="search" id="adm-chat-filter" placeholder="Filter messages…" aria-label="Filter messages" class="admin-chat-filter">
+                <span id="adm-chat-live" class="adm-live" hidden>● live</span>
+                <span id="adm-chat-count" class="adm-count"></span>
+                <button id="adm-chat-pause" class="btn-outline-primary" type="button">⏸ Pause</button>
+                <button id="adm-chat-older" class="btn-outline-primary" type="button">↺ Load older</button>
+                <a class="btn-outline-primary" href="/chat" target="_blank" rel="noopener">Public page</a>
             </div>
 
-            <div class="card">
-                <form method="get" action="/warden/chat-history" style="display:flex; gap:10px; align-items:center; margin-bottom:16px; flex-wrap:wrap;">
-                    <select name="channel" aria-label="Channel" style="padding:9px 12px; border:1px solid #c4c7c7; border-radius:8px; background:#f5f3ee; color:#1b1c19; font-size:0.9rem;">
-                        <% chatChannels.forEach(function (ch) { %>
-                            <option value="<%= ch %>" <%= ch === channel ? 'selected' : '' %>>@<%= ch %></option>
-                        <% }) %>
-                    </select>
-                    <input type="search" name="q" value="<%= q %>" placeholder="Search messages…" aria-label="Search messages" style="flex:1; min-width:180px; padding:9px 12px; border:1px solid #c4c7c7; border-radius:8px; background:#f5f3ee; color:#1b1c19; font-size:0.9rem;">
-                    <button class="btn-primary" type="submit">Filter</button>
-                    <a class="btn-outline-primary" href="/warden/chat-history">Reset</a>
-                    <a class="btn-outline-primary" href="/chat" target="_blank" rel="noopener">Public page</a>
-                </form>
-
-                <p style="color:#6b7280; font-size:0.85em; margin:0 0 12px;">
-                    <strong><%= messages.length %></strong> message(s) <%= channel ? 'from @' + channel : '' %>. Captures start from when the chat-runner connects; no backfill.
-                </p>
-
-                <% if (!messages.length) { %>
-                    <div class="empty-state"><div class="icon">🗣️</div><h3>No messages captured yet</h3><p>Once the chat-runner is connected and people chat, messages appear here.</p></div>
-                <% } else { %>
-                    <div style="display:flex; flex-direction:column; gap:8px;">
-                        <% messages.forEach(function (m) { %>
-                            <div style="background: rgba(0,0,0,0.03); border-left: 4px solid #b60076; border-radius: 4px; padding: 10px 12px; border: 1px solid #e4e2dd;">
-                                <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; font-size:0.85em; gap:8px; flex-wrap:wrap;">
-                                    <div style="display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; min-width:0;">
-                                        <span class="status-pill" style="--pill-color: #b60076;">@<%= m.channel %></span>
-                                        <strong style="color:#1b1c19;"><%= m.display_name || m.username || 'viewer' %></strong>
-                                        <% if (m.source_room_id && m.source_room_id !== m.room_id) { %><span style="color:#9ca3af; font-size:0.8em;">via @<%= m.channel %></span><% } %>
-                                    </div>
-                                    <span style="color:#9ca3af; font-family:monospace; font-size:0.85em;"><%= m.tmi_sent_ts ? new Date(Number(m.tmi_sent_ts)).toLocaleString() : new Date(m.created_at).toLocaleString() %></span>
-                                </div>
-                                <div style="color:#374151; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere;"><%= m.message %></div>
-                            </div>
-                        <% }) %>
-                    </div>
-                    <% if (nextBefore) { %>
-                        <div style="text-align:center; margin-top:14px;">
-                            <a class="btn-outline-primary" href="/warden/chat-history?channel=<%= encodeURIComponent(channel) %>&q=<%= encodeURIComponent(q) %>&before=<%= nextBefore %>">← Older messages</a>
-                        </div>
-                    <% } else if (hasBefore) { %>
-                        <div style="text-align:center; margin-top:14px;">
-                            <a class="btn-outline-primary" href="/warden/chat-history?channel=<%= encodeURIComponent(channel) %>&q=<%= encodeURIComponent(q) %>">Back to newest</a>
-                        </div>
-                    <% } %>
-                <% } %>
+            <div class="adm-empty" id="adm-chat-empty" hidden>
+                No messages captured yet — once the chat-runner is connected and people chat, they appear here (30-day retention).
             </div>
+
+            <div class="adm-chat-feed" id="adm-chat-feed"></div>
         </div>
     </div>
 
     <%- include('partials/footer') %>
+    <script>window.ADMIN_CHAT = <%- JSON.stringify({ channels: chatChannels }) %>;</script>
+    <script defer src="/js/admin-chat.js"></script>
+</body>
+</html>
