@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title: 'My account — Washodo Friends', description: 'Manage your Washodo Friends account, profile and notifications.', umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+    <main class="page-content">
+        <div class="account-shell" data-account data-csrf="<%= csrf %>" data-created-at="<%= user.createdAt %>">
+            <h1 class="account-title">My account</h1>
+
+            <% if (typeof flash !== 'undefined' && flash.verified) { %>
+                <div class="auth-success" role="status">✅ Your email is verified.</div>
+            <% } %>
+
+            <section class="account-card">
+                <h2 class="account-card-title">Profile</h2>
+                <div class="account-row">
+                    <span class="account-label">Display name</span>
+                    <span class="account-value" id="display-name"><%= user.displayName %></span>
+                    <form class="account-inline-edit" id="display-name-form" hidden>
+                        <input type="text" id="display-name-input" maxlength="60" value="<%= user.displayName %>">
+                        <button type="submit" class="btn-primary">Save</button>
+                        <button type="button" class="btn-plain" id="display-name-cancel">Cancel</button>
+                    </form>
+                    <button type="button" class="btn-plain" id="display-name-edit">Edit</button>
+                </div>
+                <div class="account-row">
+                    <span class="account-label">Email</span>
+                    <span class="account-value"><%= user.email %>
+                        <% if (user.emailVerified) { %><span class="badge-verified" title="Verified">verified</span>
+                        <% } else { %><span class="badge-unverified" title="Not verified yet">unverified</span><% } %>
+                    </span>
+                    <% if (!user.emailVerified) { %>
+                        <button type="button" class="btn-plain" id="resend-verify">Resend verification</button>
+                    <% } %>
+                </div>
+                <div class="account-row">
+                    <span class="account-label">Tier</span>
+                    <span class="account-value"><span class="tier-pill tier-<%= user.tier %>"><%= user.tier %></span></span>
+                </div>
+                <div class="account-row">
+                    <span class="account-label">Member since</span>
+                    <span class="account-value" id="member-since"></span>
+                </div>
+                <p id="account-status" class="auth-status" hidden></p>
+            </section>
+
+            <% if (!user.emailVerified) { %>
+                <section class="account-card account-info">
+                    <h2 class="account-card-title">Verify your email</h2>
+                    <p>Notifications are only delivered to a verified address. Check your inbox for the link we emailed you, or send a fresh one.</p>
+                </section>
+            <% } else { %>
+                <section class="account-card account-info">
+                    <h2 class="account-card-title">Coming next</h2>
+                    <p>Following streamers, browser push notifications and posting will arrive in the next milestones. Your verified account is ready for them.</p>
+                </section>
+            <% } %>
+
+            <section class="account-card">
+                <h2 class="account-card-title">Change password</h2>
+                <form class="auth-form" id="password-form">
+                    <label class="auth-field">
+                        <span>Current password</span>
+                        <input type="password" name="currentPassword" required autocomplete="current-password">
+                    </label>
+                    <label class="auth-field">
+                        <span>New password <em class="auth-hint">(8+ characters)</em></span>
+                        <input type="password" name="newPassword" required autocomplete="new-password" minlength="8" maxlength="128">
+                    </label>
+                    <button type="submit" class="btn-primary">Update password</button>
+                </form>
+                <p id="password-status" class="auth-status" hidden></p>
+            </section>
+
+            <section class="account-card">
+                <h2 class="account-card-title">Session</h2>
+                <p><a href="/logout">Sign out of this device</a></p>
+            </section>
+        </div>
+    </main>
+    <%- include('partials/footer') %>
+    <script src="/js/account.js"></script>
+</body>
+</html>

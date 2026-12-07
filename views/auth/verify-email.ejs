@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('../partials/head', { title: 'Verify your email — Washodo Friends', description: 'Verify your email address to finish creating your Washodo Friends account.', umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('../partials/header') %>
+    <main class="page-content">
+        <section class="auth-card" data-auth-card data-csrf="<%= csrf %>">
+            <% if (typeof verified !== 'undefined' && verified) { %>
+                <h1 class="auth-title">Email verified 🎉</h1>
+                <p class="auth-sub">Your email is confirmed. Head to your account to set up notifications.</p>
+                <p class="auth-actions"><a class="btn-primary btn-lg" href="/account">Go to my account</a></p>
+            <% } else if (typeof error !== 'undefined' && error) { %>
+                <h1 class="auth-title">Verification link issue</h1>
+                <div class="auth-error" role="alert"><%= error %></div>
+                <p class="auth-sub">You can request a fresh link below if you're signed in on this device.</p>
+                <p class="auth-actions"><button type="button" class="btn-primary btn-lg" id="resend-verify">Resend verification email</button></p>
+            <% } else { %>
+                <h1 class="auth-title">Check your email</h1>
+                <div class="auth-success" role="status">We emailed you a verification link. Tap it (or paste it into the address bar) to confirm your address.</div>
+                <p class="auth-sub">Didn't get it? Check spam, or request a fresh link below.</p>
+                <p class="auth-actions"><button type="button" class="btn-primary btn-lg" id="resend-verify">Resend verification email</button></p>
+            <% } %>
+            <p id="resend-status" class="auth-status" hidden></p>
+        </section>
+    </main>
+    <%- include('../partials/footer') %>
+    <script>
+        (function () {
+            var card = document.querySelector('[data-auth-card]');
+            var btn = document.getElementById('resend-verify');
+            var status = document.getElementById('resend-status');
+            if (!btn || !card) return;
+            btn.addEventListener('click', function () {
+                btn.disabled = true;
+                fetch('/api/auth/verify-email/resend', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': card.getAttribute('data-csrf') || ''
+                    }
+                }).then(function (r) { return r.json(); }).then(function (data) {
+                    status.hidden = false;
+                    status.textContent = data.ok ? 'Verification email sent. Check your inbox.' : (data.error || 'Could not resend.');
+                    status.className = 'auth-status ' + (data.ok ? 'ok' : 'err');
+                    btn.disabled = false;
+                }).catch(function () {
+                    status.hidden = false;
+                    status.textContent = 'Could not reach the server. Try again in a moment.';
+                    status.className = 'auth-status err';
+                    btn.disabled = false;
+                });
+            });
+        })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,251 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createHash, randomBytes } from 'node:crypto';
+import { Logger } from '../services/logger.service';
+
+/** Raw row in `users` (password hash and other secrets included). */
+export interface UserRow {
+    id: number;
+    email: string;
+    password_hash: string | null;
+    display_name: string;
+    avatar_url: string | null;
+    tier: string;
+    tier_expires_at: string | null;
+    email_verified: number;
+    is_admin: number;
+    created_at: string;
+    updated_at: string | null;
+}
+
+/** Safe-to-serialize account shape (never carries password material). */
+export interface PublicUser {
+    id: number;
+    email: string;
+    displayName: string;
+    avatarUrl: string;
+    tier: string;
+    emailVerified: boolean;
+    isAdmin: boolean;
+    createdAt: string;
+}
+
+export type AuthTokenPurpose = 'email_verification' | 'password_reset';
+
+export function toPublicUser(row: UserRow): PublicUser {
+    return {
+        id: row.id,
+        email: row.email,
+        displayName: row.display_name,
+        avatarUrl: row.avatar_url || '',
+        tier: row.tier,
+        emailVerified: Number(row.email_verified) === 1,
+        isAdmin: Number(row.is_admin) === 1,
+        createdAt: row.created_at,
+    };
+}
+
+/** Opaque high-entropy token (kept in cookies / emailed links). */
+export function randomToken(): string {
+    return randomBytes(32).toString('base64url');
+}
+
+/** SHA-256 of a token — the ONLY thing we ever persist. */
+export function hashToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * User accounts, sessions and one-time auth tokens. Sessions/tokens are always
+ * stored as hashes; the plaintext only lives in the browser cookie or the
+ * emailed link. Same inline-schema style as the other repositories.
+ */
+export class UserRepository {
+    private db: DatabaseSync | null = null;
+    private dbPath = process.env.DATABASE_PATH || './data/streamers.db';
+
+    async init(): Promise<void> {
+        this.db = new DatabaseSync(this.dbPath);
+        try {
+            this.db.exec('PRAGMA journal_mode = WAL');
+            this.db.exec('PRAGMA synchronous = NORMAL');
+        } catch (err) {
+            Logger.warn('UserRepository', `WAL journal mode unavailable; using default journal mode. | Context: ${(err as Error)?.message}`);
+        }
+        this.db.exec('PRAGMA busy_timeout = 5000');
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT,
+                display_name TEXT NOT NULL DEFAULT '',
+                avatar_url TEXT,
+                tier TEXT NOT NULL DEFAULT 'free',
+                tier_expires_at TEXT,
+                email_verified INTEGER NOT NULL DEFAULT 0,
+                is_admin INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT
+            )
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                last_seen_at TEXT,
+                user_agent TEXT,
+                revoked INTEGER NOT NULL DEFAULT 0
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (user_id)');
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS auth_tokens (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                purpose TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                created_at TEXT NOT NULL
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens (user_id)');
+    }
+
+    private requireDb(): DatabaseSync {
+        if (!this.db) throw new Error('UserRepository not initialized');
+        return this.db;
+    }
+
+    private now(): string {
+        return new Date().toISOString();
+    }
+
+    // ----- users -----------------------------------------------------------------
+
+    async createUser(input: { email: string; passwordHash: string | null; displayName: string }): Promise<UserRow> {
+        const db = this.requireDb();
+        const created = this.now();
+        const res = db.prepare(`
+            INSERT INTO users (email, password_hash, display_name, created_at)
+            VALUES (?, ?, ?, ?)
+        `).run(input.email, input.passwordHash, input.displayName, created);
+        const row = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(res.lastInsertRowid)) as UserRow | undefined;
+        if (!row) throw new Error('Failed to load created user');
+        return row;
+    }
+
+    getUserByEmail(email: string): UserRow | undefined {
+        const row = this.requireDb().prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
+        return row;
+    }
+
+    getUserById(id: number): UserRow | undefined {
+        const row = this.requireDb().prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
+        return row;
+    }
+
+    getPublicUserById(id: number): PublicUser | undefined {
+        const row = this.getUserById(id);
+        return row ? toPublicUser(row) : undefined;
+    }
+
+    updateUser(id: number, fields: { displayName?: string; passwordHash?: string; emailVerified?: boolean; tier?: string; tierExpiresAt?: string | null }): boolean {
+        const db = this.requireDb();
+        const sets: string[] = [];
+        const params: Array<string | number | null> = [];
+        if (fields.displayName !== undefined) { sets.push('display_name = ?'); params.push(fields.displayName); }
+        if (fields.passwordHash !== undefined) { sets.push('password_hash = ?'); params.push(fields.passwordHash); }
+        if (fields.emailVerified !== undefined) { sets.push('email_verified = ?'); params.push(fields.emailVerified ? 1 : 0); }
+        if (fields.tier !== undefined) { sets.push('tier = ?'); params.push(fields.tier); }
+        if (fields.tierExpiresAt !== undefined) { sets.push('tier_expires_at = ?'); params.push(fields.tierExpiresAt); }
+        if (!sets.length) return false;
+        sets.push('updated_at = ?');
+        params.push(this.now());
+        params.push(id);
+        const res = db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+        return Number(res.changes) > 0;
+    }
+
+    // ----- sessions ----------------------------------------------------------------
+
+    async createSession(userId: number, opts: { userAgent?: string; ttlDays?: number }): Promise<{ token: string; expiresAt: string }> {
+        const token = randomToken();
+        const ttlDays = opts.ttlDays || Number(process.env.SESSION_TTL_DAYS) || 30;
+        const createdAt = this.now();
+        const expiresAt = new Date(Date.now() + ttlDays * 24 * 3600 * 1000).toISOString();
+        this.requireDb().prepare(`
+            INSERT INTO user_sessions (token_hash, user_id, created_at, expires_at, user_agent, revoked)
+            VALUES (?, ?, ?, ?, ?, 0)
+        `).run(hashToken(token), userId, createdAt, expiresAt, opts.userAgent || null);
+        return { token, expiresAt };
+    }
+
+    getUserFromSession(tokenHash: string): PublicUser | null {
+        const row = this.requireDb().prepare(`
+            SELECT u.* FROM user_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.revoked = 0 AND s.expires_at > ?
+        `).get(tokenHash, this.now()) as UserRow | undefined;
+        return row ? toPublicUser(row) : null;
+    }
+
+    deleteSession(tokenHash: string): void {
+        this.requireDb().prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(tokenHash);
+    }
+
+    /** Remove a user's sessions (all of them, or all but one — e.g. the current one on a password change). */
+    deleteUserSessions(userId: number, keepHash?: string): number {
+        const keep = keepHash || null;
+        const res = keep
+            ? this.requireDb().prepare('DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?').run(userId, keep)
+            : this.requireDb().prepare('DELETE FROM user_sessions WHERE user_id = ?').run(userId);
+        return Number(res.changes);
+    }
+
+    deleteExpiredSessions(): number {
+        const res = this.requireDb().prepare('DELETE FROM user_sessions WHERE expires_at < ?').run(this.now());
+        return Number(res.changes);
+    }
+
+    /** Book-keeping only; reading a session already enforces the expiry. */
+    touchSession(tokenHash: string): void {
+        try {
+            this.requireDb().prepare('UPDATE user_sessions SET last_seen_at = ? WHERE token_hash = ?').run(this.now(), tokenHash);
+        } catch { /* non-critical */ }
+    }
+
+    // ----- one-time auth tokens ------------------------------------------------------
+
+    async createAuthToken(userId: number, purpose: AuthTokenPurpose, ttlMs: number): Promise<{ token: string; expiresAt: string }> {
+        const token = randomToken();
+        const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+        this.requireDb().prepare(`
+            INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at, created_at)
+            VALUES (?, ?, ?, ?, ?)
+        `).run(hashToken(token), userId, purpose, expiresAt, this.now());
+        return { token, expiresAt };
+    }
+
+    /** Returns the user id when the token is valid (existing, right purpose, unexpired, unused). */
+    getUserIdByToken(tokenHash: string, purpose: AuthTokenPurpose): number | undefined {
+        const row = this.requireDb().prepare(`
+            SELECT user_id FROM auth_tokens
+            WHERE token_hash = ? AND purpose = ? AND expires_at > ? AND used_at IS NULL
+        `).get(tokenHash, purpose, this.now()) as { user_id: number } | undefined;
+        return row ? Number(row.user_id) : undefined;
+    }
+
+    markTokenUsed(tokenHash: string): boolean {
+        const res = this.requireDb().prepare('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?').run(this.now(), tokenHash);
+        return Number(res.changes) > 0;
+    }
+
+    deleteExpiredTokens(): number {
+        const res = this.requireDb().prepare('DELETE FROM auth_tokens WHERE expires_at < ?').run(this.now());
+        return Number(res.changes);
+    }
+}

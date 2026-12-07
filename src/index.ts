@@ -18,6 +18,8 @@ import { YouTubeStateRepository } from './youtubeStateRepository';
 import { YouTubeNotificationService } from './services/youtube.notification.service';
 import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
+import { UserRepository } from './repositories/userRepository';
+import { AuthService } from './services/auth.service';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -349,6 +351,13 @@ class WashodoWardApp {
             await streamStatsRepo.init();
             (this as any).streamStatsRepo = streamStatsRepo;
 
+            // User accounts: repository + auth service (sessions, verify, reset).
+            const userRepo = new UserRepository();
+            await userRepo.init();
+            const authService = new AuthService(userRepo);
+            (this as any).userRepo = userRepo;
+            (this as any).authService = authService;
+
             // Initialize Logger
             Logger.init();
             await Logger.info('BOOT', 'Application bootstrapping started...');
@@ -416,6 +425,15 @@ class WashodoWardApp {
 
             // Schedule the daily YouTube digest (DB-configured cron, stored in UTC)
             await this.scheduleYoutubeDigest();
+
+            // Account housekeeping: expired sessions + one-time tokens, daily and
+            // once at boot (fire-and-forget — never blocks bootstrap).
+            const authCleanup = () => {
+                Promise.all([userRepo.deleteExpiredSessions(), userRepo.deleteExpiredTokens()])
+                    .catch((err: any) => Logger.error('AUTH', `Cleanup job failed | Context: ${err?.message || err}`));
+            };
+            cron.schedule('17 3 * * *', authCleanup);
+            authCleanup();
 
             await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo);
             

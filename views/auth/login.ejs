@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('../partials/head', { title: 'Sign in — Washodo Friends', description: 'Sign in to your Washodo Friends account to follow streamers and get notified.', umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('../partials/header') %>
+    <main class="page-content">
+        <section class="auth-card" data-auth-card>
+            <h1 class="auth-title">Sign in</h1>
+            <% if (typeof error !== 'undefined' && error) { %><div class="auth-error" role="alert"><%= error %></div><% } %>
+            <% if (typeof reset !== 'undefined' && reset) { %><div class="auth-success" role="status">Your password has been reset. Sign in with your new password.</div><% } %>
+            <form method="POST" action="/api/auth/login" class="auth-form">
+                <input type="hidden" name="_csrf" value="<%= csrf %>">
+                <% if (typeof next !== 'undefined' && next) { %><input type="hidden" name="next" value="<%= next %>"><% } %>
+                <label class="auth-field">
+                    <span>Email</span>
+                    <input type="email" name="email" required autocomplete="email" autofocus>
+                </label>
+                <label class="auth-field">
+                    <span>Password</span>
+                    <input type="password" name="password" required autocomplete="current-password" minlength="8">
+                </label>
+                <button type="submit" class="btn-primary btn-lg auth-submit">Sign in</button>
+            </form>
+            <p class="auth-alt">Don't have an account? <a href="/signup">Sign up free</a><span class="auth-sep">·</span><a href="/reset-password">Forgot password?</a></p>
+        </section>
+    </main>
+    <%- include('../partials/footer') %>
+</body>
+</html>

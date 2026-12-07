@@ -2599,3 +2599,335 @@ a.feed-actor-clear:hover {
     margin: 4px 0 28px;
     text-align: center;
 }
+
+/* ============================================================
+   Accounts — sign in / sign up / verify / reset (/auth/*)
+   ============================================================ */
+/* stylelint-disable no-descending-specificity */
+
+.btn-auth {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 16px;
+    flex: none;
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    color: var(--color-on-surface);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 100px;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+    text-decoration: none;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+}
+
+.btn-auth:hover {
+    transform: scale(1.04);
+    border-color: var(--color-secondary);
+    color: var(--color-secondary);
+}
+
+.btn-auth-icon {
+    display: none;
+}
+
+.btn-plain {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    background: transparent;
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 100px;
+    color: var(--color-on-surface-variant);
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-plain:hover {
+    border-color: var(--color-secondary);
+    color: var(--color-secondary);
+}
+
+.auth-card {
+    width: 100%;
+    max-width: 440px;
+    margin: 0 auto;
+    padding: var(--spacing-xl) var(--spacing-lg);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 6%);
+    text-align: center;
+}
+
+.auth-title {
+    margin: 0 0 8px;
+    font-family: var(--font-headline);
+    font-size: var(--fs-headline-lg);
+    color: var(--color-on-background);
+}
+
+.auth-sub {
+    margin: 0 0 18px;
+    color: var(--color-on-surface-variant);
+}
+
+.auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    text-align: left;
+    margin-bottom: var(--spacing-md);
+}
+
+.auth-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    color: var(--color-on-surface-variant);
+}
+
+.auth-field input {
+    width: 100%;
+    padding: 12px 14px;
+    font-size: var(--fs-body-md);
+    color: var(--color-on-surface);
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 8px;
+    transition: border-color 0.2s;
+    box-sizing: border-box;
+}
+
+.auth-field input:focus {
+    outline: none;
+    border-color: var(--color-secondary);
+}
+
+.auth-hint {
+    font-style: normal;
+    font-weight: 400;
+    opacity: 0.75;
+}
+
+.auth-submit {
+    justify-content: center;
+    width: 100%;
+}
+
+.auth-alt {
+    margin: var(--spacing-md) 0 0;
+    font-size: var(--fs-label-md);
+    color: var(--color-on-surface-variant);
+}
+
+.auth-alt a {
+    color: var(--color-secondary);
+    font-weight: 600;
+}
+
+.auth-alt a:hover {
+    text-decoration: underline;
+}
+
+.auth-sep {
+    margin: 0 8px;
+    opacity: 0.5;
+}
+
+.auth-actions {
+    margin: var(--spacing-md) 0 0;
+}
+
+.auth-actions .btn-primary {
+    justify-content: center;
+}
+
+.auth-error {
+    margin-bottom: var(--spacing-md);
+    padding: 10px 14px;
+    border: 1px solid rgb(186 26 26 / 35%);
+    border-radius: 8px;
+    background: rgb(186 26 26 / 8%);
+    color: var(--color-error);
+    font-size: var(--fs-label-md);
+    text-align: left;
+}
+
+.auth-success {
+    margin-bottom: var(--spacing-md);
+    padding: 10px 14px;
+    border: 1px solid rgb(22 163 74 / 35%);
+    border-radius: 8px;
+    background: rgb(22 163 74 / 8%);
+    color: #15803d;
+    font-size: var(--fs-label-md);
+    text-align: left;
+}
+
+.auth-status {
+    margin: var(--spacing-md) 0 0;
+    font-size: var(--fs-label-md);
+}
+
+.auth-status.ok {
+    color: #15803d;
+}
+
+.auth-status.err {
+    color: var(--color-error);
+}
+
+/* ============================================================
+   Account page (/account)
+   ============================================================ */
+
+.account-shell {
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: var(--spacing-xl) var(--spacing-gutter);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.account-title {
+    margin: 0;
+    font-family: var(--font-headline);
+    font-size: var(--fs-headline-lg);
+    color: var(--color-on-background);
+}
+
+.account-card {
+    padding: var(--spacing-lg);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.account-card-title {
+    margin: 0 0 6px;
+    font-size: 1.05rem;
+    font-family: var(--font-headline);
+    color: var(--color-on-background);
+}
+
+.account-info {
+    background: var(--color-surface-container-low);
+}
+
+.account-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    padding: 8px 0;
+    border-bottom: 1px solid var(--color-outline-variant);
+}
+
+.account-row:last-child {
+    border-bottom: 0;
+}
+
+.account-label {
+    flex: 0 0 150px;
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    color: var(--color-on-surface-variant);
+}
+
+.account-value {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-on-surface);
+}
+
+.account-inline-edit {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.account-inline-edit input {
+    padding: 8px 10px;
+    font-size: var(--fs-body-md);
+    color: var(--color-on-surface);
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 8px;
+}
+
+.badge-verified,
+.badge-unverified {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    vertical-align: middle;
+}
+
+.badge-verified {
+    background: rgb(22 163 74 / 15%);
+    color: #15803d;
+}
+
+.badge-unverified {
+    background: rgb(234 179 8 / 18%);
+    color: #a16207;
+}
+
+.tier-pill {
+    display: inline-block;
+    padding: 2px 12px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: var(--color-surface-container-high);
+    color: var(--color-on-surface-variant);
+}
+
+@media (width <= 600px) {
+    .btn-auth {
+        height: 34px;
+        padding: 0 10px;
+        font-size: 0.75rem;
+    }
+
+    .btn-auth-text {
+        display: none;
+    }
+
+    .btn-auth-icon {
+        display: inline-flex;
+    }
+
+    .account-row {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .account-label {
+        flex: none;
+    }
+}
+/* stylelint-enable no-descending-specificity */

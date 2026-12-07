@@ -20,6 +20,10 @@ import { linkifyMentions } from './utils/feedText';
 import { buildFeedRss, RssFeedItem } from './utils/feedRss';
 import { loadJoinConfig, publicJoinConfig } from './utils/joinConfig';
 import { JoinService } from './services/join.service';
+import { createAuthRouter } from './routes/auth.routes';
+import { createAccountRouter } from './routes/account.routes';
+import { sessionMiddleware } from './services/auth.middleware';
+import { AuthService } from './services/auth.service';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
 
 dotenv.config();
@@ -177,6 +181,14 @@ export class ApiServer {
             origin: ['https://www.washodo.tv', 'http://localhost:3000']
         }));
         this.app.use(express.json());
+
+        // Rehydrate the signed-in user from the `user_session` cookie onto every
+        // request (req.user + res.locals.currentUser). Not present during boot
+        // when accounts aren't wired yet — guard for it.
+        const authService = (this.mainApp as any)?.authService as AuthService | undefined;
+        if (authService) {
+            this.app.use(sessionMiddleware(authService));
+        }
         
         // API Key Authentication Middleware
         this.app.use((req, res, next) => {
@@ -201,6 +213,13 @@ export class ApiServer {
                 '/digest',
                 '/api/join/network',
                 '/chat',
+                // user accounts (browser-visited; the API-key layer must never
+                // 401 them — session/CSRF guards live inside the routers)
+                '/login',
+                '/signup',
+                '/logout',
+                '/verify-email',
+                '/account',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -220,6 +239,9 @@ export class ApiServer {
                 '/css/',
                 '/js/',
                 '/images/',
+                '/reset-password',
+                '/api/auth',
+                '/api/account',
             ];
 
             const isPublic = PUBLIC_ROUTES.includes(req.path) || 
@@ -384,6 +406,14 @@ export class ApiServer {
         // Warden admin surface (server-rendered pages + /api/admin/* endpoints)
         // lives in its own router module; the public site and admin stay decoupled.
         this.app.use(createWardenRouter({ stateRepo: this.stateRepo, twitch: this.twitch, mainApp: this.mainApp }));
+
+        // User accounts: sign-up / sign-in / verification / reset + the signed-in
+        // account area (CSRF + session guarded inside the routers).
+        const authService = (this.mainApp as any)?.authService as AuthService | undefined;
+        if (authService) {
+            this.app.use(createAuthRouter({ auth: authService }));
+            this.app.use(createAccountRouter({ auth: authService }));
+        }
 
         this.app.get('/api/streamer/:username/profile', async (req, res) => {
             const username = req.params.username.toLowerCase();

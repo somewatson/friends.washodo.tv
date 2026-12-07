@@ -1,0 +1,90 @@
+import * as nodemailer from 'nodemailer';
+import { Logger } from './logger.service';
+
+export interface MailInput {
+    to: string;
+    subject: string;
+    html: string;
+    text?: string;
+}
+
+/**
+ * Transactional email (verification, password reset, later digests/live alerts).
+ *
+ * Two modes:
+ *  - SMTP configured (SMTP_HOST set): real send via nodemailer.
+ *  - otherwise: "dev transport" — the message is logged instead of sent so the
+ *    account flows work from a laptop/CI without an SMTP server.
+ *
+ * Failures are logged, never thrown — email is a non-critical side effect.
+ */
+const smtpConfigured = Boolean(process.env.SMTP_HOST);
+let transporter: nodemailer.Transporter | null = null;
+
+if (smtpConfigured) {
+    const port = Number(process.env.SMTP_PORT) || 587;
+    transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port,
+        secure: port === 465,
+        auth: process.env.SMTP_USER
+            ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' }
+            : undefined,
+    });
+}
+
+export const emailEnabled = smtpConfigured;
+
+export async function sendEmail(input: MailInput): Promise<boolean> {
+    const from = process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>';
+    if (!transporter) {
+        const plain = String(input.html || '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        Logger.info('EMAIL', `[dev transport] To: ${input.to} | Subject: ${input.subject}`);
+        Logger.info('EMAIL', `[dev transport] ${plain}`);
+        return true;
+    }
+    try {
+        await transporter.sendMail({ from, to: input.to, subject: input.subject, html: input.html, text: input.text });
+        Logger.info('EMAIL', `Sent "${input.subject}" to ${input.to}`);
+        return true;
+    } catch (err: any) {
+        Logger.error('EMAIL', `Failed to send to ${input.to} | Context: ${err?.message}`, err);
+        return false;
+    }
+}
+
+/** Small washodo-themed transactional templates. */
+export function verificationEmailHtml(displayName: string, url: string): string {
+    return `
+    <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:520px;margin:0 auto;">
+      <h2 style="color:#a970ff;margin:0 0 12px;">Verify your email</h2>
+      <p>Hi ${escapeHtml(displayName)}, confirm this address to finish creating your Washodo account:</p>
+      <p style="margin:24px 0;"><a href="${escapeHtml(url)}" style="background:#a970ff;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;">Verify my email</a></p>
+      <p style="color:#888;font-size:13px;">Or paste this link: ${escapeHtml(url)}<br>This link expires in 24 hours.</p>
+    </div>`;
+}
+
+export function passwordResetEmailHtml(displayName: string, url: string): string {
+    return `
+    <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:520px;margin:0 auto;">
+      <h2 style="color:#38bdf8;margin:0 0 12px;">Reset your password</h2>
+      <p>Hi ${escapeHtml(displayName)}, we received a request to reset your password. Tap below to continue:</p>
+      <p style="margin:24px 0;"><a href="${escapeHtml(url)}" style="background:#38bdf8;color:#0b1220;text-decoration:none;padding:12px 20px;border-radius:8px;">Reset my password</a></p>
+      <p style="color:#888;font-size:13px;">Or paste this link: ${escapeHtml(url)}<br>This link expires in 1 hour. If you didn't ask for this, you can ignore it.</p>
+    </div>`;
+}
+
+function escapeHtml(value: string): string {
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}

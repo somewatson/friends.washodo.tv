@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('../partials/head', { title: 'Create an account — Washodo Friends', description: 'Create a free Washodo Friends account to follow streamers and get notified when they go live.', umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('../partials/header') %>
+    <main class="page-content">
+        <section class="auth-card" data-auth-card>
+            <h1 class="auth-title">Create your account</h1>
+            <p class="auth-sub">Free to join. Follow streamers, get notified when they go live.</p>
+            <% if (typeof error !== 'undefined' && error) { %><div class="auth-error" role="alert"><%= error %></div><% } %>
+            <form method="POST" action="/api/auth/signup" class="auth-form">
+                <input type="hidden" name="_csrf" value="<%= csrf %>">
+                <label class="auth-field">
+                    <span>Display name</span>
+                    <input type="text" name="displayName" maxlength="60" autocomplete="nickname" placeholder="How you want to appear">
+                </label>
+                <label class="auth-field">
+                    <span>Email</span>
+                    <input type="email" name="email" required autocomplete="email" autofocus>
+                </label>
+                <label class="auth-field">
+                    <span>Password <em class="auth-hint">(8+ characters)</em></span>
+                    <input type="password" name="password" required autocomplete="new-password" minlength="8" maxlength="128">
+                </label>
+                <button type="submit" class="btn-primary btn-lg auth-submit">Sign up free</button>
+            </form>
+            <p class="auth-alt">Already have an account? <a href="/login">Sign in</a></p>
+        </section>
+    </main>
+    <%- include('../partials/footer') %>
+</body>
+</html>
