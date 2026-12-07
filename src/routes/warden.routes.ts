@@ -241,6 +241,37 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/logs', { env: getEnv(), active: 'logs', pageTitle: 'Application Logs | Washodo Ward', logs, type: type || '' });
     }));
 
+    // Captured Twitch chat history (admin viewer). Channel select + text
+    // search + cursor paging over chat_messages (30-day retention).
+    router.get('/warden/chat-history', requireAuth(async (req, res) => {
+        const channel = typeof req.query.channel === 'string' ? String(req.query.channel).toLowerCase().replace(/^#/, '') : '';
+        const q = typeof req.query.q === 'string' ? String(req.query.q).trim() : '';
+        const before = req.query.before ? Number(req.query.before) : null;
+        const limit = 50;
+
+        let chatChannels: string[] = [];
+        try {
+            const streamers = await stateRepo.getStreamers();
+            const names: string[] = (streamers || [])
+                .filter((s: any) => String(s.platform || 'twitch') !== 'youtube')
+                .map((s: any) => String(s.username || '').toLowerCase().replace(/^#/, '').trim())
+                .filter((u: string) => Boolean(u));
+            chatChannels = [...new Set(names)].sort();
+        } catch { /* fall through with empty list */ }
+
+        const activeChannel = channel || chatChannels[0] || '';
+        const messages = activeChannel
+            ? await stateRepo.getChatMessages({ channel: activeChannel, limit, beforeRowId: before, q: q || null }).catch(() => [])
+            : [];
+
+        res.render('admin/chat-history', {
+            env: getEnv(), active: 'chat-history', pageTitle: 'Twitch Chat History | Washodo Ward',
+            chatChannels, channel: activeChannel, q, messages,
+            nextBefore: messages.length === limit ? messages[messages.length - 1].id : null,
+            hasBefore: Boolean(before),
+        });
+    }));
+
     // Chat-rule settings + behaviour documentation for the bot (Discord & Mattermost).
     router.get('/warden/bot', requireAuth(async (req, res) => {
         const settings = await loadChatConfig(stateRepo);

@@ -16,6 +16,33 @@
         </section>
 
         <div class="container">
+            <% if (upcoming.length) { %>
+                <section class="digest-day">
+                    <header class="digest-day-head">
+                        <h2 class="digest-day-title">Queued for the next digest</h2>
+                        <span class="digest-day-count"><%= upcoming.length %> video(s)</span>
+                    </header>
+                    <div class="digest-videos">
+                        <% upcoming.forEach(function (i) { %>
+                            <a class="digest-video" href="<%= i.url || '#' %>" target="_blank" rel="noopener">
+                                <span class="digest-video-media">
+                                    <% if (i.thumbnail) { %><img src="<%= i.thumbnail %>" alt="" loading="lazy"><% } %>
+                                    <% if (i.is_short) { %><span class="digest-badge">SHORT</span><% } %>
+                                </span>
+                                <span class="digest-video-body">
+                                    <span class="digest-channel"><%= i.channel_name || i.channel_id || 'Washodo' %></span>
+                                    <span class="digest-title"><%= i.title || 'Untitled video' %></span>
+                                    <span class="digest-stats">
+                                        <% if (i.publishedLabel) { %><span class="digest-stat"><%= i.publishedLabel %></span><% } %>
+                                        <span class="digest-channel" style="opacity:.6;">stats after next delivery</span>
+                                    </span>
+                                </span>
+                            </a>
+                        <% }) %>
+                    </div>
+                </section>
+            <% } %>
+
             <% if (digests.length) { %>
                 <% digests.forEach(function (d) { %>
                     <section class="digest-day">
@@ -52,27 +79,7 @@
                         <a class="btn-outline-primary" href="/digest?before=<%= nextBefore %>">← Older digests</a>
                     </div>
                 <% } %>
-            <% } else if (upcoming.length) { %>
-                <div class="digest-meta">No digest has been delivered yet — here's what's queued for the next one.</div>
-                <div class="digest-videos">
-                    <% upcoming.forEach(function (i) { %>
-                        <a class="digest-video" href="<%= i.url || '#' %>" target="_blank" rel="noopener">
-                            <span class="digest-video-media">
-                                <% if (i.thumbnail) { %><img src="<%= i.thumbnail %>" alt="" loading="lazy"><% } %>
-                                <% if (i.is_short) { %><span class="digest-badge">SHORT</span><% } %>
-                            </span>
-                            <span class="digest-video-body">
-                                <span class="digest-channel"><%= i.channel_name || i.channel_id || 'Washodo' %></span>
-                                <span class="digest-title"><%= i.title || 'Untitled video' %></span>
-                                <span class="digest-stats">
-                                    <% if (i.publishedLabel) { %><span class="digest-stat"><%= i.publishedLabel %></span><% } %>
-                                    <span class="digest-channel" style="opacity:.6;">stats after first delivery</span>
-                                </span>
-                            </span>
-                        </a>
-                    <% }) %>
-                </div>
-            <% } else { %>
+            <% } else if (!upcoming.length) { %>
                 <div class="empty-state">
                     <div class="icon">📅</div>
                     <h3>No digest yet</h3>

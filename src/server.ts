@@ -146,6 +146,7 @@ export class ApiServer {
         'warden-discord-logs': '/warden/discord-logs',
         'warden-mattermost': '/warden/mattermost',
         'warden-mattermost-logs': '/warden/mattermost-logs',
+        'warden-chat-history': '/warden/chat-history',
         'warden-broadcasts': '/warden/broadcasts',
         'warden-feed': '/warden/feed',
         'warden-system': '/warden/system',
@@ -1115,9 +1116,11 @@ export class ApiServer {
                 });
                 const feed = digests.map((d: any) => ({ ...d, items: (d.items || []).map(decorate) }));
 
-                // Before the first digest ever runs, show what's queued.
+                // Always show what's queued for the NEXT digest (even when
+                // delivered history exists) — first page only, so ?before=
+                // paging stays purely historical.
                 let upcoming: any[] = [];
-                if (!beforeId && feed.length === 0) {
+                if (!beforeId) {
                     try {
                         upcoming = ((await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.()) || [])
                             .map((i: any) => ({

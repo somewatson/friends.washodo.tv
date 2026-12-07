@@ -243,6 +243,33 @@ describe('EJS views render without error', () => {
         expect(html).toContain('/api/admin/mattermost/toggle-broadcasts');
     });
 
+    it('admin/chat-history.ejs', async () => {
+        const html = await render('admin/chat-history.ejs', {
+            env: 'development',
+            active: 'chat-history',
+            pageTitle: 'Twitch Chat History | Washodo Ward',
+            chatChannels: ['alice', 'bob'],
+            channel: 'alice',
+            q: '',
+            messages: [{
+                channel: 'alice',
+                display_name: 'Alice',
+                username: 'alice',
+                message: 'hello!',
+                tmi_sent_ts: 1700000000000,
+                created_at: '2026-12-07T00:00:00.000Z',
+                room_id: '1',
+                source_room_id: null,
+            }],
+            nextBefore: null,
+            hasBefore: false,
+        });
+        expect(html).toContain('data-route="warden-chat-history"');
+        expect(html).toContain('@alice');
+        expect(html).toContain('hello!');
+        expect(html).toContain('/warden/chat-history');
+    });
+
     it('admin/bot.ejs', async () => {
         const html = await render('admin/bot.ejs', {
             env: 'development',
