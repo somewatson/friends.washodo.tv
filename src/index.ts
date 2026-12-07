@@ -19,6 +19,7 @@ import { YouTubeNotificationService } from './services/youtube.notification.serv
 import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
 import { UserRepository } from './repositories/userRepository';
+import { PostRepository } from './repositories/postRepository';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -371,6 +372,11 @@ class WashodoWardApp {
             const authService = new AuthService(userRepo);
             (this as any).userRepo = userRepo;
             (this as any).authService = authService;
+
+            // Community posts + tier limits.
+            const postRepo = new PostRepository();
+            await postRepo.init();
+            (this as any).postRepo = postRepo;
 
             // Web Push (VAPID) + fan-out of live alerts to followers.
             const pushService = new PushService((endpoint) => {

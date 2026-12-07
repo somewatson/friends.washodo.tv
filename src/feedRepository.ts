@@ -7,7 +7,8 @@ export type FeedEventType =
     | 'youtube_live'
     | 'youtube_upload'
     | 'milestone'
-    | 'admin_post';
+    | 'admin_post'
+    | 'member_post';
 
 export type MilestoneSource = 'twitch' | 'youtube';
 

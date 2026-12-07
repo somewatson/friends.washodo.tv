@@ -58,10 +58,12 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     const getEnv = () => process.env.APP_ENV || 'development';
     const ytRepo = mainApp?.ytRepo;
     const feedRepo = () => mainApp?.feedRepo;
+    const userRepo = () => (mainApp as any)?.userRepo;
+    const postRepo = () => (mainApp as any)?.postRepo;
     const wd = () => ({ stateRepo, twitch, mainApp, ytRepo });
     const chatbotService = new TwitchChatbotService(stateRepo);
 
-    const FEED_TYPES = ['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post'];
+    const FEED_TYPES = ['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post', 'member_post'];
     const parseAdminFeedTypes = (raw: string | undefined): string[] | undefined => {
         if (!raw) return undefined;
         const types = String(raw).split(',').map(s => s.trim()).filter(t => FEED_TYPES.includes(t));
@@ -82,6 +84,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             case 'youtube_upload': return `${p.is_short ? 'Short' : 'Video'} · ${p.title || 'YouTube upload'}`;
             case 'milestone': return `Reached ${Number(p.value || 0).toLocaleString()} ${p.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers'}`;
             case 'admin_post': return p.text ? String(p.text) : 'Community note';
+            case 'member_post': return p.text ? String(p.text) : 'Community post';
             default: return String(item.type);
         }
     };
@@ -125,6 +128,54 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/api/admin/logout', (req, res) => {
         res.clearCookie('warden_auth');
         res.redirect('/warden-gate');
+    });
+
+    // ----- user accounts (tiers, contact, moderation aid) ---------------------------
+
+    router.get('/warden/users', requireAuth(async (req, res) => {
+        const repo = userRepo();
+        if (!repo?.listUsersForAdmin) {
+            return res.render('message', {
+                title: 'Users unavailable',
+                description: 'User accounts are not enabled on this instance.',
+                body: 'The user repository is not wired up.',
+                env: getEnv(),
+                umamiWebsiteId: UMAMI_WEBSITE_ID,
+                umamiScriptUrl: UMAMI_SCRIPT_URL,
+                bodyAttrs: '',
+            });
+        }
+        const users = await repo.listUsersForAdmin(200);
+        const tiers = postRepo()?.getTiers() || [];
+        res.render('admin/users', {
+            env: getEnv(),
+            active: 'users',
+            pageTitle: 'Users | Washodo Ward',
+            users,
+            tiers,
+        });
+    }));
+
+    router.post('/api/admin/users/:id/tier', async (req, res) => {
+        const repo = userRepo();
+        const tiersRepo = postRepo();
+        if (!repo?.updateUser || !tiersRepo?.getTiers) {
+            return res.status(500).json({ error: 'User accounts are not enabled on this instance.' });
+        }
+        const id = Number(req.params.id);
+        const { tier, expiresAt } = (req.body || {}) as { tier?: string; expiresAt?: string };
+        const valid = tiersRepo.getTiers().map((t: any) => t.slug);
+        if (!tier || !valid.includes(String(tier))) {
+            return res.status(400).json({ error: 'Unknown tier.' });
+        }
+        const user = repo.getUserById(id);
+        if (!user) return res.status(404).json({ error: 'No such user.' });
+        const tierExpiresAt = (expiresAt && String(expiresAt).trim())
+            ? new Date(String(expiresAt)).toISOString()
+            : null;
+        repo.updateUser(id, { tier: String(tier), tierExpiresAt });
+        Logger.info('Warden', `Manual tier change: user ${id} → ${tier}${tierExpiresAt ? ` (until ${tierExpiresAt})` : ' (no expiry)'}.`);
+        res.json({ ok: true });
     });
 
     // ----- server-rendered pages ---------------------------------------------

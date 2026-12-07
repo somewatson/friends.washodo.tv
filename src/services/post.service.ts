@@ -1,0 +1,98 @@
+import { z } from 'zod';
+import { PostRepository, utcDay } from '../repositories/postRepository';
+import { FeedRepository } from '../feedRepository';
+import { extractMentions } from '../utils/feedText';
+import { Logger } from './logger.service';
+
+export interface UserForPost {
+    id: number;
+    displayName: string;
+    tier: string;
+}
+
+export interface CreatePostResult {
+    post: any;
+    status: 'live' | 'digest';
+    tier: string;
+    dailyLimit: number;
+    usedToday: number;
+    remaining: number;
+}
+
+/** A user-facing posting failure (mapped to a 4xx, never a 500). */
+export class PostError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'PostError';
+    }
+}
+
+const postBodySchema = z.string().trim().min(1).max(1400);
+
+const urlSchema = z
+    .string()
+    .trim()
+    .max(2000)
+    .refine((v) => /^https?:\/\/.+/i.test(v), { message: 'Invalid URL.' })
+    .optional();
+
+/**
+ * Posting policy: a user's tier grants a number of feed-visible ("live") posts
+ * per UTC day. Anything beyond the limit is queued (`status='digest'`) for the
+ * next day's digest instead of being dropped. `live` posts also emit a
+ * `member_post` feed event so the existing feed UI/RSS/moderation pick them up.
+ */
+export class PostService {
+    constructor(private postRepo: PostRepository, private feedRepo?: FeedRepository) {}
+
+    async createUserPost(user: UserForPost, input: { text: string; url?: string }): Promise<CreatePostResult> {
+        const body = postBodySchema.safeParse(input.text);
+        if (!body.success) throw new PostError('Post must be 1–1400 characters.');
+        const url = (input.url && urlSchema.safeParse(input.url).success) ? String(input.url).trim() : undefined;
+
+        const tier = this.postRepo.getTier(user.tier) || this.postRepo.getTier('free')!;
+        const dailyLimit = tier.daily_post_limit;
+        if (dailyLimit <= 0) {
+            throw new PostError('Posting is for supporters. Upgrade your account to share notes with the community.');
+        }
+
+        const usedToday = this.postRepo.countLivePostsOnDay(user.id, utcDay());
+        const remaining = Math.max(0, dailyLimit - usedToday);
+        const status: 'live' | 'digest' = remaining > 0 ? 'live' : 'digest';
+
+        const post = this.postRepo.addPost(user.id, {
+            body: body.data,
+            url: url || null,
+            status,
+            digestDate: status === 'digest' ? new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10) : null,
+        });
+
+        if (status === 'live') {
+            await this.emitFeedEvent(post.id, user, { text: body.data, url: url || '' });
+        }
+        const usedAfter = usedToday + (status === 'live' ? 1 : 0);
+        return { post, status, tier: tier.slug, dailyLimit, usedToday: usedAfter, remaining: Math.max(0, dailyLimit - usedAfter) };
+    }
+
+    private async emitFeedEvent(postId: number, user: UserForPost, payload: { text: string; url: string }): Promise<void> {
+        if (!this.feedRepo?.recordEvent) return;
+        try {
+            await this.feedRepo.recordEvent({
+                type: 'member_post',
+                actor: `u${user.id}`,
+                payload: {
+                    text: payload.text,
+                    url: payload.url || '',
+                    author: user.displayName || 'Community member',
+                    user_id: user.id,
+                    post_id: postId,
+                    mentions: extractMentions(payload.text),
+                },
+                dedupKey: `post-${postId}`,
+            });
+        } catch (err: any) {
+            // A feed write failure must never fail the post itself.
+            Logger.warn('MEMBER_POST', `Feed event failed for post ${postId} | Context: ${err?.message}`);
+        }
+    }
+}

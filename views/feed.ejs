@@ -16,6 +16,30 @@
             </p>
         </section>
 
+        <% if (typeof postState !== 'undefined' && postState.signedIn) { %>
+        <section class="feed-composer" data-post-state='<%= JSON.stringify(postState) %>' data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>">
+            <h2 class="feed-section-title">What's up, <%= postState.signedIn ? 'friend' : '' %>?</h2>
+            <% if (postState.dailyLimit > 0) { %>
+                <% if (postState.remaining > 0) { %>
+                    <p class="account-muted">You have <b><%= postState.remaining %></b> featured post<%= postState.remaining === 1 ? '' : 's' %> left today (up to <%= postState.dailyLimit %>).</p>
+                <% } else { %>
+                    <p class="auth-success">You've used all <%= postState.dailyLimit %> featured post<%= postState.dailyLimit === 1 ? '' : 's' %> today — your next post will appear in tomorrow's digest.</p>
+                <% } %>
+                <form class="post-composer" id="post-composer">
+                    <textarea id="post-text" maxlength="1400" rows="3" placeholder="Share a note with the community…" aria-label="Your post"></textarea>
+                    <input type="url" id="post-url" maxlength="2000" placeholder="Optional link" aria-label="Optional link">
+                    <div class="post-composer-bar">
+                        <button type="submit" class="btn-primary" id="post-submit">Post</button>
+                        <span id="post-count" class="post-count"></span>
+                        <span id="post-status" class="auth-status" hidden></span>
+                    </div>
+                </form>
+            <% } else { %>
+                <div class="auth-success">Posting is for <b>supporters</b> — upgrade to share notes and get them on the feed (up to the first one each day).</div>
+            <% } %>
+        </section>
+        <% } %>
+
         <% if (liveNow && liveNow.length) { %>
         <section class="feed-live-strip" id="feed-live-now" aria-labelledby="feed-live-now-title">
             <h2 class="feed-section-title" id="feed-live-now-title">Live now</h2>
@@ -103,5 +127,6 @@
     <%- include('partials/footer') %>
     <script>window.FEED_AVATARS = <%- JSON.stringify(feedAvatars || {}).replace(/</g, '\\u003c') %>;</script>
     <script src="/js/feed.js" defer></script>
+    <script src="/js/post.js" defer></script>
 </body>
 </html>

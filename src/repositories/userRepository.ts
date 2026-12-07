@@ -374,6 +374,36 @@ export class UserRepository {
         return Number(res.changes) > 0;
     }
 
+    /** Warden admin listing: users with identity/session/post counts. */
+    listUsersForAdmin(limit = 200): Array<{
+        id: number; email: string; displayName: string; tier: string; tierExpiresAt: string | null;
+        emailVerified: boolean; isAdmin: boolean; createdAt: string;
+        identities: number; activeSessions: number; postCount: number;
+    }> {
+        const rows = this.requireDb().prepare(`
+            SELECT u.id, u.email, u.display_name, u.tier, u.tier_expires_at, u.email_verified, u.is_admin, u.created_at,
+                (SELECT COUNT(*) FROM user_oauth_identities i WHERE i.user_id = u.id) AS identities,
+                (SELECT COUNT(*) FROM user_sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS active_sessions,
+                (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS post_count
+            FROM users u
+            ORDER BY u.id DESC
+            LIMIT ?
+        `).all(this.now(), Math.min(500, Math.max(1, limit))) as any[];
+        return (rows || []).map((r) => ({
+            id: Number(r.id),
+            email: String(r.email),
+            displayName: String(r.display_name || ''),
+            tier: String(r.tier || 'free'),
+            tierExpiresAt: r.tier_expires_at ? String(r.tier_expires_at) : null,
+            emailVerified: Number(r.email_verified) === 1,
+            isAdmin: Number(r.is_admin) === 1,
+            createdAt: String(r.created_at),
+            identities: Number(r.identities || 0),
+            activeSessions: Number(r.active_sessions || 0),
+            postCount: Number(r.post_count || 0),
+        }));
+    }
+
     // ----- notification channels -------------------------------------------------------
 
     /** Create/refresh the user's email channel (verification sets verified_at). */

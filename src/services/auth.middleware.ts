@@ -78,16 +78,23 @@ export function requireUserApi(req: Request, res: Response, next: NextFunction):
  *  - rejects state-changing requests whose body `_csrf` field (or
  *    `X-CSRF-Token` header) does not match the cookie.
  */
-export function csrfMiddleware(req: Request, res: Response, next: NextFunction): void {
-    let token = req.cookies?.[CSRF_COOKIE];
+/** Ensure the CSRF cookie exists and return the token (idempotent per request). */
+export function ensureCsrfCookie(req: Request, res: Response): string {
+    let token = (req as any).csrfToken || req.cookies?.[CSRF_COOKIE];
     if (!token) {
         token = randomBytes(24).toString('base64url');
         res.cookie(CSRF_COOKIE, token, { ...cookieOptions({ httpOnly: false }) });
     }
-    // Make the (possibly just-generated) token available to the very request
-    // that created it, so the first visit to a form renders a usable value.
+    // Always re-attach so the same request (and any middleware reading it)
+    // sees the token it must validate against.
     (req as any).csrfToken = token;
+    return token;
+}
+
+export function csrfMiddleware(req: Request, res: Response, next: NextFunction): void {
+    ensureCsrfCookie(req, res);
     if (!SAFE_METHODS.has(req.method)) {
+        const token = (req as any).csrfToken;
         const body = (req.body as Record<string, unknown>) || {};
         const provided = (typeof req.headers['x-csrf-token'] === 'string' && req.headers['x-csrf-token']) ||
             (typeof body._csrf === 'string' && body._csrf);

@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-users">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Users</h2>
+                <p>Accounts, tiers and activity. Set a tier here to grant (or revoke) posting — the grants engine (Ko-fi / channel points) manages these automatically later.</p>
+            </div>
+            <p id="wu-status" data-wu-status style="display:none; padding:10px 14px; border-radius:8px; margin:0 0 14px; font-size:0.9rem;"></p>
+
+            <style>
+                .wu-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+                .wu-table th, .wu-table td { padding: 8px 10px; border-bottom: 1px solid #e4e2dd; vertical-align: middle; }
+                .wu-table th { text-align: left; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; }
+                .wu-table th.wu-c, .wu-table td.wu-c { text-align: center; }
+                .wu-table select, .wu-table input[type="date"] { padding: 5px 8px; border: 1px solid #c4c7c7; border-radius: 6px; background: #fff; color: #1b1c19; font-size: 0.85rem; }
+                .wu-tier { background: #eae8e3; border-radius: 999px; padding: 2px 10px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+            </style>
+
+            <div class="card">
+                <div style="overflow-x:auto;">
+                    <table class="wu-table">
+                        <thead>
+                            <tr>
+                                <th class="wu-c">ID</th>
+                                <th>Email</th>
+                                <th>Name</th>
+                                <th>Tier</th>
+                                <th>Tier until</th>
+                                <th class="wu-c">Verified</th>
+                                <th class="wu-c">Logins</th>
+                                <th class="wu-c">Sessions</th>
+                                <th class="wu-c">Posts</th>
+                                <th>Set tier</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <% users.forEach(function (u) { %>
+                                <tr data-user-id="<%= u.id %>">
+                                    <td class="wu-c"><%= u.id %></td>
+                                    <td style="word-break:break-all;"><%= u.email %></td>
+                                    <td><%= u.displayName || '—' %></td>
+                                    <td><span class="wu-tier"><%= u.tier %></span></td>
+                                    <td class="wu-c"><%= u.tierExpiresAt ? new Date(u.tierExpiresAt).toLocaleDateString() : '—' %></td>
+                                    <td class="wu-c"><%= u.emailVerified ? '✅' : '—' %></td>
+                                    <td class="wu-c"><%= u.identities %></td>
+                                    <td class="wu-c"><%= u.activeSessions %></td>
+                                    <td class="wu-c"><%= u.postCount %></td>
+                                    <td>
+                                        <form class="tier-set" data-user="<%= u.id %>" data-user-name="<%= u.displayName || u.email %>">
+                                            <select name="tier">
+                                                <% tiers.forEach(function (t) { %>
+                                                    <option value="<%= t.slug %>" <%= u.tier === t.slug ? 'selected' : '' %>><%= t.slug %><% if (t.daily_post_limit) { %> (<%= t.daily_post_limit %>/day)<% } %></option>
+                                                <% }); %>
+                                            </select>
+                                            <input type="date" name="expiresAt" value="<%= u.tierExpiresAt ? u.tierExpiresAt.slice(0, 10) : '' %>" title="Optional expiry">
+                                            <button type="submit" class="btn-primary" style="padding:7px 14px; font-size:0.82rem;">Save</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <% }); %>
+                            <% if (!users.length) { %>
+                                <tr><td colspan="10" style="text-align:center; color:#6b7280; padding:18px;">No accounts yet.</td></tr>
+                            <% } %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            var statusEl = document.querySelector('[data-wu-status]');
+            function showStatus(message, ok) {
+                statusEl.style.display = 'block';
+                statusEl.textContent = message;
+                statusEl.style.background = ok ? 'rgba(22,163,74,0.08)' : 'rgba(186,26,26,0.08)';
+                statusEl.style.color = ok ? '#15803d' : '#ba1a1a';
+                window.setTimeout(function () { statusEl.style.display = 'none'; }, 5000);
+            }
+            var forms = document.querySelectorAll('.tier-set');
+            forms.forEach(function (form) {
+                form.addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    var id = form.getAttribute('data-user');
+                    var name = form.getAttribute('data-user-name');
+                    var fd = new FormData(form);
+                    var tier = fd.get('tier');
+                    var expiresAt = fd.get('expiresAt') || '';
+                    if (!window.confirm('Set ' + name + ' to tier "' + tier + '"' + (expiresAt ? ' (until ' + expiresAt + ')' : ' (no expiry)') + '?')) return;
+                    fetch('/api/admin/users/' + id + '/tier', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ tier: tier, expiresAt: expiresAt })
+                    }).then(function (r) { return r.json(); }).then(function (data) {
+                        window.trackSiteEvent && window.trackSiteEvent('Admin Tier Set', { user: id, tier: tier });
+                        if (data.ok) {
+                            showStatus('Tier saved for ' + name + '.', true);
+                            window.setTimeout(function () { window.location.reload(); }, 700);
+                        } else {
+                            showStatus(data.error || 'Could not save.', false);
+                        }
+                    }).catch(function () {
+                        showStatus('Could not reach the server.', false);
+                    });
+                });
+            });
+        })();
+    </script>
+</body>
+</html>

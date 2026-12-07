@@ -24,10 +24,13 @@ import { createAuthRouter } from './routes/auth.routes';
 import { createAccountRouter } from './routes/account.routes';
 import { createOAuthRouter } from './routes/oauth.routes';
 import { createNotificationRouter } from './routes/notification.routes';
-import { sessionMiddleware } from './services/auth.middleware';
+import { createPostRouter } from './routes/post.routes';
+import { ensureCsrfCookie, sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { UserRepository } from './repositories/userRepository';
+import { PostRepository } from './repositories/postRepository';
+import { PostService } from './services/post.service';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
 
 dotenv.config();
@@ -79,7 +82,7 @@ function shortDate(iso: string | null | undefined): string {
 // count, newest upload, latest shorts). Keeps profile renders from hammering the YouTube API.
 const ytProfileCache = new Map<string, { at: number, details: any, data: { latest: any, shorts: any[] } }>();
 
-const FEED_TYPES = new Set<FeedEventType>(['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post']);
+const FEED_TYPES = new Set<FeedEventType>(['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post', 'member_post']);
 
 /** Parse a comma-separated `type=` query param into valid feed event types. */
 function parseFeedTypes(raw: string | undefined): FeedEventType[] | undefined {
@@ -120,13 +123,13 @@ function decorateFeedItem(item: FeedEvent, profilePic?: string): any {
         occurredAt: item.occurredAt,
         relative: relativeTime(item.occurredAt),
         day: dayLabel(item.occurredAt),
-        displayName: item.type === 'admin_post'
+        displayName: item.type === 'admin_post' || item.type === 'member_post'
             ? String(payload.author || 'Washodo Ward')
             : String(payload.display_name || payload.channel_name || item.actor),
         profilePic: profilePic || String(payload.profile_image_url || ''),
-        // Admin-post body with validated @mentions rendered as profile links
+        // Admin/member-post body with validated @mentions rendered as profile links
         // (safe HTML; the text itself is fully escaped).
-        textHtml: item.type === 'admin_post'
+        textHtml: item.type === 'admin_post' || item.type === 'member_post'
             ? linkifyMentions(payload.text as string, (payload.mentions as string[]) || [])
             : undefined,
         payload,
@@ -430,6 +433,11 @@ export class ApiServer {
             }
             if (userRepo && pushService) {
                 this.app.use(createNotificationRouter({ auth: authService, push: pushService, userRepo }));
+            }
+            const postRepo = (this.mainApp as any)?.postRepo as PostRepository | undefined;
+            if (userRepo && postRepo) {
+                const feedRepo = (this.mainApp as any)?.feedRepo;
+                this.app.use(createPostRouter({ userRepo, postRepo, postService: new PostService(postRepo, feedRepo) }));
             }
         }
 
@@ -898,6 +906,30 @@ export class ApiServer {
                     thumb: twitchThumb(s.thumbnail_url),
                 }));
 
+                // Posting state for the signed-in composer (tier + daily limit).
+                let postState: { signedIn: boolean; tier?: string; dailyLimit?: number; usedToday?: number; remaining?: number } = { signedIn: false };
+                const currentUser = (req as any).user;
+                if (currentUser) {
+                    try {
+                        const postRepo = (this.mainApp as any)?.postRepo;
+                        if (postRepo?.getTier) {
+                            const tier = postRepo.getTier(currentUser.tier) || postRepo.getTier('free');
+                            const dailyLimit = tier?.daily_post_limit || 0;
+                            const usedToday = dailyLimit > 0 ? postRepo.countLivePostsOnDay(currentUser.id, new Date().toISOString().slice(0, 10)) : 0;
+                            postState = {
+                                signedIn: true,
+                                tier: tier?.slug || 'free',
+                                dailyLimit,
+                                usedToday,
+                                remaining: Math.max(0, dailyLimit - usedToday),
+                            };
+                        }
+                    } catch { /* composer state is best-effort */ }
+                }
+
+                // Ensure the CSRF cookie so the signed-in composer can submit.
+                const csrf = ensureCsrfCookie(req, res);
+
                 res.render('feed', {
                     title: 'For You | Washodo Activity Feed',
                     description: 'See what the Washodo community has been up to — streams, uploads, and milestones in one feed.',
@@ -913,6 +945,8 @@ export class ApiServer {
                     liveNow,
                     groups,
                     nextBefore,
+                    postState,
+                    csrf,
                 });
             } catch (error) {
                 Logger.error('Feed Page', 'Error rendering feed page:', error);
