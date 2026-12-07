@@ -2367,6 +2367,7 @@ a.feed-actor-clear:hover {
 
 .chat-embeds .chat-grid {
     margin-top: 4px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .chat-embeds .chat-panel {
@@ -2384,6 +2385,10 @@ a.feed-actor-clear:hover {
 
     .chat-feed-note {
         display: none;
+    }
+
+    .chat-embeds .chat-grid {
+        grid-template-columns: 1fr;
     }
 
     .chat-embeds .chat-panel iframe {

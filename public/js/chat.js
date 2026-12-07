@@ -298,6 +298,7 @@
             loadChannel(u);
         }
         syncUrl(); updateCounter(); syncChips();
+        refreshEmbedsIfOpen(); // keep the live embeds in sync when they're open
     }
 
     function removeChannel(u) {
