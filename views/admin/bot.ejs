@@ -11,7 +11,67 @@
         <div class="container">
             <div class="page-header">
                 <h2>Chat Rules</h2>
-                <p>How the 📯-ward bot talks in Discord and Mattermost.</p>
+                <p>How the 📯-ward bot talks in Discord, Mattermost, and Twitch.</p>
+            </div>
+
+            <div class="card"><%
+                // Defensive defaults: the render test (and any partial render) may
+                // omit these locals.
+                var chatbotInfo = (typeof chatbot !== 'undefined' && chatbot) ? chatbot : {};
+                var runnerInfo = (typeof runner !== 'undefined' && runner) ? runner : {};
+                var moddedList = (typeof modded !== 'undefined' && modded) ? modded : [];
+                var awaitingModList = (typeof awaitingMod !== 'undefined' && awaitingMod) ? awaitingMod : [];
+            %>
+                <h3 style="margin:0 0 4px;">🤖 Twitch Chatbot</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">The dedicated Twitch account (<code>washodobot</code>) that chats in the community's channels — chat-back and broadcasts. Requires a one-time OAuth authorization.</p>
+
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+                    <% if (chatbotInfo.connected) { %>
+                        <% if (chatbotInfo.profile_image_url) { %><img src="<%= chatbotInfo.profile_image_url %>" alt="" style="width:44px;height:44px;border-radius:50%;"><% } %>
+                        <div>
+                            <div style="font-weight:600;">Connected as <strong>@<%= chatbotInfo.login %></strong><% if (chatbotInfo.display_name) { %> (<%= chatbotInfo.display_name %>)<% } %></div>
+                            <div style="font-size:0.85em; color:#6b7280;">Scopes: <%= chatbotInfo.scopes || '—' %> · refreshed <%= chatbotInfo.updated_at || '—' %></div>
+                        </div>
+                        <a class="btn-primary" href="/api/twitch-chatbot/authorize" style="text-decoration:none; display:inline-flex; align-items:center; padding:10px 20px;">Re-authorize</a>
+                        <button class="btn-danger" data-action="post" data-url="/api/admin/twitch-chatbot/disconnect" data-confirm="Disconnect the Twitch chatbot? It will fall back to anonymous read-only capture (no chat-back, no broadcasts)." data-redirect="/warden/bot">Disconnect</button>
+                    <% } else { %>
+                        <div style="color:#6b7280;"><%= chatbotInfo.reason || 'No chatbot connected' %></div>
+                        <a class="btn-primary" href="/api/twitch-chatbot/authorize" style="text-decoration:none; display:inline-flex; align-items:center; padding:10px 20px;">Connect Twitch Chatbot</a>
+                    <% } %>
+                </div>
+
+                <div style="display:flex; gap:16px 28px; flex-wrap:wrap; margin-bottom:14px; font-size:0.9em;">
+                    <div><span class="status-pill" style="--pill-color: <%= runnerInfo.connected ? '#16a34a' : '#6b7280' %>"><%= runnerInfo.connected ? 'IRC connected' : 'IRC offline' %></span></div>
+                    <div>Channels joined: <strong><%= runnerInfo.channelCount != null ? runnerInfo.channelCount : '—' %></strong></div>
+                    <div>Modded: <strong><%= moddedList.length %></strong></div>
+                    <div>Awaiting /mod: <strong><%= awaitingModList.length %></strong></div>
+                </div>
+
+                <div style="padding:14px 16px; border-radius:8px; background:rgb(182 0 118 / 6%); border:1px solid rgb(182 0 118 / 25%); line-height:1.6; font-size:0.95rem; color:var(--text-color);">
+                    <strong>How chatting works:</strong> the bot <em>only sends messages in channels where it has the Moderator role</em> (and the per-streamer "Bot chats here" toggle on <a href="/warden/streamers">/warden/streamers</a> is on). Ask each streamer to run <code>/mod <%= chatbotInfo.login || 'washodobot' %></code> in their chat — the bot never posts an ask in chat. Channels that haven't modded the bot are <strong>skipped</strong> (not failed) by broadcasts and listed below so you know who to ping.
+                </div>
+
+                <h4 style="margin:18px 0 8px;">Modded channels</h4>
+                <% if (moddedList.length) { %>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        <% moddedList.forEach(function (m) { %>
+                            <span class="status-pill" style="--pill-color:#16a34a;">@<%= m.username %> ✓<% if (m.modCheckedAt) { %> · <%= m.modCheckedAt %><% } %></span>
+                        <% }) %>
+                    </div>
+                <% } else { %>
+                    <p style="color:#6b7280;">No modded channels yet — ask your streamers to mod the bot.</p>
+                <% } %>
+
+                <h4 style="margin:18px 0 8px;">Awaiting /mod <small style="font-weight:normal;">(ping these streamers)</small></h4>
+                <% if (awaitingModList.length) { %>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        <% awaitingModList.forEach(function (a) { %>
+                            <span class="status-pill" style="--pill-color:#b60076;">@<%= a.username %></span>
+                        <% }) %>
+                    </div>
+                <% } else { %>
+                    <p style="color:#6b7280;">All opted-in channels are modded — deliveries are unblocked.</p>
+                <% } %>
             </div>
 
             <div class="card">

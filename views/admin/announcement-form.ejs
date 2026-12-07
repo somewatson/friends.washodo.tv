@@ -26,9 +26,9 @@
 
                     <div class="modal-form-section">
                         <label><input type="checkbox" name="is_active" <%= !ann || ann.is_active ? 'checked' : '' %>> Active</label>
-                        <label><input type="checkbox" name="discord_enabled" <%= !ann || ann.discord_enabled ? 'checked' : '' %>> Discord</label>
-                        <label><input type="checkbox" name="mattermost_enabled" <%= !ann || ann.mattermost_enabled ? 'checked' : '' %>> Mattermost</label>
-                        <label><input type="checkbox" name="twitch_enabled" <%= ann && ann.twitch_enabled ? 'checked' : '' %>> Twitch</label>
+                        <label><input type="checkbox" name="discord_enabled" <%= ann && ann.discord_enabled ? 'checked' : '' %>> Discord</label>
+                        <label><input type="checkbox" name="mattermost_enabled" <%= ann && ann.mattermost_enabled ? 'checked' : '' %>> Mattermost</label>
+                        <label><input type="checkbox" name="twitch_enabled" <%= !ann || ann.twitch_enabled ? 'checked' : '' %>> Twitch <small style="color:#6b7280;">(default)</small></label>
                         <label>Start: <input type="date" name="start_date" value="<%= ann && ann.start_date ? ann.start_date.slice(0,10) : '' %>"></label>
                         <label>End: <input type="date" name="end_date" value="<%= ann && ann.end_date ? ann.end_date.slice(0,10) : '' %>"></label>
                     </div>

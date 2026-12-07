@@ -90,7 +90,10 @@ export class StreamerStateRepository {
                 is_active INTEGER DEFAULT 1,
                 notify_enabled INTEGER DEFAULT 1,
                 show_on_page INTEGER DEFAULT 1,
-                order_index INTEGER DEFAULT 0
+                order_index INTEGER DEFAULT 0,
+                chat_bot INTEGER DEFAULT 1,
+                mod_status INTEGER DEFAULT 0,
+                mod_checked_at TEXT
             )
         `);
 
@@ -123,6 +126,45 @@ export class StreamerStateRepository {
                 last_notified_video_id TEXT,
                 last_digest_video_id TEXT,
                 FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
+            )
+        `);
+
+        // Captured Twitch chat messages (IRC capture service). msg_id is the
+        // Twitch message UUID, unique across shared-chat mirrors — a message
+        // sent on one channel and duplicated into others (same source-id) is
+        // stored once, attributed to its true source room.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                msg_id TEXT PRIMARY KEY,
+                room_id TEXT,
+                channel TEXT NOT NULL,
+                user_id TEXT,
+                username TEXT,
+                display_name TEXT,
+                message TEXT,
+                emotes TEXT,
+                source_room_id TEXT,
+                source_id TEXT,
+                tmi_sent_ts INTEGER,
+                created_at TEXT
+            )
+        `);
+        try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_messages_channel ON chat_messages (channel, rowid)'); } catch { /* index best-effort */ }
+
+        // Connected Twitch chatbot account (OAuth user token with chat:read/edit).
+        // Single row; secrets live only here, never rendered to the UI or logged.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS twitch_chatbot (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                user_id TEXT,
+                login TEXT,
+                display_name TEXT,
+                profile_image_url TEXT,
+                access_token TEXT,
+                refresh_token TEXT,
+                scopes TEXT,
+                expires_at INTEGER,
+                updated_at TEXT
             )
         `);
 
@@ -290,6 +332,18 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding show_on_page column to tracked_entities...');
             this.db.exec('ALTER TABLE tracked_entities ADD COLUMN show_on_page INTEGER DEFAULT 1');
         }
+        if (!trackedColumnNames.includes('chat_bot')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding chat_bot column to tracked_entities...');
+            this.db.exec('ALTER TABLE tracked_entities ADD COLUMN chat_bot INTEGER DEFAULT 1');
+        }
+        if (!trackedColumnNames.includes('mod_status')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding mod_status column to tracked_entities...');
+            this.db.exec('ALTER TABLE tracked_entities ADD COLUMN mod_status INTEGER DEFAULT 0');
+        }
+        if (!trackedColumnNames.includes('mod_checked_at')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding mod_checked_at column to tracked_entities...');
+            this.db.exec('ALTER TABLE tracked_entities ADD COLUMN mod_checked_at TEXT');
+        }
 
         const mattermostColumns = this.db.prepare('PRAGMA table_info(mattermost_configs)').all() as any[];
         const mattermostColumnNames = mattermostColumns.map(col => col.name);
@@ -327,6 +381,17 @@ export class StreamerStateRepository {
         try { this.db.exec('ALTER TABLE reach_snapshots ADD COLUMN youtube_views INTEGER NOT NULL DEFAULT 0'); } catch { /* column already exists */ }
         try { this.db.exec('ALTER TABLE reach_snapshots ADD COLUMN youtube_videos INTEGER NOT NULL DEFAULT 0'); } catch { /* column already exists */ }
 
+        const annColumns = this.db.prepare('PRAGMA table_info(announcements)').all() as any[];
+        const annColumnNames = annColumns.map(col => col.name);
+        if (!annColumnNames.includes('last_sent_at')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding last_sent_at column to announcements...');
+            this.db.exec('ALTER TABLE announcements ADD COLUMN last_sent_at TEXT');
+        }
+        if (!annColumnNames.includes('last_sent_summary')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding last_sent_summary column to announcements...');
+            this.db.exec('ALTER TABLE announcements ADD COLUMN last_sent_summary TEXT');
+        }
+
         // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.
         // Legacy rows can all share order_index 0 (added before the column existed or via
         // import), which makes ORDER BY order_index meaningless and MAX()+1 insertion collide.
@@ -340,6 +405,18 @@ export class StreamerStateRepository {
             UPDATE tracked_entities
             SET order_index = (SELECT new_index FROM ranked WHERE ranked.username = tracked_entities.username)
         `);
+
+        // Seed a default Twitch-only community broadcast the first time the
+        // announcements table is empty (fresh installs or after a reset).
+        // Non-destructive: once the crew edits/deletes it, it never re-appears.
+        const annCount = this.db.prepare('SELECT COUNT(*) AS c FROM announcements').get() as { c: number };
+        if (!annCount || Number(annCount.c) === 0) {
+            Logger.info('StreamerStateRepository', 'Seeding default Twitch community broadcast (hourly).');
+            this.db.prepare(`
+                INSERT INTO announcements (text, order_index, is_active, discord_enabled, mattermost_enabled, twitch_enabled, start_date, end_date, cron_schedule)
+                VALUES (?, 0, 1, 0, 0, 1, NULL, NULL, '0 * * * *')
+            `).run("See who's live across the Washodo crew — one hub, all the chats ➜ friends.washodo.tv 👀");
+        }
 
     }
 
@@ -433,6 +510,34 @@ export class StreamerStateRepository {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('UPDATE tracked_entities SET show_on_page = ? WHERE username = ?')
             .run(visible ? 1 : 0, username.toLowerCase());
+    }
+
+    /** Whether the chat bot participates (chat-back/broadcasts) in this streamer's chat. */
+    async setStreamerChatBot(username: string, enabled: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE tracked_entities SET chat_bot = ? WHERE username = ?')
+            .run(enabled ? 1 : 0, username.toLowerCase());
+    }
+
+    /** Persist the chat bot's detected mod status for one channel (from tmi USERSTATE). */
+    async updateChatModStatus(username: string, mod: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(`
+            UPDATE tracked_entities SET mod_status = ?, mod_checked_at = ?
+            WHERE username = ?
+        `).run(mod ? 1 : 0, new Date().toISOString(), username.toLowerCase());
+    }
+
+    /** Tracked, active Twitch channels where the bot is allowed to chat (chat_bot=1). */
+    async getTwitchChatChannels(): Promise<string[]> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(`
+            SELECT username FROM tracked_entities
+            WHERE is_active = 1 AND platform != 'youtube' AND chat_bot = 1
+        `).all() as any[];
+        return (rows || [])
+            .map((r: any) => String(r.username || '').toLowerCase().replace(/^#/, '').trim())
+            .filter(Boolean);
     }
 
     async updateStreamerOrder(updates: {username: string, orderIndex: number}[]) {
@@ -597,6 +702,144 @@ export class StreamerStateRepository {
         for (const update of updates) {
             this.db.prepare('UPDATE announcements SET order_index = ? WHERE id = ?').run(update.orderIndex, update.id);
         }
+    }
+
+    /** Record when an announcement last fired + a short human summary of the result. */
+    async recordBroadcastSent(announcementId: number, summary: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE announcements SET last_sent_at = ?, last_sent_summary = ? WHERE id = ?')
+            .run(new Date().toISOString(), String(summary || ''), announcementId);
+    }
+
+    /**
+     * Store one captured Twitch chat message. INSERT OR IGNORE on msg_id keeps
+     * shared-chat mirrors (same message duplicated into N rooms) stored once.
+     */
+    async insertChatMessage(msg: {
+        msg_id: string,
+        room_id?: string | null,
+        channel: string,
+        user_id?: string | null,
+        username?: string | null,
+        display_name?: string | null,
+        message: string,
+        emotes?: string | null,
+        source_room_id?: string | null,
+        source_id?: string | null,
+        tmi_sent_ts?: number | null,
+    }) {
+        if (!this.db) throw new Error('Database not initialized');
+        const m = msg || {} as any;
+        this.db.prepare(`
+            INSERT OR IGNORE INTO chat_messages
+                (msg_id, room_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            String(m.msg_id || ''),
+            m.room_id ?? null,
+            String(m.channel || '').toLowerCase().replace(/^#/, ''),
+            m.user_id ?? null,
+            m.username ?? null,
+            m.display_name ?? null,
+            String(m.message || ''),
+            m.emotes ?? null,
+            m.source_room_id ?? null,
+            m.source_id ?? null,
+            m.tmi_sent_ts ?? null,
+            new Date().toISOString(),
+        );
+    }
+
+    /**
+     * Captured messages for one channel, newest first, cursor-paginated by
+     * rowid (insertion order). Optional plain-text search on the message body.
+     */
+    async getChatMessages(opts: { channel: string, limit?: number, beforeRowId?: number | null, q?: string | null }): Promise<Array<Record<string, any>>> {
+        if (!this.db) return [];
+        const channel = String(opts.channel || '').toLowerCase().replace(/^#/, '');
+        const limit = Math.min(Math.max(1, Number(opts.limit) || 50), 200);
+        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, created_at FROM chat_messages WHERE channel = ?`;
+        const params: any[] = [channel];
+        if (opts.beforeRowId) { sql += ' AND rowid < ?'; params.push(Number(opts.beforeRowId)); }
+        const q = String(opts.q || '').trim();
+        if (q) {
+            sql += " AND message LIKE ? ESCAPE '\\'";
+            params.push(`%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+        }
+        sql += ' ORDER BY rowid DESC LIMIT ?';
+        params.push(limit);
+        const stmt = this.db.prepare(sql);
+        return stmt.all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    /** Delete chat messages older than `days` days; returns the row count removed. */
+    async pruneChatMessages(days: number): Promise<number> {
+        if (!this.db) return 0;
+        const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
+        const res = this.db.prepare('DELETE FROM chat_messages WHERE created_at < ?').run(cutoff);
+        return Number(res.changes || 0);
+    }
+
+    /** Count captured messages (optionally for one channel). */
+    async countChatMessages(channel?: string | null): Promise<number> {
+        if (!this.db) return 0;
+        if (channel) {
+            const row = this.db.prepare('SELECT COUNT(*) AS c FROM chat_messages WHERE channel = ?').get(String(channel).toLowerCase().replace(/^#/, '')) as { c: number };
+            return Number(row?.c || 0);
+        }
+        const row = this.db.prepare('SELECT COUNT(*) AS c FROM chat_messages').get() as { c: number };
+        return Number(row?.c || 0);
+    }
+
+    /** The connected Twitch chatbot account row (if any). Tokens never leave the server. */
+    async getChatbot(): Promise<any | null> {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT * FROM twitch_chatbot WHERE id = 1').get() as any;
+        return row || null;
+    }
+
+    /** Upsert the Twitch chatbot row (single row, id = 1). */
+    async saveChatbot(chatbot: {
+        user_id: string,
+        login: string,
+        display_name: string,
+        profile_image_url?: string | null,
+        access_token: string,
+        refresh_token: string,
+        scopes: string,
+        expires_at: number,
+    }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(`
+            INSERT INTO twitch_chatbot (id, user_id, login, display_name, profile_image_url, access_token, refresh_token, scopes, expires_at, updated_at)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                user_id = excluded.user_id,
+                login = excluded.login,
+                display_name = excluded.display_name,
+                profile_image_url = excluded.profile_image_url,
+                access_token = excluded.access_token,
+                refresh_token = excluded.refresh_token,
+                scopes = excluded.scopes,
+                expires_at = excluded.expires_at,
+                updated_at = excluded.updated_at
+        `).run(
+            chatbot.user_id,
+            chatbot.login.toLowerCase(),
+            chatbot.display_name,
+            chatbot.profile_image_url ?? null,
+            chatbot.access_token,
+            chatbot.refresh_token,
+            chatbot.scopes,
+            chatbot.expires_at,
+            new Date().toISOString(),
+        );
+    }
+
+    /** Forget the connected Twitch chatbot (disconnect). */
+    async clearChatbot() {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('DELETE FROM twitch_chatbot WHERE id = 1').run();
     }
 
     async getGlobalState(key: string): Promise<string | null> {

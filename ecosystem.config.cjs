@@ -42,5 +42,16 @@ module.exports = {
       restart_delay: 1000,
       env: { NODE_ENV: 'development' },
     },
+    {
+      name: 'washodo-ward-twitch-chat',
+      cwd: __dirname,
+      script: 'node_modules/.bin/ts-node',
+      args: 'src/services/twitch/chat-runner.ts',
+      watch: false,
+      autorestart: true,
+      max_restarts: 10,
+      restart_delay: 1000,
+      env: { NODE_ENV: 'development' },
+    },
   ],
 };

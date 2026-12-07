@@ -143,6 +143,34 @@ export class TwitchClient {
     return this.getLiveStreamers(usernames);
   }
 
+  /**
+   * Active shared-chat sessions for the given broadcaster IDs (GET /helix/shared_chat/session
+   * per id, queried sequentially and deduped by session_id). Returns [] on any API failure
+   * (e.g. the endpoint rejecting an app token) so the chat page degrades to manual selection.
+   */
+  async getSharedChatSessions(broadcasterIds: string[]): Promise<any[]> {
+    const ids = [...new Set((broadcasterIds || []).map((id: any) => String(id || '').trim()).filter(Boolean))];
+    if (ids.length === 0) {
+      return [];
+    }
+    const sessions = new Map<string, any>();
+    for (const id of ids) {
+      try {
+        const data = await this.request('https://api.twitch.tv/helix/shared_chat/session', {
+          params: { broadcaster_id: id },
+          timeout: 10000,
+        });
+        const s = data?.data?.[0];
+        if (s?.session_id && !sessions.has(s.session_id)) {
+          sessions.set(s.session_id, s);
+        }
+      } catch (error: any) {
+        Logger.debug('TwitchClient', `getSharedChatSessions(${id}) skipped | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
+      }
+    }
+    return Array.from(sessions.values());
+  }
+
   async searchUsers(query: string): Promise<any[]> {
     if (!query) {
       if (process.env.DEBUG === 'true') {

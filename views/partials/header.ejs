@@ -4,6 +4,7 @@
         <nav class="main-nav">
             <a href="/" class="<%= (typeof activeNav === 'undefined' || activeNav === 'status') ? 'active' : '' %>">Status</a>
             <a href="/feed" class="<%= (typeof activeNav !== 'undefined' && activeNav === 'feed') ? 'active' : '' %>">Feed</a>
+            <a href="/chat" class="<%= (typeof activeNav !== 'undefined' && activeNav === 'chat') ? 'active' : '' %>">Chat</a>
             <a href="/about" class="<%= (typeof activeNav !== 'undefined' && activeNav === 'about') ? 'active' : '' %>">About</a>
         </nav>
         <a class="btn-primary" href="/discord-setup"><span class="btn-cta-full">Add to Discord</span><span class="btn-cta-short">Discord</span></a>

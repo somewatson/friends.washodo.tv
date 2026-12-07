@@ -241,6 +241,27 @@ describe('EJS views render without error', () => {
         expect(html).toContain('name="pleasantries"');
     });
 
+    it('chat.ejs', async () => {
+        const html = await render('chat.ejs', {
+            ...base,
+            bodyAttrs: ' data-loaded="true" data-route="chat"',
+            activeNav: 'chat',
+            streamers: [
+                { username: 'alice', displayName: 'Alice', profilePic: '', isLive: true },
+                { username: 'bob', displayName: 'Bob', profilePic: '', isLive: true },
+            ],
+            sharedChats: [{ session_id: 's1', host: 'alice', participants: ['alice', 'bob'] }],
+            initialChannels: ['alice', 'bob'],
+            initialPanels: [{ type: 'shared', sessionId: 's1', host: 'alice', participants: ['alice', 'bob'], label: 'Shared Chat: alice × bob' }],
+            maxChats: 12,
+            parentHost: 'localhost:3000',
+        });
+        expect(html).toContain('data-route="chat"');
+        expect(html).toContain('data-chat-grid');
+        expect(html).toContain('Combined Chat');
+        expect(html).toContain('/js/chat.js');
+    });
+
     it('admin/logs.ejs', async () => {
         const html = await render('admin/logs.ejs', {
             env: 'development',

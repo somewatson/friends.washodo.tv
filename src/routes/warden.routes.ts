@@ -13,6 +13,7 @@ import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
+import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 
 /**
  * Database health for the System page: resolved file path, existence,
@@ -58,6 +59,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     const ytRepo = mainApp?.ytRepo;
     const feedRepo = () => mainApp?.feedRepo;
     const wd = () => ({ stateRepo, twitch, mainApp, ytRepo });
+    const chatbotService = new TwitchChatbotService(stateRepo);
 
     const FEED_TYPES = ['twitch_live', 'twitch_offline', 'youtube_live', 'youtube_upload', 'milestone', 'admin_post'];
     const parseAdminFeedTypes = (raw: string | undefined): string[] | undefined => {
@@ -242,10 +244,54 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Chat-rule settings + behaviour documentation for the bot (Discord & Mattermost).
     router.get('/warden/bot', requireAuth(async (req, res) => {
         const settings = await loadChatConfig(stateRepo);
+        const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
+        const runner = await (mainApp?.twitchChatClient?.getStatus?.().catch(() => ({})) || Promise.resolve({}));
+        let modded: any[] = [];
+        let awaitingMod: any[] = [];
+        try {
+            const streamers = await stateRepo.getStreamers();
+            const chatRows = (streamers || [])
+                .filter((s: any) => s && String(s.platform || 'twitch') !== 'youtube' && Number(s.chat_bot) !== 0 && String(s.username || '').trim())
+                .map((s: any) => ({
+                    username: String(s.username).toLowerCase(),
+                    modStatus: Number(s.mod_status) === 1,
+                    modCheckedAt: s.mod_checked_at || null,
+                }));
+            modded = chatRows.filter((r: any) => r.modStatus);
+            awaitingMod = chatRows.filter((r: any) => !r.modStatus);
+        } catch { /* fall through with empty lists */ }
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
+            chatbot,
+            runner,
+            modded,
+            awaitingMod,
         });
+    }));
+
+    // Twitch chatbot OAuth — start the consent flow (browser redirect, signed
+    // in as the dedicated bot account).
+    router.get('/api/twitch-chatbot/authorize', requireAuth(async (_req, res) => {
+        res.redirect(chatbotService.authorizeUrl());
+    }));
+
+    // Reconnect the chat-runner with the just-stored chatbot tokens (also
+    // invoked by the OAuth callback route after a successful code exchange).
+    router.post('/api/admin/twitch-chatbot/reload', requireAuth(async (_req, res) => {
+        const ok = await mainApp?.twitchChatClient?.reload?.() || false;
+        res.json({ success: ok });
+    }));
+
+    // Forget the chatbot → runner drops to anonymous read-only automatically.
+    router.post('/api/admin/twitch-chatbot/disconnect', requireAuth(async (_req, res) => {
+        try {
+            await chatbotService.disconnect();
+            await mainApp?.twitchChatClient?.reload?.().catch(() => { /* non-critical */ });
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to disconnect chatbot', details: error?.message });
+        }
     }));
 
     // Homepage "build your own network" join CTA: email sign-up config +
@@ -602,6 +648,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.json({ success: true });
     });
 
+    // "Bot chats here" — whether the Twitch chat bot may chat (chat-back +
+    // broadcasts) in this streamer's channel. Sending additionally requires the
+    // bot to be modded there; this is the crew's participation off-switch.
+    router.post('/api/admin/streamers/toggle-chatbot', async (req, res) => {
+        try {
+            const { username, enabled } = req.body;
+            await stateRepo.setStreamerChatBot(String(username || ''), enabled === true || enabled === 1 || enabled === 'true');
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to update chat participation', details: error?.message });
+        }
+    });
+
     router.post('/api/admin/streamers/reorder', async (req, res) => {
         try {
             const { order } = req.body;
@@ -948,6 +1007,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 try { cronParser.parse(announcement.cron_schedule); }
                 catch (e: any) { return res.status(400).json({ error: `Invalid cron schedule: ${e.message}` }); }
             }
+            // Default = Twitch-only (new announcements broadcast to Twitch chat;
+            // Discord/Mattermost are opt-in).
+            if (announcement.discord_enabled === undefined) announcement.discord_enabled = false;
+            if (announcement.mattermost_enabled === undefined) announcement.mattermost_enabled = false;
+            if (announcement.twitch_enabled === undefined) announcement.twitch_enabled = true;
             await stateRepo.saveAnnouncement(announcement);
             if (mainApp && typeof mainApp.scheduleBroadcasts === 'function') {
                 await mainApp.scheduleBroadcasts(mainApp.mattermostNotifier, mainApp.discordNotifier, mainApp.twitchChatClient);

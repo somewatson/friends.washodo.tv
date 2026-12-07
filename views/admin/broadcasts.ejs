@@ -17,7 +17,7 @@
             <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
                 <div>
                     <h3 style="margin:0 0 4px;">Scheduled Announcements</h3>
-                    <p style="color:#6b7280; margin:0;">Broadcast to connected Discord and Mattermost servers on a schedule.</p>
+                    <p style="color:#6b7280; margin:0;">Broadcast to Twitch chats (modded channels only), plus connected Discord and Mattermost servers, on a schedule.</p>
                 </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                     <button class="btn-success" data-action="post" data-url="/api/admin/broadcast-now" data-confirm="Send ALL active announcements to every broadcast-enabled server now?" data-flash="Sent all active announcements" data-redirect="/warden/broadcasts">📢 Send All Now</button>
@@ -39,6 +39,9 @@
                                     </div>
                                     <div style="margin:10px 0; white-space:pre-wrap; font-size:0.95rem;"><%= a.text %></div>
                                     <div style="font-size:0.8em; color:#6b7280;">Next run: <%= a.next_run || 'not scheduled' %></div>
+                                    <% if (a.last_sent_at) { %>
+                                        <div style="font-size:0.8em; color:#6b7280; margin-top:2px;">Last sent: <%= a.last_sent_at %><% if (a.last_sent_summary) { %> — <%= a.last_sent_summary %><% } %></div>
+                                    <% } %>
                                 </div>
                                 <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
                                     <div>

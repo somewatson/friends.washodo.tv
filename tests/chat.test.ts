@@ -1,0 +1,197 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { StreamerStateRepository } from '../src/streamerStateRepository';
+import { composePanels, sanitizeChannelParam, MAX_CHATS, ChatService } from '../src/services/chat.service';
+import { TwitchClient } from '../src/clients/twitch.client';
+import axios from 'axios';
+
+jest.mock('axios');
+const mockedAxios = axios as jest.Mocked<typeof axios>;
+
+describe('chat.service — pure composition', () => {
+    const groups = [
+        { session_id: 's1', host: 'alice', participants: ['alice', 'bob', 'carol'] },
+        { session_id: 's2', host: 'dave', participants: ['dave', 'erin'] },
+    ];
+
+    it('merges shared-chat participants into one panel', () => {
+        const panels = composePanels(['alice', 'bob', 'dave'], groups);
+        expect(panels).toHaveLength(2);
+        expect(panels[0]).toMatchObject({ type: 'shared', participants: ['alice', 'bob'], host: 'alice' });
+        expect(panels[1]).toMatchObject({ type: 'single', username: 'dave' });
+    });
+
+    it('merges only when 2+ participants are selected (single participant stays alone)', () => {
+        const panels = composePanels(['carol', 'erin'], groups);
+        expect(panels).toHaveLength(2);
+        expect(panels.every((p) => p.type === 'single')).toBe(true);
+    });
+
+    it('dedupes + lowercases the selection (unknown/empty are the caller\u2019s job via sanitizeChannelParam)', () => {
+        const panels = composePanels(['Alice', 'alice', 'ALICE', '', '  '], []);
+        expect(panels).toHaveLength(1);
+        expect(panels[0]).toMatchObject({ type: 'single', username: 'alice' });
+    });
+
+    it('returns [] for an empty selection', () => {
+        expect(composePanels([], groups)).toEqual([]);
+    });
+});
+
+describe('chat.service — channel param sanitization', () => {
+    const known = new Set(['alice', 'bob', 'carol', 'dave', 'erin', 'fred', 'gina', 'hil', 'ian', 'jill', 'kim', 'leo', 'mia']);
+
+    it('validates against known usernames and strips #', () => {
+        expect(sanitizeChannelParam('alice,#BOB,unknown', known)).toEqual(['alice', 'bob']);
+    });
+
+    it('caps at MAX_CHATS', () => {
+        const out = sanitizeChannelParam([...Array.from(known), 'aaa'].join(','), known);
+        expect(out.length).toBeLessThanOrEqual(MAX_CHATS);
+        expect(out.length).toBe(known.size - 1 >= MAX_CHATS ? MAX_CHATS : known.size);
+    });
+
+    it('dedupes and ignores empties', () => {
+        expect(sanitizeChannelParam('alice,alice,,,bob', known)).toEqual(['alice', 'bob']);
+    });
+});
+
+describe('chat.service — shared chat detection (TwitchClient)', () => {
+    let client: TwitchClient;
+
+    beforeEach(() => {
+        jest.resetAllMocks();
+        client = new TwitchClient({ clientId: 'cid', clientSecret: 'sec' });
+        mockedAxios.post.mockResolvedValue({ data: { access_token: 'tok', expires_in: 3600 } });
+    });
+
+    it('dedupes sessions by session_id and returns [] gracefully', async () => {
+        mockedAxios
+            // token call is mocked via post above
+            .mockResolvedValueOnce({ data: { data: [] } }) // broadcaster 1: no session
+            .mockResolvedValueOnce({
+                data: { data: [{ session_id: 's1', host_broadcaster_id: '1', participants: [{ broadcaster_id: '1' }, { broadcaster_id: '2' }] }] },
+            })
+            .mockResolvedValueOnce({
+                data: { data: [{ session_id: 's1', host_broadcaster_id: '1', participants: [{ broadcaster_id: '1' }, { broadcaster_id: '2' }] }] },
+            });
+
+        const sessions = await client.getSharedChatSessions(['1', '2', '3']);
+        expect(sessions).toHaveLength(1);
+        expect(sessions[0].session_id).toBe('s1');
+
+        // A failed lookup (e.g. endpoint rejects the app token) degrades to [].
+        mockedAxios.mockRejectedValueOnce(new Error('boom'));
+        const empty = await client.getSharedChatSessions(['9']);
+        expect(empty).toEqual([]);
+    });
+});
+
+describe('ChatService — no live streamers skips detection', () => {
+    it('returns [] when nobody is live', async () => {
+        const service = new ChatService({}, { getSharedChatSessions: jest.fn() });
+        const groups = await service.detectSharedChats([
+            { username: 'a', displayName: 'A', profilePic: '', isLive: false, broadcasterId: '1' },
+        ]);
+        expect(groups).toEqual([]);
+    });
+});
+
+describe('StreamerStateRepository — chat storage + chatbot + seed', () => {
+    let tmpPath: string;
+    let repo: StreamerStateRepository;
+
+    beforeAll(async () => {
+        tmpPath = path.join(os.tmpdir(), `chat-repo-test-${Date.now()}.db`);
+        process.env.DATABASE_PATH = tmpPath;
+        repo = new StreamerStateRepository();
+        await repo.init();
+    });
+
+    afterAll(() => {
+        try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    });
+
+    it('seeds the default Twitch-only hourly broadcast on an empty table', async () => {
+        const anns = await repo.getAnnouncements();
+        expect(anns.length).toBe(1);
+        expect(anns[0]).toMatchObject({
+            discord_enabled: 0,
+            mattermost_enabled: 0,
+            twitch_enabled: 1,
+            cron_schedule: '0 * * * *',
+            is_active: 1,
+        });
+        expect(String(anns[0].text)).toContain('friends.washodo.tv');
+    });
+
+    it('does not re-seed once the table is non-empty, and records last-sent', async () => {
+        await repo.saveAnnouncement({ id: undefined, text: 'Manual', order_index: 5, is_active: true, discord_enabled: false, mattermost_enabled: false, twitch_enabled: true, start_date: null, end_date: null, cron_schedule: null });
+        const anns = await repo.getAnnouncements();
+        expect(anns.length).toBe(2);
+        await repo.recordBroadcastSent(anns[0].id, 'twitch: 3 chat(s)');
+        const updated = (await repo.getAnnouncements()).find((a: any) => a.id === anns[0].id);
+        expect(updated.last_sent_at).toBeTruthy();
+        expect(updated.last_sent_summary).toContain('3 chat(s)');
+    });
+
+    it('chat_messages: insert, dedupe by msg_id, query newest-first + search, and prune', async () => {
+        await repo.insertChatMessage({ msg_id: 'm1', channel: 'alice', message: 'hello there', display_name: 'Alice', tmi_sent_ts: 1000 });
+        await repo.insertChatMessage({ msg_id: 'm1', channel: 'bob', message: 'hello there', display_name: 'Alice' }); // mirror → ignored (same msg_id)
+        await repo.insertChatMessage({ msg_id: 'm2', channel: 'alice', message: 'second', display_name: 'Alice', tmi_sent_ts: 2000 });
+        await repo.insertChatMessage({ msg_id: 'm3', channel: 'bob', message: 'hi bob', display_name: 'Bob', tmi_sent_ts: 3000 });
+
+        const alice = await repo.getChatMessages({ channel: 'alice', limit: 10 });
+        expect(alice.map((m: any) => m.msg_id)).toEqual(['m2', 'm1']); // newest first
+        expect(alice.every((m: any) => m.channel === 'alice')).toBe(true);
+
+        const bob = await repo.getChatMessages({ channel: 'bob', limit: 10 });
+        expect(bob).toHaveLength(1); // the m1 mirror was deduped
+
+        const search = await repo.getChatMessages({ channel: 'alice', limit: 10, q: 'second' });
+        expect(search).toHaveLength(1);
+        expect(search[0].msg_id).toBe('m2');
+
+        // Cursor pagination
+        const page1 = await repo.getChatMessages({ channel: 'alice', limit: 1 });
+        const page2 = await repo.getChatMessages({ channel: 'alice', limit: 1, beforeRowId: page1[0].id });
+        expect(page2).toHaveLength(1);
+        expect(page2[0].msg_id).toBe('m1');
+
+        // Prune: give the clock a tick so created_at is strictly before cutoff.
+        await new Promise((r) => setTimeout(r, 5));
+        const pruned = await repo.pruneChatMessages(0);
+        expect(pruned).toBeGreaterThanOrEqual(3);
+        expect(await repo.countChatMessages('alice')).toBe(0);
+    });
+
+    it('chatbot: save / read / clear', async () => {
+        expect(await repo.getChatbot()).toBeNull();
+        await repo.saveChatbot({
+            user_id: '42', login: 'washodobot', display_name: 'Washodo Bot',
+            access_token: 'at', refresh_token: 'rt', scopes: 'chat:read chat:edit', expires_at: 123456,
+        });
+        const bot = await repo.getChatbot();
+        expect(bot.login).toBe('washodobot');
+        expect(bot.access_token).toBe('at');
+        await repo.saveChatbot({
+            user_id: '42', login: 'washodobot', display_name: 'Washodo Bot',
+            access_token: 'at2', refresh_token: 'rt2', scopes: 'chat:read chat:edit', expires_at: 9999,
+        });
+        expect((await repo.getChatbot()).access_token).toBe('at2');
+        await repo.clearChatbot();
+        expect(await repo.getChatbot()).toBeNull();
+    });
+
+    it('chat participation: chat_bot default on, toggle + mod status', async () => {
+        await repo.addTrackedEntity('alice', 'member');
+        const row = (await repo.getStreamers()).find((s: any) => s.username === 'alice');
+        expect(Number(row.chat_bot)).toBe(1);
+        await repo.setStreamerChatBot('alice', false);
+        expect((await repo.getStreamers()).find((s: any) => s.username === 'alice').chat_bot).toBe(0);
+        await repo.updateChatModStatus('alice', true);
+        expect((await repo.getStreamers()).find((s: any) => s.username === 'alice').mod_status).toBe(1);
+        expect((await repo.getTwitchChatChannels()).includes('alice')).toBe(false); // participation off
+    });
+});

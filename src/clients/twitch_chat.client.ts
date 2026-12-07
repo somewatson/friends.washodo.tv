@@ -1,60 +1,71 @@
-import { TwitchClient } from './twitch.client';
-import tmi from 'tmi.js';
+import axios from 'axios';
 import { Logger } from '../services/logger.service';
 
+/**
+ * TwitchChatClient — a proxy to the decoupled Twitch Chat Runner process
+ * (mirrors DiscordNotifier → bot-runner). The runner owns the single tmi.js
+ * connection (identity = the connected Twitch chatbot); this class only
+ * forwards send/broadcast/status requests over the internal HTTP API.
+ */
+const CHAT_RUNNER_URL = process.env.TWITCH_CHAT_RUNNER_URL || 'http://localhost:3002';
+
 export class TwitchChatClient {
-    private clients: Map<string, tmi.Client> = new Map();
-    private stateRepo: any;
-    private twitchClient: TwitchClient;
+    // Kept for backward compatibility with the old constructor signature.
+    constructor(stateRepo?: any, twitchClient?: any) { /* no-op: runner owns the connection */ }
 
-    constructor(stateRepo: any, twitchClient: TwitchClient) {
-        this.stateRepo = stateRepo;
-        this.twitchClient = twitchClient;
+    private async post(path: string, body: any): Promise<any> {
+        const res = await axios.post(`${CHAT_RUNNER_URL}${path}`, body, { timeout: 15000 });
+        return res.data || {};
     }
 
+    /** Send a single chat message into one channel (best-effort, never throws). */
     async sendMessage(channel: string, message: string): Promise<void> {
-        const client = await this.getOrCreateClient(channel);
-        if (client) {
-            (client as any).send(channel, message);
-            Logger.info('TwitchChatClient', `Sent message to ${channel}: ${message}`);
-        }
-    }
-
-    private async getOrCreateClient(channel: string): Promise<tmi.Client | null> {
-        if (this.clients.has(channel)) {
-            return this.clients.get(channel)!;
-        }
-
         try {
-            // In a real scenario, we would need a dedicated bot account for Twitch Chat.
-            // For now, we assume TWITCH_CHAT_BOT_TOKEN is in env or we use a shared bot.
-            const botToken = process.env.TWITCH_CHAT_BOT_TOKEN;
-            if (!botToken) {
-                Logger.error('TwitchChatClient', 'TWITCH_CHAT_BOT_TOKEN not configured in environment');
-                return null;
-            }
-
-            const client = new tmi.Client({
-                options: { debug: false },
-                identity: {
-                    username: process.env.TWITCH_CHAT_BOT_USERNAME || 'WashodoWardBot',
-                    password: process.env.TWITCH_CHAT_BOT_TOKEN, // tmi.js uses 'password' for oauth token
-                }
-            });
-
-            await client.connect();
-            this.clients.set(channel, client);
-            return client;
-        } catch (error) {
-            Logger.error('TwitchChatClient', `Failed to connect to Twitch chat for ${channel}:`, error);
-            return null;
+            await this.post('/send', { channel: String(channel), message: String(message) });
+            Logger.info('TwitchChatClient', `Sent message to ${channel}.`);
+        } catch (error: any) {
+            Logger.warn('TwitchChatClient', `Failed to send message to ${channel} | Context: ${error?.message}`);
         }
     }
 
-    async stop() {
-        for (const client of this.clients.values()) {
-            client.disconnect();
+    /**
+     * Broadcast `text` into `channels` via the chat-runner (paced per channel).
+     * Returns per-channel results; never throws.
+     */
+    async broadcast(text: string, channels: string[]): Promise<{ sent: string[], skipped: string[], failed: { channel: string, error: string }[], sentCount: number, skippedCount: number, failedCount: number }> {
+        try {
+            const data = await this.post('/broadcast', { text: String(text), channels: channels || [] });
+            const sent = Array.isArray(data.sent) ? data.sent : [];
+            const skipped = Array.isArray(data.skipped) ? data.skipped : [];
+            const failed = Array.isArray(data.failed) ? data.failed : [];
+            return { sent, skipped, failed, sentCount: sent.length, skippedCount: skipped.length, failedCount: failed.length };
+        } catch (error: any) {
+            Logger.warn('TwitchChatClient', `Broadcast failed | Context: ${error?.message}`);
+            return { sent: [], skipped: [], failed: [], sentCount: 0, skippedCount: 0, failedCount: 0 };
         }
-        this.clients.clear();
     }
+
+    /** Runner connectivity + identity status (for the admin panel). */
+    async getStatus(): Promise<any> {
+        try {
+            const res = await axios.get(`${CHAT_RUNNER_URL}/status`, { timeout: 5000 });
+            return res.data || {};
+        } catch (error: any) {
+            Logger.warn('TwitchChatClient', `Chat runner status unavailable | Context: ${error?.message}`);
+            return { status: 'offline', connected: false, authenticated: false };
+        }
+    }
+
+    /** Ask the runner to re-read the chatbot/tracked channels and reconnect. */
+    async reload(): Promise<boolean> {
+        try {
+            await this.post('/reload', {});
+            return true;
+        } catch (error: any) {
+            Logger.warn('TwitchChatClient', `Chat runner reload failed | Context: ${error?.message}`);
+            return false;
+        }
+    }
+
+    async stop(): Promise<void> { /* runner owns the connection; nothing to tear down here */ }
 }

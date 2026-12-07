@@ -10,6 +10,7 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import { createAnalyticsRouter } from './routes/analytics.routes';
 import { createWardenRouter } from './routes/warden.routes';
+import { createChatRouter } from './routes/chat.routes';
 import { fetchLinkMetadata } from './services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 import { FeedEvent, FeedEventType } from './feedRepository';
@@ -17,6 +18,7 @@ import { linkifyMentions } from './utils/feedText';
 import { buildFeedRss, RssFeedItem } from './utils/feedRss';
 import { loadJoinConfig, publicJoinConfig } from './utils/joinConfig';
 import { JoinService } from './services/join.service';
+import { TwitchChatbotService } from './services/twitch-chatbot.service';
 
 dotenv.config();
 
@@ -165,6 +167,7 @@ export class ApiServer {
                 '/terms',
                 '/about',
                 '/api/join/network',
+                '/chat',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -175,8 +178,10 @@ export class ApiServer {
                 '/api/thumbnail/',
                 '/api/analytics',
                 '/api/feed',
+                '/api/chat',
                 '/warden/',
                 '/api/discord/callback',
+                '/api/twitch/callback',
                 '/admin',
                 '/api/admin',
                 '/css/',
@@ -442,6 +447,45 @@ export class ApiServer {
                 renderFlow('✅ Setup Complete!', 'The announcement channel has been created or linked successfully. You can now close this window or return to the dashboard.');
             } catch (error: any) {
                 Logger.error('Discord OAuth', 'Setup error:', error.response?.data || error.message);
+                renderFlow('❌ Setup Failed', `An unexpected error occurred: ${error.message}`, true, 500);
+            }
+        });
+
+        // Twitch Chatbot OAuth callback — exchange the authorization code for
+        // the dedicated chatbot account's token (chat:read chat:edit) and store
+        // it server-side, then tell the chat-runner to reconnect as the bot.
+        this.app.get('/api/twitch/callback', async (req, res) => {
+            const { code, error } = req.query as { code?: string, error?: string };
+
+            const renderFlow = (title: string, content: string, isError: boolean = false, status = 200) => {
+                res.status(status).render('oauth-callback', {
+                    title,
+                    content,
+                    isError,
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                });
+            };
+
+            if (error === 'access_denied') {
+                return renderFlow('❌ Access Denied', 'You declined the authorization request. The chatbot account was not connected.');
+            }
+            if (!code) {
+                return renderFlow('❌ Setup Error', 'Missing authorization code from Twitch. Please try again.', false, 400);
+            }
+
+            try {
+                const service = new TwitchChatbotService(this.stateRepo);
+                const profile = await service.exchangeCode(code);
+                // Ask the chat-runner to reconnect with the new identity.
+                try {
+                    await axios.post(`${process.env.TWITCH_CHAT_RUNNER_URL || 'http://localhost:3002'}/reload`, {}, { timeout: 5000 });
+                } catch (e) {
+                    Logger.warn('Twitch OAuth', `Chat runner reload after connect failed | Context: ${(e as any)?.message}`);
+                }
+                renderFlow('✅ Chatbot Connected', `${profile.display_name || profile.login} is now your Twitch chatbot. The chat runner will use this account for chat-back and broadcasts (modded channels only). You can now close this window or return to the dashboard.`);
+            } catch (error: any) {
+                Logger.error('Twitch OAuth', 'Chatbot setup error:', error.response?.data || error.message);
                 renderFlow('❌ Setup Failed', `An unexpected error occurred: ${error.message}`, true, 500);
             }
         });
@@ -1055,6 +1099,18 @@ export class ApiServer {
             this.app.use(createAnalyticsRouter({ stateRepo: this.stateRepo, mainApp: this.mainApp, twitch: this.twitch }));
         } catch (error: any) {
             Logger.error('API Server', 'Failed to mount analytics routes:', error);
+        }
+
+        // Community Chat page + history API (combined Twitch chats).
+        try {
+            this.app.use(createChatRouter({
+                stateRepo: this.stateRepo,
+                twitch: this.twitch,
+                mainApp: this.mainApp,
+                umamiLocals: () => this.umamiLocals(),
+            }));
+        } catch (error: any) {
+            Logger.error('API Server', 'Failed to mount chat routes:', error);
         }
 
         this.app.use(express.static('public', {

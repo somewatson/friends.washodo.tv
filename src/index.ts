@@ -10,6 +10,7 @@ import { StreamerStateRepository } from './streamerStateRepository';
 import { FeedRepository } from './feedRepository';
 import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
+import { getEnvPrefix } from './utils/env';
 import { UmamiAnalytics } from './services/umami.service';
 import { MetricsCollector } from './services/metrics.collector';
 import { Logger } from './services/logger.service';
@@ -103,17 +104,43 @@ class WashodoWardApp {
                 return;
             }
     
-            const notifications = [];
+            const notifications: Promise<any>[] = [];
             if (assembled.mattermost && ann.mattermost_enabled) {
                 notifications.push(mattermostNotifier.broadcast(assembled.mattermost));
             }
             if (assembled.discord && ann.discord_enabled) {
                 notifications.push(discordNotifier.broadcast(assembled.discord));
             }
+
+            // Twitch leg: send through the chat-runner, which only chats where
+            // the bot is modded (our standard). Non-modded channels are skipped
+            // and reported so the admin can see who still needs a /mod.
+            let twitchSummary = '';
             if (assembled.twitch && ann.twitch_enabled) {
-                Logger.info('TWITCH_CHAT', `Broadcast: ${assembled.twitch}`);
+                notifications.push((async () => {
+                    const channels = await this.stateRepo.getTwitchChatChannels();
+                    if (!channels.length) {
+                        twitchSummary = 'no Twitch chats enabled';
+                        return;
+                    }
+                    const result = await twitchChatClient.broadcast(`${getEnvPrefix()}${assembled.twitch}`, channels);
+                    const parts = [`📡 ${result.sentCount || 0} chat(s)`];
+                    if (result.skippedCount) parts.push(`${result.skippedCount} skipped (bot not modded)`);
+                    if (result.failedCount) parts.push(`${result.failedCount} failed`);
+                    twitchSummary = parts.join(' · ');
+                    Logger.info('TWITCH_CHAT', `Announcement ${ann.id} → ${twitchSummary}`);
+                })());
             }
+
             await Promise.allSettled(notifications);
+
+            const summaryBits: string[] = [];
+            if (assembled.discord && ann.discord_enabled) summaryBits.push('discord');
+            if (assembled.mattermost && ann.mattermost_enabled) summaryBits.push('mattermost');
+            if (twitchSummary) summaryBits.push(`twitch: ${twitchSummary}`);
+            if (summaryBits.length) {
+                await this.stateRepo.recordBroadcastSent(ann.id, summaryBits.join(' · ')).catch(() => { /* non-critical */ });
+            }
         } catch (error) {
             Logger.error('BROADCAST', `Error executing announcement ${ann.id}`, error);
         }

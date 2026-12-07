@@ -153,8 +153,12 @@ export async function prepStreamers(deps: WardenDataDeps, liveSetOverride?: Set<
         return {
             username: s.username,
             category: s.category || 'streamer',
+            platform: s.platform || 'twitch',
             notify_enabled: Boolean(s.notify_enabled),
             show_on_page: Boolean(s.show_on_page),
+            chat_bot: Number(s.chat_bot) !== 0,
+            mod_status: Number(s.mod_status) === 1,
+            mod_checked_at: s.mod_checked_at || null,
             followerCount: cached ? Number(cached.value) || 0 : 0,
             profileImage: user?.profile_image_url || null,
             profileUrl: `https://twitch.tv/${lowerUser}`,

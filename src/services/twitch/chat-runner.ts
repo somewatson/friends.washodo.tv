@@ -1,0 +1,338 @@
+import express from 'express';
+import tmi from 'tmi.js';
+import dotenv from 'dotenv';
+import { Logger } from '../logger.service';
+import { StreamerStateRepository } from '../../streamerStateRepository';
+import { TwitchChatbotService } from '../twitch-chatbot.service';
+import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
+
+/**
+ * Twitch Chat Runner — a decoupled process (mirrors the Discord bot-runner)
+ * that owns the single tmi.js connection:
+ *   - joins every tracked Washodo chat and CAPTURES messages into SQLite
+ *     (chat_messages), deduping shared-chat mirrors via source-id;
+ *   - CHATS ONLY WHERE THE BOT IS MODDED: chat-back, /send and /broadcast all
+ *     require the bot to be a moderator in that channel (per our standard, the
+ *     crew asks streamers to /mod the bot outside the app — no in-chat ask);
+ *   - tracks per-channel mod status from tmi USERSTATE and persists it so the
+ *     admin panel can show a "awaiting /mod" ping list;
+ *   - exposes an internal HTTP API (/send, /broadcast, /reload, /status).
+ *
+ * Stays alive across main-app restarts. Anonymous until a chatbot is connected
+ * (reading/capturing works anonymously; sending needs the chatbot tokens).
+ */
+
+dotenv.config();
+
+const PORT = process.env.TWITCH_CHAT_RUNNER_PORT || 3002;
+const DEFAULT_BOT_LOGIN = 'washodobot';
+const app = express();
+app.use(express.json());
+
+const stateRepo = new StreamerStateRepository();
+const chatbotService = new TwitchChatbotService(stateRepo);
+const smalltalk = new Smalltalk();
+
+let client: tmi.Client | null = null;
+let identity: { login: string, userId: string | null, accessToken: string } | null = null;
+let connected = false;
+let joinedChannels = new Set<string>();
+/** Per-channel: is the bot a moderator here? (from tmi USERSTATE) */
+const modStates = new Map<string, boolean>();
+/** Per-channel: is this streamer's chat opted into bot participation? (chat_bot) */
+const chatEnabled = new Map<string, boolean>();
+let lastMessageAt: number | null = null;
+const startedAt = Date.now();
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Does the message address the bot by @login or @user-id? */
+function mentionsBot(text: string, login: string, userId: string | null): boolean {
+    const lower = String(text || '').toLowerCase();
+    if (lower.includes(`@${String(login || '').toLowerCase()}`)) return true;
+    if (userId && lower.includes(`@${String(userId)}`)) return true;
+    return false;
+}
+
+/**
+ * Refresh the joined channels from the DB (tracked Twitch streamers), pace the
+ * joins (~1 join / 600ms stays well under the 20 joins/10s limit) and keep the
+ * chat_bot participation map in sync.
+ */
+async function refreshJoinedChannels(): Promise<void> {
+    try {
+        const streamers = await stateRepo.getStreamers();
+        const channels: string[] = [];
+        chatEnabled.clear();
+        for (const s of streamers || []) {
+            if (!s || String(s.platform || 'twitch') === 'youtube') continue;
+            const ch = String(s.username || '').toLowerCase().replace(/^#/, '').trim();
+            if (!ch) continue;
+            channels.push(ch);
+            chatEnabled.set(ch, Number(s.chat_bot) !== 0);
+        }
+        const desired = new Set(channels);
+        // Part channels that are no longer tracked.
+        for (const ch of Array.from(joinedChannels)) {
+            if (!desired.has(ch) && client && connected) {
+                try { client.part(ch); } catch { /* best-effort */ }
+                joinedChannels.delete(ch);
+            }
+        }
+        // Join newly tracked channels with gentle pacing.
+        for (const ch of desired) {
+            if (!joinedChannels.has(ch) && client) {
+                try { await client.join(ch); joinedChannels.add(ch); }
+                catch { Logger.debug('ChatRunner', `Could not join #${ch}.`); }
+                await sleep(600);
+            }
+        }
+        if (joinedChannels.size) Logger.debug('ChatRunner', `Joined ${joinedChannels.size} tracked chats.`);
+    } catch (error: any) {
+        Logger.error('ChatRunner', `Channel refresh failed | Context: ${error?.message}`);
+    }
+}
+
+/**
+ * The bot may only chat in a channel when the streamer opted in (chat_bot) AND
+ * the bot is a moderator there. This is the single gate every outbound chat
+ * path (chat-back, /send, /broadcast) must pass.
+ */
+function canChatIn(channel: string): boolean {
+    if (!identity) return false;
+    return chatEnabled.get(channel) === true && modStates.get(channel) === true;
+}
+
+async function onMessage(channel: string, tags: any, message: string, self: boolean): Promise<void> {
+    if (self) return;
+    lastMessageAt = Date.now();
+    const room = String(channel || '').replace(/^#/, '').toLowerCase();
+    const msgId = String(tags?.id || '');
+    const roomId = tags?.['room-id'] != null ? String(tags['room-id']) : null;
+    const sourceRoomId = tags?.['source-room-id'] != null ? String(tags['source-room-id']) : null;
+    const sourceId = tags?.['source-id'] != null ? String(tags['source-id']) : null;
+    // A message is a shared-chat mirror when its source room differs from the
+    // room we're reading. Store + chat-back only from the source room so each
+    // unique message is captured once and never answered twice.
+    const isSource = !sourceId || !sourceRoomId || sourceRoomId === roomId;
+
+    const messageType = String(tags?.['message-type'] || 'chat');
+
+    // ---- capture ------------------------------------------------------------
+    if (msgId && room && (messageType === 'chat' || messageType === 'action')) {
+        try {
+            await stateRepo.insertChatMessage({
+                msg_id: msgId,
+                room_id: roomId,
+                channel: room,
+                user_id: tags?.['user-id'] != null ? String(tags['user-id']) : null,
+                username: tags?.username != null ? String(tags.username) : null,
+                display_name: tags?.['display-name'] != null ? String(tags['display-name']) : null,
+                message: String(message || ''),
+                emotes: tags?.emotes ? JSON.stringify(tags.emotes) : null,
+                source_room_id: sourceRoomId,
+                source_id: sourceId,
+                tmi_sent_ts: tags?.['tmi-sent-ts'] != null ? Number(tags['tmi-sent-ts']) : null,
+            });
+        } catch (error: any) {
+            Logger.debug('ChatRunner', `Could not store chat message | Context: ${error?.message}`);
+        }
+    }
+
+    // ---- chat-back (modded + opted-in + source room only) -------------------
+    if (!client || !connected || !isSource || !canChatIn(room)) return;
+    try {
+        const cfg = await loadChatConfig(stateRepo);
+        smalltalk.configure(cfg);
+        const text = String(message || '');
+        if (text.startsWith('!')) return; // commands take priority (handled elsewhere)
+        const mentioned = mentionsBot(text, identity?.login || '', identity?.userId || null);
+        if (cfg.scope === 'mentioned' && !mentioned) return;
+        const reply = smalltalk.maybeReply(text, room);
+        if (reply) {
+            try { await client.say(room, reply); }
+            catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
+        }
+    } catch (error: any) {
+        Logger.debug('ChatRunner', `Chat-back evaluation failed | Context: ${error?.message}`);
+    }
+}
+
+/** Track our own moderation status from tmi USERSTATE (sent on join + changes). */
+function trackUserState(channel: string, state: any): void {
+    const room = String(channel || '').replace(/^#/, '').toLowerCase();
+    if (!room) return;
+    const mod = state?.mod === true || Number(state?.mod) === 1 || Boolean(state?.badges?.moderator);
+    modStates.set(room, mod);
+    if (chatEnabled.has(room) || joinedChannels.has(room)) {
+        stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
+    }
+}
+
+/** Build + connect the tmi client with the current identity (or anonymous). */
+async function connectClient(): Promise<void> {
+    identity = await chatbotService.getValidAccessToken();
+    const opts: tmi.Options = {
+        options: { debug: false },
+        connection: { secure: true, reconnect: true },
+    };
+    if (identity) {
+        opts.identity = { username: identity.login, password: `oauth:${identity.accessToken}` };
+    }
+    const c = new tmi.Client(opts);
+    c.on('message', onMessage as any);
+    c.on('userstate' as any, (channel: string, state: any) => trackUserState(channel, state));
+    c.on('connected', (addr: string, port: number) => {
+        connected = true;
+        Logger.info('ChatRunner', `Connected to Twitch IRC (${addr}:${port})${identity ? ` as @${identity.login}` : ' — anonymous'}.`);
+    });
+    c.on('disconnected', (reason: string) => {
+        connected = false;
+        Logger.warn('ChatRunner', `Disconnected from Twitch IRC | Context: ${reason || 'unknown'}`);
+        if (client === c) { client = null; }
+    });
+    client = c;
+    await c.connect();
+    await refreshJoinedChannels();
+}
+
+async function reconnect(): Promise<void> {
+    const old = client;
+    client = null;
+    if (old && connected) {
+        try { old.disconnect(); } catch { /* ignore */ }
+    }
+    connected = false;
+    joinedChannels.clear();
+    modStates.clear();
+    await connectClient();
+}
+
+/** Keep the identity token fresh; rebuild the client if the account/token changed. */
+async function ensureTokenFresh(): Promise<void> {
+    try {
+        const fresh = await chatbotService.getValidAccessToken();
+        if (!fresh && identity) { // chatbot disconnected → drop to anonymous
+            Logger.info('ChatRunner', 'Chatbot disconnected — falling back to anonymous capture.');
+            await reconnect();
+            return;
+        }
+        if (fresh && (!identity || fresh.login !== identity.login || fresh.accessToken !== identity.accessToken)) {
+            Logger.info('ChatRunner', `Chatbot identity refreshed (${fresh.login}). Reconnecting…`);
+            await reconnect();
+        }
+    } catch (error: any) {
+        Logger.debug('ChatRunner', `Token freshness check failed | Context: ${error?.message}`);
+    }
+}
+
+// ---- internal API -----------------------------------------------------------
+
+app.post('/send', async (req, res) => {
+    const { channel, message } = req.body || {};
+    if (!channel || !message) return res.status(400).json({ error: 'Missing channel or message' });
+    if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected' });
+    if (!identity) return res.status(400).json({ error: 'No chatbot connected — sending requires chat:edit' });
+    const ch = String(channel).toLowerCase().replace(/^#/, '');
+    if (!canChatIn(ch)) {
+        return res.status(403).json({ error: `Not modded in #${ch} (or chat participation off)` });
+    }
+    try {
+        await client.say(ch, String(message));
+        res.json({ success: true });
+    } catch (error: any) {
+        res.status(500).json({ error: error?.message || String(error) });
+    }
+});
+
+app.post('/broadcast', async (req, res) => {
+    const { text, channels } = req.body || {};
+    const body = String(text || '').trim();
+    const list = Array.isArray(channels) ? channels : [];
+    if (!body || !list.length) return res.status(400).json({ error: 'Missing text or channels' });
+    if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected', sent: [], skipped: [], failed: [] });
+    if (!identity) return res.status(400).json({ error: 'No chatbot connected — broadcasts require chat:edit', sent: [], skipped: [], failed: [] });
+
+    const unique = [...new Set(list
+        .map((c: any) => String(c || '').toLowerCase().replace(/^#/, '').trim())
+        .filter(Boolean))];
+    const sent: string[] = [];
+    const skipped: string[] = [];      // not modded (or participation off) → per standard, don't chat
+    const failed: { channel: string, error: string }[] = [];
+    for (const ch of unique) {
+        if (!canChatIn(ch)) {
+            skipped.push(ch);
+            continue;
+        }
+        const msg = body.length > 500 ? `${body.slice(0, 497)}…` : body;
+        try {
+            await client.say(ch, msg);
+            sent.push(ch);
+        } catch (error: any) {
+            failed.push({ channel: ch, error: error?.message || String(error) });
+            Logger.debug('ChatRunner', `Broadcast to #${ch} failed | Context: ${error?.message}`);
+        }
+        // Mods are exempt from the 20/30s bucket; 1s spacing still keeps us tidy.
+        await sleep(1000);
+    }
+    Logger.info('ChatRunner', `Broadcast → sent ${sent.length}, skipped ${skipped.length} (not modded), failed ${failed.length}.`);
+    res.json({ sent, skipped, failed, sentCount: sent.length, skippedCount: skipped.length, failedCount: failed.length });
+});
+
+app.post('/reload', async (_req, res) => {
+    try {
+        await reconnect();
+        res.json({ success: true, authenticated: Boolean(identity), channelCount: joinedChannels.size });
+    } catch (error: any) {
+        res.status(500).json({ error: error?.message || String(error) });
+    }
+});
+
+app.get('/status', (_req, res) => {
+    const modded = Array.from(modStates.entries()).filter(([, m]) => m).map(([ch]) => ch).sort();
+    res.json({
+        status: 'online',
+        connected,
+        authenticated: Boolean(identity),
+        login: identity?.login || null,
+        anonymous: !identity,
+        channelCount: joinedChannels.size,
+        moddedChannels: modded,
+        awaitingMod: Array.from(chatEnabled.entries()).filter(([ch]) => chatEnabled.get(ch) && modStates.get(ch) !== true).map(([ch]) => ch).sort(),
+        channels: Array.from(joinedChannels).sort(),
+        lastMessageAt,
+        uptimeMs: Date.now() - startedAt,
+    });
+});
+
+async function bootstrap() {
+    Logger.info('ChatRunner', 'Bootstrapping Twitch Chat Runner...');
+
+    // Start the internal API FIRST so a healthcheck (GET /status) measures
+    // runner liveness only, not Twitch connectivity.
+    const server = app.listen(PORT, () => {
+        Logger.info('ChatRunner', `Internal API listening on port ${PORT}`);
+    });
+
+    try {
+        await stateRepo.init();
+        await connectClient();
+
+        // Daily retention prune (30-day window).
+        setInterval(() => {
+            stateRepo.pruneChatMessages(30).then((n) => {
+                if (n > 0) Logger.info('ChatRunner', `Pruned ${n} chat message(s) older than 30 days.`);
+            }).catch(() => { /* non-critical */ });
+        }, 24 * 3600 * 1000).unref();
+
+        // Periodic channel resync (streamers added/removed in the admin) + token freshness.
+        setInterval(() => { refreshJoinedChannels().catch(() => { /* non-critical */ }); }, 60000).unref();
+        setInterval(() => { ensureTokenFresh().catch(() => { /* non-critical */ }); }, 60000).unref();
+    } catch (error) {
+        Logger.error('ChatRunner', 'Bootstrap failed:', error);
+        try { server.close(); } catch { /* ignore */ }
+        process.exit(1);
+    }
+}
+
+bootstrap();
