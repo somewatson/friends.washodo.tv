@@ -28,6 +28,7 @@
                                 <a class="digest-video" href="<%= i.url || '#' %>" target="_blank" rel="noopener">
                                     <span class="digest-video-media">
                                         <% if (i.thumbnail) { %><img src="<%= i.thumbnail %>" alt="" loading="lazy"><% } %>
+                                        <% if (i.durationText) { %><span class="digest-duration"><%= i.durationText %></span><% } %>
                                         <% if (i.is_short) { %><span class="digest-badge">SHORT</span><% } %>
                                     </span>
                                     <span class="digest-video-body">
@@ -35,7 +36,9 @@
                                         <span class="digest-title"><%= i.title || 'Untitled video' %></span>
                                         <span class="digest-stats">
                                             <% if (i.publishedLabel) { %><span class="digest-stat"><%= i.publishedLabel %></span><% } %>
-                                            <span class="digest-channel" style="opacity:.6;">stats after next delivery</span>
+                                            <% if (i.viewsLabel) { %><span class="digest-stat">👁 <%= i.viewsLabel %></span><% } %>
+                                            <% if (i.likesLabel) { %><span class="digest-stat">👍 <%= i.likesLabel %></span><% } %>
+                                            <% if (i.commentsLabel) { %><span class="digest-stat">💬 <%= i.commentsLabel %></span><% } %>
                                         </span>
                                     </span>
                                 </a>

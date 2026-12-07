@@ -6,7 +6,7 @@ import { WebhookNotifier } from './webhookNotifier';
 import { StreamerStateRepository } from './streamerStateRepository';
 import { Logger } from './services/logger.service';
 import { YouTubeClient } from './clients/youtube.client';
-import { enrichDigestRow } from './services/youtube.notification.service';
+import { enrichDigestRow, YouTubeNotificationService } from './services/youtube.notification.service';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import path from 'path';
@@ -1136,16 +1136,19 @@ export class ApiServer {
 
                 // Always show what's queued for the NEXT digest (even when
                 // delivered history exists) — first page only, so ?before=
-                // paging stays purely historical.
+                // paging stays purely historical. Queued items get REAL stats
+                // fetched live (one batched call) and rendered like delivered.
                 let upcoming: any[] = [];
                 if (!beforeId) {
                     try {
-                        upcoming = ((await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.()) || [])
-                            .map((i: any) => ({
-                                ...i,
-                                viewsLabel: '', likesLabel: '', commentsLabel: '',
-                                durationText: '', publishedLabel: shortDate(i.published_at),
-                            }));
+                        const pending = ((await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.()) || []);
+                        let enriched: any[] = pending;
+                        if (pending.length) {
+                            const client = new YouTubeClient();
+                            const details = await client.getVideoDetails(pending.map((i: any) => i.video_id));
+                            enriched = YouTubeNotificationService.mergeVideoDetails(pending, details);
+                        }
+                        upcoming = enriched.map(decorate);
                     } catch { /* fall back to empty */ }
                 }
 
