@@ -20,6 +20,7 @@ import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
 import { UserRepository } from './repositories/userRepository';
 import { PostRepository } from './repositories/postRepository';
+import { MemberDigestService } from './services/member.digest.service';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -33,6 +34,7 @@ class WashodoWardApp {
     private stateRepo!: StreamerStateRepository;
     private broadcastJobs: Map<number, any> = new Map();
     private youtubeDigestJob: any = null;
+    private memberDigestJob: any = null;
 
     /**
      * Schedule (or reschedule) the daily YouTube digest from the DB settings.
@@ -65,6 +67,34 @@ class WashodoWardApp {
             Logger.info('YOUTUBE_DIGEST', `Daily YouTube digest scheduled: ${settings.cron_schedule} (UTC; next in ~${diffMin}m).`);
         } catch (error: any) {
             Logger.error('YOUTUBE_DIGEST', `Error scheduling daily digest: ${error.message}`, error);
+        }
+    }
+
+    /**
+     * Schedule (or reschedule) the daily member digest (community posts) from
+     * the DB settings. Cancels any previous job first; disabled/invalid → off.
+     */
+    async scheduleMemberDigest() {
+        try {
+            if (this.memberDigestJob) {
+                this.memberDigestJob.stop();
+                this.memberDigestJob = null;
+            }
+            const digestService = (this as any).memberDigestService;
+            if (!digestService) return;
+            const settings = digestService.getSettings?.() || {};
+            if (!settings.is_enabled || !settings.cron_schedule) {
+                Logger.info('MEMBER_DIGEST', `Member digest is ${settings.is_enabled ? 'enabled' : 'disabled'} — not scheduling.`);
+                return;
+            }
+            cronParser.parse(settings.cron_schedule);
+            this.memberDigestJob = cron.schedule(settings.cron_schedule, () => {
+                Logger.info('MEMBER_DIGEST', `Scheduled member digest trigger: ${settings.cron_schedule}`);
+                digestService.runFor(new Date()).catch(() => { /* never throws */ });
+            });
+            Logger.info('MEMBER_DIGEST', `Member digest scheduled: ${settings.cron_schedule} (UTC).`);
+        } catch (error: any) {
+            Logger.error('MEMBER_DIGEST', `Error scheduling member digest: ${error.message}`, error);
         }
     }
 
@@ -378,6 +408,10 @@ class WashodoWardApp {
             await postRepo.init();
             (this as any).postRepo = postRepo;
 
+            // Member digest (community posts → next-day feed section + email).
+            const memberDigestService = new MemberDigestService(postRepo, userRepo);
+            (this as any).memberDigestService = memberDigestService;
+
             // Web Push (VAPID) + fan-out of live alerts to followers.
             const pushService = new PushService((endpoint) => {
                 userRepo.removePushSubscription(endpoint);
@@ -453,6 +487,9 @@ class WashodoWardApp {
 
             // Schedule the daily YouTube digest (DB-configured cron, stored in UTC)
             await this.scheduleYoutubeDigest();
+
+            // Schedule the daily member digest (community posts → feed + email).
+            await this.scheduleMemberDigest();
 
             // Account housekeeping: expired sessions + one-time tokens + stale
             // push subscriptions, daily and once at boot (whatever the state,

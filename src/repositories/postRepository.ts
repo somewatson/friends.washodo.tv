@@ -93,6 +93,28 @@ export class PostRepository {
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_posts_digest ON posts (digest_date)');
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC)');
 
+        // Member digest (community posts beyond the daily limit): singleton
+        // settings row + an append-only run log, mirroring the YouTube digest.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS member_digest_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                cron_schedule TEXT NOT NULL DEFAULT '0 5 * * *',
+                is_enabled INTEGER NOT NULL DEFAULT 0,
+                last_run_at TEXT
+            )
+        `);
+        this.db.prepare('INSERT OR IGNORE INTO member_digest_settings (id, cron_schedule, is_enabled) VALUES (1, ?, 0)').run('0 5 * * *');
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS member_digest_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_at TEXT NOT NULL,
+                digest_date TEXT NOT NULL,
+                posts_count INTEGER NOT NULL DEFAULT 0,
+                recipients INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        `);
+
         const stmt = this.db.prepare(`
             INSERT OR IGNORE INTO tiers (slug, name, price_cents, daily_post_limit, digest_enabled, pin_eligible, sort_order)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -188,6 +210,102 @@ export class PostRepository {
             hidden: Number(r.hidden) || 0,
             created_at: String(r.created_at),
         };
+    }
+
+    // ----- member digest -------------------------------------------------------
+
+    getMemberDigestSettings(): { cron_schedule: string; is_enabled: boolean; last_run_at: string | null } {
+        const row = this.requireDb().prepare('SELECT cron_schedule, is_enabled, last_run_at FROM member_digest_settings WHERE id = 1').get() as any;
+        return {
+            cron_schedule: String(row?.cron_schedule || '0 5 * * *'),
+            is_enabled: Number(row?.is_enabled) === 1,
+            last_run_at: row?.last_run_at ? String(row.last_run_at) : null,
+        };
+    }
+
+    setMemberDigestSettings(input: { cronSchedule?: string; enabled?: boolean }): boolean {
+        const sets: string[] = [];
+        const params: Array<string | number> = [];
+        if (input.cronSchedule !== undefined) { sets.push('cron_schedule = ?'); params.push(input.cronSchedule); }
+        if (input.enabled !== undefined) { sets.push('is_enabled = ?'); params.push(input.enabled ? 1 : 0); }
+        if (!sets.length) return false;
+        sets.push('id = 1');
+        params.push(1);
+        const res = this.requireDb().prepare(`UPDATE member_digest_settings SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+        return Number(res.changes) > 0;
+    }
+
+    setMemberDigestLastRun(at?: Date): void {
+        this.requireDb().prepare('UPDATE member_digest_settings SET last_run_at = ? WHERE id = 1')
+            .run((at || new Date()).toISOString());
+    }
+
+    recordMemberDigestRun(input: { digestDate: string; postsCount: number; recipients: number }): void {
+        this.requireDb().prepare(`
+            INSERT INTO member_digest_log (run_at, digest_date, posts_count, recipients, created_at)
+            VALUES (?, ?, ?, ?, ?)
+        `).run(new Date().toISOString(), input.digestDate, input.postsCount, input.recipients, new Date().toISOString());
+    }
+
+    getMemberDigestRuns(limit = 14): Array<{ run_at: string; digest_date: string; posts_count: number; recipients: number }> {
+        const rows = this.requireDb().prepare(`
+            SELECT run_at, digest_date, posts_count, recipients FROM member_digest_log ORDER BY id DESC LIMIT ?
+        `).all(Math.min(60, Math.max(1, limit))) as any[];
+        return (rows || []).map((r) => ({
+            run_at: String(r.run_at),
+            digest_date: String(r.digest_date),
+            posts_count: Number(r.posts_count),
+            recipients: Number(r.recipients),
+        }));
+    }
+
+    /** Digest-published posts for a date, with the author's display name joined in. */
+    getDigestPostsForDate(digestDate: string): Array<{ id: number; author: string; body: string; url: string; created_at: string }> {
+        try {
+            const rows = this.requireDb().prepare(`
+                SELECT p.id, p.body, p.url, p.created_at, COALESCE(u.display_name, 'Community member') AS author
+                FROM posts p
+                LEFT JOIN users u ON u.id = p.user_id
+                WHERE p.status = 'digest' AND p.digest_date = ? AND p.hidden = 0
+                ORDER BY p.id ASC
+            `).all(digestDate) as any[];
+            return (rows || []).map((r) => ({
+                id: Number(r.id),
+                author: String(r.author || 'Community member'),
+                body: String(r.body || ''),
+                url: r.url ? String(r.url) : '',
+                created_at: String(r.created_at),
+            }));
+        } catch (err: any) {
+            // The join touches the users table (owned by another repo). If that
+            // schema isn't available yet, degrade to "Community member" authors.
+            try {
+                return this.getPostsForDigestDate(digestDate).map((p) => ({
+                    id: p.id,
+                    author: 'Community member',
+                    body: p.body,
+                    url: p.url || '',
+                    created_at: p.created_at,
+                }));
+            } catch {
+                Logger.warn('PostRepository', `Digest posts lookup failed | Context: ${err?.message}`);
+                return [];
+            }
+        }
+    }
+
+    // ----- moderator -----------------------------------------------------------------
+
+    /** Posts waiting in the digest queue (count + digest-date buckets). */
+    countQueuedDigestPosts(): { queued: number; forToday: number } {
+        try {
+            const queuedRow = this.requireDb().prepare("SELECT COUNT(*) AS c FROM posts WHERE status = 'digest' AND hidden = 0").get() as { c: number };
+            const forTodayRow = this.requireDb().prepare('SELECT COUNT(*) AS c FROM posts WHERE status = ? AND digest_date = ? AND hidden = 0')
+                .get('digest', utcDay()) as { c: number };
+            return { queued: Number(queuedRow?.c || 0), forToday: Number(forTodayRow?.c || 0) };
+        } catch {
+            return { queued: 0, forToday: 0 };
+        }
     }
 
     setPostHidden(postId: number, hidden: boolean): boolean {

@@ -930,6 +930,15 @@ export class ApiServer {
                 // Ensure the CSRF cookie so the signed-in composer can submit.
                 const csrf = ensureCsrfCookie(req, res);
 
+                // Today's member-digest bucket for the "From the community" section.
+                let digestPosts: Array<{ id: number; author: string; body: string; url: string }> = [];
+                try {
+                    const postRepo = (this.mainApp as any)?.postRepo;
+                    digestPosts = postRepo?.getDigestPostsForDate
+                        ? await postRepo.getDigestPostsForDate(new Date().toISOString().slice(0, 10))
+                        : [];
+                } catch { digestPosts = []; }
+
                 res.render('feed', {
                     title: 'For You | Washodo Activity Feed',
                     description: 'See what the Washodo community has been up to — streams, uploads, and milestones in one feed.',
@@ -947,6 +956,7 @@ export class ApiServer {
                     nextBefore,
                     postState,
                     csrf,
+                    digestPosts,
                 });
             } catch (error) {
                 Logger.error('Feed Page', 'Error rendering feed page:', error);

@@ -3096,6 +3096,54 @@ a.feed-actor-clear:hover {
     color: var(--color-on-surface-variant);
 }
 
+/* Member digest section on /feed ('From the community') */
+
+.feed-digest {
+    width: 100%;
+    max-width: var(--feed-col-max, 760px);
+    margin: 0 auto var(--spacing-lg);
+}
+
+.feed-section-note {
+    margin: 2px 0 12px;
+    font-size: 0.85rem;
+    color: var(--color-on-surface-variant);
+}
+
+.feed-digest-items {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.feed-digest-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 12px;
+    background: var(--color-surface-container-low);
+}
+
+.feed-digest-author {
+    flex: none;
+    min-width: 90px;
+    font-weight: 700;
+    color: var(--color-secondary);
+}
+
+.feed-digest-body {
+    flex: 1;
+    min-width: 200px;
+    overflow-wrap: anywhere;
+}
+
+.feed-digest-link {
+    flex: none;
+}
+
 .badge-verified,
 .badge-unverified {
     display: inline-block;

@@ -105,6 +105,26 @@ export function testEmailHtml(displayName: string): string {
     </div>`;
 }
 
+/** The next-day digest of community posts (over-the-limit posts + ZIP of the day). */
+export function digestEmailHtml(input: { day: string; displayName: string; posts: Array<{ author: string; body: string; url: string }>; feedUrl: string }): string {
+    const items = input.posts.map((p) => `
+      <div style="border:1px solid #333;border-radius:10px;padding:12px 14px;margin-bottom:10px;">
+        <div style="color:#a970ff;font-weight:700;font-size:13px;margin-bottom:4px;">${escapeHtml(p.author)}</div>
+        <div style="font-size:15px;line-height:1.5;">${escapeHtml(p.body)}</div>
+        ${p.url ? `<a href="${escapeHtml(p.url)}" style="color:#38bdf8;font-size:13px;">Open link ↗</a>` : ''}
+      </div>`).join('\n    ');
+    return `
+    <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:560px;margin:0 auto;">
+      <h2 style="color:#38bdf8;margin:0 0 6px;">From the community · ${escapeHtml(input.day)}</h2>
+      <p style="color:#bbb;">Hi ${escapeHtml(input.displayName)}, here's what the Washodo community posted yesterday that made it into today's digest.</p>
+      <div style="margin:18px 0 6px;">
+        ${items}
+      </div>
+      <p style="margin:20px 0 0;"><a href="${escapeHtml(input.feedUrl)}" style="background:#38bdf8;color:#0b1220;text-decoration:none;padding:12px 20px;border-radius:8px;">Open the full feed</a></p>
+      <p style="color:#888;font-size:12px;">Manage email alerts anytime from your account page.</p>
+    </div>`;
+}
+
 function escapeHtml(value: string): string {
     return String(value)
         .replace(/&/g, '&amp;')

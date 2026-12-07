@@ -71,6 +71,22 @@
         </section>
         <% } %>
 
+        <% if (typeof digestPosts !== 'undefined' && digestPosts && digestPosts.length) { %>
+        <section class="feed-digest" aria-labelledby="feed-digest-title">
+            <h2 class="feed-section-title" id="feed-digest-title">From the community — today's digest</h2>
+            <p class="feed-section-note">Community posts that went over the daily posting limit land here the next day.</p>
+            <div class="feed-digest-items">
+                <% digestPosts.forEach(function (p) { %>
+                    <div class="feed-digest-item">
+                        <span class="feed-digest-author"><%= p.author %></span>
+                        <span class="feed-digest-body"><%= p.body %></span>
+                        <% if (p.url) { %><a class="btn-outline-primary feed-digest-link" href="<%= p.url %>" target="_blank" rel="noopener">Open link ↗</a><% } %>
+                    </div>
+                <% }); %>
+            </div>
+        </section>
+        <% } %>
+
         <% if (pinnedItems && pinnedItems.length) { %>
         <section class="feed-pinned" aria-labelledby="feed-pinned-title">
             <h2 class="feed-section-title" id="feed-pinned-title">📌 Pinned</h2>

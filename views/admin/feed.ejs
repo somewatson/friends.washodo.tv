@@ -45,6 +45,61 @@
                 </form>
             </div>
 
+            <% if (typeof digestView !== 'undefined' && digestView) { %>
+            <div class="card">
+                <h3 style="margin:0 0 8px;">🧵 Member digest (community posts)</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">Posts beyond a member's daily feature limit are queued and appear on <b>/feed</b> as "From the community" the next UTC day. The cron emails the digest to every verified, email-opted-in account.</p>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:16px;">
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Queued</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= digestView.queued %></div>
+                    </div>
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">In today's digest</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= digestView.forToday %></div>
+                    </div>
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Email audience</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= digestView.audience %></div>
+                    </div>
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">
+                        <div style="font-size:0.75rem; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Next run</div>
+                        <div style="font-weight:700; margin-top:4px;"><%= digestView.nextRun ? new Date(digestView.nextRun).toLocaleString() : '—' %></div>
+                    </div>
+                </div>
+
+                <form data-form action="/api/admin/digest/member" data-redirect="/warden/feed" style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+                    <label style="font-size:0.9rem; color:#374151;">
+                        Cron (UTC)
+                        <input name="cron" value="<%= digestView.settings.cron_schedule %>" style="margin-left:8px; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:8px;">
+                    </label>
+                    <label style="font-size:0.9rem; color:#374151; display:inline-flex; align-items:center; gap:6px;">
+                        <input type="checkbox" name="enabled" value="1" <%= digestView.settings.is_enabled ? 'checked' : '' %>> Enabled
+                    </label>
+                    <button class="btn-primary" type="submit">Save schedule</button>
+                </form>
+
+                <div style="margin-top:14px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/digest/member/run" data-redirect="/warden/feed" data-confirm="Email today's digest to <%= digestView.audience %> subscriber(s) now (last run <%= digestView.settings.last_run_at ? new Date(digestView.settings.last_run_at).toLocaleString() : 'never' %>)?">Send digest now</button>
+                    <span style="color:#6b7280; font-size:0.85rem;">Last run: <%= digestView.settings.last_run_at ? new Date(digestView.settings.last_run_at).toLocaleString() : 'never' %></span>
+                </div>
+
+                <% if (digestView.runs && digestView.runs.length) { %>
+                    <table style="width:100%; border-collapse:collapse; margin-top:16px; font-size:0.85rem;">
+                        <thead>
+                            <tr><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Run</th><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Day</th><th style="text-align:right; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Posts</th><th style="text-align:right; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Emails</th></tr>
+                        </thead>
+                        <tbody>
+                            <% digestView.runs.forEach(function (r) { %>
+                                <tr><td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= new Date(r.run_at).toLocaleString() %></td><td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.digest_date %></td><td style="text-align:right; padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.posts_count %></td><td style="text-align:right; padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.recipients %></td></tr>
+                            <% }); %>
+                        </tbody>
+                    </table>
+                <% } %>
+            </div>
+            <% } %>
+
             <div class="card">
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:12px; margin-bottom:16px;">
                     <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:8px; padding:12px;">

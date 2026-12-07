@@ -429,13 +429,64 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             .filter(Boolean)
             .sort();
 
+        // Member digest card: settings + queue + audience + recent runs.
+        const memberDigest = (mainApp as any)?.memberDigestService;
+        let digestView = null;
+        try {
+            if (memberDigest?.getSettings && postRepo()?.getMemberDigestSettings) {
+                const settings = postRepo().getMemberDigestSettings();
+                const counts = postRepo().countQueuedDigestPosts();
+                const recipients = userRepo()?.listDigestEmailRecipients?.() || [];
+                let nextRun = '';
+                if (settings.is_enabled && settings.cron_schedule) {
+                    try {
+                        nextRun = cronParser.parse(settings.cron_schedule).next().toDate().toISOString();
+                    } catch { nextRun = ''; }
+                }
+                digestView = {
+                    settings,
+                    nextRun,
+                    queued: counts.queued,
+                    forToday: counts.forToday,
+                    audience: recipients.length,
+                    runs: postRepo().getMemberDigestRuns(7),
+                };
+            }
+        } catch { digestView = null; }
+
         res.render('admin/feed', {
             env: getEnv(), active: 'feed', pageTitle: 'Feed Moderation | Washodo Ward',
             events, stats, nextBefore, hasBefore: Boolean(req.query.before),
             feedStreamers,
+            digestView,
             currentUrl: String(req.originalUrl || '/warden/feed'),
         });
     }));
+
+    // Member digest settings (cron + on/off). Reschedules the running job.
+    router.post('/api/admin/digest/member', async (req, res) => {
+        const pRepo = postRepo();
+        if (!pRepo?.setMemberDigestSettings) return res.status(500).json({ error: 'Digest is not enabled on this instance.' });
+        const cron = String(req.body?.cron || '').trim();
+        const enabled = Number(req.body?.enabled) === 1;
+        try {
+            if (!cron || !cron.trim()) return res.status(400).json({ error: 'A cron schedule is required.' });
+            cronParser.parse(cron);
+            pRepo.setMemberDigestSettings({ cronSchedule: cron, enabled });
+            await (mainApp as any)?.scheduleMemberDigest?.().catch(() => { /* rescheduling is best-effort */ });
+            res.json({ ok: true });
+        } catch (err: any) {
+            res.status(400).json({ error: `Invalid cron: ${err?.message || err}` });
+        }
+    });
+
+    // Manual "Run now" — publishes today's digest + emails the audience.
+    router.post('/api/admin/digest/member/run', async (req, res) => {
+        const service = (mainApp as any)?.memberDigestService;
+        if (!service?.runFor) return res.status(500).json({ error: 'Digest service is not available.' });
+        const result = await service.runFor(new Date());
+        res.json({ ok: true, ...result });
+    });
 
     router.get('/api/admin/feed', async (req, res) => {
         try {

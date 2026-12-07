@@ -369,6 +369,26 @@ export class UserRepository {
         return Number(row?.c || 0);
     }
 
+    /** Verified addresses with the email channel active — digest-email recipients. */
+    listDigestEmailRecipients(): Array<{ id: number; email: string; displayName: string }> {
+        const rows = this.requireDb().prepare(`
+            SELECT u.id, u.email, u.display_name
+            FROM users u
+            WHERE u.email_verified = 1
+              AND u.email NOT LIKE '%@oauth.local'
+              AND EXISTS (
+                  SELECT 1 FROM notification_channels c
+                  WHERE c.user_id = u.id AND c.channel_type = 'email' AND c.is_active = 1 AND c.verified_at IS NOT NULL
+              )
+            ORDER BY u.id
+        `).all() as any[];
+        return (rows || []).map((r) => ({
+            id: Number(r.id),
+            email: String(r.email),
+            displayName: String(r.display_name || r.email),
+        }));
+    }
+
     deleteOAuthIdentity(userId: number, provider: string): boolean {
         const res = this.requireDb().prepare('DELETE FROM user_oauth_identities WHERE user_id = ? AND provider = ?').run(userId, provider);
         return Number(res.changes) > 0;
