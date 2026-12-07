@@ -1134,7 +1134,7 @@ export class ApiServer {
                     env: this.getEnv(),
                     ...this.umamiLocals(),
                     bodyAttrs: ' data-loaded="true" data-route="digest"',
-                    activeNav: '',
+                    activeNav: 'digest',
                     digests: feed,
                     nextBefore,
                     upcoming,

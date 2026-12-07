@@ -1352,7 +1352,15 @@ img {
     100% { opacity: 1; }
 }
 
-/* ---- Mobile fine-tuning ---- */
+/* Mobile fine-tuning: the header is a single tight sticky row, so the Digest
+   nav item hides at the smallest sizes (the homepage strip + footer still
+   reach it there). */
+@media (width <= 600px) {
+    :where(.main-nav) .nav-digest {
+        display: none;
+    }
+}
+
 @media (width <= 768px) {
     :where(.main-nav) a {
         padding: 11px 14px;
