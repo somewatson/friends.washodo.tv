@@ -2424,3 +2424,19 @@ a.feed-actor-clear:hover {
     font: 600 1rem var(--font-body, Inter);
     color: var(--color-on-surface, #1b1c19);
 }
+
+/* Homepage hero link to the public digest */
+
+.hero-digest-link {
+    margin-top: 10px;
+    font: 600 0.95rem var(--font-body, Inter);
+}
+
+.hero-section .hero-digest-link a {
+    color: var(--color-secondary, #b60076);
+    text-decoration: none;
+}
+
+.hero-section .hero-digest-link a:hover {
+    text-decoration: underline;
+}
