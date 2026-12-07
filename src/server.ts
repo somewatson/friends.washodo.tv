@@ -36,9 +36,11 @@ function relativeTime(iso: string): string {
     return `${Math.floor(months / 12)}y ago`;
 }
 
-/** 1234 → "1.2K", 3450000 → "3.5M" (used by the digest feed). */
-function compactNumber(n: number): string {
-    const x = Number(n) || 0;
+/** 1234 → "1.2K", 3450000 → "3.5M" (used by the digest feed). '' when the stat
+ * is missing (unenriched legacy digests) so blank rows don't show "0". */
+function compactNumber(n: number | null | undefined): string {
+    if (n === null || n === undefined || Number.isNaN(Number(n))) return '';
+    const x = Number(n);
     if (x >= 1e6) return `${(x / 1e6).toFixed(x >= 1e7 ? 0 : 1).replace(/\.0$/, '')}M`;
     if (x >= 1e3) return `${(x / 1e3).toFixed(x >= 1e4 ? 0 : 1).replace(/\.0$/, '')}K`;
     return String(x);
