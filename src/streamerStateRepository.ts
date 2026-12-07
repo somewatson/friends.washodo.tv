@@ -751,16 +751,24 @@ export class StreamerStateRepository {
     }
 
     /**
-     * Captured messages for one channel, newest first, cursor-paginated by
-     * rowid (insertion order). Optional plain-text search on the message body.
+     * Captured messages for one OR more channels, newest first (rowid desc),
+     * cursor-paginated. `beforeRowId` pages back into old history; `afterRowId`
+     * fetches only messages newer than a cursor (live polling). Optional
+     * plain-text search on the message body. Rows carry rowid AS id.
      */
-    async getChatMessages(opts: { channel: string, limit?: number, beforeRowId?: number | null, q?: string | null }): Promise<Array<Record<string, any>>> {
+    async getChatMessages(opts: { channel?: string | null, channels?: string[] | null, limit?: number, beforeRowId?: number | null, afterRowId?: number | null, q?: string | null }): Promise<Array<Record<string, any>>> {
         if (!this.db) return [];
-        const channel = String(opts.channel || '').toLowerCase().replace(/^#/, '');
+        const channels = (opts.channels && opts.channels.length)
+            ? opts.channels.map((c) => String(c).toLowerCase().replace(/^#/, '')).filter(Boolean)
+            : (opts.channel ? [String(opts.channel).toLowerCase().replace(/^#/, '')] : []);
+        if (channels.length === 0) return [];
         const limit = Math.min(Math.max(1, Number(opts.limit) || 50), 200);
-        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, created_at FROM chat_messages WHERE channel = ?`;
-        const params: any[] = [channel];
+
+        const placeholders = channels.map(() => '?').join(',');
+        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
+        const params: any[] = [...channels];
         if (opts.beforeRowId) { sql += ' AND rowid < ?'; params.push(Number(opts.beforeRowId)); }
+        if (opts.afterRowId) { sql += ' AND rowid > ?'; params.push(Number(opts.afterRowId)); }
         const q = String(opts.q || '').trim();
         if (q) {
             sql += " AND message LIKE ? ESCAPE '\\'";

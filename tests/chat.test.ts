@@ -159,6 +159,14 @@ describe('StreamerStateRepository — chat storage + chatbot + seed', () => {
         expect(page2).toHaveLength(1);
         expect(page2[0].msg_id).toBe('m1');
 
+        // Combined query: multiple channels + "after" live-poll cursor.
+        const combined = await repo.getChatMessages({ channels: ['alice', 'bob'], limit: 20 });
+        expect(combined.map((m: any) => m.msg_id).sort()).toEqual(['m1', 'm2', 'm3']);
+        const newest = combined[0]; // rowid desc
+        const after = await repo.getChatMessages({ channels: ['alice', 'bob'], limit: 20, afterRowId: newest.id });
+        expect(after.every((m: any) => m.id > newest.id)).toBe(true);
+        expect(after.length).toBe(0); // nothing newer than the newest row
+
         // Prune: give the clock a tick so created_at is strictly before cutoff.
         await new Promise((r) => setTimeout(r, 5));
         const pruned = await repo.pruneChatMessages(0);

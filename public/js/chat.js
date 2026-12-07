@@ -1,47 +1,41 @@
-/* Combined Chat — pick Washodo friends, watch their chats in one grid.
-   URL (?channels=) is the source of truth; a cookie (wardo_chat, 400 days,
-   works logged-in or out) restores the last selection on /chat with no param.
-   Co-streamers in a Twitch Shared Chat merge into a single panel. */
+/* Combined Chat — one live feed of captured messages from every selected
+   Washodo friend chat, in our own UI.
+   - URL (?channels=) is the source of truth; a cookie (wardo_chat, 400 days,
+     works logged-in or out) restores the last selection.
+   - Selection changes NEVER wipe loaded history: per-channel caches absorb
+     backfill + live polls and rows are merged/sorted on render.
+   - One poll (every 7s) fetches only messages newer than the highest seen
+     rowid, across all selected channels.
+   - "Live Twitch embeds" (official widgets, for typing) are a collapsed,
+     on-demand section. */
 (function () {
     'use strict';
 
     var CHAT_COOKIE = 'wardo_chat';
     var CHAT_COOKIE_DAYS = 400;
+    var POLL_MS = 7000;
+    var BACKFILL_LIMIT = 100;
     var data = window.CHAT_DATA || {};
     var MAX = Number(data.maxChats) || 12;
     var streamers = Array.isArray(data.streamers) ? data.streamers : [];
-    var groups = Array.isArray(data.sharedChats) ? data.sharedChats : [];
     var streamerSet = {};
     streamers.forEach(function (s) { streamerSet[String(s.username).toLowerCase()] = s; });
 
     // ---- DOM refs -----------------------------------------------------------
-    var grid = document.querySelector('[data-chat-grid]');
-    var empty = document.querySelector('[data-chat-empty]');
+    var picker = document.querySelector('[data-chat-picker]');
+    var searchFriends = document.querySelector('[data-chat-search]');
     var counter = document.querySelector('[data-chat-counter]');
     var copyBtn = document.querySelector('[data-chat-copy]');
     var copyStatus = document.querySelector('[data-chat-copy-status]');
     var clearBtn = document.querySelector('[data-chat-clear]');
-    var search = document.querySelector('[data-chat-search]');
-    var picker = document.querySelector('[data-chat-picker]');
-    var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-chat-tab]'));
-    var panes = {};
-    Array.prototype.slice.call(document.querySelectorAll('[data-chat-pane]')).forEach(function (p) {
-        panes[p.getAttribute('data-chat-pane')] = p;
-    });
-    var histChannel = document.querySelector('[data-hist-channel]');
-    var histQ = document.querySelector('[data-hist-q]');
-    var histCount = document.querySelector('[data-hist-count]');
-    var histTimeline = document.querySelector('[data-hist-timeline]');
-    var histMoreWrap = document.querySelector('[data-hist-more-wrap]');
-    var histMore = document.querySelector('[data-hist-more]');
+    var feed = document.querySelector('[data-chat-feed]');
+    var emptyState = document.querySelector('[data-chat-empty]');
+    var feedSearch = document.querySelector('[data-feed-search]');
+    var livePulse = document.querySelector('[data-live-pulse]');
+    var embeds = document.querySelector('.chat-embeds');
+    var embedsList = document.querySelector('[data-embeds-list]');
 
     // ---- helpers ------------------------------------------------------------
-    function esc(s) {
-        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-        });
-    }
-
     function readCookie(name) {
         try {
             var m = document.cookie.match('(?:^|;\\s*)' + name + '=([^;]*)');
@@ -74,7 +68,8 @@
     }
 
     function relativeTime(ts) {
-        var diff = Date.now() - ts;
+        if (!ts) return '';
+        var diff = Date.now() - Number(ts);
         var mins = Math.floor(diff / 60000);
         if (mins < 1) return 'just now';
         if (mins < 60) return mins + 'm ago';
@@ -83,57 +78,151 @@
         return Math.floor(hrs / 24) + 'd ago';
     }
 
-    // ---- shared-chat merging (mirrors the server's composePanels) -----------
-    function composePanels(selection) {
-        var sel = selection.slice();
-        var panels = [];
-        var used = {};
-        groups.forEach(function (g) {
-            var parts = (g.participants || []).filter(function (p) { return sel.indexOf(p) !== -1; });
-            if (parts.length >= 2) {
-                parts.forEach(function (p) { used[p] = true; });
-                panels.push({
-                    type: 'shared',
-                    sessionId: g.session_id,
-                    host: g.host || parts[0],
-                    participants: parts,
-                    label: 'Shared Chat: ' + parts.join(' × ')
-                });
-            }
+    function apiUrl(channels, opts) {
+        var q = new URLSearchParams();
+        q.set('channels', channels.join(','));
+        q.set('limit', String(opts.limit || BACKFILL_LIMIT));
+        if (opts.after) q.set('after', String(opts.after));
+        if (opts.q) q.set('q', opts.q);
+        return '/api/chat/messages?' + q.toString();
+    }
+
+    function fetchMessages(channels, opts) {
+        return fetch(apiUrl(channels, opts), { headers: { 'Accept': 'application/json' } })
+            .then(function (r) { if (!r.ok) throw new Error('bad status ' + r.status); return r.json(); });
+    }
+
+    // ---- state ---------------------------------------------------------------
+    // cache[channel] = { msg: Map(rowid -> message), maxRowId }
+    var cache = {};
+    var selected = [];      // ordered lowercase logins
+    var selSet = {};
+    var filterText = '';
+    var following = true;   // auto-scroll to newest
+
+    function ensureCache(ch) {
+        if (!cache[ch]) cache[ch] = { msg: new Map(), maxRowId: 0 };
+        return cache[ch];
+    }
+
+    function absorbItems(items) {
+        var count = 0;
+        (items || []).forEach(function (m) {
+            if (!m || !m.channel) return;
+            var c = ensureCache(String(m.channel).toLowerCase());
+            var rowid = Number(m.id);
+            if (!rowid) return;
+            c.msg.set(rowid, m);
+            if (rowid > c.maxRowId) c.maxRowId = rowid;
+            count += 1;
         });
-        sel.forEach(function (u) { if (!used[u]) panels.push({ type: 'single', username: u }); });
-        return panels;
+        return count;
     }
 
-    function parentHost() { return window.location.hostname; }
-
-    function panelHtml(p) {
-        var host = p.type === 'shared' ? p.host : p.username;
-        var label = p.type === 'shared' ? p.label : '@' + p.username;
-        var title = p.type === 'shared' ? p.label : p.username + ' chat';
-        var head = p.type === 'shared'
-            ? '<span class="chat-panel-label">' + esc(p.label) + '</span>' +
-              '<a href="https://twitch.tv/' + esc(p.host) + '" target="_blank" rel="noopener"><span class="chat-panel-lede">via @' + esc(p.host) + '</span></a>'
-            : '<a href="https://twitch.tv/' + esc(p.username) + '" target="_blank" rel="noopener"><span class="chat-panel-lede">@' + esc(p.username) + '</span></a>';
-        var remove = p.type === 'shared'
-            ? '<button class="chat-remove" data-remove-shared="' + esc(p.sessionId) + '" type="button" title="Remove this panel">&times;</button>'
-            : '<button class="chat-remove" data-remove-channel="' + esc(p.username) + '" type="button" title="Remove this panel">&times;</button>';
-        return '<div class="chat-panel">' +
-            '<header class="chat-panel-head">' + head + remove + '</header>' +
-            '<iframe src="https://www.twitch.tv/embed/' + encodeURIComponent(host) + '/chat?parent=' + encodeURIComponent(parentHost()) + '" title="' + esc(title) + '" loading="lazy" sandbox="allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals" allowfullscreen></iframe>' +
-        '</div>';
+    function globalMaxRowId() {
+        var gm = 0;
+        selected.forEach(function (ch) {
+            var c = cache[ch];
+            if (c && c.maxRowId > gm) gm = c.maxRowId;
+        });
+        return gm;
     }
 
-    // ---- selection state ----------------------------------------------------
-    var selected = [];
-    var histCursor = null;
+    function mergedRows() {
+        var out = [];
+        selected.forEach(function (ch) {
+            var c = cache[ch];
+            if (!c) return;
+            c.msg.forEach(function (m) { out.push(m); });
+        });
+        out.sort(function (a, b) { return Number(a.id) - Number(b.id); });
+        var t = filterText.toLowerCase();
+        if (t) {
+            out = out.filter(function (m) {
+                return String(m.message || '').toLowerCase().indexOf(t) !== -1 ||
+                    String(m.display_name || m.username || '').toLowerCase().indexOf(t) !== -1 ||
+                    String(m.channel || '').toLowerCase().indexOf(t) !== -1;
+            });
+        }
+        return out;
+    }
 
-    function updateUrl(push) {
+    // ---- feed rendering ------------------------------------------------------
+    function rowEl(m) {
+        var st = streamerSet[String(m.channel).toLowerCase()] || {};
+        var row = document.createElement('div');
+        row.className = 'chat-row';
+
+        var head = document.createElement('div');
+        head.className = 'chat-row-head';
+
+        var avatar = document.createElement('span');
+        avatar.className = 'chat-row-avatar';
+        if (st.profilePic) {
+            var img = document.createElement('img');
+            img.src = st.profilePic;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.addEventListener('error', function () { img.style.display = 'none'; avatar.textContent = '@'; });
+            avatar.appendChild(img);
+        } else {
+            avatar.textContent = '@';
+        }
+        head.appendChild(avatar);
+
+        var chLink = document.createElement('a');
+        chLink.className = 'chat-row-channel';
+        chLink.href = 'https://twitch.tv/' + encodeURIComponent(m.channel);
+        chLink.target = '_blank';
+        chLink.rel = 'noopener';
+        chLink.textContent = '@' + String(st.displayName || m.channel);
+        head.appendChild(chLink);
+
+        var user = document.createElement('span');
+        user.className = 'chat-row-user';
+        user.textContent = String(m.display_name || m.username || 'viewer');
+        head.appendChild(user);
+
+        var time = document.createElement('span');
+        time.className = 'chat-row-time';
+        time.textContent = relativeTime(m.tmi_sent_ts || (m.created_at ? new Date(m.created_at).getTime() : null)) || '';
+        head.appendChild(time);
+
+        var body = document.createElement('div');
+        body.className = 'chat-row-body';
+        body.textContent = String(m.message || '');
+
+        row.appendChild(head);
+        row.appendChild(body);
+        return row;
+    }
+
+    function renderFeed(forceFollow) {
+        var rows = mergedRows();
+        var wasAtBottom = following || forceFollow;
+        feed.innerHTML = '';
+        rows.forEach(function (m) { feed.appendChild(rowEl(m)); });
+        emptyState.hidden = rows.length > 0;
+        if (wasAtBottom) {
+            feed.scrollTop = feed.scrollHeight;
+            following = true;
+        } else {
+            following = false;
+        }
+    }
+
+    function pulseLive() {
+        if (!livePulse) return;
+        livePulse.hidden = false;
+        setTimeout(function () { livePulse.hidden = true; }, 2500);
+    }
+
+    // ---- URL / cookie / chips --------------------------------------------------
+    function syncUrl() {
         var url = new URL(window.location.href);
         if (selected.length) url.searchParams.set('channels', selected.join(','));
         else url.searchParams.delete('channels');
-        var method = push ? 'pushState' : 'replaceState';
-        window.history[method](null, '', url.toString());
+        window.history.replaceState(null, '', url.toString());
         if (selected.length) writeCookie(CHAT_COOKIE, selected.join(','));
         else clearCookie(CHAT_COOKIE);
     }
@@ -148,81 +237,123 @@
         }
     }
 
-    function render() {
-        var panels = composePanels(selected);
-        grid.innerHTML = panels.map(panelHtml).join('');
-        empty.hidden = panels.length > 0;
+    function updateCounter() {
         counter.textContent = selected.length + ' / ' + MAX + ' selected';
-        syncChips();
     }
 
-    function toggleChannel(u, on) {
-        if (on) {
-            if (selected.indexOf(u) === -1 && selected.length < MAX) selected.push(u);
+    // ---- embeds (live Twitch widgets, on demand) -------------------------------
+    function renderEmbeds() {
+        if (!embedsList) return;
+        embedsList.innerHTML = '';
+        var parent = window.location.hostname;
+        selected.forEach(function (ch) {
+            var st = streamerSet[ch] || {};
+            var panel = document.createElement('div');
+            panel.className = 'chat-panel';
+            var head = document.createElement('header');
+            head.className = 'chat-panel-head';
+            var link = document.createElement('a');
+            link.href = 'https://twitch.tv/' + encodeURIComponent(ch);
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.className = 'chat-panel-lede';
+            link.textContent = '@' + String(st.displayName || ch);
+            head.appendChild(link);
+            var iframe = document.createElement('iframe');
+            iframe.src = 'https://www.twitch.tv/embed/' + encodeURIComponent(ch) + '/chat?parent=' + encodeURIComponent(parent);
+            iframe.title = ch + ' chat';
+            iframe.loading = 'lazy';
+            iframe.setAttribute('sandbox', 'allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals');
+            iframe.setAttribute('allowfullscreen', '');
+            panel.appendChild(head);
+            panel.appendChild(iframe);
+            embedsList.appendChild(panel);
+        });
+    }
+
+    if (embeds) embeds.addEventListener('toggle', function () { if (embeds.open) renderEmbeds(); });
+
+    // ---- selection management (incremental — never wipes history) ---------------
+    function loadChannel(ch) {
+        return fetchMessages([ch], { limit: BACKFILL_LIMIT })
+            .then(function (data) { absorbItems(data.items); renderFeed(false); })
+            .catch(function () { /* channel may be quiet/offline — empty is fine */ });
+    }
+
+    function catchUpChannel(ch) {
+        var c = cache[ch];
+        return fetchMessages([ch], { limit: BACKFILL_LIMIT, after: c ? c.maxRowId : 0 })
+            .then(function (data) { absorbItems(data.items); })
+            .catch(function () { /* non-critical */ });
+    }
+
+    function addChannel(u) {
+        if (selSet[u] || selected.length >= MAX) return;
+        selSet[u] = true;
+        selected.push(u);
+        ensureCache(u);
+        if (cache[u].msg.size) {
+            catchUpChannel(u).then(function () { renderFeed(false); });
         } else {
-            selected = selected.filter(function (x) { return x !== u; });
+            loadChannel(u);
         }
-        render();
-        updateUrl(false);
+        syncUrl(); updateCounter(); syncChips();
     }
 
-    function removeShared(sessionId) {
-        var g = null;
-        groups.forEach(function (x) { if (x.session_id === sessionId) g = x; });
-        if (g) {
-            var away = {};
-            (g.participants || []).forEach(function (p) { away[p] = true; });
-            selected = selected.filter(function (x) { return !away[x]; });
-            render();
-            updateUrl(false);
-        }
+    function removeChannel(u) {
+        if (!selSet[u]) return;
+        delete selSet[u];
+        selected = selected.filter(function (x) { return x !== u; });
+        syncUrl(); updateCounter(); syncChips();
+        renderFeed(false);
+        if (embeds && embeds.open) renderEmbeds();
+    }
+
+    function setSelection(list) {
+        selected = list.slice(0, MAX);
+        selSet = {};
+        selected.forEach(function (u) { selSet[u] = true; });
+        syncUrl(); updateCounter(); syncChips();
+        Promise.all(selected.map(loadChannel)).then(function () {
+            renderFeed(true);
+            refreshEmbedsIfOpen();
+        });
     }
 
     function clearSelection() {
-        selected = [];
-        render();
-        updateUrl(false);
+        setSelection([]);
         if (copyStatus) copyStatus.textContent = '';
     }
 
-    function finishCopy(text) {
-        if (!copyStatus) return;
-        copyStatus.textContent = text;
-        setTimeout(function () { if (copyStatus) copyStatus.textContent = ''; }, 2000);
+    function refreshEmbedsIfOpen() {
+        if (embeds && embeds.open) renderEmbeds();
     }
 
-    function copyLink() {
-        var target = window.location.href;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(target).then(function () { finishCopy('Link copied ✓'); })
-                .catch(function () { finishCopy('Could not copy — select the address bar link.'); });
-        } else if (window.prompt) {
-            // fallback for older browsers
-            var dummy = document.createElement('textarea');
-            dummy.value = target;
-            document.body.appendChild(dummy);
-            dummy.select();
-            try { document.execCommand('copy'); finishCopy('Link copied ✓'); } catch (e) { finishCopy('Select the address bar link.'); }
-            document.body.removeChild(dummy);
-        }
+    // ---- polling (one request, newer-than-seen only) ----------------------------
+    function pollTick() {
+        if (!selected.length || document.hidden) return;
+        var gm = globalMaxRowId();
+        fetchMessages(selected, { limit: 100, after: gm })
+            .then(function (data) {
+                if (data.items && data.items.length) {
+                    absorbItems(data.items);
+                    renderFeed(false);
+                    pulseLive();
+                }
+            })
+            .catch(function () { /* transient — next poll retries */ });
     }
 
-    // ---- picker events ------------------------------------------------------
+    // ---- picker events ----------------------------------------------------------
     picker.addEventListener('change', function (e) {
         var input = e.target;
         if (!input || input.type !== 'checkbox') return;
-        toggleChannel(input.value, input.checked);
+        if (input.checked) addChannel(input.value);
+        else removeChannel(input.value);
     });
 
-    grid.addEventListener('click', function (e) {
-        var t = e.target.closest('[data-remove-channel]');
-        if (t) { toggleChannel(t.getAttribute('data-remove-channel'), false); return; }
-        var s = e.target.closest('[data-remove-shared]');
-        if (s) { removeShared(s.getAttribute('data-remove-shared')); return; }
-    });
-
-    if (search) search.addEventListener('input', function () {
-        var q = String(search.value || '').toLowerCase();
+    if (searchFriends) searchFriends.addEventListener('input', function () {
+        var q = String(searchFriends.value || '').toLowerCase();
         for (var i = 0; i < picker.children.length; i++) {
             var chip = picker.children[i];
             var name = String(chip.getAttribute('data-chip') || '');
@@ -230,83 +361,55 @@
         }
     });
 
-    if (copyBtn) copyBtn.addEventListener('click', copyLink);
-    if (clearBtn) clearBtn.addEventListener('click', clearSelection);
-
-    // ---- tabs ---------------------------------------------------------------
-    tabs.forEach(function (tab) {
-        tab.addEventListener('click', function () {
-            var name = tab.getAttribute('data-chat-tab');
-            tabs.forEach(function (t) {
-                var on = t.getAttribute('data-chat-tab') === name;
-                t.classList.toggle('active', on);
-                t.setAttribute('aria-selected', on ? 'true' : 'false');
-            });
-            Object.keys(panes).forEach(function (k) { panes[k].hidden = k !== name; });
-            if (name === 'history') loadHistory(true);
-        });
+    if (feedSearch) feedSearch.addEventListener('input', function () {
+        filterText = String(feedSearch.value || '');
+        renderFeed(true);
     });
 
-    // ---- history ------------------------------------------------------------
-    function historyUrl(reset) {
-        var u = String(histChannel ? histChannel.value : '') || 'x';
-        var q = String(histQ ? histQ.value : '').trim();
-        var url = '/api/chat/' + encodeURIComponent(u) + '/messages?limit=50' + (q ? '&q=' + encodeURIComponent(q) : '');
-        if (!reset && histCursor) url += '&before=' + histCursor;
-        return url;
-    }
+    if (copyBtn) copyBtn.addEventListener('click', function () {
+        var target = window.location.href;
+        function done(msg) { if (copyStatus) { copyStatus.textContent = msg; setTimeout(function () { copyStatus.textContent = ''; }, 2000); } }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(target).then(function () { done('Link copied ✓'); }).catch(function () { done('Select the address bar link.'); });
+        } else {
+            var dummy = document.createElement('textarea');
+            dummy.value = target;
+            document.body.appendChild(dummy);
+            dummy.select();
+            try { document.execCommand('copy'); done('Link copied ✓'); } catch (e) { done('Select the address bar link.'); }
+            document.body.removeChild(dummy);
+        }
+    });
 
-    function messageHtml(m) {
-        var name = m.display_name || m.username || 'viewer';
-        var ts = m.tmi_sent_ts ? relativeTime(Number(m.tmi_sent_ts)) : '';
-        var source = (m.source_room_id && m.source_room_id !== m.room_id) ? ' · via @' + esc(m.channel) : '';
-        return '<div class="chat-hist-msg">' +
-            '<span class="chat-hist-user">' + esc(name) + '</span>' +
-            '<span class="chat-hist-time">' + esc(ts) + '</span>' + source +
-            '<span class="chat-hist-body">' + esc(m.message) + '</span>' +
-        '</div>';
-    }
+    if (clearBtn) clearBtn.addEventListener('click', clearSelection);
 
-    function loadHistory(reset) {
-        if (reset) { histCursor = null; histTimeline.innerHTML = ''; }
-        return fetch(historyUrl(reset), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) { if (!r.ok) throw new Error('bad status ' + r.status); return r.json(); })
-            .then(function (data) {
-                (data.items || []).forEach(function (m) {
-                    var wrap = document.createElement('div');
-                    wrap.innerHTML = messageHtml(m);
-                    histTimeline.appendChild(wrap.firstElementChild);
-                });
-                histCursor = data.nextBefore || null;
-                histMoreWrap.hidden = !histCursor;
-                histCount.textContent = histTimeline.children.length + ' message(s)';
-            })
-            .catch(function () {
-                if (histTimeline.children.length === 0) {
-                    histTimeline.innerHTML = '<p class="chat-empty">Could not load history — try again in a moment.</p>';
-                }
-            });
-    }
+    // Keep "following" honest: detect manual scroll-up.
+    feed.addEventListener('scroll', function () {
+        following = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+    });
 
-    if (histChannel) {
-        var debounce = null;
-        histChannel.addEventListener('change', function () { loadHistory(true); });
-        histQ.addEventListener('input', function () {
-            if (debounce) clearTimeout(debounce);
-            debounce = setTimeout(function () { loadHistory(true); }, 300);
-        });
-        histMore.addEventListener('click', function () { loadHistory(false); });
-    }
+    // Merge new messages while scrolled up: keep position by remembering how far
+    // the bottom moved. renderFeed above already preserves position when not following.
 
     // ---- boot ---------------------------------------------------------------
     (function init() {
         var fromUrl = parseChannels(urlChannels());
         if (fromUrl.length) {
-            selected = fromUrl;
+            setSelection(fromUrl);
         } else {
-            selected = parseChannels(readCookie(CHAT_COOKIE));
-            if (selected.length) updateUrl(false); // make the address bar shareable
+            var fromCookie = parseChannels(readCookie(CHAT_COOKIE));
+            if (fromCookie.length) {
+                // restore + make the address bar the shareable link
+                var url = new URL(window.location.href);
+                url.searchParams.set('channels', fromCookie.join(','));
+                window.history.replaceState(null, '', url.toString());
+                writeCookie(CHAT_COOKIE, fromCookie.join(','));
+                setSelection(fromCookie);
+            } else {
+                syncUrl(); updateCounter(); syncChips();
+            }
         }
-        render();
+        renderFeed(true);
+        setInterval(pollTick, POLL_MS);
     })();
 })();

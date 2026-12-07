@@ -13,18 +13,12 @@
             <div class="hero-badge">Washodo Community Chat</div>
             <h1 class="hero-title">Combined Chat</h1>
             <p class="hero-description">
-                Pick up to <%= maxChats %> Washodo friends and watch all their chats in one window.
-                Friends in a Twitch Shared Chat merge into a single panel. Bookmark or share the link — it stays.
+                One feed of up to <%= maxChats %> Washodo friend chats — every message together, live.
+                Pick friends below; the link stays shareable and your selection is remembered.
             </p>
         </section>
 
-        <div class="chat-tabs" role="tablist">
-            <button type="button" class="chat-tab active" data-chat-tab="live" role="tab" aria-selected="true">Live</button>
-            <button type="button" class="chat-tab" data-chat-tab="history" role="tab" aria-selected="false">History</button>
-        </div>
-
-        <!-- LIVE -->
-        <section class="container chat-pane" data-chat-pane="live">
+        <div class="container">
             <div class="card chat-controls">
                 <input type="search" class="chat-search" data-chat-search placeholder="Search friends…" aria-label="Search friends">
                 <span class="chat-counter" data-chat-counter>0 / <%= maxChats %> selected</span>
@@ -52,57 +46,30 @@
                     <% sharedChats.forEach(function (g) { %>
                         <span class="chat-shared-chip">@<%= g.participants.join(', @') %></span>
                     <% }) %>
-                    Select the co-streamers and they merge into one panel automatically.
+                    Their messages merge naturally into the feed, attributed to the chat they were sent in.
                 </div>
             <% } %>
 
-            <div class="chat-empty" data-chat-empty <%= initialPanels.length ? 'hidden' : '' %>>
-                <p>Pick friends above to build your combined chat. The link in the address bar updates as you select — anyone it&rsquo;s shared with opens the same chats.</p>
+            <div class="chat-feed-card">
+                <div class="chat-feed-toolbar">
+                    <input type="search" class="chat-search chat-feed-search" data-feed-search placeholder="Filter messages…" aria-label="Filter messages">
+                    <span class="chat-live-pulse" data-live-pulse hidden>● live</span>
+                    <span class="chat-feed-note">Showing the last ~100 messages per chat; more load below as it grows.</span>
+                </div>
+
+                <div class="chat-empty" data-chat-empty>
+                    <p>Pick friends above to build your combined chat. Their captured messages (last 30 days) appear here, one feed, newest at the bottom.</p>
+                </div>
+
+                <div class="chat-feed" data-chat-feed aria-live="polite"></div>
             </div>
 
-            <div class="chat-grid" data-chat-grid>
-                <% initialPanels.forEach(function (p) { %>
-                    <% if (p.type === 'shared') { %>
-                        <div class="chat-panel" data-panel="shared" data-session="<%= p.sessionId %>">
-                            <header class="chat-panel-head">
-                                <span class="chat-panel-label"><%= p.label %></span>
-                                <a href="https://twitch.tv/<%= p.host %>" target="_blank" rel="noopener"><span class="chat-panel-lede">via @<%= p.host %></span></a>
-                                <button class="chat-remove" data-remove type="button" title="Remove this panel">&times;</button>
-                            </header>
-                            <iframe src="https://www.twitch.tv/embed/<%= p.host %>/chat?parent=<%= parentHost %>" title="<%= p.label %>" loading="lazy" sandbox="allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals" allowfullscreen></iframe>
-                        </div>
-                    <% } else { %>
-                        <div class="chat-panel" data-panel="single" data-channel="<%= p.username %>">
-                            <header class="chat-panel-head">
-                                <a href="https://twitch.tv/<%= p.username %>" target="_blank" rel="noopener"><span class="chat-panel-lede">@<%= p.username %></span></a>
-                                <button class="chat-remove" data-remove type="button" title="Remove this panel">&times;</button>
-                            </header>
-                            <iframe src="https://www.twitch.tv/embed/<%= p.username %>/chat?parent=<%= parentHost %>" title="<%= p.username %> chat" loading="lazy" sandbox="allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals" allowfullscreen></iframe>
-                        </div>
-                    <% } %>
-                <% }) %>
-            </div>
-        </section>
-
-        <!-- HISTORY -->
-        <section class="container chat-pane" data-chat-pane="history" hidden>
-            <div class="card">
-                <div class="chat-controls">
-                    <select class="chat-hist-channel" data-hist-channel aria-label="Channel">
-                        <% streamers.forEach(function (s) { %>
-                            <option value="<%= s.username %>"><%= s.displayName %> (@<%= s.username %>)</option>
-                        <% }) %>
-                    </select>
-                    <input type="search" class="chat-search chat-hist-q" data-hist-q placeholder="Search messages…" aria-label="Search messages">
-                    <span class="chat-counter" data-hist-count></span>
-                </div>
-                <div class="chat-timeline" data-hist-timeline aria-live="polite"></div>
-                <div class="chat-hist-more" data-hist-more-wrap hidden>
-                    <button class="btn-primary" data-hist-more type="button">Load more</button>
-                </div>
-                <p class="chat-hist-note">Captured chat is kept for 30 days and this page is not search-indexed.</p>
-            </div>
-        </section>
+            <details class="chat-embeds">
+                <summary>Live Twitch embeds — join the chat directly</summary>
+                <p class="chat-embeds-hint">Open each friend's official Twitch chat to read and type in real time. The combined feed above can't send messages.</p>
+                <div class="chat-grid" data-embeds-list></div>
+            </details>
+        </div>
     </main>
 
     <%- include('partials/footer') %>

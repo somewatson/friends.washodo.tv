@@ -10,7 +10,9 @@ Feature owner: Some Watson / crew. Status: in progress (Build mode).
 
 | Piece | Decision |
 |---|---|
-| Chat page | `/chat` in the top nav; combined Twitch chat grid; **max 12** chats |
+| Chat page | `/chat` in the top nav; **one combined feed** of every selected chat's captured messages (our UI, not iframes), max **12** chats |
+| Feed behavior | Incremental: selection changes **never wipe loaded history** (per-channel caches; re-adds restore instantly); one poll every **7s** fetches only messages newer than the last-seen row-id and appends at the bottom (auto-follows like chat, preserves position when scrolled up); each row shows the **channel badge** (whose chat it came from) + sender + time; client-side message filter |
+| Live embeds | Official Twitch widgets moved to a **collapsed "Live Twitch embeds"** section (builds on demand, for reading/typing in the real chat) — keeps the page light |
 | Picker scope | Homepage-visible tracked streamers only (`show_on_page = 1`, member/friend/247) |
 | Shareability | `/chat?channels=a,b,c` is the canonical bookmarkable URL |
 | Persistence | Client cookie `wardo_chat` (400-day, works logged-in or out); JS restores cookie on `/chat` with no `?channels=` and rewrites the URL via `history.replaceState` |
@@ -21,7 +23,7 @@ Feature owner: Some Watson / crew. Status: in progress (Build mode).
 | Mod-status tracking | Runner tracks each channel's mod status (`tracked_entities.mod_status` / `mod_checked_at`); `/warden/bot` lists channels **awaiting /mod** as the crew's ping list; `/warden/streamers` shows a "Bot chats here" toggle + mod pill |
 | Shared-chat dedupe | `chat_messages.msg_id` PRIMARY KEY; mirrored messages (same `source-id`) stored once, attributed to true source room |
 | Retention | **30 days**, pruned once daily |
-| History page | Public **History** tab under `/chat`, per-channel filter, text search, cursor pagination, `noindex`, source attribution |
+| History page | Merged into the combined feed (source attribution: each row shows **which streamer's chat** it came from, incl. shared-chat origin). `noindex`; text search filters the loaded feed; server search + cursors still available via `/api/chat/messages` |
 | Chatbot account | Twitch OAuth (authorization-code) connect on `/warden/bot`; scopes `chat:read chat:edit`; tokens in DB (`twitch_chatbot`), never in the UI/logs. **Chatbot username: `washodobot`** |
 | Chat-back | Runner reuses `smalltalk.ts` rules (already editable on `/warden/bot`) but ONLY in channels where the bot is modded; commands/mentions take priority; shared-chat mirrors never double-reply |
 | Broadcasts | **Default announcement seeded** (Twitch-only, hourly): `See who's live across the Washodo crew — one hub, all the chats ➜ friends.washodo.tv 👀` |

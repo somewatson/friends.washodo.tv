@@ -47,7 +47,28 @@ export function createChatRouter(deps: { stateRepo: any, twitch: any, mainApp: a
         }
     });
 
-    // Captured chat history (public read API). Cursor-paginated, optional text search.
+    // Captured chat history — combined query across several channels (the
+    // unified /chat feed). Cursor-paginated; ?after=<rowid> returns only
+    // messages newer than the cursor (live polling). Public and noindexed.
+    router.get('/api/chat/messages', async (req, res) => {
+        try {
+            const channels = typeof req.query.channels === 'string'
+                ? String(req.query.channels).split(',').map((s) => s.trim().toLowerCase().replace(/^#/, '')).filter(Boolean)
+                : [];
+            if (channels.length === 0) return res.json({ items: [], nextBefore: null });
+            const limit = Math.min(Math.max(1, Number(req.query.limit) || 100), 200);
+            const beforeRowId = req.query.before ? Number(req.query.before) : null;
+            const afterRowId = req.query.after ? Number(req.query.after) : null;
+            const q = typeof req.query.q === 'string' ? req.query.q : null;
+            const items = await stateRepo.getChatMessages({ channels, limit, beforeRowId, afterRowId, q });
+            res.json({ items, nextBefore: items.length === limit ? items[items.length - 1].id : null });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to fetch chat history', details: error?.message });
+        }
+    });
+
+    // Captured chat history (public read API, single channel). Cursor-paginated,
+    // optional text search.
     router.get('/api/chat/:channel/messages', async (req, res) => {
         try {
             const channel = String(req.params.channel || '').toLowerCase().replace(/^#/, '');

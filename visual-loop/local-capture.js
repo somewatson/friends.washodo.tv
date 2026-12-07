@@ -47,6 +47,7 @@ const VIEWPORTS = [
 const CORE_ROUTES = [
   { name: 'home', path: '/', dataRoute: 'status' },
   { name: 'feed', path: '/feed', dataRoute: 'feed' },
+  { name: 'chat', path: '/chat', dataRoute: 'chat' },
 ];
 
 // Discover all publicly-tracked streamer profiles (members + friends + 247s)

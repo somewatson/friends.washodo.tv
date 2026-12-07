@@ -257,9 +257,10 @@ describe('EJS views render without error', () => {
             parentHost: 'localhost:3000',
         });
         expect(html).toContain('data-route="chat"');
-        expect(html).toContain('data-chat-grid');
+        expect(html).toContain('data-chat-feed');
         expect(html).toContain('Combined Chat');
         expect(html).toContain('/js/chat.js');
+        expect(html).toContain('data-embeds-list');
     });
 
     it('admin/logs.ejs', async () => {
