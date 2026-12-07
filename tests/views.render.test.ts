@@ -252,8 +252,9 @@ describe('EJS views render without error', () => {
             channel: 'alice',
         });
         expect(html).toContain('data-route="warden-chat-history"');
+        expect(html).toContain('Twitch Chat History');
         expect(html).toContain('adm-chat-feed');
-        expect(html).toContain('All chats');
+        expect(html).toContain('adm-chips');
         expect(html).toContain('/js/admin-chat.js');
     });
 

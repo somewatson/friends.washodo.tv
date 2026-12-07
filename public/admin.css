@@ -1136,22 +1136,6 @@ a.btn-icon {
     border-radius: 12px;
 }
 
-.admin-chat-title {
-    margin: 0 auto 0 0;
-    font-size: 1.15rem;
-    font-weight: 800;
-    color: var(--text-color, #1b1c19);
-}
-
-.admin-chat-select {
-    padding: 7px 10px;
-    border: 1px solid var(--border-strong, #c4c7c7);
-    border-radius: 8px;
-    background: var(--surface-subtle, #f5f3ee);
-    color: var(--text-color, #1b1c19);
-    font-size: 0.85rem;
-}
-
 .admin-chat-filter {
     padding: 7px 10px;
     min-width: 160px;
@@ -1248,4 +1232,65 @@ a.btn-icon {
     color: #374151;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.adm-chiprow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.adm-chiprow-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--muted-color, #6b7280);
+}
+
+.adm-chip {
+    position: relative;
+    cursor: pointer;
+}
+
+.adm-chip input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.adm-chip-body {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border: 1px solid var(--border-strong, #c4c7c7);
+    border-radius: 999px;
+    background: var(--surface-subtle, #f5f3ee);
+    color: var(--muted-color, #6b7280);
+    font-size: 0.78rem;
+    font-weight: 600;
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.adm-chip.is-on .adm-chip-body {
+    background: #ffd8e6;
+    border-color: var(--accent-color, #b60076);
+    color: var(--accent-color, #b60076);
+}
+
+.adm-chiprow-actions {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 8px;
+}
+
+.adm-chiprow-actions a {
+    font-size: 0.8rem;
+    color: var(--accent-color, #b60076);
+    text-decoration: none;
+}
+
+.adm-chiprow-actions a:hover {
+    text-decoration: underline;
 }

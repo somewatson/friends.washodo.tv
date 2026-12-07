@@ -8,28 +8,43 @@
     <%- include('partials/nav', { active }) %>
 
     <div class="main-content">
-        <div class="container admin-chat">
-            <div class="admin-chat-toolbar">
-                <h2 class="admin-chat-title">🗣️&nbsp;Twitch Chat</h2>
-                <select id="adm-chat-channel" aria-label="Channel" class="admin-chat-select">
-                    <option value="__all__">All chats (<%= chatChannels.length %>)</option>
+        <div class="container">
+            <div class="page-header">
+                <h2>Twitch Chat History</h2>
+                <p>Captured chat messages (30-day retention) from the chat-runner — newest first.</p>
+            </div>
+
+            <div class="admin-chat">
+                <div class="admin-chat-toolbar">
+                    <input type="search" id="adm-chat-filter" placeholder="Filter messages…" aria-label="Filter messages" class="admin-chat-filter">
+                    <span id="adm-chat-live" class="adm-live" hidden>● live</span>
+                    <span id="adm-chat-count" class="adm-count"></span>
+                    <button id="adm-chat-pause" class="btn-outline-primary" type="button">⏸ Pause</button>
+                    <button id="adm-chat-older" class="btn-outline-primary" type="button">↺ Load older</button>
+                    <a class="btn-outline-primary" href="/chat" target="_blank" rel="noopener">Public page</a>
+                </div>
+
+                <div class="adm-chiprow" id="adm-chips">
+                    <span class="adm-chiprow-label">Streams</span>
                     <% chatChannels.forEach(function (ch) { %>
-                        <option value="<%= ch %>" <%= ch === channel && channel !== '' && chatChannels.length > 1 ? 'selected' : '' %>>@<%= ch %></option>
+                        <label class="adm-chip is-on" data-chip="<%= ch %>">
+                            <input type="checkbox" value="<%= ch %>" checked>
+                            <span class="adm-chip-body">@<%= ch %></span>
+                        </label>
                     <% }) %>
-                </select>
-                <input type="search" id="adm-chat-filter" placeholder="Filter messages…" aria-label="Filter messages" class="admin-chat-filter">
-                <span id="adm-chat-live" class="adm-live" hidden>● live</span>
-                <span id="adm-chat-count" class="adm-count"></span>
-                <button id="adm-chat-pause" class="btn-outline-primary" type="button">⏸ Pause</button>
-                <button id="adm-chat-older" class="btn-outline-primary" type="button">↺ Load older</button>
-                <a class="btn-outline-primary" href="/chat" target="_blank" rel="noopener">Public page</a>
-            </div>
+                    <span class="adm-chiprow-actions">
+                        <a href="#" data-chips-all>All</a>
+                        <span style="color:#c4c7c7;">·</span>
+                        <a href="#" data-chips-none>None</a>
+                    </span>
+                </div>
 
-            <div class="adm-empty" id="adm-chat-empty" hidden>
-                No messages captured yet — once the chat-runner is connected and people chat, they appear here (30-day retention).
-            </div>
+                <div class="adm-empty" id="adm-chat-empty" hidden>
+                    No messages captured yet — once the chat-runner is connected and people chat, they appear here (30-day retention).
+                </div>
 
-            <div class="adm-chat-feed" id="adm-chat-feed"></div>
+                <div class="adm-chat-feed" id="adm-chat-feed"></div>
+            </div>
         </div>
     </div>
 

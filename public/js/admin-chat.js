@@ -1,18 +1,17 @@
-/* Admin Twitch chat viewer — combined live feed.
-   Row language mirrors the public /chat feed: newest at the bottom, auto-follow,
-   live poll (7s) with pause, client-side filter, "load older" back through the
-   30-day window. Reads the same /api/chat/messages endpoint. */
+/* Admin Twitch chat viewer — combined live feed with per-streamer toggles.
+   Defaults to ALL tracked streams. Rows mirror the public /chat feed: newest
+   at the bottom, auto-follow, 7s live poll (pausable), client-side filter,
+   "load older" back through the 30-day window. Reads /api/chat/messages. */
 (function () {
     'use strict';
     var cfg = window.ADMIN_CHAT || {};
-    var ALL_KEY = '__all__';
     var POLL_MS = 7000;
     var LIMIT = 100;
 
     var feedEl = document.getElementById('adm-chat-feed');
     if (!feedEl) return;
 
-    var channelSel = document.getElementById('adm-chat-channel');
+    var chipWrap = document.getElementById('adm-chips');
     var filterEl = document.getElementById('adm-chat-filter');
     var pauseBtn = document.getElementById('adm-chat-pause');
     var liveEl = document.getElementById('adm-chat-live');
@@ -21,6 +20,10 @@
     var emptyEl = document.getElementById('adm-chat-empty');
 
     var channels = (cfg.channels || []).map(function (c) { return String(c).toLowerCase(); });
+    var chips = chipWrap ? Array.prototype.slice.call(chipWrap.querySelectorAll('input[type=checkbox]')) : [];
+    var active = {};
+    chips.forEach(function (i) { active[String(i.value).toLowerCase()] = i.checked; });
+
     var cache = {};               // channel -> Map(rowid -> message)
     var globalMax = 0;
     var minRowId = Infinity;
@@ -38,8 +41,7 @@
     }
 
     function activeChannels() {
-        var v = channelSel ? channelSel.value : ALL_KEY;
-        return (v === ALL_KEY ? channels.slice() : [String(v).toLowerCase()]).filter(Boolean);
+        return channels.filter(function (c) { return active[c]; });
     }
 
     function apiUrl(chs, opts) {
@@ -158,6 +160,12 @@
             .catch(function () { render(true); });
     }
 
+    function backfillChannel(ch) {
+        fetchMessages([ch], { limit: LIMIT })
+            .then(function (data) { absorb(data.items); render(true); })
+            .catch(function () { render(true); });
+    }
+
     function loadOlder() {
         var chs = activeChannels();
         if (!chs.length || !Number.isFinite(minRowId)) return;
@@ -186,11 +194,37 @@
             .catch(function () { /* next poll retries */ });
     }
 
+    function setChip(chipEl, on) {
+        var u = String(chipEl.value || '').toLowerCase();
+        chipEl.checked = on;
+        var label = chipEl.closest('.adm-chip');
+        if (label) label.classList.toggle('is-on', on);
+        if (on) {
+            active[u] = true;
+            if (!cache[u] || !cache[u].size) backfillChannel(u);
+            else render(true);
+        } else {
+            delete active[u];
+            render(true);
+        }
+    }
+
+    function setAll(on) {
+        chips.forEach(function (i) { setChip(i, on); });
+        if (on) backfill();
+        else render(true);
+    }
+
     feedEl.addEventListener('scroll', function () {
         following = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 60;
     });
 
-    if (channelSel) channelSel.addEventListener('change', backfill);
+    if (chipWrap) chipWrap.addEventListener('change', function (e) {
+        var input = e.target;
+        if (!input || input.type !== 'checkbox' || !chipWrap.contains(input)) return;
+        setChip(input, input.checked);
+    });
+
     if (filterEl) filterEl.addEventListener('input', function () { render(true); });
     if (pauseBtn) pauseBtn.addEventListener('click', function () {
         paused = !paused;
@@ -199,6 +233,11 @@
         if (liveEl) liveEl.hidden = paused;
     });
     if (olderBtn) olderBtn.addEventListener('click', loadOlder);
+
+    var allBtn = document.querySelector('[data-chips-all]');
+    var noneBtn = document.querySelector('[data-chips-none]');
+    if (allBtn) allBtn.addEventListener('click', function (e) { e.preventDefault(); setAll(true); });
+    if (noneBtn) noneBtn.addEventListener('click', function (e) { e.preventDefault(); setAll(false); });
 
     backfill();
     setInterval(pollTick, POLL_MS);
