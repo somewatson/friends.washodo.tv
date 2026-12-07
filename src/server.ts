@@ -1143,6 +1143,7 @@ export class ApiServer {
                     digests: feed,
                     nextBefore,
                     upcoming,
+                    showQueued: !beforeId,
                 });
             } catch (error: any) {
                 Logger.error('Digest Page', `Error rendering /digest | Context: ${error?.message}`, error);

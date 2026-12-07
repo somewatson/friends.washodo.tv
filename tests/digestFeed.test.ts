@@ -110,4 +110,15 @@ describe('YouTubeStateRepository.getDigests (history feed)', () => {
         expect(last).not.toBeNull();
         expect(last!.items[0].video_id).toBe('v12');
     });
+
+    it('updateDigestItems rewrites a stored digest (backfill)', async () => {
+        const last = await repo.getLastDigest();
+        const enriched = (last!.items || []).map((i: any) =>
+            i.video_id === 'v12' ? { ...i, view_count: 12345, like_count: 100, comment_count: 7, duration_seconds: 245 } : i);
+        await repo.updateDigestItems(last!.id, enriched);
+        const after = await repo.getLastDigest();
+        expect(after!.total_items).toBe(1);
+        expect(after!.items[0].view_count).toBe(12345);
+        expect(after!.items[0].duration_seconds).toBe(245);
+    });
 });

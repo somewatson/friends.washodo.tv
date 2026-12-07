@@ -227,6 +227,13 @@ export class YouTubeStateRepository {
             .run(new Date().toISOString(), (items || []).length, JSON.stringify(items || []));
     }
 
+    /** Rewrite a stored digest's items (e.g. after a one-off stats backfill). */
+    async updateDigestItems(id: number, items: any[]) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE youtube_digest_log SET items_json = ?, total_items = ? WHERE id = ?')
+            .run(JSON.stringify(items || []), (items || []).length, id);
+    }
+
     /** The most recent non-empty digest that was sent, or null if none has been recorded yet. */
     async getLastDigest(): Promise<{ id: number, sent_at: string, total_items: number, items: any[] } | null> {
         if (!this.db) throw new Error('Database not initialized');

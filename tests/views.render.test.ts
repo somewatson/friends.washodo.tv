@@ -318,11 +318,13 @@ describe('EJS views render without error', () => {
             }],
             nextBefore: null,
             upcoming: [],
+            showQueued: true,
         });
         expect(html).toContain('data-route="digest"');
         expect(html).toContain('Vid One');
         expect(html).toContain('👁');
         expect(html).toContain('Alpha');
+        expect(html).toContain('Nothing queued right now');
     });
 
     it('admin/logs.ejs', async () => {
