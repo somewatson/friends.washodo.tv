@@ -247,3 +247,46 @@ export class YouTubeNotificationService {
         await Promise.allSettled(tasks);
     }
 }
+
+/**
+ * Enrich ONE stored digest row: fetch stats for any items missing `view_count`,
+ * persist the merged items, and return them (or null when nothing needed
+ * enriching). Used by the /digest render path (lazy refresh-on-view, cached by
+ * persistence) and the one-off backfill. Module-level so the route & scripts
+ * share it.
+ */
+export async function enrichDigestRow(ytRepo: YouTubeStateRepository, ytClient: YouTubeClient, row: { id: number, items: any[] }): Promise<any[] | null> {
+    const items = (row.items || []) as any[];
+    const missing = items.filter((i: any) => i.view_count == null && i.video_id);
+    if (!missing.length) return null;
+    const details = await ytClient.getVideoDetails(missing.map((i: any) => i.video_id));
+    if (!missing.some((i: any) => details.has(String(i.video_id)))) return null;
+    const merged = YouTubeNotificationService.mergeVideoDetails(items, details);
+    await ytRepo.updateDigestItems(row.id, merged);
+    return merged;
+}
+
+/**
+ * One-off backfill across ALL stored digests (idempotent). The /digest render
+ * path already refreshes the rows it shows; this whole-history sweep is for
+ * ops/scripts. Safe to re-run.
+ */
+export async function backfillDigestStatsInRepo(ytRepo: YouTubeStateRepository, ytClient: YouTubeClient): Promise<{ rows: number, items: number }> {
+    let rows = 0;
+    let enriched = 0;
+    let before: number | null = null;
+    for (;;) {
+        const page = await ytRepo.getDigests({ limit: 100, beforeId: before });
+        if (!page.length) break;
+        for (const row of page) {
+            const merged = await enrichDigestRow(ytRepo, ytClient, row);
+            if (!merged) continue;
+            rows += 1;
+            enriched += (row.items || []).filter((i: any) => i.view_count == null && i.video_id).length;
+        }
+        if (page.length < 100) break;
+        const oldest = page[page.length - 1];
+        if (oldest) before = oldest.id;
+    }
+    return { rows, items: enriched };
+}

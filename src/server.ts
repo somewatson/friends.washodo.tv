@@ -5,6 +5,8 @@ import { TwitchClient } from './clients/twitch.client';
 import { WebhookNotifier } from './webhookNotifier';
 import { StreamerStateRepository } from './streamerStateRepository';
 import { Logger } from './services/logger.service';
+import { YouTubeClient } from './clients/youtube.client';
+import { enrichDigestRow } from './services/youtube.notification.service';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import path from 'path';
@@ -1107,6 +1109,20 @@ export class ApiServer {
                 const hasOlder = page.length > pageSize;
                 const digests = page.slice(0, pageSize);
                 const nextBefore = (hasOlder && digests.length) ? digests[digests.length - 1].id : null;
+
+                // Lazy refresh: any displayed digest still missing stats gets
+                // fetched once from the YouTube API and persisted, so legacy
+                // pre-enrichment rows self-heal on first view (and later loads
+                // cost zero API calls). Never blocks on failure.
+                try {
+                    const ytClient = new YouTubeClient();
+                    for (let ri = 0; ri < digests.length; ri++) {
+                        const merged = await enrichDigestRow(ytRepo, ytClient, digests[ri]);
+                        if (merged) digests[ri] = { ...digests[ri], items: merged };
+                    }
+                } catch (error: any) {
+                    Logger.debug('Digest Page', `Lazy stats refresh skipped | Context: ${error?.message}`);
+                }
 
                 const decorate = (i: any) => ({
                     ...i,
