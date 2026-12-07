@@ -2420,22 +2420,6 @@ a.feed-actor-clear:hover {
     color: var(--color-secondary, #b60076);
 }
 
-/* Homepage hero link to the public digest */
-
-.hero-digest-link {
-    margin-top: 10px;
-    font: 600 0.95rem var(--font-body, Inter);
-}
-
-.hero-section .hero-digest-link a {
-    color: var(--color-secondary, #b60076);
-    text-decoration: none;
-}
-
-.hero-section .hero-digest-link a:hover {
-    text-decoration: underline;
-}
-
 /* Homepage "latest digest" strip card */
 
 .digest-strip {

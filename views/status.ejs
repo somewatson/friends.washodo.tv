@@ -14,7 +14,6 @@
             <p class="hero-description">
                 Track the live status of the Washodo community in one place. See who's streaming and jump straight into the action.
             </p>
-            <p class="hero-digest-link"><a href="/digest">📅 Today's YouTube Digest &rarr;</a></p>
         </section>
 
         <%- include('partials/stats-bar', { stats, updatedNote }) %>
@@ -22,7 +21,7 @@
         <% if (typeof latestDigest !== 'undefined' && latestDigest.length) { %>
             <div class="container">
                 <a class="digest-strip" href="/digest">
-                    <span class="digest-strip-title">Latest YouTube digest</span>
+                    <span class="digest-strip-title">Latest YouTube digest<% if (latestDigestQueued) { %> <small style="font-weight:400; color:#6b7280;">(queued)</small><% } %></span>
                     <span class="digest-strip-thumbs">
                         <% latestDigest.forEach(function (v) { %>
                             <% if (v.thumbnail) { %><img src="<%= v.thumbnail %>" alt="" loading="lazy"><% } %>

@@ -34,6 +34,22 @@ describe('EJS views render without error', () => {
         expect(html).toContain('data-website-id="test-id"');
     });
 
+    it('status.ejs — homepage digest strip (queued fallback)', async () => {
+        const html = await render('status.ejs', {
+            ...base,
+            stats: [],
+            updatedNote: 'updated today',
+            members: [],
+            friends: [],
+            alwaysOn: [],
+            latestDigest: [{ url: '#', thumbnail: '', channel_name: 'puddoTV', title: 'Vid' }],
+            latestDigestQueued: true,
+        });
+        expect(html).toContain('digest-strip');
+        expect(html).toContain('(queued)');
+        expect(html).toContain('/digest');
+    });
+
     it('streamer-detail.ejs', async () => {
         const html = await render('streamer-detail.ejs', {
             ...base,

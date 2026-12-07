@@ -709,11 +709,19 @@ export class ApiServer {
                 });
 
                 // Latest delivered digest → homepage strip card (3 recent thumbs).
+                // Before the first digest ever runs, fall back to the queued
+                // upcoming items so the card always has something to show.
                 let latestDigest: any[] = [];
+                let latestDigestQueued = false;
                 try {
                     const last = await (this.mainApp as any)?.ytRepo?.getLastDigest?.().catch(() => null);
-                    if (last && last.items?.length) {
-                        latestDigest = last.items.slice(0, 3).map((i: any) => ({
+                    let source: any[] | null = (last && last.items?.length) ? last.items : null;
+                    if (!source) {
+                        latestDigestQueued = true;
+                        source = (await (this.mainApp as any)?.ytNotificationService?.buildDigestPayload?.().catch(() => [])) || [];
+                    }
+                    if (source?.length) {
+                        latestDigest = source.slice(0, 3).map((i: any) => ({
                             url: i.url || '#',
                             thumbnail: i.thumbnail || '',
                             channel_name: i.channel_name || '',
@@ -732,6 +740,7 @@ export class ApiServer {
                     stats,
                     updatedNote,
                     latestDigest,
+                    latestDigestQueued,
                     members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                     friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks),
                     alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks),
