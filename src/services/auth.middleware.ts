@@ -7,12 +7,13 @@ export const CSRF_COOKIE = 'csrf_token';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-function cookieOptions(extra?: { maxAge?: number }): Record<string, unknown> {
+export function cookieOptions(extra?: { maxAge?: number; httpOnly?: boolean }): Record<string, unknown> {
     return {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
-        ...(extra?.maxAge ? { maxAge: extra.maxAge } : {}),
+        ...(extra?.maxAge !== undefined ? { maxAge: extra.maxAge } : {}),
+        ...(extra?.httpOnly !== undefined ? { httpOnly: extra.httpOnly } : {}),
     };
 }
 
@@ -81,7 +82,7 @@ export function csrfMiddleware(req: Request, res: Response, next: NextFunction):
     let token = req.cookies?.[CSRF_COOKIE];
     if (!token) {
         token = randomBytes(24).toString('base64url');
-        res.cookie(CSRF_COOKIE, token, { ...cookieOptions(), httpOnly: false });
+        res.cookie(CSRF_COOKIE, token, { ...cookieOptions({ httpOnly: false }) });
     }
     // Make the (possibly just-generated) token available to the very request
     // that created it, so the first visit to a form renders a usable value.

@@ -45,11 +45,15 @@ export function createAuthRouter(deps: { auth: AuthService }): Router {
             error: String(req.query.error || ''),
             reset: req.query.reset === '1',
             next: safeNext(req.query.next),
+            oauthProviders: auth.oauthConfiguredProviders(),
         }));
     });
 
     router.get('/signup', (req: Request, res: Response) => {
-        res.render('auth/signup', pageLocals(req, { error: String(req.query.error || '') }));
+        res.render('auth/signup', pageLocals(req, {
+            error: String(req.query.error || ''),
+            oauthProviders: auth.oauthConfiguredProviders(),
+        }));
     });
 
     router.get('/logout', async (req: Request, res: Response) => {

@@ -48,6 +48,34 @@
                 <p id="account-status" class="auth-status" hidden></p>
             </section>
 
+            <% if (typeof oauthConnections !== 'undefined' && oauthConnections && oauthConnections.length) { %>
+                <section class="account-card">
+                    <h2 class="account-card-title">Sign-in methods</h2>
+                    <p class="account-muted">Use any of these to sign in or connect more accounts to this profile.</p>
+                    <% oauthConnections.forEach(function (c) { %>
+                        <div class="account-row">
+                            <span class="account-label"><%= c.label %></span>
+                            <span class="account-value">
+                                <% if (c.connected) { %>
+                                    <span class="badge-verified">connected</span>
+                                    <% if (c.providerEmail) { %><span class="oauth-email"><%= c.providerEmail %></span><% } %>
+                                <% } else { %>
+                                    <span class="account-muted">Not connected</span>
+                                <% } %>
+                            </span>
+                            <% if (c.connected) { %>
+                                <form method="POST" action="/api/account/oauth/<%= c.provider %>/disconnect" class="oauth-unlink" data-confirm="Disconnect <%= c.label %> from this account?">
+                                    <input type="hidden" name="_csrf" value="<%= csrf %>">
+                                    <button type="submit" class="btn-plain">Disconnect</button>
+                                </form>
+                            <% } else { %>
+                                <a class="btn-plain" href="/api/auth/oauth/<%= c.provider %>/start">Connect</a>
+                            <% } %>
+                        </div>
+                    <% }); %>
+                </section>
+            <% } %>
+
             <% if (!user.emailVerified) { %>
                 <section class="account-card account-info">
                     <h2 class="account-card-title">Verify your email</h2>

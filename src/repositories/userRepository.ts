@@ -113,6 +113,24 @@ export class UserRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens (user_id)');
+
+        // Third-party logins (Twitch / Discord / Google). Identity metadata only;
+        // provider access tokens are intentionally NOT persisted for now.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS user_oauth_identities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                provider TEXT NOT NULL,
+                provider_user_id TEXT NOT NULL,
+                provider_email TEXT,
+                display_name TEXT,
+                avatar_url TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                UNIQUE (provider, provider_user_id)
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_user_oauth_user ON user_oauth_identities (user_id)');
     }
 
     private requireDb(): DatabaseSync {
@@ -153,13 +171,14 @@ export class UserRepository {
         return row ? toPublicUser(row) : undefined;
     }
 
-    updateUser(id: number, fields: { displayName?: string; passwordHash?: string; emailVerified?: boolean; tier?: string; tierExpiresAt?: string | null }): boolean {
+    updateUser(id: number, fields: { displayName?: string; passwordHash?: string; emailVerified?: boolean; avatarUrl?: string | null; tier?: string; tierExpiresAt?: string | null }): boolean {
         const db = this.requireDb();
         const sets: string[] = [];
         const params: Array<string | number | null> = [];
         if (fields.displayName !== undefined) { sets.push('display_name = ?'); params.push(fields.displayName); }
         if (fields.passwordHash !== undefined) { sets.push('password_hash = ?'); params.push(fields.passwordHash); }
         if (fields.emailVerified !== undefined) { sets.push('email_verified = ?'); params.push(fields.emailVerified ? 1 : 0); }
+        if (fields.avatarUrl !== undefined) { sets.push('avatar_url = ?'); params.push(fields.avatarUrl); }
         if (fields.tier !== undefined) { sets.push('tier = ?'); params.push(fields.tier); }
         if (fields.tierExpiresAt !== undefined) { sets.push('tier_expires_at = ?'); params.push(fields.tierExpiresAt); }
         if (!sets.length) return false;
@@ -247,5 +266,60 @@ export class UserRepository {
     deleteExpiredTokens(): number {
         const res = this.requireDb().prepare('DELETE FROM auth_tokens WHERE expires_at < ?').run(this.now());
         return Number(res.changes);
+    }
+
+    // ----- third-party identities (OAuth) -------------------------------------------
+
+    /** The user behind a provider identity, if any. */
+    findUserByOAuthIdentity(provider: string, providerUserId: string): PublicUser | undefined {
+        const row = this.requireDb().prepare(`
+            SELECT u.* FROM user_oauth_identities i
+            JOIN users u ON u.id = i.user_id
+            WHERE i.provider = ? AND i.provider_user_id = ?
+        `).get(provider, providerUserId) as UserRow | undefined;
+        return row ? toPublicUser(row) : undefined;
+    }
+
+    /** Idempotent — a repeated callback for the same identity is a no-op. */
+    createOAuthIdentity(userId: number, identity: { provider: string; providerUserId: string; providerEmail?: string | null; displayName?: string | null; avatarUrl?: string | null }): boolean {
+        const res = this.requireDb().prepare(`
+            INSERT OR IGNORE INTO user_oauth_identities
+                (user_id, provider, provider_user_id, provider_email, display_name, avatar_url, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            userId,
+            identity.provider,
+            identity.providerUserId,
+            identity.providerEmail || null,
+            identity.displayName || null,
+            identity.avatarUrl || null,
+            this.now(),
+        );
+        return Number(res.changes) > 0;
+    }
+
+    getOAuthIdentitiesForUser(userId: number): Array<{ provider: string; providerUserId: string; providerEmail: string; displayName: string; avatarUrl: string; createdAt: string }> {
+        const rows = this.requireDb().prepare(`
+            SELECT provider, provider_user_id, provider_email, display_name, avatar_url, created_at
+            FROM user_oauth_identities WHERE user_id = ?
+        `).all(userId) as any[];
+        return (rows || []).map((r) => ({
+            provider: String(r.provider),
+            providerUserId: String(r.provider_user_id || ''),
+            providerEmail: String(r.provider_email || ''),
+            displayName: String(r.display_name || ''),
+            avatarUrl: String(r.avatar_url || ''),
+            createdAt: String(r.created_at),
+        }));
+    }
+
+    countOAuthIdentities(userId: number): number {
+        const row = this.requireDb().prepare('SELECT COUNT(*) AS c FROM user_oauth_identities WHERE user_id = ?').get(userId) as { c: number };
+        return Number(row?.c || 0);
+    }
+
+    deleteOAuthIdentity(userId: number, provider: string): boolean {
+        const res = this.requireDb().prepare('DELETE FROM user_oauth_identities WHERE user_id = ? AND provider = ?').run(userId, provider);
+        return Number(res.changes) > 0;
     }
 }

@@ -22,6 +22,7 @@ import { loadJoinConfig, publicJoinConfig } from './utils/joinConfig';
 import { JoinService } from './services/join.service';
 import { createAuthRouter } from './routes/auth.routes';
 import { createAccountRouter } from './routes/account.routes';
+import { createOAuthRouter } from './routes/oauth.routes';
 import { sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
@@ -413,6 +414,7 @@ export class ApiServer {
         if (authService) {
             this.app.use(createAuthRouter({ auth: authService }));
             this.app.use(createAccountRouter({ auth: authService }));
+            this.app.use(createOAuthRouter({ auth: authService }));
         }
 
         this.app.get('/api/streamer/:username/profile', async (req, res) => {

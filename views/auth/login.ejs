@@ -25,6 +25,14 @@
                 </label>
                 <button type="submit" class="btn-primary btn-lg auth-submit">Sign in</button>
             </form>
+            <% if (typeof oauthProviders !== 'undefined' && oauthProviders && oauthProviders.length) { %>
+                <div class="auth-oauth-divider"><span>or</span></div>
+                <div class="auth-oauth-list">
+                    <% oauthProviders.forEach(function (p) { %>
+                        <a class="btn-oauth" href="/api/auth/oauth/<%= p.provider %>/start">Continue with <%= p.label %></a>
+                    <% }); %>
+                </div>
+            <% } %>
             <p class="auth-alt">Don't have an account? <a href="/signup">Sign up free</a><span class="auth-sep">·</span><a href="/reset-password">Forgot password?</a></p>
         </section>
     </main>

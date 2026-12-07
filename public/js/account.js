@@ -114,4 +114,13 @@
             });
         });
     }
+
+    // ---- destructive confirmations (e.g. disconnecting a sign-in method) ------
+    document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+        form.addEventListener('submit', function (e) {
+            if (!window.confirm(form.getAttribute('data-confirm') || 'Are you sure?')) {
+                e.preventDefault();
+            }
+        });
+    });
 })();

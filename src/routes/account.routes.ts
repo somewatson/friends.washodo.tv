@@ -1,11 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { AuthError, AuthService, SESSION_COOKIE } from '../services/auth.service';
 import { csrfMiddleware, csrfTokenFor, requireUserApi, requireUserPage } from '../services/auth.middleware';
+import { OAuthProvider } from '../services/oauth.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 
 /**
- * The signed-in user's account area: profile, email verification state and
- * password management. Session-guarded (redirects to /login when signed out).
+ * The signed-in user's account area: profile, email verification state,
+ * password management and connected sign-in methods. Session-guarded
+ * (redirects to /login when signed out).
  */
 export function createAccountRouter(deps: { auth: AuthService }): Router {
     const { auth } = deps;
@@ -16,10 +18,23 @@ export function createAccountRouter(deps: { auth: AuthService }): Router {
     // CSRF cookie on every request; validate on every POST.
     router.use(csrfMiddleware);
 
-    router.get('/account', requireUserPage, (req: Request, res: Response) => {
+    router.get('/account', requireUserPage, async (req: Request, res: Response) => {
         const user = (req as any).user;
+        const connections = auth.getConnectedProviders(user.id);
+        const connectedSet = new Set(connections.map((c) => c.provider));
+        const oauthConnections = auth.oauthConfiguredProviders().map(({ provider, label }) => {
+            const detail = connections.find((c) => c.provider === provider);
+            return {
+                provider,
+                label,
+                connected: connectedSet.has(provider),
+                providerEmail: detail?.providerEmail || '',
+                avatarUrl: detail?.avatarUrl || '',
+            };
+        });
         const flash = {
             verified: req.query.verified === '1',
+            connected: req.query.connected === '1',
             justSignedUp: req.query.justSignedUp === '1',
         };
         res.render('account', {
@@ -29,6 +44,7 @@ export function createAccountRouter(deps: { auth: AuthService }): Router {
             bodyAttrs: ' data-loaded="true" data-route="account"',
             activeNav: 'account',
             user,
+            oauthConnections,
             csrf: csrfTokenFor(req),
             flash,
         });
@@ -63,6 +79,16 @@ export function createAccountRouter(deps: { auth: AuthService }): Router {
             res.json({ ok: true });
         } catch (err) {
             res.status(400).json({ error: err instanceof AuthError ? err.message : 'Could not resend verification.' });
+        }
+    });
+
+    router.post('/api/account/oauth/:provider/disconnect', requireUserApi, async (req: Request, res: Response) => {
+        const provider = String(req.params.provider || '') as OAuthProvider;
+        try {
+            await auth.oauthUnlink((req as any).user.id, provider);
+            res.json({ ok: true, message: `${auth.oauthLabel(provider)} disconnected.` });
+        } catch (err) {
+            res.status(400).json({ error: err instanceof AuthError ? err.message : 'Could not disconnect that sign-in method.' });
         }
     });
 
