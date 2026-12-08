@@ -87,21 +87,12 @@
 
         <section class="pricing-faq">
             <h2 class="pricing-section-title">Good to know</h2>
-            <details class="pricing-qa"><summary>How do the "featured posts" work?</summary>
-                <p>Your tier gives you that many <b>featured</b> posts per day (UTC). A featured post shows on the feed right away. Anything past the limit is queued and surfaces the next day in the "From the community" digest — nothing is lost.</p>
-            </details>
-            <details class="pricing-qa"><summary>What happens if my subscription lapses?</summary>
-                <p>You drop back to free: no new featured posts (your old ones stay up), and the daily digest email stops. Live alerts for streamers you follow keep working — those are free.</p>
-            </details>
-            <details class="pricing-qa"><summary>I already pay on Ko-fi. Do I need to pay twice?</summary>
-                <p>No. We match your Ko-fi payment to the account with the same email, so the perks appear by themselves. If it doesn't link up, tell the crew in the Discord and they'll sort it from the admin panel.</p>
-            </details>
-            <details class="pricing-qa"><summary>Can I cancel anytime?</summary>
-                <p>Yes. Stripe subscriptions are managed from the account page billing portal; Ko-fi cancellations are handled on Ko-fi's side.</p>
-            </details>
-            <details class="pricing-qa"><summary>Do I get email and browser push on free?</summary>
-                <p>Both, once your email is verified — you toggle each from the account page, and there's a test button to try it.</p>
-            </details>
+            <% (typeof pricingFaq !== 'undefined' && pricingFaq ? pricingFaq : []).forEach(function (f) { %>
+                <details class="pricing-qa"><summary><%= f.q %></summary>
+                    <p><%= f.a %></p>
+                </details>
+            <% }); %>
+            <% if (typeof jsonLdFaq !== 'undefined' && jsonLdFaq) { %><script type="application/ld+json"><%- jsonLdFaq %></script><% } %>
         </section>
     </main>
     <%- include('partials/footer') %>

@@ -66,8 +66,12 @@ describe('EJS views render without error', () => {
             twitchUrl: 'https://twitch.tv/a',
             youtubeChannels: [],
             links: [],
+            jsonLdPerson: JSON.stringify({ '@context': 'https://schema.org', '@type': 'Person', name: 'a', sameAs: ['https://twitch.tv/a'] }),
         });
         expect(html).toContain('detail-username');
+        expect(html).toContain('application/ld+json');
+        expect(html).toContain('"@type":"Person"');
+        expect(html).toContain('https://twitch.tv/a');
     });
 
     it('feed.ejs', async () => {
@@ -437,12 +441,18 @@ describe('EJS views render without error', () => {
     });
 
     it('pricing.ejs', async () => {
+        const pricingFaq = [
+            { q: 'Can I cancel anytime?', a: 'Yes.' },
+            { q: 'Do I get email and browser push on free?', a: 'Both.' },
+        ];
         const html = await render('pricing.ejs', {
             ...base,
             bodyAttrs: ' data-loaded="true" data-route="pricing"',
             activeNav: 'pricing',
             csrf: 'tok',
             billingEnabled: false,
+            pricingFaq,
+            jsonLdFaq: JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage' }),
             tiers: [
                 { slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0, pin_eligible: 0 },
                 { slug: 'supporter', name: 'Supporter', price_cents: 500, daily_post_limit: 1, pin_eligible: 0 },
@@ -458,6 +468,10 @@ describe('EJS views render without error', () => {
         expect(html).toContain('Create a free account');
         expect(html).toContain('Ko-fi');
         expect(html).toContain('/js/pricing.js');
+        // FAQ renders from the shared array and is exposed as FAQPage JSON-LD.
+        expect(html).toContain('Can I cancel anytime?');
+        expect(html).toContain('application/ld+json');
+        expect(html).toContain('FAQPage');
         // Channel points are intentionally NOT promoted on the pricing page.
         expect(html).not.toContain('channel points');
     });

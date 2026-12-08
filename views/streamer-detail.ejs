@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     <%- include('partials/head', { title: pageTitle, description, umamiWebsiteId }) %>
+    <% if (typeof jsonLdPerson !== 'undefined' && jsonLdPerson) { %><script type="application/ld+json"><%- jsonLdPerson %></script><% } %>
 </head>
 <body<%- bodyAttrs %>>
     <%- include('partials/env-banner', { env }) %>

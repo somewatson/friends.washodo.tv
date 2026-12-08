@@ -18,6 +18,7 @@ import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
 import { FeedEvent, FeedEventType } from './feedRepository';
 import { linkifyMentions } from './utils/feedText';
 import { buildFeedRss, RssFeedItem } from './utils/feedRss';
+import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from './utils/siteDiscovery';
 import { loadJoinConfig, publicJoinConfig } from './utils/joinConfig';
 import { JoinService } from './services/join.service';
 import { createAuthRouter } from './routes/auth.routes';
@@ -225,6 +226,9 @@ export class ApiServer {
                 '/digest',
                 '/api/join/network',
                 '/chat',
+                '/sitemap.xml',
+                '/robots.txt',
+                '/llms.txt',
                 '/api/webhooks/ko-fi',
                 // user accounts (browser-visited; the API-key layer must never
                 // 401 them — session/CSRF guards live inside the routers)
@@ -719,12 +723,23 @@ export class ApiServer {
                 }
 
                 const { stats, updatedNote } = await this.computeStats();
+                const sameAs: string[] = [twitchUrl, ...(youtubeChannels || []).map((c: any) => String(c?.url || '')).filter(Boolean)];
+                const jsonLdPerson = JSON.stringify({
+                    '@context': 'https://schema.org',
+                    '@type': 'Person',
+                    name: String(username),
+                    url: `${process.env.BASE_URL || 'https://friends.washodo.tv'}/streamer/${encodeURIComponent(String(username).toLowerCase())}`,
+                    image: profilePic && String(profilePic).startsWith('http') ? profilePic : undefined,
+                    sameAs,
+                }).replace(/</g, '\\u003c');
+
                 res.render('streamer-detail', {
                     pageTitle: `${username} | Washodo Stream Status`,
                     description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
                     env: this.getEnv(),
                     ...this.umamiLocals(),
                     bodyAttrs: ' data-loaded="true" data-route="streamer-detail"',
+                    jsonLdPerson,
                     stats,
                     updatedNote,
                     username,
@@ -1049,7 +1064,13 @@ export class ApiServer {
         this.app.get('/feed.xml', async (req, res) => {
             try {
                 const feedRepo = (this.mainApp as any)?.feedRepo;
-                const { items } = feedRepo?.getFeed ? await feedRepo.getFeed({ limit: 20 }) : { items: [] };
+                const { items } = feedRepo?.getFeed ? await feedRepo.getFeed({
+                    limit: 30,
+                    types: parseFeedTypes(typeof req.query.type === 'string' ? req.query.type : undefined),
+                    actors: typeof req.query.actor === 'string'
+                        ? req.query.actor.split(',').map((s: string) => s.trim().toLowerCase()).filter(Boolean)
+                        : undefined,
+                }) : { items: [] };
                 const base = process.env.BASE_URL || 'https://friends.washodo.tv';
 
                 const rssItems: RssFeedItem[] = (items as FeedEvent[]).map((it) => {
@@ -1058,11 +1079,13 @@ export class ApiServer {
                     let title: string;
                     let link: string;
                     let desc = '';
+                    let thumb = '';
                     switch (it.type) {
                         case 'twitch_live':
                             title = `${actor} is live on Twitch`;
                             link = `https://twitch.tv/${actor}`;
                             desc = [String(p.title || ''), p.game ? `Playing ${p.game}` : '', Number(p.viewer_count) > 0 ? `${Number(p.viewer_count)} viewers` : ''].filter(Boolean).join(' · ');
+                            thumb = p.thumbnail ? twitchThumb(String(p.thumbnail)) : '';
                             break;
                         case 'twitch_offline':
                             title = `${actor} ended their stream`;
@@ -1074,6 +1097,7 @@ export class ApiServer {
                             title = `${actor} ${p.is_live ? 'went live' : 'posted'} on YouTube: ${String(p.title || '')}`;
                             link = String(p.url || `${base}/streamer/${actor}`);
                             desc = [String(p.channel_name || ''), p.is_short ? 'Short' : '', Number(p.view_count) > 0 ? `${Number(p.view_count)} views` : ''].filter(Boolean).join(' · ');
+                            thumb = String(p.thumbnail || '');
                             break;
                         case 'milestone':
                             title = `${actor} reached ${Number(p.value || 0).toLocaleString()} ${p.source === 'youtube' ? 'YouTube subscribers' : 'Twitch followers'}`;
@@ -1081,7 +1105,8 @@ export class ApiServer {
                             desc = '';
                             break;
                         case 'admin_post':
-                            title = `Washodo Ward: ${String(p.text || '').slice(0, 140)}`;
+                        case 'member_post':
+                            title = `${p.author || (it.type === 'admin_post' ? 'Washodo Ward' : 'Community member')}: ${String(p.text || '').slice(0, 140)}`;
                             link = String(p.url || `${base}/feed`);
                             desc = '';
                             break;
@@ -1089,7 +1114,9 @@ export class ApiServer {
                             title = `${actor}: ${it.type}`;
                             link = `${base}/feed`;
                     }
-                    return { title, link, description: desc, pubDate: it.occurredAt, guid: String(it.id) };
+                    const item: RssFeedItem = { title, link, description: desc, pubDate: it.occurredAt, guid: String(it.id), category: it.type };
+                    if (thumb) item.mediaThumbnail = thumb;
+                    return item;
                 });
 
                 res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
@@ -1097,12 +1124,68 @@ export class ApiServer {
                     title: 'Washodo Friends — Activity Feed',
                     link: `${base}/feed`,
                     description: 'Streams, uploads, and milestones from the Washodo community.',
+                    lastBuildDate: new Date().toISOString(),
+                    ttl: 30,
                     items: rssItems,
                 }));
             } catch (error: any) {
                 Logger.error('Feed RSS', `Error serving /feed.xml. | Context: ${error?.message}`, error);
                 res.status(500).send('Failed to generate feed');
             }
+        });
+
+        // ---- machine surfaces for search engines / LLM crawlers -------------------
+
+        // sitemap.xml: public HTML pages + every active visible streamer page.
+        this.app.get('/sitemap.xml', async (_req, res) => {
+            try {
+                const base = process.env.BASE_URL || 'https://friends.washodo.tv';
+                const urls = ['/', '/feed', '/chat', '/digest', '/pricing', '/about', '/privacy', '/terms']
+                    .map((p) => `${base}${p}`);
+                try {
+                    const entities = await this.stateRepo.getStreamers();
+                    for (const e of entities || []) {
+                        if (Number(e.is_active ?? 1) !== 0 && Number(e.show_on_page ?? 1) !== 0 && String(e.platform || 'twitch') !== 'youtube') {
+                            urls.push(`${base}/streamer/${encodeURIComponent(String(e.username).toLowerCase())}`);
+                        }
+                    }
+                } catch { /* streamer list is best-effort */ }
+                res.type('application/xml').send(buildSitemapXml(urls));
+            } catch (err: any) {
+                Logger.error('Sitemap', `Sitemap generation failed | Context: ${err?.message}`, err);
+                res.type('application/xml').send(buildSitemapXml([`${process.env.BASE_URL || 'https://friends.washodo.tv'}/`]));
+            }
+        });
+
+        // robots.txt: everyone is welcome (public content); point at the sitemap.
+        this.app.get('/robots.txt', (_req, res) => {
+            res.type('text/plain').send(buildRobotsTxt(process.env.BASE_URL || 'https://friends.washodo.tv'));
+        });
+
+        // llms.txt: llmstxt.org-style manifest for AI crawlers.
+        this.app.get('/llms.txt', (_req, res) => {
+            res.type('text/markdown; charset=utf-8').send(buildLlmsTxt({
+                baseUrl: process.env.BASE_URL || 'https://friends.washodo.tv',
+                summary: 'Washodo Friends — real-time status for the Washodo streamer community: who\'s live on Twitch, YouTube uploads, milestones, activity feed, and community posts.',
+                pages: [
+                    { path: '/', title: 'Status', description: 'Live/offline status for every tracked streamer, with a changefeed of activity.' },
+                    { path: '/feed', title: 'Activity feed', description: 'A rolling feed of live events, uploads, milestones, and community posts (also as RSS: /feed.xml).' },
+                    { path: '/chat', title: 'Community chat', description: 'Combined public chat across the network\'s channels (history tab included).' },
+                    { path: '/digest', title: 'Digest', description: 'The daily YouTube digest — videos with stats, one day per card.' },
+                    { path: '/streamer/{username}', title: 'Streamer pages', description: 'Per-streamer detail: live status, YouTube channels, and links (Twitch handle + YouTube subscriptions).' },
+                    { path: '/pricing', title: 'Pricing', description: 'Free/supporter/VIP tiers and what each unlocks.' },
+                    { path: '/about', title: 'About', description: 'What Washodo Friends is.' },
+                    { path: '/privacy', title: 'Privacy', description: 'What data the site and its bots store.' },
+                    { path: '/terms', title: 'Terms', description: 'Terms of service.' },
+                ],
+                apis: [
+                    { path: 'streamers', title: 'Tracked streamers', description: 'List of tracked network members.' },
+                    { path: 'status/all', title: 'Live status', description: 'Live/offline + viewer counts for every tracked streamer.' },
+                    { path: 'status/:username', title: 'Streamer status', description: 'Live status for a single streamer.' },
+                    { path: 'streamer/:username/profile', title: 'Streamer profile', description: 'A streamer\'s visible YouTube channels and links.' },
+                    { path: 'feed', title: 'Activity feed JSON', description: 'The same events as /feed and /feed.xml, as JSON with ?type= / ?actor= filters.' },
+                ],
+            }));
         });
 
         // Public pricing / features matrix. Numbers come straight from the DB
@@ -1113,6 +1196,23 @@ export class ApiServer {
                 slug: string; name: string; price_cents: number; daily_post_limit: number; pin_eligible: number;
             }>;
             const billingEnabled = Boolean((this.mainApp as any)?.stripeService?.isConfigured);
+            // Single source for the FAQ (rendered + exposed as FAQPage JSON-LD).
+            const pricingFaq = [
+                { q: 'How do the "featured posts" work?', a: 'Your tier gives you that many featured posts per day (UTC). A featured post shows on the feed right away. Anything past the limit is queued and surfaces the next day in the "From the community" digest — nothing is lost.' },
+                { q: 'What happens if my subscription lapses?', a: 'You drop back to free: no new featured posts (your old ones stay up), and the daily digest email stops. Live alerts for streamers you follow keep working — those are free.' },
+                { q: 'I already pay on Ko-fi. Do I need to pay twice?', a: 'No. We match your Ko-fi payment to the account with the same email, so the perks appear by themselves. If it doesn\u2019t link up, tell the crew in the Discord and they\u2019ll sort it from the admin panel.' },
+                { q: 'Can I cancel anytime?', a: 'Yes. Stripe subscriptions are managed from the account page billing portal; Ko-fi cancellations are handled on Ko-fi\u2019s side.' },
+                { q: 'Do I get email and browser push on free?', a: 'Both, once your email is verified — you toggle each from the account page, and there\u2019s a test button to try it.' },
+            ];
+            const jsonLdFaq = JSON.stringify({
+                '@context': 'https://schema.org',
+                '@type': 'FAQPage',
+                mainEntity: pricingFaq.map((f) => ({
+                    '@type': 'Question',
+                    name: f.q,
+                    acceptedAnswer: { '@type': 'Answer', text: f.a },
+                })),
+            }).replace(/</g, '\\u003c');
             res.render('pricing', {
                 title: 'Pricing — Support the community | Washodo Friends',
                 description: 'Free to follow streamers and get live alerts. Supporter and VIP unlock featured posts and priority on the feed.',
@@ -1123,6 +1223,8 @@ export class ApiServer {
                 csrf: ensureCsrfCookie(req, res),
                 tiers,
                 billingEnabled,
+                pricingFaq,
+                jsonLdFaq,
             });
         });
 

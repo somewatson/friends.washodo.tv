@@ -24,7 +24,7 @@ describe('feedRss', () => {
             ],
         });
         expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
-        expect(xml).toContain('<rss version="2.0">');
+        expect(xml).toContain('<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">');
         expect(xml).toContain('Test &amp; Feed');
         expect(xml).toContain('<item>');
         expect(xml).toContain('A &amp; B');
@@ -39,5 +39,34 @@ describe('feedRss', () => {
             items: [{ title: 't', link: 'https://x.test/?a=1&b=2', description: '', pubDate: 'x', guid: 'g' }],
         });
         expect(xml).toContain('https://x.test/?a=1&amp;b=2');
+    });
+
+    it('adds channel metadata (lastBuildDate + ttl) when provided', () => {
+        const xml = buildFeedRss({
+            title: 't', link: 'l', description: 'd',
+            lastBuildDate: '2026-12-08T09:30:00.000Z',
+            ttl: 30,
+            items: [],
+        });
+        expect(xml).toContain('<lastBuildDate>Tue, 08 Dec 2026 09:30:00 +0000</lastBuildDate>');
+        expect(xml).toContain('<ttl>30</ttl>');
+    });
+
+    it('omits optional channel fields when absent', () => {
+        const xml = buildFeedRss({ title: 't', link: 'l', description: 'd', items: [] });
+        expect(xml).not.toContain('<lastBuildDate>');
+        expect(xml).not.toContain('<ttl>');
+    });
+
+    it('emits category and media:thumbnail on items that carry them', () => {
+        const xml = buildFeedRss({
+            title: 't', link: 'l', description: 'd', items: [
+                { title: 'Live', link: 'https://t.tv/a', description: '', pubDate: '2026-12-08T00:00:00.000Z', guid: '1', category: 'twitch_live', mediaThumbnail: 'https://x.test/a.jpg' },
+                { title: 'Plain', link: 'https://t.tv/b', description: '', pubDate: '2026-12-08T00:00:00.000Z', guid: '2' },
+            ],
+        });
+        expect(xml).toContain('<category>twitch_live</category>');
+        expect(xml).toContain('<media:thumbnail url="https://x.test/a.jpg" />');
+        expect(xml).not.toContain('<category>Plain</category>');
     });
 });
