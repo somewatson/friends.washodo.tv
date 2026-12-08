@@ -235,6 +235,26 @@ export class StreamerStateRepository {
             )
         `);
 
+        // Two-channel split: the live (alerts) channel is `channel_id`; the
+        // announcements/digest channel is optional — NULL = fall back to live.
+        try { this.db.exec('ALTER TABLE discord_integrations ADD COLUMN announcements_channel_id TEXT'); } catch { /* column already exists */ }
+
+        // Audit trail for !setup / Warden channel-setup runs (idempotent by
+        // design; each run records one row with its outcome + how it passed).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS discord_setup_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                username TEXT,
+                channel_id TEXT,
+                action TEXT NOT NULL,
+                passed_via TEXT,
+                created_at TEXT NOT NULL
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_discord_setup_log_guild ON discord_setup_log (guild_id, id)');
+
         // Small key/value store for bot behaviour settings (chat rules etc.).
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS bot_settings (
@@ -1132,6 +1152,37 @@ export class StreamerStateRepository {
             'INSERT INTO discord_integrations (guild_id, channel_id, owner_id, bot_token, is_active) VALUES (?, ?, ?, ?, 1) ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, bot_token = excluded.bot_token, is_active = 1'
         ).run(guild_id, channel_id, owner_id || null, bot_token || null);
     }
+
+    /** Point a guild's announcements/digest at a channel (NULL clears it → live fallback). */
+    async saveDiscordAnnouncementsChannel(guildId: string, channelId: string | null) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE discord_integrations SET announcements_channel_id = ? WHERE guild_id = ?')
+            .run(channelId || null, guildId);
+    }
+
+    /** Record a !setup / Warden channel-setup run (audit + "add last user" button). */
+    async logDiscordSetup(entry: { guildId: string; userId: string; username?: string; channelId?: string; action: string; passedVia?: string }) {
+        if (!this.db) return;
+        this.db.prepare(`
+            INSERT INTO discord_setup_log (guild_id, user_id, username, channel_id, action, passed_via, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            entry.guildId,
+            entry.userId,
+            entry.username || null,
+            entry.channelId || null,
+            entry.action,
+            entry.passedVia || null,
+            new Date().toISOString(),
+        );
+    }
+
+    async getLastDiscordSetup(): Promise<{ user_id: string; username: string; guild_id: string; action: string; created_at: string } | null> {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT user_id, username, guild_id, action, created_at FROM discord_setup_log ORDER BY id DESC LIMIT 1').get() as any | undefined;
+        return row ? { user_id: String(row.user_id), username: String(row.username || ''), guild_id: String(row.guild_id), action: String(row.action), created_at: String(row.created_at) } : null;
+    }
+
 
     async shouldNotify(username: string, platform: string, targetId: string, intervalMinutes: number): Promise<boolean> {
         if (!this.db) throw new Error('Database not initialized');

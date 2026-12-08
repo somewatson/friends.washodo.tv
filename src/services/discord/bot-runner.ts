@@ -2,6 +2,7 @@ import express from 'express';
 import { Client, GatewayIntentBits, EmbedBuilder } from 'discord.js';
 import { DiscordSessionManager } from './session.manager';
 import { DiscordCommandHandler } from './command.handler';
+import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
 import { getEnvPrefix } from '../../utils/env';
 import { Logger } from '../../services/logger.service';
 import { DiscordConfig } from './types';
@@ -112,7 +113,9 @@ app.get('/guild/:guildId', async (req, res) => {
 });
 
 app.post('/create-channel', async (req, res) => {
-    const { guildId } = req.body;
+    const { guildId, name, topic } = req.body || {};
+    const channelName = String(name || '📯-ward-bot').trim();
+    const channelTopic = String(topic || 'Official Twitch notifications for the Washodo community.').trim();
     // Use the first available bot to manage channels
     const client = sessionManager.clients.values().next().value;
     if (!client) return res.status(500).json({ error: 'No bots online to create channel' });
@@ -122,27 +125,87 @@ app.post('/create-channel', async (req, res) => {
         if (!guild) throw new Error('Guild not found');
 
         const channels = await withTimeout(guild.channels.fetch(), 10000);
-        const existing = channels.find((c: any) => c?.name === '📯-ward-bot' && (c?.type === 0 || c?.type === 5));
-
+        const existing = channels.find((c: any) => c?.name === channelName && (c?.type === 0 || c?.type === 5));
         if (existing) return res.json({ channelId: existing.id });
 
         let channel;
         try {
             channel = await withTimeout(guild.channels.create({
-                name: '📯-ward-bot',
+                name: channelName,
                 type: 5, // Announcement channel
-                topic: 'Official Twitch notifications for the Washodo community.',
+                topic: channelTopic,
             }), 10000);
         } catch (e) {
             // Fallback to text channel if announcement channels aren't supported
             channel = await withTimeout(guild.channels.create({
-                name: '📯-ward-bot',
+                name: channelName,
                 type: 0,
-                topic: 'Official Twitch notifications for the Washodo community.',
+                topic: channelTopic,
             }), 10000);
         }
 
         res.json({ channelId: channel.id });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Reconcile a guild's two channels (live + digest), idempotent.
+app.post('/setup-channels', async (req, res) => {
+    const { guildId, storedLiveId } = req.body || {};
+    const client = sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
+        if (!guild) throw new Error('Guild not found');
+        const result = await reconcileChannels(discordJsSetupProvider(guild), { storedLiveId: storedLiveId || undefined });
+        res.json({ guildId, ...result });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Rename a channel (id preserved; a name match is a no-op).
+app.post('/channel/:channelId/rename', async (req, res) => {
+    const { name } = req.body || {};
+    const newName = String(name || '').trim();
+    if (!newName) return res.status(400).json({ error: 'Missing name' });
+    const client = sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const channel: any = await withTimeout(client.channels.fetch(req.params.channelId), 10000);
+        if (!channel) throw new Error('Channel not found');
+        if (channel.name !== newName) {
+            await withTimeout(channel.setName(newName), 10000);
+        }
+        res.json({ channelId: channel.id, name: newName });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Escape hatch — only ever called from the Warden admin panel (owner-gated).
+app.post('/channel/:channelId/delete', async (req, res) => {
+    const client = sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const channel: any = await withTimeout(client.channels.fetch(req.params.channelId), 10000);
+        if (!channel) throw new Error('Channel not found');
+        await withTimeout(channel.delete(), 10000);
+        res.json({ deleted: true });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Resolve a user ID → username (the admin panel's "verify owner ID" helper).
+app.get('/user/:userId', async (req, res) => {
+    const client = sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const user: any = await withTimeout(client.users.fetch(req.params.userId), 10000);
+        if (!user) throw new Error('User not found');
+        res.json({ userId: user.id, username: user.username || '', globalName: user.globalName || user.displayName || '' });
     } catch (error: any) {
         res.status(500).json({ error: error.message });
     }

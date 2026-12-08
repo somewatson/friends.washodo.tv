@@ -40,7 +40,7 @@
             <div class="card">
                 <h3 style="margin:0;">➕ Share the Invite Link</h3>
                 <p style="margin:12px 0 0; line-height:1.6; color:var(--muted-color);">
-                    To add the bot to another server, share this link with someone who has <strong style="color:var(--text-color);">Manage Server</strong> on that server. That permission is the only thing the moderator needs — the invite adds the bot with <strong style="color:var(--text-color);">Administrator</strong>, which it uses solely to create its <code>#📯-ward-bot</code> channel and post stream alerts. It does not read general conversation.
+                    To add the bot to another server, share this link with someone who has <strong style="color:var(--text-color);">Manage Server</strong> on that server. That permission is the only thing the moderator needs — the invite adds the bot with <strong style="color:var(--text-color);">Administrator</strong>, which it uses solely to create its <code>#📯-ward-live</code> (live alerts) and <code>#📌-ward-digest</code> (broadcasts + digest) channels and post stream alerts. It does not read general conversation.
                 </p>
                 <div style="display:flex; gap:10px; align-items:center; margin-top:14px; flex-wrap:wrap;">
                     <button class="btn-primary" id="discordGetInvite" type="button">Get Invite Link</button>
@@ -54,7 +54,27 @@
             </div>
 
             <div class="card">
-                <p>Integrated servers creating the #📯-ward-bot channel.</p>
+                <h3 style="margin:0;">🔑 Who can run <code>!setup</code></h3>
+                <p style="margin:12px 0 0; line-height:1.6; color:var(--muted-color);">
+                    The Discord <code>!setup</code> command creates and renames this server's channels (it renames a legacy <code>#📯-ward-bot</code> to <code>#📯-ward-live</code> and creates <code>#📌-ward-digest</code>). These Discord user IDs (comma-separated) can run it even on servers where they aren't moderators; everyone else needs <strong style="color:var(--text-color);">Manage Channels</strong> on that server. <strong>Deleting</strong> a channel stays owner-only. Empty = default <code>767984586826448906</code> (somewatson).
+                </p>
+                <form data-form action="/api/admin/discord/setup-owners" data-redirect="/warden/discord" style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
+                    <textarea name="ids" rows="2" style="flex:1 1 320px; padding:10px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-subtle); color:var(--text-color); font-family:Menlo, Consolas, monospace;"><%= typeof setupOwnerIds !== 'undefined' ? setupOwnerIds : '' %></textarea>
+                    <button class="btn-primary" type="submit">Save Owners</button>
+                </form>
+                <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
+                    <% if (typeof lastSetup !== 'undefined' && lastSetup) { %>
+                        <span style="font-size:0.9em; color:var(--muted-color);">Last run: <b><%= lastSetup.username %></b> (<%= lastSetup.user_id %>) · <%= new Date(lastSetup.created_at).toLocaleString() %></span>
+                        <button class="btn-primary" id="useLastSetup" type="button">Add last <code>!setup</code> user</button>
+                    <% } %>
+                    <input id="resolveUserId" type="text" placeholder="Verify a Discord user id…" style="flex:1; min-width:200px; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-subtle); color:var(--text-color);">
+                    <button class="btn-primary" id="resolveOwner" type="button">Resolve</button>
+                    <span id="resolveResult" style="color:var(--muted-color); font-size:0.9em;"></span>
+                </div>
+            </div>
+
+            <div class="card">
+                <p>Integrated servers creating the #📯-ward-live + #📌-ward-digest channels.</p>
                 <form class="form-group" action="/api/admin/discord/manual" method="post" data-form="record">
                     <div><label for="dg-guild">Guild ID</label><input id="dg-guild" type="text" name="guild_id" placeholder="Guild ID" required></div>
                     <div><label for="dg-channel">Channel ID</label><input id="dg-channel" type="text" name="channel_id" placeholder="Channel ID" required></div>
@@ -83,7 +103,10 @@
                                             <% if (d.serverIcon) { %><img src="<%= d.serverIcon %>" class="guild-icon" alt=""><% } else { %><div class="guild-icon-placeholder"><%= String(d.serverName || '?').charAt(0).toUpperCase() %></div><% } %>
                                             <strong><%= d.serverName || 'Unknown Server' %></strong><br><small style="color:#6b7280"><%= d.guild_id %></small>
                                         </td>
-                                        <td><%= d.channel_id %></td>
+                                        <td>
+                                            <%= d.channel_id %>
+                                            <% if (d.announcements_channel_id) { %><br><small style="color:#6b7280">digest: <%= d.announcements_channel_id %></small><% } %>
+                                        </td>
                                         <td class="text-center"><%= Number(d.memberCount || 0).toLocaleString() %></td>
                                         <td><%= d.owner_id || 'System' %></td>
                                         <td class="col-toggle text-center">
@@ -112,7 +135,11 @@
                                         </td>
                                         <td>
                                             <button class="btn-success" data-action="post" data-url="/api/admin/discord/test/<%= d.guild_id %>" data-redirect="/warden/discord">Test</button>
+                                            <button class="btn-primary" data-action="post" data-url="/api/admin/discord/setup/<%= d.guild_id %>" data-redirect="/warden/discord">Set up channels</button>
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/sync-channel/<%= d.guild_id %>" data-redirect="/warden/discord">Sync</button>
+                                            <% if (d.announcements_channel_id) { %>
+                                                <button class="btn-danger" data-action="post" data-url="/api/admin/discord/channel/<%= d.announcements_channel_id %>/delete" data-confirm="Delete the digest channel for this server? This cannot be undone." data-redirect="/warden/discord">Delete digest</button>
+                                            <% } %>
                                             <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-confirm="Remove this Discord integration?" data-redirect="/warden/discord">Remove</button>
                                         </td>
                                     </tr>
@@ -127,6 +154,7 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', () => {
+            <% if (typeof lastSetup !== 'undefined' && lastSetup) { %>window.__LAST_SETUP_ID__ = '<%= lastSetup.user_id %>';<% } %>
             const getBtn = document.getElementById('discordGetInvite');
             const urlInput = document.getElementById('discordInviteUrl');
             const copyBtn = document.getElementById('discordCopyInvite');
@@ -165,6 +193,45 @@
                     if (feedback) feedback.textContent = 'Clipboard blocked — select the link and copy manually.';
                 }
             });
+
+            // "Add last !setup user" fills the allowlist textarea with their id.
+            const lastBtn = document.getElementById('useLastSetup');
+            const ownersTextarea = document.querySelector('textarea[name="ids"]');
+            if (lastBtn && ownersTextarea && window.__LAST_SETUP_ID__) {
+                lastBtn.addEventListener('click', () => {
+                    const existing = ownersTextarea.value.split(',').map(s => s.trim()).filter(Boolean);
+                    if (!existing.includes(window.__LAST_SETUP_ID__)) existing.push(window.__LAST_SETUP_ID__);
+                    ownersTextarea.value = existing.join(', ');
+                });
+            }
+
+            // Resolve: verify a Discord id → username through the bot.
+            const resolveBtn = document.getElementById('resolveOwner');
+            const resolveInput = document.getElementById('resolveUserId');
+            const resolveResult = document.getElementById('resolveResult');
+            if (resolveBtn && resolveInput) {
+                resolveBtn.addEventListener('click', async () => {
+                    const userId = resolveInput.value.trim();
+                    if (!userId) return;
+                    if (resolveResult) resolveResult.textContent = 'Resolving…';
+                    try {
+                        const res = await fetch('/api/admin/discord/resolve-user', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ userId }),
+                        });
+                        const data = await res.json();
+                        if (resolveResult) {
+                            resolveResult.textContent = data.ok
+                                ? `${data.userId} → @${data.username}${data.globalName && data.globalName !== data.username ? ' (' + data.globalName + ')' : ''}`
+                                : (data.error || 'Could not resolve.');
+                            resolveResult.style.color = data.ok ? 'var(--success-color, #16a34a)' : 'var(--danger-color, #dc2626)';
+                        }
+                    } catch (err) {
+                        if (resolveResult) resolveResult.textContent = 'Could not reach the bot.';
+                    }
+                });
+            }
         });
     </script>
 

@@ -27,6 +27,7 @@ export class DiscordNotifier {
                     token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
                     guildId: i.guild_id,
                     channelId: i.channel_id,
+                    announcementsChannelId: i.announcements_channel_id || null,
                     isActive: Boolean(i.is_active),
                     notifyTwitch: Boolean(i.notify_twitch),
                     notifyYoutube: Boolean(i.notify_youtube),
@@ -62,6 +63,7 @@ export class DiscordNotifier {
             token: i.bot_token || process.env.DISCORD_BOT_TOKEN,
             guildId: i.guild_id,
             channelId: i.channel_id,
+            announcementsChannelId: i.announcements_channel_id || null,
             isActive: Boolean(i.is_active),
             notifyTwitch: Boolean(i.notify_twitch),
             notifyYoutube: Boolean(i.notify_youtube),
@@ -92,18 +94,50 @@ export class DiscordNotifier {
         throw new Error('Direct client access is not available. Use the internal API.');
     }
 
+    /** Channels every message kind routes to: live alerts vs announcements. */
+    private channelFor(config: DiscordConfig, kind: 'live' | 'announcements'): string {
+        if (kind === 'announcements') return config.announcementsChannelId || config.channelId;
+        return config.channelId;
+    }
+
+    /**
+     * Reconcile a guild's two channels (live + digest) via the bot-runner —
+     * idempotent: rename-lazy, create-if-missing. Returns both channel ids.
+     */
+    public async setupGuildChannels(guildId: string, storedLiveId?: string | null): Promise<{ liveChannelId: string, announcementsChannelId: string }> {
+        const response = await axios.post(`${BOT_RUNNER_URL}/setup-channels`, { guildId, storedLiveId: storedLiveId || undefined }, { timeout: 15000 });
+        return response.data;
+    }
+
+    /** Legacy alias used by the OAuth/sync flows — reconciles live + digest now. */
     public async findOrCreateAnnouncementChannel(guildId: string): Promise<string> {
-        try {
-            const response = await axios.post(`${BOT_RUNNER_URL}/create-channel`, { guildId }, { timeout: 10000 });
-            return response.data.channelId;
-        } catch (error: any) {
-            Logger.error('DiscordNotifier', 'Error in findOrCreateAnnouncementChannel:', error);
-            throw error;
-        }
+        const result = await this.setupGuildChannels(guildId);
+        return result.liveChannelId;
     }
 
     public async createNotificationChannel(guildId: string): Promise<string> {
         return this.findOrCreateAnnouncementChannel(guildId);
+    }
+
+    public async createDigestChannel(guildId: string): Promise<string> {
+        const result = await this.setupGuildChannels(guildId);
+        return result.announcementsChannelId;
+    }
+
+    /** Rename a channel by id via the runner (safe no-op when the name matches). */
+    public async renameChannel(channelId: string, name: string): Promise<void> {
+        await axios.post(`${BOT_RUNNER_URL}/channel/${encodeURIComponent(channelId)}/rename`, { name }, { timeout: 10000 });
+    }
+
+    /** Owner-only escape hatch (Warden, strong confirm). */
+    public async deleteChannel(channelId: string): Promise<void> {
+        await axios.post(`${BOT_RUNNER_URL}/channel/${encodeURIComponent(channelId)}/delete`, {}, { timeout: 10000 });
+    }
+
+    /** Resolve a Discord user id → username (owner verification in the admin panel). */
+    public async resolveUser(userId: string): Promise<{ userId: string, username: string, globalName?: string }> {
+        const response = await axios.get(`${BOT_RUNNER_URL}/user/${encodeURIComponent(userId)}`, { timeout: 10000 });
+        return response.data;
     }
 
     async sendTestMessage(integration: any) {
@@ -310,29 +344,30 @@ export class DiscordNotifier {
         }
 
         for (const config of activeConfigs) {
+            const sendTo = this.channelFor(config, 'announcements');
             try {
                 await withRetry(
                     async () => {
                         await axios.post(`${BOT_RUNNER_URL}/send`, {
                             token: config.token,
-                            channelId: config.channelId,
+                            channelId: sendTo,
                             embed: {
                                 color: 0xa970ff,
                                 title: `${getEnvPrefix()}📢 Community Announcement`,
                                 description: text
                             }
                         });
-                        Logger.info('DiscordNotifier', `Broadcast successfully sent to channel ${config.channelId}`);
+                        Logger.info('DiscordNotifier', `Broadcast successfully sent to channel ${sendTo}`);
                     },
                     3,
                     1000,
-                    (err, attempt) => Logger.info('DiscordNotifier', `Broadcast retry ${attempt} for ${config.channelId}: ${err.message}`)
+                    (err, attempt) => Logger.info('DiscordNotifier', `Broadcast retry ${attempt} for ${sendTo}: ${err.message}`)
                 );
 
-                UmamiAnalytics.trackEvent('Discord Broadcast Sent', { channelId: config.channelId }, { url: '/discord/broadcasts' })
-                    .catch(err => Logger.error('Umami', `Broadcast tracking failed for ${config.channelId}: ${err.message}`));
+                UmamiAnalytics.trackEvent('Discord Broadcast Sent', { channelId: sendTo }, { url: '/discord/broadcasts' })
+                    .catch(err => Logger.error('Umami', `Broadcast tracking failed for ${sendTo}: ${err.message}`));
             } catch (error: any) {
-                Logger.error('DiscordNotifier', `Broadcast failed for ${config.channelId}:`, error);
+                Logger.error('DiscordNotifier', `Broadcast failed for ${sendTo}:`, error);
             }
         }
     }
@@ -364,12 +399,13 @@ export class DiscordNotifier {
         const thumbnail = items[0]?.thumbnail || null;
 
         for (const config of targets) {
+            const sendTo = this.channelFor(config, 'announcements');
             try {
                 await withRetry(
                     async () => {
                         await axios.post(`${BOT_RUNNER_URL}/send`, {
                             token: config.token,
-                            channelId: config.channelId,
+                            channelId: sendTo,
                             embed: {
                                 color: 0xa970ff,
                                 title: `${getEnvPrefix()}📅 YouTube Digest`,
@@ -377,14 +413,14 @@ export class DiscordNotifier {
                                 thumbnail: thumbnail || null
                             }
                         });
-                        Logger.info('DiscordNotifier', `Sent YouTube digest (${items.length} channels) to channel ${config.channelId}`);
+                        Logger.info('DiscordNotifier', `Sent YouTube digest (${items.length} channels) to channel ${sendTo}`);
                     },
                     3,
                     1000,
-                    (err, attempt) => Logger.info('DiscordNotifier', `Digest retry ${attempt} for ${config.channelId}: ${err.message}`)
+                    (err, attempt) => Logger.info('DiscordNotifier', `Digest retry ${attempt} for ${sendTo}: ${err.message}`)
                 );
             } catch (error: any) {
-                Logger.error('DiscordNotifier', `Digest failed for ${config.channelId}:`, error);
+                Logger.error('DiscordNotifier', `Digest failed for ${sendTo}:`, error);
             }
         }
     }

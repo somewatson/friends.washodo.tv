@@ -14,6 +14,7 @@ import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml } from '../services/email.service';
+import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 
 /**
@@ -296,7 +297,17 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     router.get('/warden/discord', requireAuth(async (req, res) => {
         const { status, integrations } = await prepDiscord(wd());
-        res.render('admin/discord', { env: getEnv(), active: 'discord', pageTitle: 'Discord Integrations | Washodo Ward', status, integrations });
+        const setupSetting = await stateRepo.getBotSetting(SETUP_OWNERS_SETTING_KEY).catch(() => null);
+        const lastSetup = await stateRepo.getLastDiscordSetup().catch(() => null);
+        res.render('admin/discord', {
+            env: getEnv(),
+            active: 'discord',
+            pageTitle: 'Discord Integrations | Washodo Ward',
+            status,
+            integrations,
+            setupOwnerIds: setupSetting ? String(setupSetting.value || '') : '',
+            lastSetup,
+        });
     }));
 
     router.get('/warden/discord-logs', requireAuth(async (req, res) => {
@@ -1074,6 +1085,67 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             await stateRepo.toggleDiscordBroadcastNotifications(guildId, Boolean(active));
             res.json({ success: true });
         } catch (error: any) { res.status(500).json({ error: 'Failed to update Discord broadcasts setting', details: error.message }); }
+    });
+
+    // ---- setup permissions (who may run !setup) --------------------------------------
+
+    router.post('/api/admin/discord/setup-owners', async (req, res) => {
+        const ids = String((req.body || {}).ids || '').trim();
+        await stateRepo.setBotSetting(SETUP_OWNERS_SETTING_KEY, ids);
+        Logger.info('Warden', `Discord !setup allowlist updated (${ids.split(',').filter(Boolean).length} id(s)).`);
+        res.json({ ok: true });
+    });
+
+    // Idempotent two-channel setup for one guild (create/rename live + digest).
+    router.post('/api/admin/discord/setup/:guildId', async (req, res) => {
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.setupGuildChannels) return res.status(500).json({ error: 'Discord notifier is unavailable.' });
+        const guildId = String(req.params.guildId || '');
+        try {
+            const integrations = await stateRepo.getDiscordIntegrations();
+            const existing = (integrations || []).find((i: any) => String(i.guild_id) === guildId);
+            const result = await notifier.setupGuildChannels(guildId, existing?.channel_id || undefined);
+            await stateRepo.saveDiscordIntegration(
+                guildId,
+                result.liveChannelId,
+                existing?.owner_id || 'warden',
+                existing?.bot_token || undefined,
+            );
+            await stateRepo.saveDiscordAnnouncementsChannel(guildId, result.announcementsChannelId);
+            await stateRepo.logDiscordSetup({
+                guildId, userId: 'warden', username: 'Warden panel',
+                channelId: result.liveChannelId, action: 'warden-setup', passedVia: 'admin',
+            }).catch(() => { /* non-critical */ });
+            res.json({ ok: true, liveChannelId: result.liveChannelId, announcementsChannelId: result.announcementsChannelId });
+        } catch (err: any) {
+            res.status(400).json({ error: `Setup failed: ${err?.message || err}` });
+        }
+    });
+
+    // Resolve a user id → username (panel verification of the allowlist).
+    router.post('/api/admin/discord/resolve-user', async (req, res) => {
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.resolveUser) return res.status(500).json({ error: 'Discord notifier is unavailable.' });
+        const userId = String((req.body || {}).userId || '').trim();
+        if (!userId) return res.status(400).json({ error: 'Missing Discord user id.' });
+        try {
+            const profile = await notifier.resolveUser(userId);
+            res.json({ ok: true, ...profile });
+        } catch (err: any) {
+            res.status(400).json({ error: `Could not resolve that id: ${err?.message || err}` });
+        }
+    });
+
+    // Owner-only escape hatch: delete a stray bot-created channel.
+    router.post('/api/admin/discord/channel/:channelId/delete', async (req, res) => {
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.deleteChannel) return res.status(500).json({ error: 'Discord notifier is unavailable.' });
+        try {
+            await notifier.deleteChannel(String(req.params.channelId || ''));
+            res.json({ ok: true });
+        } catch (err: any) {
+            res.status(400).json({ error: `Delete failed: ${err?.message || err}` });
+        }
     });
 
     router.post('/api/admin/discord/test/:guildId', async (req, res) => {

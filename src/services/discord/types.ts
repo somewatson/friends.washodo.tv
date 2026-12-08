@@ -2,6 +2,8 @@ export interface DiscordConfig {
     token: string;
     guildId?: string;
     channelId: string;
+    /** Second channel for broadcasts + digest; falls back to channelId when null. */
+    announcementsChannelId?: string | null;
     isActive: boolean;
     notifyTwitch: boolean;
     notifyYoutube: boolean;

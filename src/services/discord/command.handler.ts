@@ -3,6 +3,8 @@ import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
 import { respondToCommand } from '../command.responder';
+import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
+import { hasDiscordManagePerms, isDiscordSetupOwner, parseDiscordOwnerIds, SETUP_OWNERS_SETTING_KEY } from '../../utils/discordSetup';
 
 export class DiscordCommandHandler {
     private smalltalk = new Smalltalk();
@@ -156,28 +158,43 @@ export class DiscordCommandHandler {
                 await message.reply('❌ This command can only be used in a server.');
                 return;
             }
+            const authorId = String(message.author.id);
 
-            await message.reply('⚙️ Setting up the announcement channel...');
+            // Gate: owner allowlist OR Manage Channels / Manage Server.
+            const setting = await this.stateRepo.getBotSetting?.(SETUP_OWNERS_SETTING_KEY);
+            const ownerIds = parseDiscordOwnerIds(setting ? String(setting.value || '') : '');
+            const isOwner = isDiscordSetupOwner(authorId, ownerIds);
+            const isMod = hasDiscordManagePerms(message.member);
+            if (!isOwner && !isMod) {
+                await message.reply('❌ You need **Manage Channels** (or Manage Server) here to run `!setup`. Add your Discord ID to the allowed list from the Warden admin panel if that\'s you.');
+                return;
+            }
+            const passedVia = isOwner ? 'allowlist' : 'manage_channels';
+            await message.reply('⚙️ Setting up channels…');
 
-            const channel = await guild.channels.create({
-                name: '📯-ward-bot',
-                type: 0,
-                topic: 'Official Twitch notifications for the Washodo community.',
-            });
+            // Reuse the stored live channel if this guild already has an integration.
+            const integrations = (await this.stateRepo.getDiscordIntegrations?.().catch(() => [])) as any[];
+            const existing = (integrations || []).find((i: any) => String(i.guild_id) === String(guild.id));
 
-            await this.stateRepo.saveDiscordIntegration(
-                guild.id,
-                channel.id,
-                message.author.id
-            );
+            // Idempotent reconcile: legacy 📯-ward-bot → 📯-ward-live, digest created.
+            const result = await reconcileChannels(discordJsSetupProvider(guild), { storedLiveId: existing?.channel_id || null });
 
-            await channel.send(`✅ **Channel created!** I will now post notifications in this channel.
-Managed by: <@${message.author.id}>`);
-            await message.reply(`✅ Success! I've created the channel <#${channel.id}>.`);
+            await this.stateRepo.saveDiscordIntegration(guild.id, result.liveChannelId, authorId);
+            await this.stateRepo.saveDiscordAnnouncementsChannel(guild.id, result.announcementsChannelId);
 
+            await this.stateRepo.logDiscordSetup({
+                guildId: guild.id,
+                userId: authorId,
+                username: message.author.tag || message.author.username,
+                channelId: result.liveChannelId,
+                action: 'setup',
+                passedVia,
+            }).catch(() => { /* non-critical */ });
+
+            await message.reply(`✅ **Set up!** Live alerts → <#${result.liveChannelId}> · broadcasts & digest → <#${result.announcementsChannelId}>`);
         } catch (error) {
             Logger.error('DiscordNotifier', 'Setup error:', error);
-            await message.reply('❌ Failed to create the announcement channel. Please ensure I have the `Manage Channels` permission.');
+            await message.reply('❌ Failed to set up channels. Please make sure I have the `Manage Channels` permission.');
         }
     }
 }
