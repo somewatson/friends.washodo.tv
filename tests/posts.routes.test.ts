@@ -157,4 +157,30 @@ describe('posts routes (integration)', () => {
         expect(rows[0].postCount).toBe(1);
         expect(rows[0].tier).toBe('supporter');
     });
+
+    it('enriches a posted link with preview metadata (async, off the publish path)', async () => {
+        const agent = await signup(request.agent(buildApp()), 'preview@example.com');
+        const user = userRepo.getUserByEmail('preview@example.com')!;
+        userRepo.updateUser(user.id, { tier: 'supporter' });
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const linkMeta = require('../src/services/link-metadata.service');
+        const spy = jest.spyOn(linkMeta, 'fetchLinkMetadata').mockResolvedValue({ title: 'Preview!', url: 'https://example.com/x', description: 'A preview' } as any);
+
+        const csrf = csrfFrom((await agent.get('/account')).text);
+        const res = await agent.post('/api/posts').type('form').send({ _csrf: csrf, text: 'Look at this link', url: 'https://example.com/x' });
+        expect(res.status).toBe(200);
+        expect(res.body.status).toBe('live');
+
+        // The event is recorded instantly; the metadata patch lands right after.
+        let meta = null;
+        for (let i = 0; i < 20; i++) {
+            const { items } = await feedRepo.getFeed({ types: ['member_post'] });
+            const item = items[0];
+            if (item && (item.payload as any).meta) { meta = (item.payload as any).meta; break; }
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        expect(meta).toBeTruthy();
+        expect(meta.title).toBe('Preview!');
+        spy.mockRestore();
+    });
 });

@@ -1,11 +1,56 @@
 # User Accounts, Tiers, Notifications, Posts & Digests — Plan
 
-Status: **Planned** (not implemented). Last reviewed: 2026-12-07 (after the
-Twitch community-chat / chat-runner + digest commits).
+Status: **Implemented (M0–M5)** · M6 (mobile) deferred by design.
+Last audited: 2026-12-08 — every milestone point cross-checked against the repo.
 
-## 0. Current-state review (what exists vs. what this plan builds)
+Commits: M0 `da6a6a5` · M1 `6a08add` · M2 `f62ec02` · M3 `5c6e55b` · M4 `b2e901d`
+· M5 `ea36cfc` · (link-preview enrichment `(follow-up)`).
 
-Verified against the current tree:
+## ✅ Completion audit (2026-12-08)
+
+Everything below is in the tree, covered by jest tests (suite: 306 passing),
+with `npm run build` + `npm run lint` green.
+
+| Milestone | Status | Evidence |
+| --- | --- | --- |
+| **M0** Account foundation | ✅ | `userRepository.ts` (users / user_sessions / auth_tokens), argon2id (`utils/password.ts`), `auth.service.ts` (register/login/logout/verify/reset/change), session middleware + CSRF (`auth.middleware.ts`), rate limiter, `/login /signup /verify-email /reset-password[/confirm] /account`, cleanup cron |
+| **M1** Easy signup (Twitch/Discord/Google) | ✅ | `oauth.service.ts` (Twitch OIDC id_token claims; Discord `/users/@me`; Google userinfo), `oauth.routes.ts` (state cookie + callback, sign-in or link), email-collation + linking, connected-methods UI on `/account` |
+| **M2** Notifications | ✅ | `push.service.ts` (web-push, VAPID, stale-sub cleanup) + `public/sw.js`, email live alerts, `user_follows`, `notification.dispatch.ts` fan-out hooked into `runCheck` + YouTube lives, per-user dedup, test-notification, follows UI on `/account` |
+| **M3** Posts & tiers | ✅ | `postRepository.ts` (`tiers` seeded free/supporter/vip, `posts`), `post.service.ts` (UTC-day live limit + digest queue), `post.routes.ts` composer + `/api/posts/limit`, `member_post` feed events (incl. async link previews), `/warden/users` manual tier setter |
+| **M4** Member digest | ✅ | `member_digest_settings` + `member_digest_log`, `member.digest.service.ts` (cron → email; feed section is derived), `scheduleMemberDigest()`, "From the community" section on `/feed`, Warden digest card + "Send digest now" |
+| **M5** Tier grants | ✅ | `grantRepository.ts` (tier_grants / ko_fi_rewards / channel_point_rewards / channel_point_redemptions / pending_grants), `grant.service.ts` (effective-tier engine, manual override, renewal extension, expiry sweep), Ko-fi webhook (`/api/webhooks/ko-fi`, timing-safe token, subs + shop orders, pending queue), chat-runner `reward-redeemed` capture + 2-min processor, Stripe (`stripe.service.ts` + `billing.routes.ts`: checkout/portal/webhook → ledger), pending-claims queue + reward mapping adders on `/warden/users` |
+| **M6** Mobile-ready | ⏸ **Deferred** (not built) | `user_api_tokens` table, `mobile_push` channel/FCM relay, Sign in with Apple — planned for the mobile-app milestone |
+
+The warden/manual path the user requested ("I can manually mark it in admin")
+is the tier setter on `/warden/users`, which records as a `manual` grant the
+engine respects even when automated grants expire.
+
+### Deliberate deviations from the plan (all equivalent-or-simpler)
+
+- **Google login** uses the plain OAuth2 userinfo endpoint (no `openid-client`
+  dep) — same verified-email result, one less dependency.
+- **Twitch login** reads the profile from the OIDC `id_token` claims
+  (`sub`, `preferred_username`, `email`, `picture`) instead of a `/helix/users`
+  round-trip; the login is stored as the identity's `display_name` and is what
+  channel-point matching uses.
+- **`SESSION_SECRET` / `TWITCH_USER_CLIENT_ID*` env vars were not added**:
+  CSRF uses a double-submit random cookie (no secret needed) and Twitch login
+  reuses `TWITCH_CLIENT_ID/SECRET` with extra registered redirect URIs.
+- **Stripe price IDs are env-configured** (`STRIPE_PRICE_SUPPORTER/VIP`) rather
+  than editable in the Warden UI.
+- **Member-post link previews** fetch `link-metadata` asynchronously after the
+  event is recorded, so publishing never waits on the network.
+
+### Open (tracked elsewhere)
+
+- M6: `user_api_tokens` (mobile app auth), `mobile_push` relay (FCM),
+  Sign in with Apple.
+- Passkeys/WebAuthn (optional — same session layer, no rework).
+- Backfilling `join_requests` emails into accounts (invite-to-claim, optional).
+- Real-key smoke tests + browserless visual-loop captures of the new pages
+  (postponed until the operator wires live SMTP/VAPID/Ko-fi/Stripe keys).
+
+## 0. Baseline (state of the repo when planning, 2026-12-07)
 
 | Piece | In repo today |
 | --- | --- |
@@ -52,11 +97,11 @@ cookie has none — new code does this properly).
 
 - **Twitch — primary / most-promoted.** Doubles as the identity layer for
   channel-point grants (redeemer login → linked identity).
-  **Reuse the existing chatbot OAuth plumbing** (`TwitchChatbotService`,
-  `/api/twitch/callback`): generalize the code-exchange + refresh + token-store
-  into a shared Twitch OAuth path (bot-connect vs user-login disambiguated by
-  `state`/scope; user scopes `openid user:read:email`). Get the user's login /
-  user-id from `/helix/users` and store it on the identity row.
+  **Reuses the existing chatbot OAuth plumbing** (`TwitchChatbotService`,
+  `/api/twitch/callback` pattern): code exchange + refresh + token-store;
+  user scopes `openid user:read:email`. Login + user-id + email come from the
+  OIDC `id_token` claims (`preferred_username`/`sub`/`email`); the login is
+  stored as the identity's display name and is what channel-point matching uses.
 - **Discord** — audience fit; existing bot-install OAuth in `server.ts`
   is a template but must add `state` + PKCE (don't copy its statelessness).
 - **Google** — OIDC via `openid-client` (universal fallback).
@@ -223,11 +268,12 @@ conventions (toggles, tables, in-page notifications).
   redemption processing) follows the same `docker-compose.yml` /
   `ecosystem.config.cjs` / package.json pattern. Redemption processing itself
   can live in the main app's cron (no new process needed).
-- Env additions: `SESSION_SECRET`, `SMTP_HOST/PORT/USER/PASS`, `EMAIL_FROM`,
-  `VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY/VAPID_SUBJECT`,
+- Env additions (all in `.env.example`): `SMTP_HOST/PORT/USER/PASS`, `EMAIL_FROM`,
+  `SESSION_TTL_DAYS`, `VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY/VAPID_SUBJECT`,
   `KO_FI_WEBHOOK_TOKEN`, `DISCORD_LOGIN_CLIENT_ID/SECRET`,
-  `GOOGLE_CLIENT_ID/SECRET`, `TWITCH_USER_CLIENT_ID/SECRET`,
-  `STRIPE_SECRET_KEY/STRIPE_WEBHOOK_SECRET/STRIPE_PRICE_*`.
+  `GOOGLE_CLIENT_ID/SECRET`, `STRIPE_SECRET_KEY/STRIPE_WEBHOOK_SECRET/`,
+  `STRIPE_PRICE_SUPPORTER/STRIPE_PRICE_VIP`. (`SESSION_SECRET` was not needed —
+  CSRF uses a double-submit cookie; Twitch reuses `TWITCH_CLIENT_ID/SECRET`.)
 
 ## 10. Milestones
 

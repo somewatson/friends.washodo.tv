@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PostRepository, utcDay } from '../repositories/postRepository';
 import { FeedRepository } from '../feedRepository';
 import { extractMentions } from '../utils/feedText';
+import { fetchLinkMetadata } from './link-metadata.service';
 import { Logger } from './logger.service';
 
 export interface UserForPost {
@@ -90,9 +91,26 @@ export class PostService {
                 },
                 dedupKey: `post-${postId}`,
             });
+            // Enrich the link preview off the critical path — a slow/unreachable
+            // URL must never delay the publish.
+            if (payload.url && this.feedRepo) {
+                void this.enrichLinkPreview(`u${user.id}`, payload.url).catch((err: any) => {
+                    Logger.debug('MEMBER_POST', `Link preview failed for post ${postId} | Context: ${err?.message || err}`);
+                });
+            }
         } catch (err: any) {
             // A feed write failure must never fail the post itself.
             Logger.warn('MEMBER_POST', `Feed event failed for post ${postId} | Context: ${err?.message}`);
+        }
+    }
+
+    /** Fetch page metadata and attach it to the newest member post for the author. */
+    private async enrichLinkPreview(actor: string, url: string): Promise<void> {
+        const meta = await fetchLinkMetadata(url, 5000);
+        if (!meta || !this.feedRepo) return;
+        const latest = await this.feedRepo.getLatestEvent(actor, 'member_post');
+        if (latest?.id) {
+            await this.feedRepo.updateEventPayload(latest.id, { meta });
         }
     }
 }
