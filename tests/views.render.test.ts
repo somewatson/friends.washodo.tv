@@ -435,4 +435,30 @@ describe('EJS views render without error', () => {
         const html = await render('message.ejs', { ...base, body: 'Something happened' });
         expect(html).toContain('Something happened');
     });
+
+    it('pricing.ejs', async () => {
+        const html = await render('pricing.ejs', {
+            ...base,
+            bodyAttrs: ' data-loaded="true" data-route="pricing"',
+            activeNav: 'pricing',
+            csrf: 'tok',
+            billingEnabled: false,
+            tiers: [
+                { slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0, pin_eligible: 0 },
+                { slug: 'supporter', name: 'Supporter', price_cents: 500, daily_post_limit: 1, pin_eligible: 0 },
+                { slug: 'vip', name: 'VIP', price_cents: 1000, daily_post_limit: 5, pin_eligible: 1 },
+            ],
+        });
+        expect(html).toContain('data-route="pricing"');
+        expect(html).toContain('Featured posts on the feed');
+        expect(html).toContain('$5');
+        expect(html).toContain('$10');
+        expect(html).toContain('Supporter');
+        expect(html).toContain('VIP');
+        expect(html).toContain('Create a free account');
+        expect(html).toContain('Ko-fi');
+        expect(html).toContain('/js/pricing.js');
+        // Channel points are intentionally NOT promoted on the pricing page.
+        expect(html).not.toContain('channel points');
+    });
 });

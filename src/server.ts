@@ -221,6 +221,7 @@ export class ApiServer {
                 '/privacy',
                 '/terms',
                 '/about',
+                '/pricing',
                 '/digest',
                 '/api/join/network',
                 '/chat',
@@ -1102,6 +1103,27 @@ export class ApiServer {
                 Logger.error('Feed RSS', `Error serving /feed.xml. | Context: ${error?.message}`, error);
                 res.status(500).send('Failed to generate feed');
             }
+        });
+
+        // Public pricing / features matrix. Numbers come straight from the DB
+        // (tiers table) so the page can never drift from real limits.
+        this.app.get('/pricing', async (req, res) => {
+            const postRepo = (this.mainApp as any)?.postRepo;
+            const tiers = (postRepo?.getTiers ? postRepo.getTiers() : []) as Array<{
+                slug: string; name: string; price_cents: number; daily_post_limit: number; pin_eligible: number;
+            }>;
+            const billingEnabled = Boolean((this.mainApp as any)?.stripeService?.isConfigured);
+            res.render('pricing', {
+                title: 'Pricing — Support the community | Washodo Friends',
+                description: 'Free to follow streamers and get live alerts. Supporter and VIP unlock featured posts and priority on the feed.',
+                env: this.getEnv(),
+                ...this.umamiLocals(),
+                bodyAttrs: ' data-loaded="true" data-route="pricing"',
+                activeNav: 'pricing',
+                csrf: ensureCsrfCookie(req, res),
+                tiers,
+                billingEnabled,
+            });
         });
 
         this.app.get('/api/streamers', async (req, res) => {

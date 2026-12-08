@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+    <main class="page-content">
+        <section class="hero-section">
+            <div class="hero-badge">Support the community</div>
+            <h1 class="hero-title">Free to follow. $5 to get featured.</h1>
+            <p class="hero-description">
+                Every account gets live alerts for the streamers you follow. Supporter and VIP add
+                featured posts on the feed — and the whole crew keeps the site running.
+            </p>
+        </section>
+
+        <section class="pricing-wrap" data-pricing data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>" data-billing="<%= billingEnabled ? '1' : '0' %>">
+            <div class="pricing-table-scroll">
+                <table class="pricing-table">
+                    <thead>
+                        <tr>
+                            <th class="pricing-feature-col">What you get</th>
+                            <% tiers.forEach(function (t) { %>
+                                <th class="pricing-tier-col<% if (t.slug === 'supporter' || t.slug === 'vip') { %> pricing-tier-paid<% } %>">
+                                    <span class="pricing-tier-name"><%= t.name %></span>
+                                    <span class="pricing-tier-price">$<%= (t.price_cents / 100).toLocaleString(undefined, { maximumFractionDigits: 2 }) %><em>/mo</em></span>
+                                </th>
+                            <% }); %>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Follow streamers + live alerts (browser push &amp; email)</td>
+                            <% tiers.forEach(function (t) { %><td class="pricing-yes">✅</td><% }); %>
+                        </tr>
+                        <tr>
+                            <td>Featured posts on the feed, per day</td>
+                            <% tiers.forEach(function (t) { %>
+                                <td><% if (t.daily_post_limit > 0) { %><b><%= t.daily_post_limit %></b><% } else { %>—<% } %></td>
+                            <% }); %>
+                        </tr>
+                        <tr>
+                            <td>Posts beyond the daily limit → next-day digest</td>
+                            <% tiers.forEach(function (t) { %>
+                                <td class="pricing-yes"><% if (t.daily_post_limit > 0) { %>✅<% } else { %>—<% } %></td>
+                            <% }); %>
+                        </tr>
+                        <tr>
+                            <td>Pin your post to the top of the feed</td>
+                            <% tiers.forEach(function (t) { %>
+                                <td><% if (t.pin_eligible > 0) { %><span class="pricing-soon" title="Member pinning is coming">soon</span><% } else { %>—<% } %></td>
+                            <% }); %>
+                        </tr>
+                        <tr>
+                            <td>Keeps the site running</td>
+                            <% tiers.forEach(function (t) { %>
+                                <td class="pricing-yes"><% if (t.price_cents > 0) { %>❤️<% } else { %>—<% } %></td>
+                            <% }); %>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <p class="pricing-note">
+                Paid today via your <b>Stripe</b> subscription, or by supporting us on
+                <a class="feed-mention" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">Ko-fi</a> —
+                the perks land automatically once a payment reaches us. Every paid tier is a one-month grant
+                that renews while you stay subscribed.
+            </p>
+
+            <div class="pricing-cta">
+                <% if (typeof currentUser !== 'undefined' && currentUser) { %>
+                    <a class="btn-primary btn-lg" href="/account">Manage my plan</a>
+                    <% tiers.filter(function (t) { return t.slug !== 'free' && t.slug !== currentUser.tier; }).forEach(function (t) { %>
+                        <button type="button" class="btn-primary btn-lg btn-soft pricing-upgrade" data-tier="<%= t.slug %>" hidden>Upgrade to <%= t.name %></button>
+                    <% }); %>
+                <% } else { %>
+                    <a class="btn-primary btn-lg" href="/signup">Create a free account</a>
+                    <a class="btn-outline-primary btn-lg" href="/login">Sign in</a>
+                <% } %>
+            </div>
+            <p class="pricing-note" id="pricing-status" hidden></p>
+        </section>
+
+        <section class="pricing-faq">
+            <h2 class="pricing-section-title">Good to know</h2>
+            <details class="pricing-qa"><summary>How do the "featured posts" work?</summary>
+                <p>Your tier gives you that many <b>featured</b> posts per day (UTC). A featured post shows on the feed right away. Anything past the limit is queued and surfaces the next day in the "From the community" digest — nothing is lost.</p>
+            </details>
+            <details class="pricing-qa"><summary>What happens if my subscription lapses?</summary>
+                <p>You drop back to free: no new featured posts (your old ones stay up), and the daily digest email stops. Live alerts for streamers you follow keep working — those are free.</p>
+            </details>
+            <details class="pricing-qa"><summary>I already pay on Ko-fi. Do I need to pay twice?</summary>
+                <p>No. We match your Ko-fi payment to the account with the same email, so the perks appear by themselves. If it doesn't link up, tell the crew in the Discord and they'll sort it from the admin panel.</p>
+            </details>
+            <details class="pricing-qa"><summary>Can I cancel anytime?</summary>
+                <p>Yes. Stripe subscriptions are managed from the account page billing portal; Ko-fi cancellations are handled on Ko-fi's side.</p>
+            </details>
+            <details class="pricing-qa"><summary>Do I get email and browser push on free?</summary>
+                <p>Both, once your email is verified — you toggle each from the account page, and there's a test button to try it.</p>
+            </details>
+        </section>
+    </main>
+    <%- include('partials/footer') %>
+    <script src="/js/pricing.js" defer></script>
+</body>
+</html>
