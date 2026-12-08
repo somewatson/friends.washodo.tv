@@ -90,6 +90,8 @@ function buildApp() {
         userRepo: repo,
         getTrackedStreamers: async () => [{ username: 'alice' }, { username: 'shodesu' }],
         getVapidPublicKey: () => push.publicKey,
+        getTiers: () => [{ slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0 }],
+        isBillingEnabled: () => false,
     }));
     app.use(createNotificationRouter({ auth, push, userRepo: repo }));
     return app;

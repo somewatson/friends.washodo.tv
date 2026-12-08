@@ -44,6 +44,8 @@ function buildApp() {
         userRepo: repo,
         getTrackedStreamers: async () => [],
         getVapidPublicKey: () => '',
+        getTiers: () => [{ slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0 }],
+        isBillingEnabled: () => false,
     }));
     return app;
 }

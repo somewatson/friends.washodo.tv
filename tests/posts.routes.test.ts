@@ -68,6 +68,8 @@ function buildApp() {
         userRepo,
         getTrackedStreamers: async () => [],
         getVapidPublicKey: () => '',
+        getTiers: () => [{ slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0 }],
+        isBillingEnabled: () => false,
     }));
     app.use(createPostRouter({ userRepo, postRepo, postService: new PostService(postRepo, feedRepo) }));
     return app;

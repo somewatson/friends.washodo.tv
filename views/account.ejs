@@ -17,6 +17,32 @@
             <% if (typeof flash !== 'undefined' && flash.verified) { %>
                 <div class="auth-success" role="status">✅ Your email is verified.</div>
             <% } %>
+            <% if (typeof flash !== 'undefined' && flash.billing) { %>
+                <div class="auth-success" role="status">Thanks for supporting the community! Your tier is active.</div>
+            <% } %>
+
+            <% if (typeof tiers !== 'undefined' && tiers && tiers.length) { %>
+                <section class="account-card">
+                    <h2 class="account-card-title">Support the community</h2>
+                    <p class="account-muted">Supporter gets a featured post a day; VIP gets five plus pinning. You can also subscribe over on <a class="feed-mention" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">our Ko-fi</a> — grants land automatically.</p>
+                    <div class="tier-grid">
+                        <% tiers.filter(function (t) { return t.slug !== 'free'; }).forEach(function (t) { %>
+                            <div class="tier-card <% if (user.tier === t.slug) { %>tier-card-current<% } %>">
+                                <div class="tier-card-name"><%= t.name %></div>
+                                <div class="tier-card-price">$<%= (t.price_cents / 100).toFixed(t.price_cents % 100 ? 2 : 0) %><span class="account-muted">/mo</span></div>
+                                <div class="tier-card-desc"><%= t.daily_post_limit %> featured post<%= t.daily_post_limit === 1 ? '' : 's' %>/day<%= t.slug === 'vip' ? ' · pin eligible' : '' %></div>
+                                <% if (user.tier === t.slug) { %>
+                                    <span class="badge-verified">current plan</span>
+                                <% } else if (typeof billingEnabled !== 'undefined' && billingEnabled) { %>
+                                    <button type="button" class="btn-primary btn-lg tier-upgrade" data-tier="<%= t.slug %>">Upgrade</button>
+                                <% } else { %>
+                                    <a class="btn-plain" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">On Ko-fi</a>
+                                <% } %>
+                            </div>
+                        <% }); %>
+                    </div>
+                </section>
+            <% } %>
 
             <section class="account-card">
                 <h2 class="account-card-title">Profile</h2>
@@ -42,7 +68,9 @@
                 </div>
                 <div class="account-row">
                     <span class="account-label">Tier</span>
-                    <span class="account-value"><span class="tier-pill tier-<%= user.tier %>"><%= user.tier %></span></span>
+                    <span class="account-value"><span class="tier-pill tier-<%= user.tier %>"><%= user.tier %></span>
+                        <% if (typeof tierExpiresAt !== 'undefined' && tierExpiresAt) { %><span class="account-muted">until <span data-tier-expires><%= new Date(tierExpiresAt).toLocaleDateString() %></span></span><% } %>
+                    </span>
                 </div>
                 <div class="account-row">
                     <span class="account-label">Member since</span>

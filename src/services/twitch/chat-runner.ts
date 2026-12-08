@@ -3,6 +3,7 @@ import tmi from 'tmi.js';
 import dotenv from 'dotenv';
 import { Logger } from '../logger.service';
 import { StreamerStateRepository } from '../../streamerStateRepository';
+import { GrantRepository } from '../../repositories/grantRepository';
 import { TwitchClient } from '../../clients/twitch.client';
 import { TwitchChatbotService } from '../twitch-chatbot.service';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
@@ -32,6 +33,7 @@ const app = express();
 app.use(express.json());
 
 const stateRepo = new StreamerStateRepository();
+const grantRepo = new GrantRepository();
 const chatbotService = new TwitchChatbotService(stateRepo);
 const smalltalk = new Smalltalk();
 // API-backed commands (!status/!streamers/!live/!check/!uptime) need Helix.
@@ -196,6 +198,35 @@ function trackUserState(channel: string, state: any): void {
     }
 }
 
+/**
+ * Channel-point reward redemptions → the grants intake queue. Observation needs
+ * no mod status (rewards arrive in chat as USERNOTICE); the runner just
+ * captures them idempotently and the main app's grant cron matches accounts.
+ */
+async function onRewardRedeemed(_channel: string, username: string, rewardType: string, tags: any): Promise<void> {
+    try {
+        if (String(rewardType || '') !== 'custom') return;
+        const msgId = String(tags?.id || '');
+        if (!msgId) return;
+        const rewardId = String(tags?.['custom-reward-id'] || tags?.['msg-param-reward-id'] || '');
+        const rewardTitle = String(tags?.['msg-param-reward-name'] || rewardId || '');
+        const inserted = grantRepo.insertChannelPointRedemption({
+            msgId,
+            channel: String(_channel || '').replace(/^#/, '').toLowerCase() || null,
+            userId: tags?.['user-id'] != null ? String(tags['user-id']) : null,
+            username: String(username || '').trim() || null,
+            rewardId: rewardId || null,
+            rewardTitle: rewardTitle || null,
+            redeemedAt: new Date().toISOString(),
+        });
+        if (inserted) {
+            Logger.info('ChatRunner', `Captured channel-point redemption: "${rewardTitle}" by @${String(username || '?')}.`);
+        }
+    } catch (err: any) {
+        Logger.debug('ChatRunner', `Redemption capture failed | Context: ${err?.message || err}`);
+    }
+}
+
 /** Build + connect the tmi client with the current identity (or anonymous). */
 async function connectClient(): Promise<void> {
     identity = await chatbotService.getValidAccessToken();
@@ -209,6 +240,9 @@ async function connectClient(): Promise<void> {
     const c = new tmi.Client(opts);
     c.on('message', onMessage as any);
     c.on('userstate' as any, (channel: string, state: any) => trackUserState(channel, state));
+    c.on('reward-redeemed' as any, async (...args: any[]) => {
+        await onRewardRedeemed(String(args[0] || ''), String(args[1] || ''), String(args[2] || ''), args[3] || {});
+    });
     c.on('connected', (addr: string, port: number) => {
         connected = true;
         Logger.info('ChatRunner', `Connected to Twitch IRC (${addr}:${port})${identity ? ` as @${identity.login}` : ' — anonymous'}.`);
@@ -343,6 +377,7 @@ async function bootstrap() {
 
     try {
         await stateRepo.init();
+        await grantRepo.init();
         await connectClient();
 
         // Daily retention prune (30-day window).

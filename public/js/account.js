@@ -311,4 +311,22 @@
             }
         });
     });
+
+    // ---- upgrades (Stripe checkout) -------------------------------------------
+    document.querySelectorAll('.tier-upgrade').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            btn.disabled = true;
+            post('/api/billing/checkout', { tier: btn.getAttribute('data-tier') || 'supporter' }).then(function (res) {
+                btn.disabled = false;
+                if (res.status === 200 && res.data && res.data.url) {
+                    window.location.href = res.data.url;
+                } else {
+                    showStatus(statusEl, (res.data && res.data.error) || "Billing isn't ready yet.", false);
+                }
+            }).catch(function () {
+                btn.disabled = false;
+                showStatus(statusEl, 'Could not reach the server.', false);
+            });
+        });
+    });
 })();

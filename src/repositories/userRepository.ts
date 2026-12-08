@@ -13,6 +13,7 @@ export interface UserRow {
     tier_expires_at: string | null;
     email_verified: number;
     is_admin: number;
+    stripe_customer_id: string | null;
     created_at: string;
     updated_at: string | null;
 }
@@ -84,6 +85,7 @@ export class UserRepository {
                 tier_expires_at TEXT,
                 email_verified INTEGER NOT NULL DEFAULT 0,
                 is_admin INTEGER NOT NULL DEFAULT 0,
+                stripe_customer_id TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT
             )
@@ -113,6 +115,9 @@ export class UserRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens (user_id)');
+
+        // Migration for databases created before stripe_customer_id existed.
+        try { this.db.exec('ALTER TABLE users ADD COLUMN stripe_customer_id TEXT'); } catch { /* column already exists */ }
 
         // Third-party logins (Twitch / Discord / Google). Identity metadata only;
         // provider access tokens are intentionally NOT persisted for now.
@@ -222,7 +227,13 @@ export class UserRepository {
         return row ? toPublicUser(row) : undefined;
     }
 
-    updateUser(id: number, fields: { displayName?: string; passwordHash?: string; emailVerified?: boolean; avatarUrl?: string | null; tier?: string; tierExpiresAt?: string | null }): boolean {
+    /** A user linked to the given Stripe customer id (for webhook lookups). */
+    getUserByStripeCustomer(customerId: string): PublicUser | undefined {
+        const row = this.requireDb().prepare('SELECT * FROM users WHERE stripe_customer_id = ?').get(String(customerId || '')) as UserRow | undefined;
+        return row ? toPublicUser(row) : undefined;
+    }
+
+    updateUser(id: number, fields: { displayName?: string; passwordHash?: string; emailVerified?: boolean; avatarUrl?: string | null; tier?: string; tierExpiresAt?: string | null; stripeCustomerId?: string | null }): boolean {
         const db = this.requireDb();
         const sets: string[] = [];
         const params: Array<string | number | null> = [];
@@ -232,6 +243,7 @@ export class UserRepository {
         if (fields.avatarUrl !== undefined) { sets.push('avatar_url = ?'); params.push(fields.avatarUrl); }
         if (fields.tier !== undefined) { sets.push('tier = ?'); params.push(fields.tier); }
         if (fields.tierExpiresAt !== undefined) { sets.push('tier_expires_at = ?'); params.push(fields.tierExpiresAt); }
+        if (fields.stripeCustomerId !== undefined) { sets.push('stripe_customer_id = ?'); params.push(fields.stripeCustomerId); }
         if (!sets.length) return false;
         sets.push('updated_at = ?');
         params.push(this.now());
@@ -328,6 +340,16 @@ export class UserRepository {
             JOIN users u ON u.id = i.user_id
             WHERE i.provider = ? AND i.provider_user_id = ?
         `).get(provider, providerUserId) as UserRow | undefined;
+        return row ? toPublicUser(row) : undefined;
+    }
+
+    /** Match an account by its linked Twitch login (channel-point grants). */
+    getUserByTwitchLogin(login: string): PublicUser | undefined {
+        const row = this.requireDb().prepare(`
+            SELECT u.* FROM user_oauth_identities i
+            JOIN users u ON u.id = i.user_id
+            WHERE i.provider = 'twitch' AND lower(i.display_name) = lower(?)
+        `).get(String(login || '').trim()) as UserRow | undefined;
         return row ? toPublicUser(row) : undefined;
     }
 

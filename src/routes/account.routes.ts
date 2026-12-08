@@ -15,8 +15,10 @@ export function createAccountRouter(deps: {
     userRepo: UserRepository;
     getTrackedStreamers: () => Promise<Array<{ username: string }>>;
     getVapidPublicKey: () => string;
+    getTiers: () => Array<{ slug: string; name: string; price_cents: number; daily_post_limit: number }>;
+    isBillingEnabled: () => boolean;
 }): Router {
-    const { auth, userRepo, getTrackedStreamers, getVapidPublicKey } = deps;
+    const { auth, userRepo, getTrackedStreamers, getVapidPublicKey, getTiers, isBillingEnabled } = deps;
     const router = Router();
 
     const env = () => process.env.APP_ENV || 'development';
@@ -53,16 +55,20 @@ export function createAccountRouter(deps: {
             bodyAttrs: ' data-loaded="true" data-route="account"',
             activeNav: 'account',
             user,
+            tierExpiresAt: userRepo.getUserById(user.id)?.tier_expires_at || null,
             oauthConnections,
             follows,
             trackedStreamers,
             pushEnabled: userRepo.countPushSubscriptions(user.id) > 0,
             emailAlerts: userRepo.isEmailChannelActive(user.id),
             vapidPublicKey: getVapidPublicKey(),
+            tiers: getTiers(),
+            billingEnabled: isBillingEnabled(),
             csrf: csrfTokenFor(req),
             flash: {
                 verified: req.query.verified === '1',
                 connected: req.query.connected === '1',
+                billing: req.query.billing === '1',
                 justSignedUp: req.query.justSignedUp === '1',
             },
         });

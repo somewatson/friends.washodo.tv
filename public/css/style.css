@@ -3144,6 +3144,46 @@ a.feed-actor-clear:hover {
     flex: none;
 }
 
+/* Account: upgrade tier grid */
+
+.tier-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-top: 10px;
+}
+
+.tier-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 12px;
+    background: var(--color-surface-container-low);
+}
+
+.tier-card-current {
+    border-color: var(--color-secondary);
+}
+
+.tier-card-name {
+    font-weight: 700;
+    font-size: 1.02rem;
+}
+
+.tier-card-price {
+    font-weight: 700;
+    font-size: 1.4rem;
+    color: var(--color-on-background);
+}
+
+.tier-card-desc {
+    font-size: 0.82rem;
+    color: var(--color-on-surface-variant);
+    flex: 1;
+}
+
 .badge-verified,
 .badge-unverified {
     display: inline-block;

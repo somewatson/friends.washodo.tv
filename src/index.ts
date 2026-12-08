@@ -20,7 +20,10 @@ import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
 import { UserRepository } from './repositories/userRepository';
 import { PostRepository } from './repositories/postRepository';
+import { GrantRepository } from './repositories/grantRepository';
 import { MemberDigestService } from './services/member.digest.service';
+import { GrantService } from './services/grant.service';
+import { StripeService } from './services/stripe.service';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -412,6 +415,15 @@ class WashodoWardApp {
             const memberDigestService = new MemberDigestService(postRepo, userRepo);
             (this as any).memberDigestService = memberDigestService;
 
+            // Tier grants: Ko-fi / channel points / manual / Stripe → tier_grants.
+            const grantRepo = new GrantRepository();
+            await grantRepo.init();
+            const grantService = new GrantService(grantRepo, userRepo);
+            const stripeService = new StripeService();
+            (this as any).grantRepo = grantRepo;
+            (this as any).grantService = grantService;
+            (this as any).stripeService = stripeService;
+
             // Web Push (VAPID) + fan-out of live alerts to followers.
             const pushService = new PushService((endpoint) => {
                 userRepo.removePushSubscription(endpoint);
@@ -499,10 +511,18 @@ class WashodoWardApp {
                     userRepo.deleteExpiredSessions(),
                     userRepo.deleteExpiredTokens(),
                     userRepo.pruneInactivePushSubscriptions(180),
+                    grantService.revokeExpired(),
                 ]).catch((err: any) => Logger.error('AUTH', `Cleanup job failed | Context: ${err?.message || err}`));
             };
             cron.schedule('17 3 * * *', authCleanup);
             authCleanup();
+
+            // Channel-point redemptions → grants; runs often so a live reward
+            // grants within a couple of minutes (idempotent + bounded).
+            cron.schedule('*/2 * * * *', () => {
+                grantService.processChannelPointRedemptions().catch(() => { /* never throws */ });
+            });
+            grantService.processChannelPointRedemptions().catch(() => { /* never throws */ });
 
             await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch);
             

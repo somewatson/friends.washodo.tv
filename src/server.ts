@@ -25,12 +25,16 @@ import { createAccountRouter } from './routes/account.routes';
 import { createOAuthRouter } from './routes/oauth.routes';
 import { createNotificationRouter } from './routes/notification.routes';
 import { createPostRouter } from './routes/post.routes';
+import { createGrantsRouter } from './routes/grants.routes';
+import { createBillingRouter } from './routes/billing.routes';
 import { ensureCsrfCookie, sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { UserRepository } from './repositories/userRepository';
 import { PostRepository } from './repositories/postRepository';
 import { PostService } from './services/post.service';
+import { GrantService } from './services/grant.service';
+import { StripeService } from './services/stripe.service';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
 
 dotenv.config();
@@ -220,6 +224,7 @@ export class ApiServer {
                 '/digest',
                 '/api/join/network',
                 '/chat',
+                '/api/webhooks/ko-fi',
                 // user accounts (browser-visited; the API-key layer must never
                 // 401 them — session/CSRF guards live inside the routers)
                 '/login',
@@ -250,6 +255,8 @@ export class ApiServer {
                 '/api/auth',
                 '/api/account',
                 '/api/notifications',
+                '/api/billing',
+                '/api/stripe/webhook',
             ];
 
             const isPublic = PUBLIC_ROUTES.includes(req.path) || 
@@ -420,6 +427,7 @@ export class ApiServer {
         const authService = (this.mainApp as any)?.authService as AuthService | undefined;
         const pushService = (this.mainApp as any)?.pushService as PushService | undefined;
         const userRepo = (this.mainApp as any)?.userRepo as UserRepository | undefined;
+        const postRepo = (this.mainApp as any)?.postRepo as PostRepository | undefined;
         if (authService) {
             this.app.use(createAuthRouter({ auth: authService }));
             this.app.use(createOAuthRouter({ auth: authService }));
@@ -429,15 +437,24 @@ export class ApiServer {
                     userRepo,
                     getTrackedStreamers: () => this.stateRepo.getStreamers(),
                     getVapidPublicKey: () => pushService?.publicKey || '',
+                    getTiers: () => (postRepo?.getTiers ? postRepo.getTiers() : []),
+                    isBillingEnabled: () => Boolean((this.mainApp as any)?.stripeService?.isConfigured),
                 }));
             }
             if (userRepo && pushService) {
                 this.app.use(createNotificationRouter({ auth: authService, push: pushService, userRepo }));
             }
-            const postRepo = (this.mainApp as any)?.postRepo as PostRepository | undefined;
             if (userRepo && postRepo) {
                 const feedRepo = (this.mainApp as any)?.feedRepo;
                 this.app.use(createPostRouter({ userRepo, postRepo, postService: new PostService(postRepo, feedRepo) }));
+            }
+            const grantService = (this.mainApp as any)?.grantService as GrantService | undefined;
+            if (grantService) {
+                this.app.use(createGrantsRouter({ grants: grantService }));
+                const stripe = (this.mainApp as any)?.stripeService as StripeService | undefined;
+                if (userRepo && stripe) {
+                    this.app.use(createBillingRouter({ stripe, grants: grantService, userRepo }));
+                }
             }
         }
 

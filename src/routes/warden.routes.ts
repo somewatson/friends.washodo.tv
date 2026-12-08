@@ -147,14 +147,64 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
         const users = await repo.listUsersForAdmin(200);
         const tiers = postRepo()?.getTiers() || [];
+        // Grants administration: pending claims + reward mappings for the
+        // automatic intakes (Ko-fi webhook + Twitch channel points).
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        const pendingGrants = grantsRepo?.getPendingGrants ? grantsRepo.getPendingGrants() : [];
+        const koFiRewards = grantsRepo?.listKoFiRewards ? grantsRepo.listKoFiRewards() : [];
+        const channelPointRewards = grantsRepo?.listChannelPointRewards ? grantsRepo.listChannelPointRewards() : [];
         res.render('admin/users', {
             env: getEnv(),
             active: 'users',
             pageTitle: 'Users | Washodo Ward',
             users,
             tiers,
+            pendingGrants,
+            koFiRewards,
+            channelPointRewards,
         });
     }));
+
+    router.post('/api/admin/grants/:id/resolve', async (req, res) => {
+        const service = (mainApp as any)?.grantService;
+        if (!service?.resolvePending) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const id = Number(req.params.id);
+        const userId = Number((req.body || {}).userId);
+        if (!Number.isFinite(userId)) return res.status(400).json({ error: 'Pick the account to grant.' });
+        const ok = await service.resolvePending(id, userId);
+        if (!ok) return res.status(400).json({ error: 'That claim is already resolved or no longer pending.' });
+        res.json({ ok: true });
+    });
+
+    router.post('/api/admin/grants/:id/ignore', async (req, res) => {
+        const service = (mainApp as any)?.grantService;
+        if (service?.ignorePending) service.ignorePending(Number(req.params.id));
+        res.json({ ok: true });
+    });
+
+    router.post('/api/admin/rewards/ko-fi', async (req, res) => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        if (!grantsRepo?.addKoFiReward) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const identifier = String((req.body || {}).identifier || '').trim();
+        const tier = String((req.body || {}).tier || 'supporter');
+        const days = (req.body || {}).days ? Number((req.body || {}).days) : null;
+        if (!identifier) return res.status(400).json({ error: 'A Ko-fi item or tier name is required.' });
+        if (days !== null && (!Number.isFinite(days) || days < 1 || days > 3650)) return res.status(400).json({ error: 'Days must be between 1 and 3650 (or empty for subscriptions).' });
+        grantsRepo.addKoFiReward({ identifier, tier, days });
+        res.json({ ok: true });
+    });
+
+    router.post('/api/admin/rewards/channel-points', async (req, res) => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        if (!grantsRepo?.addChannelPointReward) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const title = String((req.body || {}).title || '').trim();
+        const rewardId = String((req.body || {}).rewardId || '').trim();
+        const tier = String((req.body || {}).tier || 'supporter');
+        const days = Number((req.body || {}).days) || 30;
+        if (!title && !rewardId) return res.status(400).json({ error: 'A reward title or id is required.' });
+        grantsRepo.addChannelPointReward({ title, rewardId, tier, days });
+        res.json({ ok: true });
+    });
 
     router.post('/api/admin/users/:id/tier', async (req, res) => {
         const repo = userRepo();
