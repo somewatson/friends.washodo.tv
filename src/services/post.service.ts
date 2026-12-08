@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PostRepository, utcDay } from '../repositories/postRepository';
+import { PostRepository, PostRow, utcDay } from '../repositories/postRepository';
 import { FeedRepository } from '../feedRepository';
 import { extractMentions } from '../utils/feedText';
 import { fetchLinkMetadata } from './link-metadata.service';
@@ -112,5 +112,40 @@ export class PostService {
         if (latest?.id) {
             await this.feedRepo.updateEventPayload(latest.id, { meta });
         }
+    }
+
+    /**
+     * VIP pinning: pin/unpin one of the author's own live posts to the top of
+     * the feed. Pinning a new post unpins their others (max one active pin).
+     */
+    async setPostPinned(user: UserForPost, postId: number, pin: boolean): Promise<PostRow> {
+        const post = this.postRepo.getPost(postId);
+        if (!post || post.user_id !== user.id) throw new PostError('Post not found.');
+        if (Number(post.hidden) !== 0 || post.status !== 'live') throw new PostError('Only live posts can be pinned.');
+        const tier = this.postRepo.getTier(user.tier) || this.postRepo.getTier('free')!;
+        if (pin && !tier.pin_eligible) throw new PostError('Pinning is a VIP perk.');
+
+        if (!this.feedRepo) return post;
+        try {
+            const actor = `u${user.id}`;
+            // When pinning: clear the author's other pins first (one per member).
+            if (pin) {
+                const pinned = await this.feedRepo.getFeed({ types: ['member_post'], actors: [actor], pinnedOnly: true, limit: 20 });
+                for (const ev of pinned.items) {
+                    if (Number((ev.payload as any)?.post_id) !== postId) {
+                        await this.feedRepo.setPinned(ev.id, false);
+                    }
+                }
+            }
+            const events = await this.feedRepo.getFeed({ types: ['member_post'], actors: [actor], limit: 50 });
+            const target = events.items.find((ev) => Number((ev.payload as any)?.post_id) === postId);
+            if (target?.id) {
+                await this.feedRepo.setPinned(target.id, pin);
+            }
+        } catch (err: any) {
+            Logger.warn('MEMBER_POST', `Pin update failed | Context: ${err?.message || err}`);
+            throw new PostError('Could not update the pin.');
+        }
+        return post;
     }
 }

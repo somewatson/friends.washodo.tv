@@ -29,8 +29,7 @@
 <article class="feed-card<%= isPost ? ' feed-card-post' : '' %>" data-event-type="<%= type %>" data-event-id="<%= item.id %>" data-actor="<%= item.actor %>">
     <% if (isPost) { %>
         <span class="feed-card-avatar feed-card-avatar-post" aria-hidden="true">📣</span>
-    <% } else { %>
-        <a class="feed-card-avatar" href="/feed?actor=<%= encodeURIComponent(item.actor) %>" title="View <%= item.actor %>'s activity" aria-label="<%= item.displayName %>">
+    <% } else { %>        <a class="feed-card-avatar" href="/feed?actor=<%= encodeURIComponent(item.actor) %>" title="View <%= item.actor %>'s activity" aria-label="<%= item.displayName %>">
             <img src="<%= avatar %>" alt="" loading="lazy">
         </a>
     <% } %>
@@ -114,4 +113,10 @@
             </div>
         <% } %>
     </div>
+
+    <% if (type === 'member_post' && typeof currentUser !== 'undefined' && currentUser && Number(payload.user_id) === Number(currentUser.id)) { %>
+        <div class="feed-card-foot">
+            <button type="button" class="btn-plain feed-pin-btn<%= Number(item.pinned) === 1 ? ' pinned' : '' %>" data-post-id="<%= payload.post_id %>" data-pinned="<%= Number(item.pinned) === 1 ? '1' : '0' %>" data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>"><%= Number(item.pinned) === 1 ? '📌 Pinned' : '📌 Pin this post' %></button>
+        </div>
+    <% } %>
 </article>

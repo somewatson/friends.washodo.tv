@@ -37,7 +37,12 @@
                 <div class="tier-title">Washodo Members</div>
                 <div class="streamer-grid">
                     <% if (members && members.length) { %>
-                        <% members.forEach(function (m) { %><%- include('partials/streamer-card', m) %><% }) %>
+                        <% members.forEach(function (m) { %>
+                            <div class="streamer-card-wrap">
+                                <%- include('partials/streamer-card', m) %>
+                                <% if (m.canFollow) { %><button type="button" class="streamer-follow-chip<%= m.isFollowing ? ' following' : '' %>" data-follow-btn data-streamer="<%= m.username %>" data-csrf="<%= m.csrf %>" role="switch" aria-checked="<%= m.isFollowing ? 'true' : 'false' %>"><%= m.isFollowing ? '✓ Following' : '+ Follow' %></button><% } %>
+                            </div>
+                        <% }) %>
                     <% } else { %>
                         <p>No streamers in this tier.</p>
                     <% } %>
@@ -48,7 +53,12 @@
                 <div class="tier-title">Washodo Friends</div>
                 <div class="streamer-grid">
                     <% if (friends && friends.length) { %>
-                        <% friends.forEach(function (f) { %><%- include('partials/streamer-card', f) %><% }) %>
+                        <% friends.forEach(function (f) { %>
+                            <div class="streamer-card-wrap">
+                                <%- include('partials/streamer-card', f) %>
+                                <% if (f.canFollow) { %><button type="button" class="streamer-follow-chip<%= f.isFollowing ? ' following' : '' %>" data-follow-btn data-streamer="<%= f.username %>" data-csrf="<%= f.csrf %>" role="switch" aria-checked="<%= f.isFollowing ? 'true' : 'false' %>"><%= f.isFollowing ? '✓ Following' : '+ Follow' %></button><% } %>
+                            </div>
+                        <% }) %>
                     <% } else { %>
                         <p>No streamers in this tier.</p>
                     <% } %>
@@ -59,7 +69,12 @@
                 <div class="tier-title">24/7 Streamers</div>
                 <div class="streamer-grid">
                     <% if (alwaysOn && alwaysOn.length) { %>
-                        <% alwaysOn.forEach(function (s) { %><%- include('partials/streamer-card', s) %><% }) %>
+                        <% alwaysOn.forEach(function (s) { %>
+                            <div class="streamer-card-wrap">
+                                <%- include('partials/streamer-card', s) %>
+                                <% if (s.canFollow) { %><button type="button" class="streamer-follow-chip<%= s.isFollowing ? ' following' : '' %>" data-follow-btn data-streamer="<%= s.username %>" data-csrf="<%= s.csrf %>" role="switch" aria-checked="<%= s.isFollowing ? 'true' : 'false' %>"><%= s.isFollowing ? '✓ Following' : '+ Follow' %></button><% } %>
+                            </div>
+                        <% }) %>
                     <% } else { %>
                         <p>No streamers in this tier.</p>
                     <% } %>
@@ -151,5 +166,6 @@
             });
         })();
     </script>
+    <script src="/js/follow.js" defer></script>
 </body>
 </html>

@@ -131,6 +131,16 @@ export class GrantService {
         return this.grantRepo.expireGrantByRef('stripe', sourceRef);
     }
 
+    /** Revoke a single grant (Warden ledger) and recompute the affected tier. */
+    async revokeGrant(grantId: number): Promise<{ ok: boolean; error?: string }> {
+        const grant = this.grantRepo.getGrantById(grantId);
+        if (!grant) return { ok: false, error: 'Grant not found.' };
+        this.grantRepo.expireGrant(grant.id);
+        await this.recomputeEffectiveTier(grant.user_id);
+        Logger.info('GRANT', `Revoked ${grant.source} grant for user ${grant.user_id} (was ${grant.tier}).`);
+        return { ok: true };
+    }
+
     // ----- Ko-fi webhooks ------------------------------------------------------------
 
     /**

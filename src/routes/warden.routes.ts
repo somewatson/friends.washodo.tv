@@ -13,6 +13,7 @@ import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
+import { sendEmail, inviteEmailHtml } from '../services/email.service';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 
 /**
@@ -153,6 +154,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const pendingGrants = grantsRepo?.getPendingGrants ? grantsRepo.getPendingGrants() : [];
         const koFiRewards = grantsRepo?.listKoFiRewards ? grantsRepo.listKoFiRewards() : [];
         const channelPointRewards = grantsRepo?.listChannelPointRewards ? grantsRepo.listChannelPointRewards() : [];
+        const recentGrants = grantsRepo?.listGrantsWithUsers ? grantsRepo.listGrantsWithUsers(50) : [];
         res.render('admin/users', {
             env: getEnv(),
             active: 'users',
@@ -162,8 +164,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             pendingGrants,
             koFiRewards,
             channelPointRewards,
+            recentGrants,
         });
     }));
+
+    router.post('/api/admin/grants/:grantId/revoke', async (req, res) => {
+        const service = (mainApp as any)?.grantService;
+        if (!service?.revokeGrant) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const id = Number(req.params.grantId);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid grant id.' });
+        const result = await service.revokeGrant(id);
+        if (!result.ok) return res.status(400).json({ error: result.error || 'Could not revoke that grant.' });
+        res.json({ ok: true });
+    });
 
     router.post('/api/admin/grants/:id/resolve', async (req, res) => {
         const service = (mainApp as any)?.grantService;
@@ -204,6 +217,25 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         if (!title && !rewardId) return res.status(400).json({ error: 'A reward title or id is required.' });
         grantsRepo.addChannelPointReward({ title, rewardId, tier, days });
         res.json({ ok: true });
+    });
+
+    // One-time invite to the leads who signed up via the "join the network" CTA.
+    router.post('/api/admin/join/invite', async (req, res) => {
+        try {
+            const leads = await stateRepo.getUninvitedJoinRequests(50);
+            if (!leads.length) return res.json({ ok: true, sent: 0, skipped: 0 });
+            const base = process.env.BASE_URL || 'https://friends.washodo.tv';
+            const results = await Promise.allSettled(leads.map((lead: { id: number; email: string }) => (async () => {
+                const ok = await sendEmail({ to: lead.email, subject: 'Your Washodo Friends account is ready', html: inviteEmailHtml(`${base}/signup`) });
+                if (ok) await stateRepo.markJoinRequestInvited(lead.id);
+                return { ok, email: lead.email };
+            })()));
+            const sent = results.filter((r) => r.status === 'fulfilled' && (r.value as { ok: boolean }).ok).length;
+            Logger.info('JOIN_INVITE', `Invited ${sent}/${leads.length} signup leads.`);
+            res.json({ ok: true, sent, skipped: leads.length - sent });
+        } catch (err: any) {
+            res.status(500).json({ error: `Invite run failed: ${err?.message || err}` });
+        }
     });
 
     router.post('/api/admin/users/:id/tier', async (req, res) => {

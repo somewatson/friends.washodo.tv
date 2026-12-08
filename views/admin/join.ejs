@@ -14,6 +14,11 @@
                 <p>The homepage &ldquo;build your own network&rdquo; sign-up: copy, the Mattermost channel emails land in, and the collected submissions.</p>
             </div>
 
+            <div style="margin:0 0 16px;">
+                <button class="btn-primary" data-action="post" data-url="/api/admin/join/invite" data-redirect="/warden/join" data-confirm="Email a signup invite to every collected lead that hasn't been invited yet?">Email signup invites</button>
+                <span style="font-size:0.85em; color:#6b7280; margin-left:10px;">One invite per lead; they create an account and pick a tier.</span>
+            </div>
+
             <div class="card">
                 <h3 style="margin:0 0 4px;">📧 Email sign-up form</h3>
                 <p style="color:#6b7280; margin:0 0 16px;">When enabled, the status page shows a second join card where visitors can leave their email. Each submission is saved below and delivered to Mattermost (incoming webhook or as the Washodo Ward bot) so you get pinged. Emails are stored in the local SQLite database and are never shared.</p>

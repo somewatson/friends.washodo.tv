@@ -184,6 +184,11 @@ export class PostRepository {
         return (rows || []).map((r) => this.row(r));
     }
 
+    getPost(postId: number): PostRow | undefined {
+        const row = this.requireDb().prepare('SELECT * FROM posts WHERE id = ?').get(postId) as any;
+        return row ? this.row(row) : undefined;
+    }
+
     getRecentPosts(limit = 100): PostRow[] {
         const rows = this.requireDb().prepare(`
             SELECT * FROM posts WHERE hidden = 0 ORDER BY id DESC LIMIT ?

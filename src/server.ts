@@ -141,6 +141,7 @@ function decorateFeedItem(item: FeedEvent, profilePic?: string): any {
         thumb: (item.type === 'twitch_live' || item.type === 'twitch_offline')
             ? twitchThumb(payload.thumbnail as string)
             : String(payload.thumbnail || ''),
+        pinned: Number((item as any).pinned) || 0,
     };
 }
 
@@ -733,6 +734,15 @@ export class ApiServer {
                     sameAs,
                 }).replace(/</g, '\\u003c');
 
+                // Signed-in follow state for the follow/unfollow button.
+                const detailViewer = (req as any).user;
+                let isFollowing = false;
+                if (detailViewer) {
+                    const detailRepo = (this.mainApp as any)?.userRepo;
+                    isFollowing = Boolean(detailRepo?.hasFollow?.(detailViewer.id, username));
+                }
+                const csrfDetail = ensureCsrfCookie(req, res);
+
                 res.render('streamer-detail', {
                     pageTitle: `${username} | Washodo Stream Status`,
                     description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
@@ -740,6 +750,8 @@ export class ApiServer {
                     ...this.umamiLocals(),
                     bodyAttrs: ' data-loaded="true" data-route="streamer-detail"',
                     jsonLdPerson,
+                    isFollowing,
+                    csrf: csrfDetail,
                     stats,
                     updatedNote,
                     username,
@@ -825,6 +837,27 @@ export class ApiServer {
                 } catch { /* non-critical */ }
 
                 const { stats, updatedNote } = await this.computeStats();
+
+                // Signed-in follow state for the grid chips (fol/status).
+                const viewer = (req as any).user;
+                const followedSet = new Set<string>();
+                const csrfStatus = ensureCsrfCookie(req, res);
+                const viewerRepo = (this.mainApp as any)?.userRepo;
+                if (viewer && viewerRepo?.getFollowsForUser) {
+                    try {
+                        for (const f of viewerRepo.getFollowsForUser(viewer.id)) followedSet.add(String(f.streamer).toLowerCase());
+                    } catch { /* best-effort */ }
+                }
+                const withFollow = (cards: any[]): any[] => (cards || []).map((c: any) => ({
+                    ...c,
+                    isFollowing: followedSet.has(String(c.username || '').toLowerCase()),
+                    canFollow: Boolean(viewer),
+                    csrf: csrfStatus,
+                }));
+                const membersCards = withFollow(await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks));
+                const friendsCards = withFollow(await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks));
+                const alwaysOnCards = withFollow(await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks));
+
                 res.render('status', {
                     title: 'Washodo Stream Status | Who\'s Live?',
                     description: 'Track the live status of your favorite Washodo community streamers in one place.',
@@ -835,9 +868,9 @@ export class ApiServer {
                     updatedNote,
                     latestDigest,
                     latestDigestQueued,
-                    members: await this.buildCardData(filteredMembers, liveList, userMap, countVisibleYoutube, countVisibleLinks),
-                    friends: await this.buildCardData(filteredFriends, liveList, userMap, countVisibleYoutube, countVisibleLinks),
-                    alwaysOn: await this.buildCardData(filteredAlwaysOn, liveList, userMap, countVisibleYoutube, countVisibleLinks),
+                    members: membersCards,
+                    friends: friendsCards,
+                    alwaysOn: alwaysOnCards,
                     join: publicJoinConfig(await loadJoinConfig(this.stateRepo)),
                 });
             } catch (error) {
@@ -916,10 +949,10 @@ export class ApiServer {
                     else groups.push({ label, items: [item] });
                 }
 
-                // Pinned admin posts always sit above the timeline.
+                // Pinned admin + member posts always sit above the timeline.
                 let pinnedItems: any[] = [];
                 if (feedRepo?.getFeed) {
-                    const pinned = await feedRepo.getFeed({ types: ['admin_post'], pinnedOnly: true, limit: 10 });
+                    const pinned = await feedRepo.getFeed({ types: ['admin_post', 'member_post'], pinnedOnly: true, limit: 10 });
                     pinnedItems = pinned.items.map((raw: any) => decorateFeedItem(raw, profilePic(raw.actor)));
                 }
 

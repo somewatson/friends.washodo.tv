@@ -3333,6 +3333,74 @@ a.feed-actor-clear:hover {
     color: var(--color-on-surface-variant);
 }
 
+/* Follow toggles (status grid chips + streamer detail) */
+
+.streamer-card-wrap {
+    position: relative;
+}
+
+.streamer-follow-chip {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 55%);
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.streamer-follow-chip:hover {
+    background: rgb(182 0 118 / 85%);
+}
+
+.streamer-follow-chip.following {
+    background: rgb(22 163 74 / 80%);
+}
+
+.detail-follow-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 8px 16px;
+    border-radius: 100px;
+    border: 1px solid var(--color-outline-variant);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    font-weight: 600;
+    font-size: var(--fs-label-md);
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.detail-follow-toggle.following {
+    border-color: rgb(22 163 74 / 60%);
+    color: #15803d;
+}
+
+/* Member-post pin control on /feed */
+
+.feed-card-foot {
+    display: flex;
+    justify-content: flex-end;
+    padding: 8px 14px;
+    border-top: 1px solid var(--color-outline-variant);
+}
+
+.feed-pin-btn.pinned {
+    color: var(--color-secondary);
+    border-color: var(--color-secondary);
+}
+
 .badge-verified,
 .badge-unverified {
     display: inline-block;

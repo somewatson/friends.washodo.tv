@@ -33,3 +33,8 @@ export function rateLimitAllow(key: string, max: number, windowMs: number, now: 
     }
     return true;
 }
+
+/** Test hook: forget every limiter bucket (used by suites that sign up a lot). */
+export function resetRateLimits(): void {
+    buckets.clear();
+}

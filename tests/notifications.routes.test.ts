@@ -189,4 +189,23 @@ describe('notification routes (integration)', () => {
         expect(push.sent.length).toBe(1);
         expect(push.sent[0].title).toContain('Test notification');
     });
+
+    it('toggles a follow from anywhere on the site', async () => {
+        const agent = await signedInAgent();
+        const csrf = csrfFrom((await agent.get('/account')).text);
+        const uid = repo.getUserByEmail('carol@example.com')!.id;
+
+        const on = await agent.post('/api/account/follows/toggle').type('form').send({ _csrf: csrf, streamer: 'alice' });
+        expect(on.status).toBe(200);
+        expect(on.body).toMatchObject({ ok: true, following: true });
+        expect(repo.hasFollow(uid, 'alice')).toBe(true);
+
+        // Unknown streamers are refused.
+        const bad = await agent.post('/api/account/follows/toggle').type('form').send({ _csrf: csrf, streamer: 'not-tracked' });
+        expect(bad.status).toBe(400);
+
+        const off = await agent.post('/api/account/follows/toggle').type('form').send({ _csrf: csrf, streamer: 'alice' });
+        expect(off.body.following).toBe(false);
+        expect(repo.hasFollow(uid, 'alice')).toBe(false);
+    });
 });

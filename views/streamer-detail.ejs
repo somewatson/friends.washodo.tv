@@ -36,6 +36,11 @@
                 <% if (tagline) { %><div class="detail-tagline"><%= tagline %></div><% } %>
                 <div class="detail-actions">
                     <a href="<%= twitchUrl %>" target="_blank" class="detail-follow-button"><%- include('partials/twitch-icon', { size: 18, color: '#fff' }) %> Follow on Twitch</a>
+                    <% if (typeof currentUser !== 'undefined' && currentUser) { %>
+                        <button type="button" class="detail-follow-toggle <%= isFollowing ? 'following' : '' %>" data-follow-btn data-streamer="<%= username %>" data-csrf="<%= csrf %>" role="switch" aria-checked="<%= isFollowing ? 'true' : 'false' %>"><%= isFollowing ? '✓ Following' : '+ Follow' %></button>
+                    <% } else { %>
+                        <a class="detail-follow-toggle" href="/login?next=<%= encodeURIComponent('/streamer/' + username) %>">Sign in to follow</a>
+                    <% } %>
                 </div>
             </div>
 
@@ -124,5 +129,6 @@
     </main>
 
     <%- include('partials/footer') %>
+    <script src="/js/follow.js" defer></script>
 </body>
 </html>

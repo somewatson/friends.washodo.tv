@@ -253,6 +253,8 @@ export class StreamerStateRepository {
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             )
         `);
+        // Migration: when the lead was offered an account invite (admin tool).
+        try { this.db.exec('ALTER TABLE join_requests ADD COLUMN invited_at TEXT'); } catch { /* column already exists */ }
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS reach_metrics (
@@ -893,6 +895,21 @@ export class StreamerStateRepository {
         if (!this.db) return [];
         const rows = this.db.prepare('SELECT id, email, source, created_at FROM join_requests ORDER BY id DESC LIMIT ?').all(limit);
         return rows as unknown as Array<{ id: number, email: string, source: string, created_at: string }>;
+    }
+
+    /** Leads that haven't been offered an account invite yet (oldest first). */
+    async getUninvitedJoinRequests(limit = 50): Promise<Array<{ id: number, email: string, source: string, created_at: string }>> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(
+            `SELECT id, email, source, created_at FROM join_requests
+             WHERE invited_at IS NULL ORDER BY id ASC LIMIT ?`
+        ).all(Math.min(200, Math.max(1, limit)));
+        return rows as unknown as Array<{ id: number, email: string, source: string, created_at: string }>;
+    }
+
+    async markJoinRequestInvited(id: number) {
+        if (!this.db) return;
+        this.db.prepare('UPDATE join_requests SET invited_at = ? WHERE id = ?').run(new Date().toISOString(), id);
     }
     
     async clearNotificationsForStreamer(username: string) {

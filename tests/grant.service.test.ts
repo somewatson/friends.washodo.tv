@@ -96,6 +96,20 @@ describe('pending claims', () => {
     });
 });
 
+describe('grant ledger + revoke', () => {
+    it('lists grants and revoking one recomputes the effective tier', async () => {
+        const user = await makeUser('ledger@example.com');
+        await service.applyGrant({ userId: user.id, source: 'ko-fi', sourceRef: 'ko-fi:sub:ledger', tier: 'supporter', days: 30 });
+        const rows = grantRepo.listGrantsWithUsers(10);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].email).toBe('ledger@example.com');
+        expect(rows[0].tier).toBe('supporter');
+
+        expect(await service.revokeGrant(rows[0].id)).toMatchObject({ ok: true });
+        expect(userRepo.getPublicUserById(user.id)!.tier).toBe('free');
+    });
+});
+
 describe('Ko-fi webhooks', () => {
     it('grants a matching subscription and extends on renewal', async () => {
         const user = await makeUser('ko@example.com');

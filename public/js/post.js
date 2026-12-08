@@ -68,4 +68,31 @@
             showStatusErr('Could not reach the server. Try again in a moment.');
         });
     });
+
+    // Pin/unpin the author's own posts (VIP perk — the server enforces it).
+    document.querySelectorAll('.feed-pin-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var postId = btn.getAttribute('data-post-id');
+            var pinned = btn.getAttribute('data-pinned') === '1';
+            var token = btn.getAttribute('data-csrf') || csrf;
+            if (!postId) return;
+            btn.disabled = true;
+            fetch('/api/posts/' + encodeURIComponent(postId) + '/pin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                body: JSON.stringify({ pin: pinned ? 0 : 1 })
+            }).then(function (r) { return r.json(); }).then(function (data) {
+                if (data.ok) {
+                    showStatusOk(data.pinned ? 'Pinned to the top of the feed.' : 'Unpinned.');
+                    window.setTimeout(function () { window.location.reload(); }, 700);
+                } else {
+                    btn.disabled = false;
+                    showStatusErr(data.error || 'Could not update the pin.');
+                }
+            }).catch(function () {
+                btn.disabled = false;
+                showStatusErr('Could not reach the server.');
+            });
+        });
+    });
 })();

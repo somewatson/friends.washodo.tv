@@ -141,6 +141,30 @@
                     </div>
                 </div>
             </div>
+
+            <% if (typeof recentGrants !== 'undefined' && recentGrants && recentGrants.length) { %>
+            <div class="card">
+                <h3 style="margin:0 0 8px;">📜 Recent grants</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Every tier grant (Ko-fi, channel points, manual, Stripe). Revoking expires it and recomputes the account's effective tier.</p>
+                <div style="overflow-x:auto;">
+                    <table class="wu-table">
+                        <thead><tr><th>Account</th><th>Source</th><th>Tier</th><th>Granted</th><th>Expires</th><th></th></tr></thead>
+                        <tbody>
+                            <% recentGrants.forEach(function (g) { %>
+                                <tr>
+                                    <td><%= g.displayName || g.email || ('user ' + g.user_id) %></td>
+                                    <td><%= g.source %></td>
+                                    <td><%= g.tier %></td>
+                                    <td><%= new Date(g.granted_at).toLocaleString() %></td>
+                                    <td><%= g.expires_at ? new Date(g.expires_at).toLocaleDateString() : 'indefinite' %></td>
+                                    <td><button class="btn-danger grant-revoke" data-id="<%= g.id %>" data-who="<%= g.displayName || g.email || g.user_id %>" style="padding:6px 12px; font-size:0.8rem;">Revoke</button></td>
+                                </tr>
+                            <% }); %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <% } %>
         </div>
     </div>
 
@@ -225,6 +249,17 @@
                     postJson(end, body).then(function (data) {
                         if (data.ok) { showStatus('Reward mapping added.', true); window.setTimeout(function () { window.location.reload(); }, 700); }
                         else showStatus(data.error || 'Could not add that mapping.', false);
+                    }).catch(function () { showStatus('Could not reach the server.', false); });
+                });
+            });
+            document.querySelectorAll('.grant-revoke').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var id = btn.getAttribute('data-id');
+                    var who = btn.getAttribute('data-who');
+                    if (!id || !window.confirm('Revoke this grant for ' + who + '? Their effective tier is recomputed right away.')) return;
+                    postJson('/api/admin/grants/' + id + '/revoke', {}).then(function (data) {
+                        if (data.ok) { showStatus('Grant revoked.', true); window.setTimeout(function () { window.location.reload(); }, 700); }
+                        else showStatus(data.error || 'Could not revoke that grant.', false);
                     }).catch(function () { showStatus('Could not reach the server.', false); });
                 });
             });

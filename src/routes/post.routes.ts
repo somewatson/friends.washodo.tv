@@ -57,5 +57,20 @@ export function createPostRouter(deps: { userRepo: UserRepository; postRepo: Pos
         }
     });
 
+    router.post('/api/posts/:id/pin', requireUserApi, async (req: Request, res: Response) => {
+        const user = (req as any).user;
+        const postId = Number(req.params.id);
+        const pin = Number((req.body || {}).pin) === 1;
+        const service = deps.postService || new PostService(postRepo);
+        try {
+            const row = userRepo.getUserById(user.id);
+            if (!row) throw new PostError('Account not found.');
+            await service.setPostPinned({ id: user.id, displayName: row.display_name || user.displayName, tier: row.tier }, postId, pin);
+            res.json({ ok: true, pinned: pin });
+        } catch (err) {
+            res.status(err instanceof PostError ? 400 : 500).json({ error: err instanceof PostError ? err.message : 'Could not update the pin.' });
+        }
+    });
+
     return router;
 }

@@ -135,6 +135,18 @@ export function createAccountRouter(deps: {
         res.json({ ok: true });
     });
 
+    router.post('/api/account/follows/toggle', requireUserApi, async (req: Request, res: Response) => {
+        const streamer = String(req.body?.streamer || '').trim();
+        const low = streamer.toLowerCase();
+        if (!low || !(await trackedSet()).has(low)) {
+            return res.status(400).json({ error: 'That streamer is not on the network yet.' });
+        }
+        const following = userRepo.hasFollow((req as any).user.id, low);
+        if (following) userRepo.removeFollow((req as any).user.id, low);
+        else userRepo.addFollow((req as any).user.id, low, {});
+        res.json({ ok: true, following: !following, streamer: low });
+    });
+
     router.post('/api/account/follows/:username/settings', requireUserApi, async (req: Request, res: Response) => {
         const streamer = String(req.params.username || '').toLowerCase();
         const body = (req.body || {}) as { notifyTwitch?: string | number; notifyYoutube?: string | number };

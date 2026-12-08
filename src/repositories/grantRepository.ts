@@ -183,6 +183,36 @@ export class GrantRepository {
         return Number(res.changes) > 0;
     }
 
+    getGrantById(id: number): TierGrantRow | undefined {
+        const row = this.requireDb().prepare('SELECT * FROM tier_grants WHERE id = ?').get(id) as any;
+        return row ? this.grantRow(row) : undefined;
+    }
+
+    /** Warden ledger: recent grants joined with the account (for the users page). */
+    listGrantsWithUsers(limit = 50): Array<{
+        id: number; user_id: number; email: string; displayName: string;
+        source: string; tier: string; granted_at: string; expires_at: string | null;
+    }> {
+        const rows = this.requireDb().prepare(`
+            SELECT g.id, g.user_id, g.source, g.tier, g.granted_at, g.expires_at,
+                   COALESCE(u.email, '') AS email, COALESCE(u.display_name, '') AS display_name
+            FROM tier_grants g
+            LEFT JOIN users u ON u.id = g.user_id
+            ORDER BY g.id DESC
+            LIMIT ?
+        `).all(Math.min(500, Math.max(1, limit))) as any[];
+        return (rows || []).map((r) => ({
+            id: Number(r.id),
+            user_id: Number(r.user_id),
+            email: String(r.email || ''),
+            displayName: String(r.display_name || ''),
+            source: String(r.source),
+            tier: String(r.tier),
+            granted_at: String(r.granted_at),
+            expires_at: r.expires_at ? String(r.expires_at) : null,
+        }));
+    }
+
     /** Expire every non-expired grant with a source_ref (e.g. a cancelled Stripe subscription). */
     expireGrantByRef(source: string, sourceRef: string): number {
         const res = this.requireDb().prepare('UPDATE tier_grants SET expires_at = ? WHERE source = ? AND source_ref = ? AND (expires_at IS NULL OR expires_at > ?)')

@@ -60,14 +60,17 @@ export async function sendEmail(input: MailInput): Promise<boolean> {
     }
 }
 
-/** Small washodo-themed transactional templates. */
+/** Welcome + verification: one warm mail for a brand-new member. */
 export function verificationEmailHtml(displayName: string, url: string): string {
     return `
     <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:520px;margin:0 auto;">
-      <h2 style="color:#a970ff;margin:0 0 12px;">Verify your email</h2>
-      <p>Hi ${escapeHtml(displayName)}, confirm this address to finish creating your Washodo account:</p>
+      <h2 style="color:#a970ff;margin:0 0 12px;">Welcome to Washodo Friends 👋</h2>
+      <p>Hi ${escapeHtml(displayName)}, glad you're here. One quick step — confirm this address so alerts can reach you:</p>
       <p style="margin:24px 0;"><a href="${escapeHtml(url)}" style="background:#a970ff;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;">Verify my email</a></p>
-      <p style="color:#888;font-size:13px;">Or paste this link: ${escapeHtml(url)}<br>This link expires in 24 hours.</p>
+      <p style="color:#888;font-size:13px;">Or paste this link: ${escapeHtml(url)}<br>It expires in 24 hours.</p>
+      <p style="border-top:1px solid #333;margin-top:22px;padding-top:14px;font-size:13px;color:#bbb;">
+        Next up: <b>follow a streamer</b> and turn on browser push from your account page — you'll get a ping the moment they go live. Supporters get featured posts on the feed.
+      </p>
     </div>`;
 }
 
@@ -102,6 +105,17 @@ export function testEmailHtml(displayName: string): string {
       <h2 style="color:#a970ff;margin:0 0 12px;">Test notification ✅</h2>
       <p>Hi ${escapeHtml(displayName || 'friend')}, this is a test email from Washodo Friends. Email alerts are working.</p>
       <p style="color:#888;font-size:12px;">You'll get one like this when a streamer you follow goes live.</p>
+    </div>`;
+}
+
+/** Invite a one-time website lead to create an account (claim their interest). */
+export function inviteEmailHtml(signupUrl: string): string {
+    return `
+    <div style="background:#121212;color:#e0e0e0;font-family:Inter,Arial,sans-serif;padding:32px;border-radius:12px;max-width:520px;margin:0 auto;">
+      <h2 style="color:#38bdf8;margin:0 0 12px;">Come say hi 👋</h2>
+      <p>You signed up to be part of the Washodo Friends network — your account is ready:</p>
+      <p style="margin:24px 0;"><a href="${escapeHtml(signupUrl)}" style="background:#38bdf8;color:#0b1220;text-decoration:none;padding:12px 20px;border-radius:8px;">Create my account</a></p>
+      <p style="color:#888;font-size:13px;">Free to join: follow streamers, get live alerts in your browser or inbox, and post once you pick a supporter tier.</p>
     </div>`;
 }
 

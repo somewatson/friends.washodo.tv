@@ -87,12 +87,14 @@
         </section>
         <% } %>
 
+        <% const eventCardLocals = (typeof currentUser !== 'undefined' && currentUser) ? { currentUser, csrf: typeof csrf !== 'undefined' ? csrf : '' } : {}; %>
+
         <% if (pinnedItems && pinnedItems.length) { %>
         <section class="feed-pinned" aria-labelledby="feed-pinned-title">
             <h2 class="feed-section-title" id="feed-pinned-title">📌 Pinned</h2>
             <div class="feed-day-items">
                 <% pinnedItems.forEach(function (item) { %>
-                    <%- include('partials/event-card', { item }) %>
+                    <%- include('partials/event-card', Object.assign({ item }, eventCardLocals)) %>
                 <% }) %>
             </div>
         </section>
@@ -124,7 +126,7 @@
                         <div class="feed-day-label"><%= group.label %></div>
                         <div class="feed-day-items">
                             <% group.items.forEach(function (item) { %>
-                                <%- include('partials/event-card', { item }) %>
+                                <%- include('partials/event-card', Object.assign({ item }, eventCardLocals)) %>
                             <% }) %>
                         </div>
                     </div>

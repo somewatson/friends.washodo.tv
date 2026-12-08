@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { UserRepository } from '../src/repositories/userRepository';
 import { PostRepository } from '../src/repositories/postRepository';
 import { FeedRepository } from '../src/feedRepository';
+import { resetRateLimits } from '../src/utils/rateLimit';
 import { AuthService } from '../src/services/auth.service';
 import { PostService } from '../src/services/post.service';
 import { sessionMiddleware } from '../src/services/auth.middleware';
@@ -51,6 +52,7 @@ beforeEach(async () => {
     cleaner.exec('DELETE FROM user_sessions');
     cleaner.exec('DELETE FROM users');
     cleaner.close();
+    resetRateLimits();
 });
 
 function buildApp() {
@@ -143,6 +145,39 @@ describe('posts routes (integration)', () => {
 
         const noCsrf = await agent.post('/api/posts').type('form').send({ text: 'no token' });
         expect(noCsrf.status).toBe(403);
+    });
+
+    it('lets VIPs pin their own live post (and only VIPs)', async () => {
+        // Supporter (not pin-eligible) → pin refused.
+        const supporter = await signup(request.agent(buildApp()), 'pin-supporter@example.com');
+        const supporterUser = userRepo.getUserByEmail('pin-supporter@example.com')!;
+        userRepo.updateUser(supporterUser.id, { tier: 'supporter' });
+        let csrf = csrfFrom((await supporter.get('/account')).text);
+        const supporterPost = await supporter.post('/api/posts').type('form').send({ _csrf: csrf, text: 'I wish I could pin this' });
+        const denied = await supporter.post(`/api/posts/${supporterPost.body.post.id}/pin`).type('form').send({ _csrf: csrf, pin: 1 });
+        expect(denied.status).toBe(400);
+        expect(denied.body.error).toMatch(/VIP/i);
+
+        // VIP → pin works and the event is pinned; repinning keeps one pin.
+        const vip = await signup(request.agent(buildApp()), 'pin-vip@example.com');
+        const vipUser = userRepo.getUserByEmail('pin-vip@example.com')!;
+        userRepo.updateUser(vipUser.id, { tier: 'vip' });
+        csrf = csrfFrom((await vip.get('/account')).text);
+        const one = await vip.post('/api/posts').type('form').send({ _csrf: csrf, text: 'Pinned one' });
+        const two = await vip.post('/api/posts').type('form').send({ _csrf: csrf, text: 'Pinned two' });
+        const pin1 = await vip.post(`/api/posts/${one.body.post.id}/pin`).type('form').send({ _csrf: csrf, pin: 1 });
+        expect(pin1.status).toBe(200);
+        const pin2 = await vip.post(`/api/posts/${two.body.post.id}/pin`).type('form').send({ _csrf: csrf, pin: 1 });
+        expect(pin2.status).toBe(200);
+
+        const pinned = await feedRepo.getFeed({ types: ['member_post'], pinnedOnly: true });
+        expect(pinned.items).toHaveLength(1);
+        expect((pinned.items[0].payload as any).post_id).toBe(two.body.post.id);
+
+        // Unpin clears it.
+        const unpin = await vip.post(`/api/posts/${two.body.post.id}/pin`).type('form').send({ _csrf: csrf, pin: 0 });
+        expect(unpin.status).toBe(200);
+        expect((await feedRepo.getFeed({ types: ['member_post'], pinnedOnly: true })).items).toHaveLength(0);
     });
 
     it('exposes the admin user listing with post counts', async () => {
