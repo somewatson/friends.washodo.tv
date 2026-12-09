@@ -438,7 +438,11 @@ export class ApiServer {
         // Machine surfaces (sitemap/robots/llms) — keep server.ts under the size cap.
         this.app.use(createMachineRouter({ stateRepo: this.stateRepo }));
         if (authService) {
-            this.app.use(createAuthRouter({ auth: authService }));
+            this.app.use(createAuthRouter({
+                auth: authService,
+                // Ping the join-CTA Mattermost channel for new account signups.
+                onSignup: (user) => { this.joinService.postSignup(user.displayName, user.email).catch(() => { /* non-critical */ }); },
+            }));
             this.app.use(createOAuthRouter({ auth: authService }));
             if (userRepo) {
                 this.app.use(createAccountRouter({

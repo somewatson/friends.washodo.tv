@@ -29,7 +29,7 @@ afterAll(() => {
     try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
 });
 
-function buildApp() {
+function buildApp(onSignup?: (user: { displayName: string; email: string }) => void) {
     const auth = new AuthService(repo);
     const app = express();
     app.set('views', path.join(__dirname, '../views'));
@@ -38,7 +38,7 @@ function buildApp() {
     app.use(express.urlencoded({ extended: true }));
     app.use(express.json());
     app.use(sessionMiddleware(auth));
-    app.use(createAuthRouter({ auth }));
+    app.use(createAuthRouter({ auth, onSignup }));
     app.use(createAccountRouter({
         auth,
         userRepo: repo,
@@ -122,5 +122,20 @@ describe('auth routes (integration)', () => {
         const bounced = await request(app).get('/account');
         expect(bounced.status).toBe(302);
         expect(String(bounced.headers.location || '')).toContain('/login?next=%2Faccount');
+    });
+
+    it('notifies the crew channel when a new account signs up', async () => {
+        const onSignup = jest.fn();
+        const agent = request.agent(buildApp(onSignup));
+        const signupPage = await agent.get('/signup');
+        const csrf = csrfFromHtml(signupPage.text);
+        await agent.post('/api/auth/signup').type('form').send({
+            _csrf: csrf,
+            email: 'crew-notice@example.com',
+            password: 'long-enough-password',
+            displayName: 'Crew Friend',
+        });
+        expect(onSignup).toHaveBeenCalledTimes(1);
+        expect(onSignup).toHaveBeenCalledWith(expect.objectContaining({ email: 'crew-notice@example.com', displayName: 'Crew Friend' }));
     });
 });

@@ -19,8 +19,8 @@ function safeNext(raw: unknown): string {
  * forms (works without JS, like the warden login). All POSTs are CSRF-guarded;
  * abuse is bounded by the in-memory limiter.
  */
-export function createAuthRouter(deps: { auth: AuthService }): Router {
-    const { auth } = deps;
+export function createAuthRouter(deps: { auth: AuthService; onSignup?: (user: { displayName: string; email: string }) => void }): Router {
+    const { auth, onSignup } = deps;
     const router = Router();
 
     const env = () => process.env.APP_ENV || 'development';
@@ -107,6 +107,13 @@ export function createAuthRouter(deps: { auth: AuthService }): Router {
             const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : '';
             const session = await auth.login({ email: user.email, password: String(req.body?.password || ''), userAgent: ua });
             setSessionCookie(res, session.token, ttlDays());
+            // Crew ping (Mattermost, same channel as the homepage join form) —
+            // fire-and-forget; a down target must never fail the signup.
+            if (onSignup) {
+                void Promise.resolve(onSignup(user)).catch((err: any) => {
+                    Logger.warn('AUTH', `Signup notification failed | Context: ${err?.message || err}`);
+                });
+            }
             res.redirect('/verify-email?sent=1');
         } catch (err) {
             res.redirect(`/signup?error=${encodeURIComponent(err instanceof AuthError ? err.message : 'Signup failed. Please try again.')}`);

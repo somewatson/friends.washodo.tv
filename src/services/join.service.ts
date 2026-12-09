@@ -93,6 +93,36 @@ export class JoinService {
 
         return { ok: true, message: cfg.success };
     }
+
+    /**
+     * Ping the same join-CTA Mattermost channel when a brand-new account signs
+     * up on the platform. Same delivery method (webhook or bot) + config gate
+     * as the homepage join form; fire-and-forget — a slow/down Mattermost must
+     * never fail or slow the signup.
+     */
+    async postSignup(displayName: string, email: string): Promise<void> {
+        try {
+            const cfg = await loadJoinConfig(this.stateRepo);
+            if (!cfg.enabled) return;
+            const envPrefix = getEnvPrefix();
+            await postJoinMessage(this.stateRepo, {
+                mode: cfg.mode,
+                webhook: cfg.webhook,
+                channel: cfg.botChannel,
+                server: cfg.botServer,
+                mention: cfg.mention,
+                text: `${envPrefix}New account signup`,
+                attachments: [{
+                    color: '#a970ff',
+                    title: '🎉 New account signup',
+                    fallback: `New account signup — ${displayName || 'New friend'} (${email})`,
+                    text: `**Name:** ${displayName || '—'}\n**Email:** ${email}`,
+                }],
+            });
+        } catch (err: any) {
+            Logger.error('JoinService', `Failed to post signup to Mattermost: ${err.message}`);
+        }
+    }
 }
 
 /**
