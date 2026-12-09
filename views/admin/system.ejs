@@ -95,11 +95,16 @@
                         <% } %>
                     </div>
                 <% } %>
-            </div>
-        </div>
-    </div>
 
-    <%- include('partials/footer') %>
+                <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border-color, #e4e2dd);">
+                    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                        <input id="emailTestTo" type="email" placeholder="recipient@example.com" style="flex:1 1 220px; padding:9px 10px; border:1px solid var(--border-color, #c4c7c7); border-radius:8px; background:var(--surface-subtle, #fff); color:var(--text-color, #1b1c19);">
+                        <button class="btn-primary" id="emailTestBtn" type="button">Send test email</button>
+                        <button class="btn-primary" id="stripeTestBtn" type="button">Test Stripe setup</button>
+                    </div>
+                    <div id="setupTestResult" style="margin-top:10px; white-space:pre-wrap; font-size:0.9em; color:#374151;"></div>
+                </div>
+            </div>
 
             <div class="card">
                 <h3 style="margin:0 0 8px;">Restore state</h3>
@@ -111,5 +116,43 @@
             </div>
         </div>
     </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const result = document.getElementById('setupTestResult');
+            const show = (label, lines) => {
+                result.textContent = label + '\n' + lines.join('\n');
+            };
+            const emailBtn = document.getElementById('emailTestBtn');
+            if (emailBtn) {
+                emailBtn.addEventListener('click', async () => {
+                    const to = document.getElementById('emailTestTo').value.trim();
+                    result.textContent = 'Sending…';
+                    try {
+                        const res = await fetch('/api/admin/email/test', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ to }),
+                        });
+                        const data = await res.json();
+                        if (data.mode === 'dev-transport') show('TEST EMAIL (dev transport):', ['SMTP isn\'t configured — nothing was sent. The probe (and any verification links) go to the app log instead.', 'To send real email, set SMTP_HOST/… in .env and restart.']);
+                        else show('TEST EMAIL (' + (data.ok ? '✅ ok' : '❌ failed') + '):', data.error ? [data.error] : ['The message was sent — check ' + to + '.']);
+                    } catch (err) { result.textContent = 'Could not reach the server.'; }
+                });
+            }
+            const stripeBtn = document.getElementById('stripeTestBtn');
+            if (stripeBtn) {
+                stripeBtn.addEventListener('click', async () => {
+                    result.textContent = 'Testing…';
+                    try {
+                        const res = await fetch('/api/admin/stripe/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                        const data = await res.json();
+                        const lines = (data.checks || []).map((c) => (c.ok ? '✅' : '❌') + ' ' + c.name + (c.detail ? ' — ' + c.detail : ''));
+                        show('STRIPE SELF-TEST: ' + (data.ok ? 'all good' : 'issues found'), lines);
+                    } catch (err) { result.textContent = 'Could not reach the server.'; }
+                });
+            }
+        });
+    </script>
 
     <%- include('partials/footer') %>

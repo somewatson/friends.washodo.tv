@@ -13,7 +13,7 @@ import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
-import { sendEmail, inviteEmailHtml } from '../services/email.service';
+import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service';
 import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
 import { loadLiveAlertsTuning, saveLiveAlertsTuning } from '../utils/liveAlerts';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
@@ -1182,6 +1182,21 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         } catch (err: any) {
             res.status(400).json({ error: `Delete failed: ${err?.message || err}` });
         }
+    });
+
+    // ---- email + billing setup testers -------------------------------------------------
+
+    router.post('/api/admin/email/test', async (req, res) => {
+        const to = String((req.body || {}).to || '').trim();
+        if (!to) return res.status(400).json({ error: 'Recipient email is required.' });
+        const result = await testEmail(to);
+        res.json({ ok: result.ok, mode: result.mode, error: result.error });
+    });
+
+    router.post('/api/admin/stripe/test', async (req, res) => {
+        const service = (mainApp as any)?.stripeService;
+        if (!service?.selfTest) return res.status(500).json({ error: 'Stripe is unavailable on this instance.' });
+        res.json(await service.selfTest());
     });
 
     router.post('/api/admin/discord/test/:guildId', async (req, res) => {

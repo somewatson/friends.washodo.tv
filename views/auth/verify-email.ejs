@@ -21,6 +21,11 @@
             <% } else { %>
                 <h1 class="auth-title">Check your email</h1>
                 <div class="auth-success" role="status">We emailed you a verification link. Tap it (or paste it into the address bar) to confirm your address.</div>
+                <% if (typeof emailConfigured !== 'undefined' && !emailConfigured) { %>
+                    <div class="auth-error" role="alert" style="margin-top:14px;">
+                        <b>Dev mode:</b> outbound email isn't configured yet (no <code>SMTP_HOST</code>), so nothing was actually sent — your verification link is written to the server log instead (Warden → Logs, or <code>logs/app.log</code>). Or set SMTP in <code>.env</code> and restart, then resend.
+                    </div>
+                <% } %>
                 <p class="auth-sub">Didn't get it? Check spam, or request a fresh link below.</p>
                 <p class="auth-actions"><button type="button" class="btn-primary btn-lg" id="resend-verify">Resend verification email</button></p>
             <% } %>

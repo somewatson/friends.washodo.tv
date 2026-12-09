@@ -82,4 +82,35 @@ export class StripeService implements StripeGateway {
         const event = this.stripe.webhooks.constructEvent(rawBody, signature, secret);
         return event as unknown as Record<string, any>;
     }
+
+    /**
+     * Self-test for the panel: confirms the secret is usable and the price ids
+     * resolve. Never exposes the secret itself.
+     */
+    async selfTest(): Promise<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail?: string }> }> {
+        const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
+        if (!this.stripe) {
+            return { ok: false, checks: [{ name: 'secret', ok: false, detail: 'STRIPE_SECRET_KEY not set' }] };
+        }
+        checks.push({ name: 'secret', ok: true, detail: 'STRIPE_SECRET_KEY set + client built' });
+        try {
+            await this.stripe.balance.retrieve();
+            checks.push({ name: 'api', ok: true, detail: 'balance endpoint reachable (credentials valid)' });
+        } catch (err: any) {
+            checks.push({ name: 'api', ok: false, detail: `API call failed: ${err?.message || err}` });
+        }
+        for (const [label, price] of [['supporter', process.env.STRIPE_PRICE_SUPPORTER || ''], ['vip', process.env.STRIPE_PRICE_VIP || '']] as const) {
+            if (!price) { checks.push({ name: `price:${label}`, ok: false, detail: `${label.toUpperCase()} price id not set` }); continue; }
+            try {
+                await this.stripe.prices.retrieve(price);
+                checks.push({ name: `price:${label}`, ok: true });
+            } catch (err: any) {
+                checks.push({ name: `price:${label}`, ok: false, detail: `could not load price: ${err?.message || err}` });
+            }
+        }
+        checks.push(process.env.STRIPE_WEBHOOK_SECRET
+            ? { name: 'webhook', ok: true }
+            : { name: 'webhook', ok: false, detail: "STRIPE_WEBHOOK_SECRET not set (subscription events won't be trusted)" });
+        return { ok: checks.every((c) => c.ok), checks };
+    }
 }

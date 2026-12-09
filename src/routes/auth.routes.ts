@@ -64,6 +64,7 @@ export function createAuthRouter(deps: { auth: AuthService }): Router {
 
     router.get('/verify-email', async (req: Request, res: Response) => {
         const token = String(req.query.token || '');
+        const emailConfigured = Boolean(process.env.SMTP_HOST);
         if (token) {
             try {
                 await auth.verifyEmail(token);
@@ -74,7 +75,7 @@ export function createAuthRouter(deps: { auth: AuthService }): Router {
                 }));
             }
         }
-        res.render('auth/verify-email', pageLocals(req, { sent: req.query.sent === '1' }));
+        res.render('auth/verify-email', pageLocals(req, { sent: req.query.sent === '1', emailConfigured }));
     });
 
     router.get('/reset-password', (req: Request, res: Response) => {

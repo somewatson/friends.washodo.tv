@@ -35,6 +35,27 @@ if (smtpConfigured) {
 
 export const emailEnabled = smtpConfigured;
 
+/**
+ * Worker for the panel's "test email" button: verifies the transport (SMTP
+ * auth) and sends a probe. In dev-transport mode the probe is logged instead —
+ * which is itself the honest test, and its link/body appears in the logs.
+ */
+export async function testEmail(to: string): Promise<{ ok: boolean; mode: 'smtp' | 'dev-transport'; error?: string }> {
+    if (!transporter) {
+        await sendEmail({ to: String(to || 'no-reply'), subject: 'Washodo — test email', html: '<p>Test email from the Warden panel — this was logged because SMTP isn\u2019t configured yet.</p>' });
+        return { ok: true, mode: 'dev-transport' };
+    }
+    try {
+        await transporter.verify();
+    } catch (err: any) {
+        return { ok: false, mode: 'smtp', error: `SMTP auth failed: ${err?.message || err}` };
+    }
+    const sent = await sendEmail({ to: String(to || ''), subject: 'Washodo — test email ✅', html: '<p>Outbound email from the Washodo Warden panel is working.</p>' });
+    return sent
+        ? { ok: true, mode: 'smtp' as const }
+        : { ok: false, mode: 'smtp' as const, error: 'sendEmail reported a failure (see the server log).' };
+}
+
 export async function sendEmail(input: MailInput): Promise<boolean> {
     const from = process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>';
     if (!transporter) {
