@@ -474,5 +474,27 @@ describe('EJS views render without error', () => {
         expect(html).toContain('FAQPage');
         // Channel points are intentionally NOT promoted on the pricing page.
         expect(html).not.toContain('channel points');
+        // With billing unconfigured, Stripe must not be offered anywhere.
+        expect(html).not.toContain('Stripe');
+        expect(html).toContain('By supporting us on');
+        expect(html).toContain('ko-fi.com/washodo');
+    });
+
+    it('pricing.ejs references Stripe only when billing is configured', async () => {
+        const html = await render('pricing.ejs', {
+            ...base,
+            bodyAttrs: ' data-loaded="true" data-route="pricing"',
+            activeNav: 'pricing',
+            csrf: 'tok',
+            billingEnabled: true,
+            pricingFaq: [{ q: 'Can I cancel anytime?', a: 'Yes. Stripe subscriptions are managed from the account page billing portal.' }],
+            jsonLdFaq: '',
+            tiers: [
+                { slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0, pin_eligible: 0 },
+                { slug: 'supporter', name: 'Supporter', price_cents: 500, daily_post_limit: 1, pin_eligible: 0 },
+                { slug: 'vip', name: 'VIP', price_cents: 1000, daily_post_limit: 5, pin_eligible: 1 },
+            ],
+        });
+        expect(html).toContain('Stripe');
     });
 });

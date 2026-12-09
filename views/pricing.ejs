@@ -65,18 +65,28 @@
             </div>
 
             <p class="pricing-note">
-                Paid today via your <b>Stripe</b> subscription, or by supporting us on
-                <a class="feed-mention" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">Ko-fi</a> —
-                the perks land automatically once a payment reaches us. Every paid tier is a one-month grant
-                that renews while you stay subscribed.
+                <% if (billingEnabled) { %>
+                    Paid today via your <b>Stripe</b> subscription, or by supporting us on
+                    <a class="feed-mention" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">Ko-fi</a> —
+                    the perks land automatically once a payment reaches us.
+                <% } else { %>
+                    By supporting us on
+                    <a class="feed-mention" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">Ko-fi</a> —
+                    the perks land automatically once a payment reaches us.
+                <% } %>
+                Every paid tier is a one-month grant that renews while you stay subscribed.
             </p>
 
             <div class="pricing-cta">
                 <% if (typeof currentUser !== 'undefined' && currentUser) { %>
                     <a class="btn-primary btn-lg" href="/account">Manage my plan</a>
-                    <% tiers.filter(function (t) { return t.slug !== 'free' && t.slug !== currentUser.tier; }).forEach(function (t) { %>
-                        <button type="button" class="btn-primary btn-lg btn-soft pricing-upgrade" data-tier="<%= t.slug %>" hidden>Upgrade to <%= t.name %></button>
-                    <% }); %>
+                    <% if (billingEnabled) { %>
+                        <% tiers.filter(function (t) { return t.slug !== 'free' && t.slug !== currentUser.tier; }).forEach(function (t) { %>
+                            <button type="button" class="btn-primary btn-lg btn-soft pricing-upgrade" data-tier="<%= t.slug %>" hidden>Upgrade to <%= t.name %></button>
+                        <% }); %>
+                    <% } else { %>
+                        <a class="btn-outline-primary btn-lg" href="https://ko-fi.com/washodo" target="_blank" rel="noopener">Support on Ko-fi</a>
+                    <% } %>
                 <% } else { %>
                     <a class="btn-primary btn-lg" href="/signup">Create a free account</a>
                     <a class="btn-outline-primary btn-lg" href="/login">Sign in</a>

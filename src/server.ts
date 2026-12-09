@@ -1186,7 +1186,7 @@ export class ApiServer {
                 { q: 'How do the "featured posts" work?', a: 'Your tier gives you that many featured posts per day (UTC). A featured post shows on the feed right away. Anything past the limit is queued and surfaces the next day in the "From the community" digest — nothing is lost.' },
                 { q: 'What happens if my subscription lapses?', a: 'You drop back to free: no new featured posts (your old ones stay up), and the daily digest email stops. Live alerts for streamers you follow keep working — those are free.' },
                 { q: 'I already pay on Ko-fi. Do I need to pay twice?', a: 'No. We match your Ko-fi payment to the account with the same email, so the perks appear by themselves. If it doesn\u2019t link up, tell the crew in the Discord and they\u2019ll sort it from the admin panel.' },
-                { q: 'Can I cancel anytime?', a: 'Yes. Stripe subscriptions are managed from the account page billing portal; Ko-fi cancellations are handled on Ko-fi\u2019s side.' },
+                { q: 'Can I cancel anytime?', a: billingEnabled ? 'Yes. Stripe subscriptions are managed from the account page billing portal; Ko-fi cancellations are handled on Ko-fi\u2019s side.' : 'Yes. Ko-fi cancellations are handled on Ko-fi\u2019s side.' },
                 { q: 'Do I get email and browser push on free?', a: 'Both, once your email is verified — you toggle each from the account page, and there\u2019s a test button to try it.' },
             ];
             const jsonLdFaq = JSON.stringify({
