@@ -24,6 +24,9 @@ import { GrantRepository } from './repositories/grantRepository';
 import { MemberDigestService } from './services/member.digest.service';
 import { GrantService } from './services/grant.service';
 import { StripeService } from './services/stripe.service';
+import { LiveBatchService } from './services/live.batch.service';
+import { loadLiveAlertsTuning, LIVE_ALERTS_DEFAULTS } from './utils/liveAlerts';
+import { resolveCooldownMinutes } from './utils/notification';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -243,7 +246,8 @@ class WashodoWardApp {
         stateRepo: StreamerStateRepository,
         feedRepo?: FeedRepository,
         streamStatsRepo?: StreamStatsRepository,
-        notificationDispatch?: NotificationDispatch
+        notificationDispatch?: NotificationDispatch,
+        liveBatch?: LiveBatchService
     ) {
         await Logger.info('STREAMER_CHECK', 'Starting streamer status check cycle...');
         Logger.info('STREAMER_CHECK', 'Checking streamers...');
@@ -251,6 +255,7 @@ class WashodoWardApp {
 
         const entities = await stateRepo.getStreamers();
         const uniqueStreamers = [...new Set(entities.map((e: any) => e.username))];
+        const tuning = await loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS);
 
         try {
             const liveStreams = await twitchClient.getStreamStatus(uniqueStreamers);
@@ -294,6 +299,20 @@ class WashodoWardApp {
                         title: String(streamData.title || ''),
                         url: `https://www.twitch.tv/${username}`,
                     })).catch((err: any) => Logger.warn('NOTIFY_USERS', `Twitch live fan-out failed for ${username} | Context: ${err?.message}`));
+
+                    // Platform announcements (Discord/Mattermost) go through the
+                    // collab batcher when enabled; per-user alerts above stay instant.
+                    if (liveBatch && tuning.batchingEnabled) {
+                        const batchEvent: import('./services/live.batch.service').BatchGoLive = {
+                            username,
+                            displayName: String(streamData.displayName || streamData.user_login || username),
+                            title: String(streamData.title || ''),
+                            thumbnailUrl: String(streamData.thumbnail_url || ''),
+                            category: entity.category,
+                        };
+                        if (streamData.user_id) batchEvent.broadcasterId = String(streamData.user_id);
+                        await Promise.resolve(liveBatch.enqueue(batchEvent)).catch((err: any) => Logger.warn('LIVE_BATCH', `Batch enqueue failed for ${username} | Context: ${err?.message}`));
+                    }
                 } else if (justWentOffline) {
                     Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
                     await stateManager.setLastNotificationTime(username, null);
@@ -343,20 +362,23 @@ class WashodoWardApp {
 
                 if (currentlyLive && entity.notify_enabled) {
                     const isRecurring = !!previouslyLive;
-                    
+                    const batchPending = Boolean(liveBatch && tuning.batchingEnabled && liveBatch.isPending(username));
+                    const cooldownMin = resolveCooldownMinutes(entity.category, isRecurring, tuning);
+
                     // Assemble announcements from DB
                     const announcements = await stateRepo.getAnnouncements();
                     const assembled = await AnnouncementAssembler.assemble(announcements, liveUsernames.length);
                     
                     const notifications = [];
-                    
-                    // For "Live" notifications, we check if ANY announcement is enabled for the platform
-                    // because the assembler already filters for is_active and date range.
-                    notifications.push(mattermostNotifier.notify(streamData, isRecurring, assembled.mattermost || '', 'TWITCH_LIVE', entity.category));
-                    
-                    // FIX: Call notify even if assembled.discord is empty. 
-                    // The notifier handles the primary "Live" embed, and uses the assembled text as additional info.
-                    notifications.push(discordNotifier.notify(streamData, isRecurring, assembled.discord || '', 'TWITCH_LIVE', entity.category));
+
+                    // While a streamer awaits its batch flush, suppress the
+                    // per-server live pings (the combined roundup is the ping).
+                    if (!batchPending) {
+                        notifications.push(mattermostNotifier.notify(streamData, isRecurring, assembled.mattermost || '', 'TWITCH_LIVE', entity.category, cooldownMin));
+                        notifications.push(discordNotifier.notify(streamData, isRecurring, assembled.discord || '', 'TWITCH_LIVE', entity.category, cooldownMin));
+                    } else if (process.env.DEBUG === 'true') {
+                        Logger.debug('LIVE_BATCH', `${username} pending in the live batch — deferring per-server ping.`);
+                    }
                     
                     if (assembled.twitch) {
                         notifications.push(twitchChatClient.sendMessage(username, assembled.twitch));
@@ -473,7 +495,50 @@ class WashodoWardApp {
             const stateManager = new StateManager();
             await stateManager.load();
 
-            const receiver = new InteractiveReceiver(twitchClient, stateRepo);
+            // Collab-aware live-alert batching (window, crew check, shared-chat
+            // detection). Wired to the Mattermost receiver so crew replies work.
+            const liveBatch = new LiveBatchService({
+                getTuning: () => loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS),
+                getSharedChatSessions: (ids) => twitchClient.getSharedChatSessions(ids),
+                askCrew: async (text) => {
+                    const t = await loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS);
+                    const channel = t.crewChannel || (await mattermostNotifier.getFirstActiveChannelId?.().catch(() => null) || '');
+                    if (!channel) return false;
+                    return mattermostNotifier.postToChannel(channel, text).catch(() => false);
+                },
+                onFlush: async (batch, reason) => {
+                    const list = batch.map((ev) => ({
+                        user_name: ev.displayName,
+                        user_login: ev.username,
+                        title: ev.title,
+                        thumbnail_url: ev.thumbnailUrl || '',
+                        url: `https://twitch.tv/${ev.username}`,
+                        category: ev.category || null,
+                    }));
+                    try {
+                        if (list.length === 1) {
+                            const solo = list[0];
+                            if (solo) {
+                                await Promise.allSettled([
+                                    mattermostNotifier.notify(solo, false, '', 'TWITCH_LIVE', solo.category || null, 0),
+                                    discordNotifier.notify(solo, false, '', 'TWITCH_LIVE', solo.category || null, 0),
+                                ]);
+                            }
+                        } else {
+                            await Promise.allSettled([
+                                mattermostNotifier.liveBatch(list),
+                                discordNotifier.liveBatch(list),
+                            ]);
+                        }
+                        Logger.info('LIVE_BATCH', `Flushed batch (${list.length}, reason=${reason}).`);
+                    } catch (err: any) {
+                        Logger.error('LIVE_BATCH', `Flush dispatch failed | Context: ${err?.message || err}`, err);
+                    }
+                },
+            });
+            (this as any).liveBatch = liveBatch;
+
+            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch);
 
             // Start the API Server for the website and integrate the receiver's routes
             const apiServer = new ApiServer(stateRepo, receiver, this);
@@ -481,7 +546,7 @@ class WashodoWardApp {
 
             // Set up the cron job with the initialized services
             const intervalStr = process.env.CHECK_INTERVAL || '*/5 * * * *';
-            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch));
+            cron.schedule(intervalStr, () => this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch, liveBatch));
             
             // Schedule YouTube check (env-configurable interval, default every 30 min)
             const ytCheckInterval = process.env.YOUTUBE_CHECK_INTERVAL || '*/30 * * * *';
@@ -524,7 +589,7 @@ class WashodoWardApp {
             });
             grantService.processChannelPointRedemptions().catch(() => { /* never throws */ });
 
-            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch);
+            await this.runCheck(twitchClient, mattermostNotifier, discordNotifier, twitchChatClient, stateManager, stateRepo, feedRepo, streamStatsRepo, notificationDispatch, liveBatch);
             
             // Initial YouTube check on startup
             await ytNotificationService.checkAllChannels();

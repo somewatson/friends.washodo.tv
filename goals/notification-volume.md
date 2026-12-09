@@ -1,0 +1,86 @@
+# Notification volume — batching, collab check, tuning
+
+Status: **Implementation (this turn).**
+Locks: 2026-12-09. Goal: cut go-live/recurring notification spam without hiding
+real alerts.
+
+## Problem
+
+Every go-live pings every Discord server + Mattermost target instantly;
+recurring "STILL LIVE" reminders (default 3h) pile up across servers/streamers;
+collab streams (the norm here) multiply pings. Both tuning env vars were:
+`RECURRING_NOTIFICATION_MINUTES=180`, `ALWAYS_ON_NOTIFY_MINUTES=1440`.
+
+## Decisions (locked)
+
+**Batch go-lives** (2+ in a **15-min window**) → **one combined roundup** per
+platform (each Discord server + Mattermost): names/links, single message.
+
+- **Solo** go-live flushes after a **~3-min grace** (never held 15 min).
+- The batch **is** the "now LIVE" ping: record each streamer (idempotent — no
+  double-pings; reminder clocks start at flush).
+- Per-user push/email stay **instant + deduped** (not batched).
+- Twitch-chat pings stay per-streamer (they post into each streamer's own
+  room — not combinable); unchanged.
+
+**Crew check (Mattermost, interactive):** when a batch forms, ask ONCE in the
+**dedicated crew channel** (a Mattermost chat id set in the admin panel;
+**fallback = first active Mattermost notify target**):
+
+- Shared chat detected among batch members (Twitch `/helix/shared_chat/session`,
+  cached, reused from the /chat feature):
+  `🎬 Looks like a shared-chat collab — I can see {members} linked up. More joining? Reply @bot yes/no.`
+- Otherwise: `🎬 {n} streamers just went live ({names}). More coming? Reply @bot yes/no.`
+- **yes / yeah / more** (replies mentioning the bot with an **active pending
+  check**) → **+15 min** per reply, window capped at **60 min** from the first
+  go-live; **no / that's all / done** → **flush now**; unmatched replies fall
+  through (never hijack `!` commands / smalltalk); **no answer** → flush at
+  window end; stale replies ignored.
+- **Mid-window joins**: when the shared-chat sweep sees a NEW member join an
+  already-tracked collab session, **auto-extend** (an automatic "yes") and tell
+  the crew ("Dax joined the shared chat — extending").
+
+**Recurring "STILL LIVE":** interval **180 → 240 min**, **DB-driven**
+(`bot_settings.recurring_notification_minutes`). 24/7 cap → DB-driven
+(`bot_settings.always_on_notify_minutes`, default 1440). **Both env vars
+removed** (.env.example + code). Reminders remain cooldown-gated per streamer
+on the new, longer cadence.
+
+**Admin panel** — "Live alert volume" card on `/warden/bot`, all in
+`bot_settings` (effective next cycle, no env, no restart):
+batching toggle · window (15) · threshold (2) · solo grace (3) ·
+recurring minutes (240) · 24/7 cap (1440) · crew channel (Mattermost chat id).
+
+## Implementation shape
+
+- `src/utils/liveAlerts.ts` — tuning loader (bot_settings keys + defaults,
+  clamped).
+- `src/utils/notification.ts` — `resolveCooldownMinutes(category, isRecurring,
+  tuning?)`; no env reads; defaults 240/1440.
+- `src/services/live.batch.service.ts` — window/grace/timers, crew check
+  (ask-once, yes/no), shared-chat detection + mid-window auto-extend, flush.
+- Notifiers: `liveBatch(streamers)` on Discord + Mattermost (one combined
+  message per target, record each streamer); `notify(...)` accepts an optional
+  cooldown override.
+- `runCheck` (index.ts): justWentLive → batch enqueue (user notifications +
+  feed stay instant); flush → `liveBatch` for Discord/Mattermost + per-streamer
+  chat; batching off = current instant path.
+- Mattermost `InteractiveReceiver`: crew-reply handling when a pending check
+  exists (falls through otherwise).
+- Warden `/warden/bot` card + `POST /api/admin/notifications/volume`.
+
+## Deferred (documented, not built here)
+
+- True cross-streamer recursive "Still live: …" grouped recap message
+  (reminders stay per-streamer, cooldown-gated on 240).
+- Per-server reminder off-toggle.
+- Per-user quiet-hours / batch-my-alerts.
+- Discord-side crew check.
+
+## Tests
+
+Batch engine (solo grace flush, 2+ → one combined, no double flush, crew
+ask-once, yes-extend with cap, no → instant flush, shared-chat question
+variant, mid-window join auto-extend) · tuning defaults (240/1440/15/2/3) ·
+`resolveCooldownMinutes` ignores env · notifier `liveBatch` (one send per
+target, per-streamer records) · panel save endpoint. Lint + build green.

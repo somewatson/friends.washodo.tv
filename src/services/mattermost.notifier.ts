@@ -87,7 +87,7 @@ export class MattermostNotifier {
     }
   }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null): Promise<void> {
       await this.initializeServers();
       const activeCount = this.servers.filter(s => s.isActive).length;
       Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length} (${activeCount} active)`);
@@ -122,7 +122,7 @@ export class MattermostNotifier {
       }
 
       try {
-        const cooldown = resolveCooldownMinutes(category, isRecurring);
+        const cooldown = cooldownMinutesOverride ?? resolveCooldownMinutes(category, isRecurring);
     
         const shouldNotify = await this.stateRepo.shouldNotify(
           streamer.user_login, 
@@ -166,11 +166,84 @@ export class MattermostNotifier {
     }
   }
 
+  /**
+   * One combined "just went live" roundup per server (the batching path).
+   * Records each streamer per channel so nobody gets both a batch + solo ping.
+   */
+  async liveBatch(streamers: any[]): Promise<void> {
+    if (!streamers?.length) return;
+    await this.initializeServers();
+    const active = this.servers.filter(s => s.isActive && s.notifyTwitch);
+    if (!active.length) return;
+    const prefix = getEnvPrefix();
+    const lines = [...new Set(streamers.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
+    const message = `${prefix}🎉 ${streamers.length} streamers just went live\n\n${lines.join('\n\n')}`.slice(0, 3800);
+
+    for (const server of active) {
+      try {
+        await withRetry(
+          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
+            channel_id: server.channelId,
+            message,
+          }, {
+            headers: { 'Authorization': `Bearer ${server.botToken}` },
+            timeout: 10000,
+          }),
+          3,
+          1000,
+          (err, attempt) => Logger.info('MattermostNotifier', `Live batch retry ${attempt} for ${server.serverUrl}: ${err.message}`),
+        );
+        for (const s of streamers) {
+          await this.stateRepo.recordNotification(s.user_login, 'mattermost', server.channelId);
+        }
+        Logger.info('MattermostNotifier', `Live batch (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
+      } catch (error: any) {
+        Logger.error('MattermostNotifier', `Live batch failed for ${server.serverUrl}:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
+      }
+    }
+  }
+
+  /**
+   * Post one message to a specific channel (the collab check / crew notes).
+   * Resolves the owning server by exact channel id, else the first active one.
+   */
+  async postToChannel(channelId: string, message: string): Promise<boolean> {
+    await this.initializeServers();
+    const server = this.servers.find(s => s.channelId === channelId) || this.servers.find(s => s.isActive);
+    if (!server) {
+      Logger.warn('MattermostNotifier', `postToChannel: no server for channel ${channelId}.`);
+      return false;
+    }
+    try {
+      await withRetry(
+        () => axios.post(`${server.serverUrl}/api/v4/posts`, {
+          channel_id: server.channelId,
+          message: String(message).slice(0, 3800),
+        }, {
+          headers: { 'Authorization': `Bearer ${server.botToken}` },
+          timeout: 10000,
+        }),
+        3,
+        1000,
+        (err, attempt) => Logger.info('MattermostNotifier', `postToChannel retry ${attempt}: ${err.message}`),
+      );
+      return true;
+    } catch (error: any) {
+      Logger.error('MattermostNotifier', `postToChannel failed:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
+      return false;
+    }
+  }
+
+  /** First active target's channel id (the crew-check fallback). */
+  async getFirstActiveChannelId(): Promise<string | null> {
+    await this.initializeServers();
+    const server = this.servers.find(s => s.isActive);
+    return server ? server.channelId : null;
+  }
+
   async broadcast(text: string): Promise<void> {
     // Ensure servers are up-to-date from the database before broadcasting
-    await this.initializeServers();
-
-    if (this.servers.length === 0) {
+    await this.initializeServers();    if (this.servers.length === 0) {
       Logger.warn('MattermostNotifier', 'No servers configured for broadcast');
       return;
     }

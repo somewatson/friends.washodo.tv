@@ -1,30 +1,20 @@
-import { resolveCooldownMinutes, ALWAYS_ON_CATEGORY, DEFAULT_ALWAYS_ON_NOTIFY_MINUTES } from '../src/utils/notification';
+import { resolveCooldownMinutes, ALWAYS_ON_CATEGORY, DEFAULT_ALWAYS_ON_NOTIFY_MINUTES, DEFAULT_RECURRING_NOTIFY_MINUTES } from '../src/utils/notification';
 
 describe('resolveCooldownMinutes (notification cooldown policy)', () => {
-    const ORIGINAL_RECURRING = process.env.RECURRING_NOTIFICATION_MINUTES;
-    const ORIGINAL_ALWAYS_ON = process.env.ALWAYS_ON_NOTIFY_MINUTES;
-
-    afterEach(() => {
-        if (ORIGINAL_RECURRING === undefined) delete process.env.RECURRING_NOTIFICATION_MINUTES;
-        else process.env.RECURRING_NOTIFICATION_MINUTES = ORIGINAL_RECURRING;
-        if (ORIGINAL_ALWAYS_ON === undefined) delete process.env.ALWAYS_ON_NOTIFY_MINUTES;
-        else process.env.ALWAYS_ON_NOTIFY_MINUTES = ORIGINAL_ALWAYS_ON;
-    });
-
     it('gives no cooldown for the first ping of a regular streamer', () => {
         expect(resolveCooldownMinutes(undefined, false)).toBe(0);
         expect(resolveCooldownMinutes('member', false)).toBe(0);
         expect(resolveCooldownMinutes('friend', false)).toBe(0);
     });
 
-    it('uses RECURRING_NOTIFICATION_MINUTES (default 180) for recurring reminders', () => {
-        expect(resolveCooldownMinutes(undefined, true)).toBe(180);
-        expect(resolveCooldownMinutes('member', true)).toBe(180);
+    it('uses the DB default 240 for recurring reminders (no env var)', () => {
+        expect(resolveCooldownMinutes(undefined, true)).toBe(DEFAULT_RECURRING_NOTIFY_MINUTES);
+        expect(resolveCooldownMinutes('member', true)).toBe(240);
+        expect(process.env.RECURRING_NOTIFICATION_MINUTES).toBeUndefined();
     });
 
-    it('honors a custom RECURRING_NOTIFICATION_MINUTES', () => {
-        process.env.RECURRING_NOTIFICATION_MINUTES = '240';
-        expect(resolveCooldownMinutes('member', true)).toBe(240);
+    it('honors a tuned recurring interval passed in', () => {
+        expect(resolveCooldownMinutes('member', true, { recurringMinutes: 120, alwaysOnMinutes: 1440 })).toBe(120);
     });
 
     it('caps 24/7 streamers at once per day even for the first ping', () => {
@@ -32,14 +22,13 @@ describe('resolveCooldownMinutes (notification cooldown policy)', () => {
         expect(resolveCooldownMinutes(ALWAYS_ON_CATEGORY, true)).toBe(DEFAULT_ALWAYS_ON_NOTIFY_MINUTES);
     });
 
-    it('honors a custom ALWAYS_ON_NOTIFY_MINUTES', () => {
-        process.env.ALWAYS_ON_NOTIFY_MINUTES = '720';
-        expect(resolveCooldownMinutes(ALWAYS_ON_CATEGORY, true)).toBe(720);
-        expect(resolveCooldownMinutes(ALWAYS_ON_CATEGORY, false)).toBe(720);
+    it('honors a tuned 24/7 cap passed in', () => {
+        expect(resolveCooldownMinutes(ALWAYS_ON_CATEGORY, true, { recurringMinutes: 240, alwaysOnMinutes: 720 })).toBe(720);
+        expect(resolveCooldownMinutes(ALWAYS_ON_CATEGORY, false, { recurringMinutes: 240, alwaysOnMinutes: 720 })).toBe(720);
     });
 
     it('treats unknown categories like regular streamers', () => {
         expect(resolveCooldownMinutes('other', false)).toBe(0);
-        expect(resolveCooldownMinutes('other', true)).toBe(180);
+        expect(resolveCooldownMinutes('other', true)).toBe(240);
     });
 });

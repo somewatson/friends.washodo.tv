@@ -23,7 +23,7 @@ export class InteractiveReceiver {
   private servers: Map<string, ServerConfig> = new Map();
   private smalltalk = new Smalltalk();
 
-  constructor(twitchClient: TwitchClient, stateRepo: any) {
+  constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any) {
     this.app = express();
     this.twitchClient = twitchClient;
     this.stateRepo = stateRepo;
@@ -117,6 +117,23 @@ export class InteractiveReceiver {
   private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<string | null> {
     const trimmedText = text.trim();
     if (!trimmedText) return null;
+
+    // Crew collab check: while a batch has an outstanding question, an answer
+    // (yes/no) mentioned in the reply is a window decision — not a chat-back
+    // or a command. Everything else falls through untouched below.
+    if (this.liveBatch?.hasPendingCheck && !trimmedText.startsWith('!')) {
+      const lowerReply = trimmedText.toLowerCase();
+      if (/\b(yes|yeah|yep|y|more|more coming|more to come)\b/.test(lowerReply)) {
+        await this.liveBatch.crewReply('yes');
+        await this.sendResponse(channelId, '👍 Got it — extending the window a little.', serverConfig, rootId, false);
+        return 'crew-reply';
+      }
+      if (/\b(no|nope|thats all|that is all|done|flush)\b/.test(lowerReply)) {
+        await this.liveBatch.crewReply('no');
+        await this.sendResponse(channelId, '👌 Rounding up the roundup then.', serverConfig, rootId, false);
+        return 'crew-reply';
+      }
+    }
 
     // Truth-confirming logic: Check for "true" and "?" (case-insensitive)
     const lowerText = trimmedText.toLowerCase();

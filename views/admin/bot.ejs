@@ -14,6 +14,39 @@
                 <p>How the 📯-ward bot talks in Discord, Mattermost, and Twitch.</p>
             </div>
 
+            <% if (typeof volume !== 'undefined' && volume) { %>
+            <div class="card">
+                <h3 style="margin:0 0 6px;">🔊 Live alert volume</h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">
+                    Go-lives are batched: <b>2+ streamers in a window</b> → one combined roundup per server, with a <b>collab check</b> in the crew channel ("more coming?" — yes extends +15m, capped 60m; no flushes). A lone streamer still alerts after the <b>solo grace</b>. All DB-driven; changes apply next check.
+                </p>
+                <form data-form action="/api/admin/notifications/volume" data-redirect="/warden/bot" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px;">
+                    <label style="font-size:0.85rem; color:#374151; display:flex; align-items:center; gap:8px;">
+                        <input type="checkbox" name="batchingEnabled" value="1" <%= volume.batchingEnabled ? 'checked' : '' %>> Batching enabled
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">Batch window (min)
+                        <input type="number" name="batchWindowMin" value="<%= volume.batchWindowMin %>" min="1" max="120" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">Batch threshold
+                        <input type="number" name="batchThreshold" value="<%= volume.batchThreshold %>" min="2" max="20" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">Solo grace (min)
+                        <input type="number" name="soloGraceMin" value="<%= volume.soloGraceMin %>" min="0" max="30" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">Recurring "STILL LIVE" (min)
+                        <input type="number" name="recurringMinutes" value="<%= volume.recurringMinutes %>" min="15" max="1440" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">24/7 cap (min)
+                        <input type="number" name="alwaysOnMinutes" value="<%= volume.alwaysOnMinutes %>" min="30" max="10080" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151; grid-column:1/-1;">Crew channel (Mattermost chat id — empty = first active target)
+                        <input type="text" name="crewChannel" value="<%= volume.crewChannel %>" placeholder="Leave empty to fall back to the first active notify target" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    </label>
+                    <div style="grid-column:1/-1;"><button class="btn-primary" type="submit">Save alert volume</button></div>
+                </form>
+            </div>
+            <% } %>
+
             <div class="card"><%
                 // Defensive defaults: the render test (and any partial render) may
                 // omit these locals.

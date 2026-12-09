@@ -15,6 +15,7 @@ import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml } from '../services/email.service';
 import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
+import { loadLiveAlertsTuning, saveLiveAlertsTuning } from '../utils/liveAlerts';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 
 /**
@@ -438,6 +439,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
+            volume: await loadLiveAlertsTuning(stateRepo),
             chatbot,
             runner,
             modded,
@@ -446,6 +448,26 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             callbackUri: `${process.env.BASE_URL || 'https://friends.washodo.tv'}/api/twitch/callback`,
         });
     }));
+
+    // Live-alert volume tuning (all DB-driven; no env vars).
+    router.post('/api/admin/notifications/volume', async (req, res) => {
+        try {
+            const body = req.body || {};
+            const patch: Partial<import('../utils/liveAlerts').LiveAlertsTuning> = {};
+            const n = (v: unknown): number | null => (v === undefined || v === null || v === '') ? null : Number(v);
+            if (body.batchingEnabled !== undefined) patch.batchingEnabled = Number(body.batchingEnabled) === 1;
+            const windowMin = n(body.batchWindowMin); if (windowMin !== null) patch.batchWindowMin = windowMin;
+            const threshold = n(body.batchThreshold); if (threshold !== null) patch.batchThreshold = threshold;
+            const grace = n(body.soloGraceMin); if (grace !== null) patch.soloGraceMin = grace;
+            const recurring = n(body.recurringMinutes); if (recurring !== null) patch.recurringMinutes = recurring;
+            const alwaysOn = n(body.alwaysOnMinutes); if (alwaysOn !== null) patch.alwaysOnMinutes = alwaysOn;
+            if (body.crewChannel !== undefined) patch.crewChannel = String(body.crewChannel).trim();
+            await saveLiveAlertsTuning(stateRepo, patch);
+            res.json({ ok: true });
+        } catch (err: any) {
+            res.status(400).json({ error: `Could not save tuning: ${err?.message || err}` });
+        }
+    });
 
     // Twitch chatbot OAuth — start the consent flow (browser redirect, signed
     // in as the dedicated bot account).

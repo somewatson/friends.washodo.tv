@@ -230,7 +230,7 @@ export class DiscordNotifier {
         }
     }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null): Promise<void> {
         // Refresh from the DB each cycle so guilds added after boot (e.g. via
         // !setup, OAuth, or the admin panel) are picked up without a restart.
         await this.syncConfigsFromDb();
@@ -265,7 +265,7 @@ export class DiscordNotifier {
             }
 
             try {
-                const cooldown = resolveCooldownMinutes(category, isRecurring);
+                const cooldown = cooldownMinutesOverride ?? resolveCooldownMinutes(category, isRecurring);
 
                 const shouldNotify = await this.stateRepo.shouldNotify(
                     streamer.user_login,
@@ -329,15 +329,58 @@ export class DiscordNotifier {
         }
     }
 
+    /**
+     * One combined "just went live" roundup (the batching path): a single embed
+     * per server listing every streamer in the batch. Records each streamer per
+     * target so nobody can later get both a batch and a solo ping. Solo batches
+     * are flushed through the regular notify() instead, so this always carries 2+.
+     */
+    async liveBatch(streamers: any[]): Promise<void> {
+        if (!streamers?.length) return;
+        await this.syncConfigsFromDb();
+        if (await this.isRateLimited()) {
+            Logger.warn('DiscordNotifier', 'Skipping live batch due to global rate limit.');
+            return;
+        }
+        const active = this.configs.filter(c => c.isActive && c.notifyTwitch);
+        if (!active.length) return;
+
+        const lines = [...new Set(streamers.map((s: any) => `**${s.user_name || s.user_login}** — ${s.title || 'Live now'}\nhttps://twitch.tv/${s.user_login}`))];
+        const description = lines.join('\n').slice(0, 3800);
+        const thumbnail = streamers[0]?.thumbnail_url ? String(streamers[0].thumbnail_url).replace('{width}', '400').replace('{height}', '225') : null;
+        const title = `${getEnvPrefix()}🎉 ${streamers.length} streamers just went live`;
+
+        for (const config of active) {
+            try {
+                await withRetry(
+                    async () => {
+                        await axios.post(`${BOT_RUNNER_URL}/send`, {
+                            token: config.token,
+                            channelId: config.channelId,
+                            embed: { color: 0xFF0000, title, description, thumbnail: thumbnail || null },
+                        });
+                        Logger.info('DiscordNotifier', `Live batch (${streamers.length}) sent to ${config.channelId}`);
+                    },
+                    3,
+                    1000,
+                    (err: any, attempt: number) => Logger.info('DiscordNotifier', `Live batch retry ${attempt} for ${config.channelId}: ${err.message}`),
+                );
+                for (const s of streamers) {
+                    await this.stateRepo.recordNotification(s.user_login, 'discord', config.channelId);
+                }
+            } catch (error: any) {
+                Logger.error('DiscordNotifier', `Live batch failed for ${config.channelId}:`, error);
+            }
+        }
+    }
+
     async broadcast(text: string): Promise<void> {
         if (this.configs.length === 0) {
             Logger.warn('DiscordNotifier', 'No servers configured for broadcast');
             return;
         }
 
-        await this.syncConfigsFromDb();
-
-        const activeConfigs = this.configs.filter(c => c.isActive && c.notifyBroadcasts !== false);
+        await this.syncConfigsFromDb();        const activeConfigs = this.configs.filter(c => c.isActive && c.notifyBroadcasts !== false);
         if (activeConfigs.length === 0) {
             Logger.warn('DiscordNotifier', 'No active servers with broadcasts enabled; skipping broadcast');
             return;
