@@ -67,4 +67,7 @@ manifest — the interfaces search engines and LLM crawlers actually look for.
 - [x] Goal doc
 - [x] A1 sitemap · A2 robots · A3 JSON-LD
 - [x] B4 llms.txt · B5 feed polish
+- [x] Maintenance: sitemap/robots/llms extracted to `src/routes/machine.routes.ts`
+  (server.ts shrinks toward the 1,000-line cap; remaining status/feed/streamer
+  route extraction is a dedicated follow-up)
 - [ ] (optional, later) C list above

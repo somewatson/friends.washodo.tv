@@ -255,6 +255,17 @@ export class StreamerStateRepository {
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_discord_setup_log_guild ON discord_setup_log (guild_id, id)');
 
+        // Per-day per-platform notification volume counters (Warden analytics).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS notification_volume (
+                day TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, platform, kind)
+            )
+        `);
+
         // Small key/value store for bot behaviour settings (chat rules etc.).
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS bot_settings (
@@ -1181,6 +1192,34 @@ export class StreamerStateRepository {
         if (!this.db) return null;
         const row = this.db.prepare('SELECT user_id, username, guild_id, action, created_at FROM discord_setup_log ORDER BY id DESC LIMIT 1').get() as any | undefined;
         return row ? { user_id: String(row.user_id), username: String(row.username || ''), guild_id: String(row.guild_id), action: String(row.action), created_at: String(row.created_at) } : null;
+    }
+
+    /** Bump today's message counter for (platform, kind) — measurement, never blocking. */
+    async bumpNotificationVolume(platform: string, kind: string) {
+        try {
+            if (!this.db) return;
+            const day = new Date().toISOString().slice(0, 10);
+            this.db.prepare(`
+                INSERT INTO notification_volume (day, platform, kind, count) VALUES (?, ?, ?, 1)
+                ON CONFLICT(day, platform, kind) DO UPDATE SET count = count + 1
+            `).run(day, platform, kind);
+        } catch { /* non-critical */ }
+    }
+
+    /** Volume rows for the last N days, newest first (for the Warden dashboard). */
+    async getNotificationVolume(days = 14): Promise<Array<{ day: string; platform: string; kind: string; count: number }>> {
+        if (!this.db) return [];
+        const since = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString().slice(0, 10);
+        const rows = this.db.prepare(`
+            SELECT day, platform, kind, count FROM notification_volume
+            WHERE day >= ? ORDER BY day DESC, platform, kind
+        `).all(since) as any[];
+        return (rows || []).map((r) => ({
+            day: String(r.day),
+            platform: String(r.platform),
+            kind: String(r.kind),
+            count: Number(r.count) || 0,
+        }));
     }
 
 

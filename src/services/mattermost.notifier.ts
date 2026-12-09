@@ -156,6 +156,7 @@ export class MattermostNotifier {
         Logger.info('MattermostNotifier', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${server.channelId})`);
     
         await this.stateRepo.recordNotification(streamer.user_login, 'mattermost', server.channelId);
+        await this.stateRepo.bumpNotificationVolume('mattermost', 'message').catch(() => { /* non-critical */ });
       } catch (error: any) {
         const logKey = `mattermost_error_${server.serverUrl}`;
         if (LogThrottler.shouldLog(logKey)) {
@@ -196,9 +197,55 @@ export class MattermostNotifier {
         for (const s of streamers) {
           await this.stateRepo.recordNotification(s.user_login, 'mattermost', server.channelId);
         }
+        await this.stateRepo.bumpNotificationVolume('mattermost', 'message').catch(() => { /* non-critical */ });
         Logger.info('MattermostNotifier', `Live batch (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
       } catch (error: any) {
         Logger.error('MattermostNotifier', `Live batch failed for ${server.serverUrl}:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
+      }
+    }
+  }
+
+  /**
+   * One grouped "still live" recap per server (the recurring path).
+   */
+  async remindStillLive(streamers: any[], scheduleText = '', tuning: { recurringMinutes: number }): Promise<void> {
+    if (!streamers?.length) return;
+    await this.initializeServers();
+    const active = this.servers.filter(s => s.isActive && s.notifyTwitch);
+    if (!active.length) return;
+    const prefix = getEnvPrefix();
+    const cooldown = tuning.recurringMinutes;
+
+    for (const server of active) {
+      const due: any[] = [];
+      for (const s of streamers) {
+        try {
+          if (await this.stateRepo.shouldNotify(s.user_login, 'mattermost', server.channelId, cooldown)) due.push(s);
+        } catch { /* keep going */ }
+      }
+      if (!due.length) continue;
+      const lines = [...new Set(due.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
+      const message = `${prefix}🔔 Still live (${due.length})\n\n${lines.join('\n\n')}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800);
+      try {
+        await withRetry(
+          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
+            channel_id: server.channelId,
+            message,
+          }, {
+            headers: { 'Authorization': `Bearer ${server.botToken}` },
+            timeout: 10000,
+          }),
+          3,
+          1000,
+          (err, attempt) => Logger.info('MattermostNotifier', `Reminder retry ${attempt} for ${server.serverUrl}: ${err.message}`),
+        );
+        for (const s of due) {
+          await this.stateRepo.recordNotification(s.user_login, 'mattermost', server.channelId);
+        }
+        await this.stateRepo.bumpNotificationVolume('mattermost', 'reminder');
+        Logger.info('MattermostNotifier', `Groupped reminder (${due.length}) sent to ${server.label || server.serverUrl}.`);
+      } catch (error: any) {
+        Logger.error('MattermostNotifier', `Reminder failed for ${server.serverUrl}:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
       }
     }
   }
@@ -227,6 +274,7 @@ export class MattermostNotifier {
         1000,
         (err, attempt) => Logger.info('MattermostNotifier', `postToChannel retry ${attempt}: ${err.message}`),
       );
+      await this.stateRepo.bumpNotificationVolume('mattermost', 'crew').catch(() => { /* non-critical */ });
       return true;
     } catch (error: any) {
       Logger.error('MattermostNotifier', `postToChannel failed:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);

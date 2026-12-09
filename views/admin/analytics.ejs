@@ -156,6 +156,23 @@
                     </table>
                 </div>
             </div>
+
+            <% if (typeof volume !== 'undefined' && volume && volume.length) { %>
+            <div class="card">
+                <h3 style="margin:0 0 8px;">📤 Notification volume</h3>
+                <p style="color:#6b7280; margin:0 0 12px; font-size:0.85em;">Messages actually sent per platform per day (last 14 days) — proves the batching + recap work, per server-visible send.</p>
+                <div class="table-responsive">
+                    <table>
+                        <thead><tr><th>Day</th><th>Platform</th><th>Kind</th><th style="text-align:right;">Messages</th></tr></thead>
+                        <tbody>
+                            <% volume.forEach(function (v) { %>
+                                <tr><td><%= v.day %></td><td><%= v.platform %></td><td><%= v.kind %></td><td style="text-align:right;"><%= Number(v.count).toLocaleString() %></td></tr>
+                            <% }); %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <% } %>
         </div>
     </div>
 

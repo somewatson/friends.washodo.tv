@@ -374,6 +374,53 @@ export class DiscordNotifier {
         }
     }
 
+    /**
+     * One grouped "still live" recap per server (the recurring path): every
+     * streamer whose reminder is due on that server is listed in a single
+     * message instead of N separate pings. Records each due streamer.
+     */
+    async remindStillLive(streamers: any[], scheduleText = '', tuning: { recurringMinutes: number }): Promise<void> {
+        if (!streamers?.length) return;
+        await this.syncConfigsFromDb();
+        if (await this.isRateLimited()) return;
+        const active = this.configs.filter(c => c.isActive && c.notifyTwitch);
+        if (!active.length) return;
+        const cooldown = tuning.recurringMinutes;
+
+        for (const config of active) {
+            const due: any[] = [];
+            for (const s of streamers) {
+                try {
+                    if (await this.stateRepo.shouldNotify(s.user_login, 'discord', config.channelId, cooldown)) due.push(s);
+                } catch { /* keep going */ }
+            }
+            if (!due.length) continue;
+            const lines = [...new Set(due.map((s: any) => `**${s.user_name || s.user_login}** — ${s.title || 'Live now'}\nhttps://twitch.tv/${s.user_login}`))];
+            const description = lines.join('\n').slice(0, 3800) + (scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : '');
+            try {
+                await withRetry(
+                    async () => {
+                        await axios.post(`${BOT_RUNNER_URL}/send`, {
+                            token: config.token,
+                            channelId: config.channelId,
+                            embed: { color: 0xa970ff, title: `${getEnvPrefix()}🔔 Still live (${due.length})`, description, thumbnail: null },
+                        });
+                    },
+                    3,
+                    1000,
+                    (err: any, attempt: number) => Logger.info('DiscordNotifier', `Reminder retry ${attempt} for ${config.channelId}: ${err.message}`),
+                );
+                for (const s of due) {
+                    await this.stateRepo.recordNotification(s.user_login, 'discord', config.channelId);
+                }
+                await this.stateRepo.bumpNotificationVolume('discord', 'reminder');
+                Logger.info('DiscordNotifier', `Groupped reminder (${due.length}) sent to ${config.channelId}`);
+            } catch (error: any) {
+                Logger.error('DiscordNotifier', `Reminder failed for ${config.channelId}:`, error);
+            }
+        }
+    }
+
     async broadcast(text: string): Promise<void> {
         if (this.configs.length === 0) {
             Logger.warn('DiscordNotifier', 'No servers configured for broadcast');

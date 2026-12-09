@@ -88,4 +88,23 @@ describe('DiscordNotifier two-channel routing', () => {
         );
         expect(result).toEqual({ guildId: 'g1', liveChannelId: 'l', announcementsChannelId: 'd' });
     });
+
+    it('remindStillLive groups due streamers into one message per server', async () => {
+        const repo = buildRepo(integration); // shouldNotify already resolves true
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remindStillLive(
+            [
+                { user_name: 'Alice', user_login: 'alice', title: 'A' },
+                { user_name: 'Bob', user_login: 'bob', title: 'B' },
+            ],
+            '',
+            { recurringMinutes: 240 },
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1); // one recap, not two per-streamer pings
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live (2)');
+        expect(repo.recordNotification).toHaveBeenCalledTimes(2);
+    });
 });

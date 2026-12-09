@@ -61,6 +61,7 @@ app.post('/send', async (req, res) => {
             .setTimestamp();
 
         await (channel as any).send({ embeds: [discordEmbed] });
+        stateRepo.bumpNotificationVolume('discord', 'message').catch(() => { /* non-critical */ });
         res.json({ success: true });
     } catch (error: any) {
         Logger.error('BotRunner', `Send error: ${error.message}`);

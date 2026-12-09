@@ -361,11 +361,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden/analytics', requireAuth(async (req, res) => {
         const report = await analyticsReport(wd());
         const trendSvg = buildTrendSvg(report.snapshots);
+        const volume = await stateRepo.getNotificationVolume(14).catch(() => []);
         res.render('admin/analytics', {
             env: getEnv(), active: 'analytics', pageTitle: 'Network Analytics | Washodo Ward',
             summary: report.summary, followers: report.followers, discord: report.discord,
             youtube: report.youtube, snapshots: report.snapshots, trendSvg,
             twitchStreams: report.twitchStreams || [], liveSessions: report.liveSessions || [],
+            volume,
         });
     }));
 

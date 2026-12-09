@@ -300,6 +300,7 @@ app.post('/send', async (req, res) => {
     }
     try {
         await client.say(ch, String(message));
+        stateRepo.bumpNotificationVolume('chat', 'message').catch(() => { /* non-critical */ });
         res.json({ success: true });
     } catch (error: any) {
         res.status(500).json({ error: error?.message || String(error) });
@@ -336,6 +337,7 @@ app.post('/broadcast', async (req, res) => {
         // Mods are exempt from the 20/30s bucket; 1s spacing still keeps us tidy.
         await sleep(1000);
     }
+    stateRepo.bumpNotificationVolume('chat', 'broadcast').catch(() => { /* non-critical */ });
     Logger.info('ChatRunner', `Broadcast → sent ${sent.length}, skipped ${skipped.length} (not modded), failed ${failed.length}.`);
     res.json({ sent, skipped, failed, sentCount: sent.length, skippedCount: skipped.length, failedCount: failed.length });
 });

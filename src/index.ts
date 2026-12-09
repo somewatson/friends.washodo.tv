@@ -26,7 +26,6 @@ import { GrantService } from './services/grant.service';
 import { StripeService } from './services/stripe.service';
 import { LiveBatchService } from './services/live.batch.service';
 import { loadLiveAlertsTuning, LIVE_ALERTS_DEFAULTS } from './utils/liveAlerts';
-import { resolveCooldownMinutes } from './utils/notification';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -261,6 +260,11 @@ class WashodoWardApp {
             const liveStreams = await twitchClient.getStreamStatus(uniqueStreamers);
             const liveUsernames = liveStreams.map((s: any) => s.user_login);
 
+            // Recurring-recap candidates for this cycle, plus the shared
+            // announcement text (assembled once, used by the recap + chat).
+            const liveCandidates: any[] = [];
+            const assembled = await AnnouncementAssembler.assemble(await stateRepo.getAnnouncements(), liveUsernames.length);
+
             for (const entity of entities) {
                 const username = entity.username;
                 const currentlyLive = liveUsernames.includes(username);
@@ -361,30 +365,24 @@ class WashodoWardApp {
                 }
 
                 if (currentlyLive && entity.notify_enabled) {
-                    const isRecurring = !!previouslyLive;
-                    const batchPending = Boolean(liveBatch && tuning.batchingEnabled && liveBatch.isPending(username));
-                    const cooldownMin = resolveCooldownMinutes(entity.category, isRecurring, tuning);
-
-                    // Assemble announcements from DB
-                    const announcements = await stateRepo.getAnnouncements();
-                    const assembled = await AnnouncementAssembler.assemble(announcements, liveUsernames.length);
-                    
-                    const notifications = [];
-
                     // While a streamer awaits its batch flush, suppress the
                     // per-server live pings (the combined roundup is the ping).
+                    // Otherwise it joins the grouped recurring recap below.
+                    const batchPending = Boolean(liveBatch && tuning.batchingEnabled && liveBatch.isPending(username));
                     if (!batchPending) {
-                        notifications.push(mattermostNotifier.notify(streamData, isRecurring, assembled.mattermost || '', 'TWITCH_LIVE', entity.category, cooldownMin));
-                        notifications.push(discordNotifier.notify(streamData, isRecurring, assembled.discord || '', 'TWITCH_LIVE', entity.category, cooldownMin));
+                        liveCandidates.push({
+                            user_name: String(streamData?.displayName || streamData?.user_login || username),
+                            user_login: username,
+                            title: String(streamData?.title || ''),
+                            url: `https://twitch.tv/${username}`,
+                            category: entity.category || null,
+                        });
+                        if (assembled.twitch) {
+                            await Promise.resolve(twitchChatClient.sendMessage(username, assembled.twitch)).catch(() => { /* non-critical */ });
+                        }
                     } else if (process.env.DEBUG === 'true') {
                         Logger.debug('LIVE_BATCH', `${username} pending in the live batch — deferring per-server ping.`);
                     }
-                    
-                    if (assembled.twitch) {
-                        notifications.push(twitchChatClient.sendMessage(username, assembled.twitch));
-                    }
-
-                    await Promise.allSettled(notifications);
 
                 } else if (currentlyLive && !entity.notify_enabled) {
                     if (process.env.DEBUG === 'true') {
@@ -393,6 +391,15 @@ class WashodoWardApp {
                 }
 
                 await stateManager.setLive(username, currentlyLive);
+            }
+
+            // Grouped "still live" recap (covers first pings when batching is
+            // off — any new streamer has no record, so it is always due).
+            if (liveCandidates.length) {
+                await Promise.allSettled([
+                    mattermostNotifier.remindStillLive(liveCandidates, assembled?.mattermost || '', tuning),
+                    discordNotifier.remindStillLive(liveCandidates, assembled?.discord || '', tuning),
+                ]);
             }
         } catch (error) {
             Logger.error('STREAMER_CHECK', 'Error during check cycle', error);

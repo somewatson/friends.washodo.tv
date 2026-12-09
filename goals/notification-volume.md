@@ -1,7 +1,7 @@
 # Notification volume — batching, collab check, tuning
 
-Status: **Implementation (this turn).**
-Locks: 2026-12-09. Goal: cut go-live/recurring notification spam without hiding
+Status: **Implemented** (locks 2026-12-09; grouped recap + volume counters added
+2026-12-09). Goal: cut go-live/recurring notification spam without hiding
 real alerts.
 
 ## Problem
@@ -43,8 +43,9 @@ platform (each Discord server + Mattermost): names/links, single message.
 **Recurring "STILL LIVE":** interval **180 → 240 min**, **DB-driven**
 (`bot_settings.recurring_notification_minutes`). 24/7 cap → DB-driven
 (`bot_settings.always_on_notify_minutes`, default 1440). **Both env vars
-removed** (.env.example + code). Reminders remain cooldown-gated per streamer
-on the new, longer cadence.
+removed** (.env.example + code). Recurring messages are **grouped per server**:
+`remindStillLive()` lists every due streamer in ONE message per target and
+records each (no per-streamer pings).
 
 **Admin panel** — "Live alert volume" card on `/warden/bot`, all in
 `bot_settings` (effective next cycle, no env, no restart):
@@ -69,12 +70,13 @@ recurring minutes (240) · 24/7 cap (1440) · crew channel (Mattermost chat id).
   exists (falls through otherwise).
 - Warden `/warden/bot` card + `POST /api/admin/notifications/volume`.
 
-## Deferred (documented, not built here)
+## Deferred / done-later notes
 
-- True cross-streamer recursive "Still live: …" grouped recap message
-  (reminders stay per-streamer, cooldown-gated on 240).
+- **Notification volume metrics** (added): per-day per-platform counters
+  (`notification_volume`, bumped in the bot-runner / chat-runner / notifiers),
+  surfaced as a table on `/warden/analytics` — proves the batching works.
+- Per-user quiet-hours / batch-my-alerts (M2 layer).
 - Per-server reminder off-toggle.
-- Per-user quiet-hours / batch-my-alerts.
 - Discord-side crew check.
 
 ## Tests
