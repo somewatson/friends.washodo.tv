@@ -69,6 +69,39 @@
             </div>
 
             <div class="card">
+                <h3 style="margin:0 0 8px;">📧 Email & billing</h3>
+                <p style="color:#6b7280; margin:0 0 6px;">These read from <code>.env</code> at boot (restart to apply) — they are intentionally not in the database.</p>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
+                    <span class="status-pill" style="--pill-color:<%= email.smtpConfigured ? '#16a34a' : '#b45309' %>;"><%= email.smtpConfigured ? 'SMTP configured' : 'SMTP NOT configured' %></span>
+                    <span style="font-size:0.9em; padding-top:6px; color:#374151;">From: <code><%= email.from %></code></span>
+                </div>
+                <% if (!email.smtpConfigured) { %>
+                    <div style="margin-top:10px; padding:12px 14px; border-radius:8px; background:rgb(251 191 36 / 12%); border:1px solid rgb(217 119 6 / 30%); color:#92400e; line-height:1.6; font-size:0.92em;">
+                        <strong>Verification &amp; password-reset emails are NOT being sent.</strong> The app is in dev-transport mode: each email (and its link) is logged instead — find them under <b>Logs</b> or in the app log. Set <code>SMTP_HOST</code>/<code>SMTP_PORT</code>/<code>SMTP_USER</code>/<code>SMTP_PASS</code> in <code>.env</code> and restart.
+                    </div>
+                <% } %>
+                <% if (typeof stripe !== 'undefined') { %>
+                    <div style="margin-top:14px;">
+                        <span class="status-pill" style="--pill-color:<%= stripe.configured ? '#16a34a' : '#b45309' %>;"><%= stripe.configured ? 'Stripe secret set' : 'Stripe NOT configured' %></span>
+                        <% if (stripe.configured) { %>
+                            <span class="status-pill" style="--pill-color:<%= stripe.supporterPrice ? '#16a34a' : '#b45309' %>;">Supporter price <%= stripe.supporterPrice ? 'set' : 'missing' %></span>
+                            <span class="status-pill" style="--pill-color:<%= stripe.vipPrice ? '#16a34a' : '#b45309' %>;">VIP price <%= stripe.vipPrice ? 'set' : 'missing' %></span>
+                            <span class="status-pill" style="--pill-color:<%= stripe.webhookSecret ? '#16a34a' : '#b45309' %>;">Webhook secret <%= stripe.webhookSecret ? 'set' : 'missing' %></span>
+                        <% } %>
+                        <% if (!stripe.configured) { %>
+                            <div style="margin-top:10px; padding:12px 14px; border-radius:8px; background:rgb(251 191 36 / 12%); border:1px solid rgb(217 119 6 / 30%); color:#92400e; line-height:1.6; font-size:0.92em;">
+                                Upgrade buttons stay hidden: set <code>STRIPE_SECRET_KEY</code> (+ <code>STRIPE_WEBHOOK_SECRET</code>, <code>STRIPE_PRICE_SUPPORTER</code>, <code>STRIPE_PRICE_VIP</code>) in <code>.env</code> and restart.
+                            </div>
+                        <% } %>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+
+            <div class="card">
                 <h3 style="margin:0 0 8px;">Restore state</h3>
                 <p style="color:#6b7280; margin:0 0 16px;">Paste an exported database JSON below. <strong style="color:var(--danger-color);">This will overwrite current data.</strong></p>
                 <textarea id="import-json" rows="10" style="width:100%; box-sizing:border-box; background:#f5f3ee; color:#1b1c19; border:1px solid #c4c7c7; border-radius:4px; padding:10px; font-family:monospace;" placeholder='{"tracked_entities": [...], "mattermost_configs": [...], "discord_integrations": [...]}'></textarea>

@@ -376,10 +376,22 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             'App Environment': process.env.APP_ENV || 'development',
             'Database': process.env.DATABASE_PATH || './data/streamers.db',
             'Poll Interval': process.env.CHECK_INTERVAL || '*/5 * * * *',
-            'Metrics Interval': process.env.METRICS_COLLECT_INTERVAL || '0 * * * *',
-            'Base URL': process.env.BASE_URL || '—',
+            'Metrics Interval': process.env.METRICS_COLLECT_INTERVAL || '0 * * * *',            'Base URL': process.env.BASE_URL || '—',
         };
-        res.render('admin/system', { env: getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime, db: await dbHealth(stateRepo) });
+        res.render('admin/system', {
+            env: getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime, db: await dbHealth(stateRepo),
+            email: {
+                smtpConfigured: Boolean(process.env.SMTP_HOST),
+                from: process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>',
+                mode: process.env.SMTP_HOST ? 'smtp' : 'dev-transport',
+            },
+            stripe: {
+                configured: Boolean(process.env.STRIPE_SECRET_KEY),
+                supporterPrice: Boolean(process.env.STRIPE_PRICE_SUPPORTER),
+                vipPrice: Boolean(process.env.STRIPE_PRICE_VIP),
+                webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET),
+            },
+        });
     }));
 
     router.get('/warden/logs', requireAuth((req, res) => {
