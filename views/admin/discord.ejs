@@ -74,7 +74,7 @@
             </div>
 
             <div class="card">
-                <p>Integrated servers creating the #📯-ward-live + #📌-ward-digest channels.</p>
+                <p>Servers have <strong>two</strong> channels: <code>#📯-ward-live</code> (live alerts) + <code>#📌-ward-digest</code> (broadcasts &amp; digest). Until <b>Set up channels</b> runs for a server, it keeps everything in one channel (the split kicks in per server — the action is idempotent, so re-running is safe).</p>
                 <form class="form-group" action="/api/admin/discord/manual" method="post" data-form="record">
                     <div><label for="dg-guild">Guild ID</label><input id="dg-guild" type="text" name="guild_id" placeholder="Guild ID" required></div>
                     <div><label for="dg-channel">Channel ID</label><input id="dg-channel" type="text" name="channel_id" placeholder="Channel ID" required></div>
@@ -143,6 +143,13 @@
                                             <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-confirm="Remove this Discord integration?" data-redirect="/warden/discord">Remove</button>
                                         </td>
                                     </tr>
+                                    <% if (!d.announcements_channel_id) { %>
+                                        <tr class="discord-split-notice">
+                                            <td colspan="9" style="padding:10px 14px; background:rgb(251 191 36 / 10%); border-bottom:1px solid rgb(217 119 6 / 25%); color:#92400e; font-size:0.9em; line-height:1.5;">
+                                                ⚡ <b>Two-channel split isn't set up yet</b> — broadcasts &amp; the daily digest currently land in the same channel as live alerts. Click <b>Set up channels</b> (idempotent) to rename the channel to <code>#📯-ward-live</code> and create <code>#📌-ward-digest</code>.
+                                            </td>
+                                        </tr>
+                                    <% } %>
                                 <% }) %>
                             </tbody>
                         </table>
