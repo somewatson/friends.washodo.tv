@@ -119,4 +119,18 @@
             <button type="button" class="btn-plain feed-pin-btn<%= Number(item.pinned) === 1 ? ' pinned' : '' %>" data-post-id="<%= payload.post_id %>" data-pinned="<%= Number(item.pinned) === 1 ? '1' : '0' %>" data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>"><%= Number(item.pinned) === 1 ? '📌 Pinned' : '📌 Pin this post' %></button>
         </div>
     <% } %>
+
+    <% if (type === 'member_post' && payload.post_id) { %>
+        <div class="feed-card-interactions">
+            <% const reactList = (item.reactions || {}); %>
+            <% Object.keys(reactList).sort(function (a, b) { return (reactList[b] || 0) - (reactList[a] || 0); }).forEach(function (em) { %>
+                <button type="button" class="react-pill<%= (item.myReactions || []).includes(em) ? ' active' : '' %>" data-react data-post="<%= payload.post_id %>" data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>" data-emoji="<%= em %>"><span class="react-emoji"><%= em %></span><span class="react-count"><%= reactList[em] %></span></button>
+            <% }); %>
+            <% ['❤️', '🔥'].forEach(function (em) { %>
+                <button type="button" class="react-add<%= (item.myReactions || []).includes(em) ? ' mine' : '' %>" data-react data-post="<%= payload.post_id %>" data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>" data-emoji="<%= em %>" aria-label="React with <%= em %>"><%= em %></button>
+            <% }); %>
+            <a class="btn-plain comment-link" href="/post/<%= payload.post_id %>">💬 <%= item.commentCount || 0 %></a>
+            <button type="button" class="btn-plain post-share" data-share-post="<%= payload.post_id %>">🔗 Share</button>
+        </div>
+    <% } %>
 </article>

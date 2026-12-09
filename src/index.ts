@@ -20,6 +20,7 @@ import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
 import { UserRepository } from './repositories/userRepository';
 import { PostRepository } from './repositories/postRepository';
+import { InteractionsRepository } from './repositories/interactionsRepository';
 import { GrantRepository } from './repositories/grantRepository';
 import { MemberDigestService } from './services/member.digest.service';
 import { GrantService } from './services/grant.service';
@@ -439,6 +440,11 @@ class WashodoWardApp {
             const postRepo = new PostRepository();
             await postRepo.init();
             (this as any).postRepo = postRepo;
+
+            // Free-tier interactions around posts (reactions + comment threads).
+            const interactionsRepo = new InteractionsRepository();
+            await interactionsRepo.init();
+            (this as any).interactionsRepo = interactionsRepo;
 
             // Member digest (community posts → next-day feed section + email).
             const memberDigestService = new MemberDigestService(postRepo, userRepo);

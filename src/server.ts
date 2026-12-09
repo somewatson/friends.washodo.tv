@@ -462,7 +462,12 @@ export class ApiServer {
             }
             if (userRepo && postRepo) {
                 const feedRepo = (this.mainApp as any)?.feedRepo;
-                this.app.use(createPostRouter({ userRepo, postRepo, postService: new PostService(postRepo, feedRepo) }));
+                this.app.use(createPostRouter({
+                    userRepo,
+                    postRepo,
+                    postService: new PostService(postRepo, feedRepo),
+                    interactions: (this.mainApp as any)?.interactionsRepo,
+                }));
             }
             const grantService = (this.mainApp as any)?.grantService as GrantService | undefined;
             if (grantService) {
@@ -1015,6 +1020,25 @@ export class ApiServer {
                         : [];
                 } catch { digestPosts = []; }
 
+                // Free-tier interactions for member posts (reactions + comments),
+                // attached to the rendered cards so they render in place.
+                try {
+                    const interactionsRepo = (this.mainApp as any)?.interactionsRepo;
+                    const viewerId = currentUser ? (currentUser as any).id : undefined;
+                    const postItems = [...groups.flatMap((g) => g.items), ...pinnedItems]
+                        .filter((it) => it.type === 'member_post' && Number((it.payload as any)?.post_id) > 0);
+                    const postIds = postItems.map((it) => Number((it.payload as any).post_id));
+                    if (interactionsRepo && postIds.length) {
+                        const summaries = await interactionsRepo.getInteractionSummaries(postIds);
+                        for (const it of postItems) {
+                            const pid = Number((it.payload as any).post_id);
+                            const s = summaries.get(pid);
+                            if (s) { it.reactions = s.reactions; it.commentCount = s.commentCount; }
+                            it.myReactions = viewerId && typeof viewerId === 'number' ? await interactionsRepo.getUserReactions(pid, viewerId) : [];
+                        }
+                    }
+                } catch { /* interaction enrichment is best-effort */ }
+
                 res.render('feed', {
                     title: 'For You | Washodo Activity Feed',
                     description: 'See what the Washodo community has been up to — streams, uploads, and milestones in one feed.',
@@ -1218,6 +1242,52 @@ export class ApiServer {
                 pricingFaq,
                 jsonLdFaq,
             });
+        });
+
+        // Per-post page: the shareable URL for a post + its comment thread.
+        this.app.get('/post/:id', async (req, res) => {
+            try {
+                const postRepo = (this.mainApp as any)?.postRepo;
+                const userRepo = (this.mainApp as any)?.userRepo;
+                const interactions = (this.mainApp as any)?.interactionsRepo;
+                const id = Number(req.params.id);
+                const post = (postRepo?.getPost ? postRepo.getPost(id) : null) as { id: number; user_id: number; body: string; url: string | null; status: string; created_at: string } | null | undefined;
+                if (!post || Number((post as any).hidden) !== 0) {
+                    return res.status(404).render('message', {
+                        title: 'Post not found', description: 'This post isn\'t available.', body: 'It may have been removed.',
+                        env: this.getEnv(), ...this.umamiLocals(), bodyAttrs: '',
+                    });
+                }
+                const author = userRepo?.getPublicUserById ? userRepo.getPublicUserById(post.user_id) : undefined;
+                const viewer = (req as any).user;
+                const summary = interactions ? (await interactions.getInteractionSummaries([post.id])).get(post.id) : undefined;
+                const myReactions = viewer && interactions ? await interactions.getUserReactions(post.id, viewer.id) : [];
+                const comments = interactions ? await interactions.getComments(post.id, { limit: 20 }) : { items: [], nextBefore: null };
+                res.render('post', {
+                    title: `${author?.displayName || 'Community post'} | Washodo Friends`,
+                    description: String(post.body || '').slice(0, 140),
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                    bodyAttrs: ' data-loaded="true" data-route="post"',
+                    activeNav: 'feed',
+                    csrf: ensureCsrfCookie(req, res),
+                    post,
+                    author,
+                    authorName: author?.displayName || 'Community member',
+                    authorAvatar: author?.avatarUrl || '',
+                    reactionCounts: summary?.reactions || {},
+                    commentTotal: summary?.commentCount || 0,
+                    myReactions,
+                    comments: comments.items,
+                    nextBefore: comments.nextBefore,
+                });
+            } catch (err: any) {
+                Logger.error('Post Page', `Error rendering post page | Context: ${err?.message}`, err);
+                res.status(500).render('message', {
+                    title: 'Error', description: 'Something went wrong.', body: 'An unexpected error occurred.',
+                    env: this.getEnv(), ...this.umamiLocals(), bodyAttrs: '',
+                });
+            }
         });
 
         this.app.get('/api/streamers', async (req, res) => {

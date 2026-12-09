@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <div class="post-page" data-post-page data-post="<%= post.id %>" data-csrf="<%= csrf %>">
+            <p class="post-back"><a href="/feed">← Back to the feed</a></p>
+
+            <article class="post-card">
+                <div class="post-card-head">
+                    <span class="post-author"><%= authorName %></span>
+                    <span class="post-badge"><%= post.status === 'digest' ? 'DIGEST' : 'COMMUNITY POST' %></span>
+                </div>
+                <div class="post-body"><%= post.body %></div>
+                <% if (post.url) { %><a class="btn-outline-primary feed-card-post-link" href="<%= post.url %>" target="_blank" rel="noopener">Open link ↗</a><% } %>
+            </article>
+
+            <div class="post-actions">
+                <button type="button" class="btn-plain post-share">🔗 Copy link</button>
+                <span class="post-share-status" hidden></span>
+            </div>
+
+            <section class="reactions" aria-label="Reactions">
+                <% Object.entries(reactionCounts).sort((a, b) => (b[1] as number) - (a[1] as number)).forEach(function (entry) { %>
+                    <button type="button" class="react-pill<%= myReactions.includes(entry[0]) ? ' active' : '' %>" data-react data-emoji="<%= entry[0] %>" data-count="<%= entry[1] %>"><span class="react-emoji"><%= entry[0] %></span><span class="react-count"><%= entry[1] %></span></button>
+                <% }); %>
+                <span class="react-add-label">+</span>
+                <% ['❤️', '🔥', '😄', '😮', '😢', '👏'].forEach(function (e) { %>
+                    <button type="button" class="react-add<%= myReactions.includes(e) ? ' mine' : '' %>" data-react data-emoji="<%= e %>" data-count="0" aria-label="React with <%= e %>"><%= e %></button>
+                <% }); %>
+            </section>
+
+            <section class="comments">
+                <h2 class="post-section-title">Comments<% if (commentTotal) { %> (<%= commentTotal %>)<% } %></h2>
+
+                <% if (typeof currentUser !== 'undefined' && currentUser) { %>
+                    <form class="comment-form">
+                        <textarea name="body" rows="3" maxlength="500" placeholder="Join the conversation…" aria-label="Write a comment"></textarea>
+                        <button type="submit" class="btn-primary">Comment</button>
+                        <span class="comment-status auth-status" hidden></span>
+                    </form>
+                <% } else { %>
+                    <p class="post-muted"><a href="/login?next=/post/<%= post.id %>">Sign in</a> to react and comment.</p>
+                <% } %>
+
+                <div class="comment-list">
+                    <% comments.forEach(function (c) { %>
+                        <div class="comment-row" data-comment="<%= c.id %>">
+                            <div class="comment-head">
+                                <span class="comment-author"><%= c.authorName || c.authorEmail %></span>
+                                <span class="comment-time"><%= new Date(c.created_at).toLocaleString() %></span>
+                                <% if (typeof currentUser !== 'undefined' && currentUser && Number(c.user_id) === Number(currentUser.id)) { %>
+                                    <button type="button" class="btn-plain comment-delete" data-comment-id="<%= c.id %>">Delete</button>
+                                <% } %>
+                            </div>
+                            <div class="comment-body"><%= c.body %></div>
+                        </div>
+                    <% }); %>
+                    <% if (!comments.length) { %><p class="post-muted">No comments yet — be the first.</p><% } %>
+                </div>
+
+                <% if (nextBefore) { %>
+                    <button type="button" class="btn-plain" id="comments-more" data-next="<%= nextBefore %>">Load more comments</button>
+                <% } %>
+            </section>
+        </div>
+    </main>
+    <%- include('partials/footer') %>
+    <script src="/js/interactions.js" defer></script>
+</body>
+</html>

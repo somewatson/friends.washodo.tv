@@ -3,13 +3,16 @@ import { csrfMiddleware, requireUserApi, requireUserPage } from '../services/aut
 import { PostRepository } from '../repositories/postRepository';
 import { PostError, PostService } from '../services/post.service';
 import { UserRepository } from '../repositories/userRepository';
+import { InteractionsRepository } from '../repositories/interactionsRepository';
+import { rateLimitAllow } from '../utils/rateLimit';
 
 /**
  * User posts: the signed-in composer (tier + daily-limit enforcement behind it)
- * and read-only endpoints used by the feed/account pages.
+ * and read-only endpoints used by the feed/account pages. Also the free-tier
+ * interactions around posts — reactions (emoji + ❤ like) and comment threads.
  */
-export function createPostRouter(deps: { userRepo: UserRepository; postRepo: PostRepository; postService?: PostService }): Router {
-    const { userRepo, postRepo } = deps;
+export function createPostRouter(deps: { userRepo: UserRepository; postRepo: PostRepository; postService?: PostService; interactions?: InteractionsRepository }): Router {
+    const { userRepo, postRepo, interactions } = deps;
     const router = Router();
 
     // Limit state for the composer on /feed (and the account "my posts" box).
@@ -70,6 +73,56 @@ export function createPostRouter(deps: { userRepo: UserRepository; postRepo: Pos
         } catch (err) {
             res.status(err instanceof PostError ? 400 : 500).json({ error: err instanceof PostError ? err.message : 'Could not update the pin.' });
         }
+    });
+
+    // ----- free-tier interactions (reactions + comments) -----------------------------------
+
+    router.post('/api/posts/:id/react', requireUserApi, async (req: Request, res: Response) => {
+        if (!interactions) return res.status(500).json({ error: 'Interactions are not available.' });
+        const postId = Number(req.params.id);
+        const emoji = String((req.body || {}).emoji || '').trim().slice(0, 16);
+        if (!emoji) return res.status(400).json({ error: 'Missing emoji.' });
+        const post = postRepo.getPost(postId);
+        if (!post || Number(post.hidden) !== 0) return res.status(404).json({ error: 'Post not found.' });
+        const { added, counts } = await interactions.toggleReaction(postId, (req as any).user.id, emoji);
+        res.json({ ok: true, added, emoji, counts });
+    });
+
+    router.get('/api/posts/:id/comments', async (req: Request, res: Response) => {
+        if (!interactions) return res.json({ items: [], nextBefore: null });
+        const post = postRepo.getPost(Number(req.params.id));
+        if (!post || Number(post.hidden) !== 0) return res.status(404).json({ error: 'Post not found.' });
+        const beforeId = req.query.before ? Number(req.query.before) : null;
+        const { items, nextBefore } = await interactions.getComments(post.id, {
+            ...(beforeId && Number.isFinite(beforeId) ? { beforeId } : {}),
+            limit: 20,
+        });
+        res.json({ items, nextBefore });
+    });
+
+    router.post('/api/posts/:id/comments', requireUserApi, async (req: Request, res: Response) => {
+        if (!interactions) return res.status(500).json({ error: 'Comments are not available.' });
+        const userId = (req as any).user.id;
+        if (!rateLimitAllow(`comment:${userId}`, 20, 60 * 1000)) {
+            return res.status(429).json({ error: "You're commenting a lot — take a breath and try again in a minute." });
+        }
+        const body = String((req.body || {}).body || '').trim();
+        if (!body) return res.status(400).json({ error: "Comment can't be empty." });
+        if (body.length > 500) return res.status(400).json({ error: 'Comments are capped at 500 characters.' });
+        const post = postRepo.getPost(Number(req.params.id));
+        if (!post || Number(post.hidden) !== 0) return res.status(404).json({ error: 'Post not found.' });
+        const comment = await interactions.addComment(post.id, userId, body);
+        res.json({ ok: true, comment });
+    });
+
+    router.post('/api/posts/:postId/comments/:commentId/delete', requireUserApi, async (req: Request, res: Response) => {
+        if (!interactions) return res.status(500).json({ error: 'Comments are not available.' });
+        const comment = await interactions.getCommentById(Number(req.params.commentId));
+        if (!comment || comment.user_id !== (req as any).user.id) {
+            return res.status(403).json({ error: 'You can only delete your own comments.' });
+        }
+        await interactions.hideComment(comment.id);
+        res.json({ ok: true });
     });
 
     return router;

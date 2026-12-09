@@ -463,9 +463,24 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // Free-tier post interactions moderation (comments + reactions).
+    router.get('/warden/posts', requireAuth(async (req, res) => {
+        const interactionsRepo = (mainApp as any)?.interactionsRepo;
+        const comments = interactionsRepo?.listRecentComments ? await interactionsRepo.listRecentComments(100) : [];
+        const reactions = interactionsRepo?.listReactionSummary ? await interactionsRepo.listReactionSummary(100) : [];
+        res.render('admin/posts', { env: getEnv(), active: 'posts', pageTitle: 'Posts & Comments | Washodo Ward', comments, reactions });
+    }));
+
+    router.post('/api/admin/posts/comments/:id/hide', async (req, res) => {
+        const interactionsRepo = (mainApp as any)?.interactionsRepo;
+        if (!interactionsRepo?.hideComment) return res.status(500).json({ error: 'Interactions are not enabled on this instance.' });
+        const ok = await interactionsRepo.hideComment(Number(req.params.id));
+        if (!ok) return res.status(404).json({ error: 'Comment not found.' });
+        res.json({ ok: true });
+    });
+
     // Live-alert volume tuning (all DB-driven; no env vars).
-    router.post('/api/admin/notifications/volume', async (req, res) => {
-        try {
+    router.post('/api/admin/notifications/volume', async (req, res) => {        try {
             const body = req.body || {};
             const patch: Partial<import('../utils/liveAlerts').LiveAlertsTuning> = {};
             const n = (v: unknown): number | null => (v === undefined || v === null || v === '') ? null : Number(v);

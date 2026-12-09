@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-posts">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Posts &amp; Comments</h2>
+                <p>Free-tier interactions around community posts. Hiding a comment removes it from the public thread (kept here for the audit trail). Hiding a post (on the Feed page) hides everything beneath it.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">💬 Recent comments</h3>
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.88rem;">
+                        <thead><tr><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">Post</th><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">Author</th><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">Comment</th><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">At</th><th></th></tr></thead>
+                        <tbody>
+                            <% comments.forEach(function (c) { %>
+                                <tr>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd; max-width:180px;"><a href="/post/<%= c.post_id %>" target="_blank" style="color:#b60076;"><%= String(c.postBody || '').slice(0, 60) %></a><br><small style="color:#6b7280;"><%= c.postStatus %></small></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= c.authorName || c.authorEmail || '#' + c.user_id %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= c.hidden ? '<span style="color:#dc2626;">[hidden]</span> ' : '' %><%= String(c.body || '').slice(0, 120) %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= new Date(c.created_at).toLocaleString() %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;">
+                                        <% if (!c.hidden) { %><button class="btn-danger comment-hide" data-id="<%= c.id %>" style="padding:6px 12px; font-size:0.8rem;">Hide</button><% } %>
+                                    </td>
+                                </tr>
+                            <% }); %>
+                            <% if (!comments.length) { %><tr><td colspan="5" style="text-align:center; color:#6b7280; padding:18px;">No comments yet.</td></tr><% } %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 8px;">❤️ Reactions</h3>
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.88rem;">
+                        <thead><tr><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">Post</th><th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">Emoji</th><th style="text-align:right; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd;">Count</th></tr></thead>
+                        <tbody>
+                            <% reactions.forEach(function (r) { %>
+                                <tr>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><a href="/post/<%= r.post_id %>" target="_blank" style="color:#b60076;">post #<%= r.post_id %></a></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.emoji %></td>
+                                    <td style="text-align:right; padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.count %></td>
+                                </tr>
+                            <% }); %>
+                            <% if (!reactions.length) { %><tr><td colspan="3" style="text-align:center; color:#6b7280; padding:18px;">No reactions yet.</td></tr><% } %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.querySelectorAll('.comment-hide').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var id = btn.getAttribute('data-id');
+                if (!window.confirm('Hide this comment from the public thread?')) return;
+                fetch('/api/admin/posts/comments/' + id + '/hide', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: '{}',
+                }).then(function (r) { return r.json(); }).then(function (data) {
+                    if (data.ok) window.location.reload();
+                }).catch(function () { /* keep page */ });
+            });
+        });
+    </script>
+</body>
+</html>
