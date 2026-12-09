@@ -105,6 +105,12 @@ export class JoinService {
             const cfg = await loadJoinConfig(this.stateRepo);
             if (!cfg.enabled) return;
             const envPrefix = getEnvPrefix();
+            // OAuth accounts may carry a synthetic placeholder email (no address
+            // shared) — surface the name, not the placeholder.
+            const synthetic = /@oauth\.local$/i.test(String(email || ''));
+            const emailLine = synthetic
+                ? '**Email:** <not shared — signed up via a connected account>'
+                : `**Email:** ${String(email || '—')}`;
             await postJoinMessage(this.stateRepo, {
                 mode: cfg.mode,
                 webhook: cfg.webhook,
@@ -115,8 +121,8 @@ export class JoinService {
                 attachments: [{
                     color: '#a970ff',
                     title: '🎉 New account signup',
-                    fallback: `New account signup — ${displayName || 'New friend'} (${email})`,
-                    text: `**Name:** ${displayName || '—'}\n**Email:** ${email}`,
+                    fallback: `New account signup — ${displayName || 'New friend'}${synthetic ? '' : ` (${email})`}`,
+                    text: `**Name:** ${displayName || '—'}\n${emailLine}`,
                 }],
             });
         } catch (err: any) {

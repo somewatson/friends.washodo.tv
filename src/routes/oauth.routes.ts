@@ -26,8 +26,8 @@ function parseProvider(raw: string): OAuthProvider | null {
  * The callback decides between "link to the signed-in user" and "sign in a new
  * visitor" purely from the session cookie, so no intent needs encoding in state.
  */
-export function createOAuthRouter(deps: { auth: AuthService }): Router {
-    const { auth } = deps;
+export function createOAuthRouter(deps: { auth: AuthService; onSignup?: (user: { displayName: string; email: string }) => void }): Router {
+    const { auth, onSignup } = deps;
     const router = Router();
 
     const fail = (res: Response, message: string) => res.redirect(`/login?error=${encodeURIComponent(message)}`);
@@ -72,8 +72,14 @@ export function createOAuthRouter(deps: { auth: AuthService }): Router {
                 return res.redirect('/account?connected=1');
             }
 
-            const { token } = await auth.oauthCompleteSignIn(provider, code);
+            const { token, user, created } = await auth.oauthCompleteSignIn(provider, code);
             setSessionCookie(res, token, ttlDays());
+            // New OAuth accounts ping the crew channel too (fire-and-forget).
+            if (created && onSignup) {
+                void Promise.resolve(onSignup(user)).catch((err: any) => {
+                    Logger.warn('AUTH', `OAuth signup notification failed | Context: ${err?.message || err}`);
+                });
+            }
             return res.redirect('/account');
         } catch (err) {
             const message = err instanceof AuthError

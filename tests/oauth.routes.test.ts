@@ -54,7 +54,7 @@ afterAll(() => {
     try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
 });
 
-function buildApp(gateway: OAuthGateway) {
+function buildApp(gateway: OAuthGateway, onSignup?: (user: { displayName: string; email: string }) => void) {
     const auth = new AuthService(repo, gateway);
     const app = express();
     app.set('views', path.join(__dirname, '../views'));
@@ -72,7 +72,7 @@ function buildApp(gateway: OAuthGateway) {
         getTiers: () => [{ slug: 'free', name: 'Free', price_cents: 0, daily_post_limit: 0 }],
         isBillingEnabled: () => false,
     }));
-    app.use(createOAuthRouter({ auth }));
+    app.use(createOAuthRouter({ auth, onSignup }));
     return app;
 }
 
@@ -176,7 +176,6 @@ describe('OAuth sign-in flow', () => {
         const gateway = new FakeOAuth({ google: googleCarol, twitch: twitchCarol });
         const agent = request.agent(buildApp(gateway));
         await oauthSignIn(agent, 'google');
-
         // Connect a second method from the signed-in account page.
         const before = await agent.get('/api/auth/oauth/twitch/start');
         const state2 = oauthStateFromLocation(String(before.headers.location));
@@ -197,5 +196,21 @@ describe('OAuth sign-in flow', () => {
         const disc2 = await agent.post('/api/account/oauth/twitch/disconnect').type('form').send({ _csrf: csrf2 });
         expect(disc2.status).toBe(400);
         expect(disc2.body.error).toContain('password');
+    });
+
+    it('pings the crew for a brand-new OAuth account but not a returning one', async () => {
+        const onSignup = jest.fn();
+        const gateway = new FakeOAuth({ google: googleCarol, twitch: twitchCarol });
+        const agent = request.agent(buildApp(gateway, onSignup));
+
+        // First sign-in creates the account → ping (email is shared, not synthetic).
+        await oauthSignIn(agent, 'google');
+        expect(onSignup).toHaveBeenCalledTimes(1);
+        expect(onSignup).toHaveBeenCalledWith(expect.objectContaining({ email: 'carol@example.com', displayName: 'Carol' }));
+
+        // Same account, second provider → linked, NOT created → no second ping.
+        onSignup.mockClear();
+        await oauthSignIn(agent, 'twitch');
+        expect(onSignup).not.toHaveBeenCalled();
     });
 });

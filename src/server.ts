@@ -443,7 +443,10 @@ export class ApiServer {
                 // Ping the join-CTA Mattermost channel for new account signups.
                 onSignup: (user) => { this.joinService.postSignup(user.displayName, user.email).catch(() => { /* non-critical */ }); },
             }));
-            this.app.use(createOAuthRouter({ auth: authService }));
+            this.app.use(createOAuthRouter({
+                auth: authService,
+                onSignup: (user) => { this.joinService.postSignup(user.displayName, user.email).catch(() => { /* non-critical */ }); },
+            }));
             if (userRepo) {
                 this.app.use(createAccountRouter({
                     auth: authService,
