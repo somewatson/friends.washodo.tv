@@ -18,6 +18,11 @@
 
         <% if (typeof postState !== 'undefined' && postState.signedIn) { %>
         <section class="feed-composer" data-post-state='<%= JSON.stringify(postState) %>' data-csrf="<%= typeof csrf !== 'undefined' ? csrf : '' %>">
+            <div class="push-invite" id="push-invite" hidden role="status">
+                <span>🔔 Get notified when your friends go live — right in this browser.</span>
+                <button type="button" class="btn-primary" id="push-invite-enable">Enable notifications</button>
+                <button type="button" class="btn-plain" id="push-invite-dismiss">Not now</button>
+            </div>
             <h2 class="feed-section-title">What's up, <%= postState.signedIn ? 'friend' : '' %>?</h2>
             <% if (postState.dailyLimit > 0) { %>
                 <% if (postState.remaining > 0) { %>
@@ -147,5 +152,6 @@
     <script src="/js/feed.js" defer></script>
     <script src="/js/post.js" defer></script>
     <script src="/js/interactions.js" defer></script>
+    <script src="/js/push-invite.js" defer></script>
 </body>
 </html>

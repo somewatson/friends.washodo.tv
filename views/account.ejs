@@ -14,6 +14,13 @@
              data-email-alerts="<%= (typeof emailAlerts !== 'undefined' && emailAlerts) ? '1' : '0' %>">
             <h1 class="account-title">My account</h1>
 
+            <div class="push-invite" id="push-invite" hidden role="status">
+                <span>🔔 Get notified the moment your friends go live — right in this browser.</span>
+                <button type="button" class="btn-primary" id="push-invite-enable">Enable notifications</button>
+                <button type="button" class="btn-plain" id="push-invite-dismiss">Not now</button>
+                <span class="auth-status ok" id="push-invite-status" hidden></span>
+            </div>
+
             <% if (typeof flash !== 'undefined' && flash.verified) { %>
                 <div class="auth-success" role="status">✅ Your email is verified.</div>
             <% } %>
@@ -199,5 +206,6 @@
     </main>
     <%- include('partials/footer') %>
     <script src="/js/account.js"></script>
+    <script src="/js/push-invite.js" defer></script>
 </body>
 </html>
