@@ -142,22 +142,54 @@ describe('UmamiAdminClient', () => {
         }));
     });
 
-    it('creates a pixel with the required name', async () => {
-        mockedAxios.mockResolvedValueOnce({ data: { id: 'px2', name: 'digest', slug: 'created-1' } } as any);
+    it('creates a pixel with the required name and an auto-generated slug', async () => {
+        mockedAxios.mockResolvedValueOnce({ data: { id: 'px2', name: 'digest', slug: 'wf-digest' } } as any);
         const client = new UmamiAdminClient(() => 'https://umami.example.com');
         const pixel = await client.createPixel({ name: 'digest' });
-        expect(pixel.slug).toBe('created-1');
+        expect(pixel.slug).toBe('wf-digest');
         expect(mockedAxios).toHaveBeenCalledWith(expect.objectContaining({
             method: 'POST',
             url: 'https://umami.example.com/api/pixels',
-            data: '{"name":"digest"}',
+            data: '{"name":"digest","slug":"wf-digest"}',
         }));
+    });
+
+    it('keeps a user-supplied slug (>= 8 chars) and pads auto ones to 8', async () => {
+        mockedAxios.mockResolvedValueOnce({ data: { id: 'px3', name: 'verify', slug: 'my-custom-slug' } } as any);
+        const client = new UmamiAdminClient(() => 'https://umami.example.com');
+        await client.createPixel({ name: 'verify', slug: 'my-custom-slug' });
+        const lastCall = () => mockedAxios.mock.calls[mockedAxios.mock.calls.length - 1][0] as any;
+        expect(JSON.parse(lastCall().data).slug).toBe('my-custom-slug');
+
+        // Auto slug for a short name ("wf-vip" = 6 chars) must reach 8.
+        mockedAxios.mockResolvedValueOnce({ data: { id: 'px4', name: 'vip', slug: 'wf-vipxx' } } as any);
+        await client.createPixel({ name: 'vip' });
+        const body = JSON.parse(lastCall().data);
+        expect(body.slug.length).toBeGreaterThanOrEqual(8);
+        expect(body.slug).toBe('wf-vipxx');
+    });
+
+    it('rejects a user-typed slug that sanitizes under 8 chars without calling the API', async () => {
+        const client = new UmamiAdminClient(() => 'https://umami.example.com');
+        mockedAxios.mockClear();
+        await expect(client.createPixel({ name: 'x', slug: 'abc!' })).rejects.toThrow(/at least 8 characters/);
+        expect(mockedAxios).not.toHaveBeenCalled();
     });
 
     it('surfaces Umami API errors with context', async () => {
         mockedAxios.mockRejectedValueOnce({ response: { data: { error: 'ID already in use.' } } });
         const client = new UmamiAdminClient(() => 'https://umami.example.com');
         await expect(client.createPixel({ name: 'dup' })).rejects.toThrow(/ID already in use/);
+    });
+
+    it('maps object-shaped Umami errors to their message — never "[object Object]"', async () => {
+        mockedAxios.mockRejectedValueOnce({
+            response: { data: { error: { code: 'bad-request', message: 'Slug must be at least 8 characters', status: 400 } } },
+        });
+        const client = new UmamiAdminClient(() => 'https://umami.example.com');
+        const err = await client.createPixel({ name: 'x', slug: '12345678' }).catch((e: any) => e);
+        expect(String(err.message)).toContain('Slug must be at least 8 characters');
+        expect(String(err.message)).not.toContain('[object Object]');
     });
 });
 

@@ -242,10 +242,17 @@ export class UmamiAdminClient {
                 timeout: 10000,
             });
         } catch (err: any) {
-            const detail = err?.response?.data?.error
-                || err?.response?.statusText
-                || err?.message
-                || 'Umami request failed';
+            // Umami error bodies can be { error: { code, message, status } } —
+            // stringify objects so we never log "[object Object]".
+            const raw = err?.response?.data;
+            const errField = raw?.error;
+            const detail = (errField && typeof errField === 'object')
+                ? (String((errField as any).message || '') || JSON.stringify(errField))
+                : (typeof errField === 'string' && errField)
+                    ? errField
+                    : (typeof raw?.message === 'string' && raw.message)
+                        ? raw.message
+                        : err?.response?.statusText || err?.message || 'Umami request failed';
             throw new UmamiApiError(`Umami ${method} ${path} failed | Context: ${detail}`);
         }
         return res.data as T;
@@ -267,12 +274,36 @@ export class UmamiAdminClient {
         return unwrapList(raw) as UmamiPixel[];
     }
 
+    /** Slug-safe: lowercase alnum + dashes, trimmed, capped. */
+    private static slugify(value: string): string {
+        return String(value || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 60);
+    }
+
     async createPixel(input: { name: string; slug?: string }): Promise<UmamiPixel> {
         const name = String(input.name || '').trim();
         if (!name) throw new UmamiApiError('Pixel name is required.');
-        const slug = String(input.slug || '').trim();
-        const body: Record<string, string> = { name };
-        if (slug) body.slug = slug;
+
+        // Umami requires a unique, >= 8 char slug. Auto-generate one from the
+        // name when the operator left it blank ("wf-verification" style).
+        let slug = UmamiAdminClient.slugify(input.slug || '');
+        if (!slug) {
+            slug = UmamiAdminClient.slugify(`wf-${name}`);
+        }
+        if (!slug) {
+            throw new UmamiApiError('Could not derive a slug from that name — type one manually.');
+        }
+        if (slug.length < 8) {
+            if (String(input.slug || '').trim()) {
+                throw new UmamiApiError('Slug must be at least 8 characters (after removing special characters).');
+            }
+            slug = slug.padEnd(8, 'x');
+        }
+
+        const body: Record<string, string> = { name, slug };
         return this.request<UmamiPixel>('POST', '/api/pixels', body);
     }
 

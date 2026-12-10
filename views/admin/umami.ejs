@@ -120,7 +120,7 @@
                     <h4 style="margin:0 0 8px;">Create a pixel</h4>
                     <div style="display:flex; gap:10px; flex-wrap:wrap;">
                         <input id="pixelName" type="text" placeholder="e.g. washodo-digest" style="flex:1 1 180px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
-                        <input id="pixelSlug" type="text" placeholder="slug (optional, auto-generated)" style="flex:1 1 200px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
+                        <input id="pixelSlug" type="text" placeholder="slug (optional — auto-generated, ≥8 chars)" style="flex:1 1 200px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
                         <select id="pixelKind" style="flex:1 1 160px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;" title="Optionally assign straight to an email kind">
                             <option value="">— assign to kind (optional) —</option>
                             <% kinds.forEach(function (k) { %>
@@ -129,7 +129,7 @@
                         </select>
                         <button class="btn-primary" id="umamiCreatePixelBtn" type="button">Create pixel</button>
                     </div>
-                    <p style="color:#6b7280; font-size:0.85em; margin:10px 0 0;">Pixels are created in your Umami account via its API. Delete any pixel from Umami itself or via its row above (deleting also unassigns it from every email kind).</p>
+                    <p style="color:#6b7280; font-size:0.85em; margin:10px 0 0;">Pixels live in your Umami account via its API — Umami requires a slug of at least 8 characters, so leave it blank to auto-generate one (e.g. <code>wf-…</code>). Pixels are independent of websites: the pageview tracker is the <b>Website ID</b> in the settings above, and needs a website created in Umami (Settings → Websites) before pageviews record.</p>
                 </div>
             </div>
 
