@@ -253,6 +253,24 @@ describe('Warden Umami routes', () => {
         expect(res.status).toBe(400);
     });
 
+    it('attaches an existing pixel by slug without creating one', async () => {
+        const app = buildApp({ umamiSettingsService: service });
+        const res = await withCookie(request(app).post('/api/admin/umami/pixels/attach'))
+            .send({ kind: 'digest', slug: 'abc123', name: '' });
+        expect(res.status).toBe(200);
+        expect(res.body.ok).toBe(true);
+        service.load();
+        expect(service.getEmailPixel('digest')).toEqual({ id: '', slug: 'abc123', name: 'abc123' });
+
+        // Unknown kind + missing slug are refused before touching anything.
+        const badKind = await withCookie(request(app).post('/api/admin/umami/pixels/attach'))
+            .send({ kind: 'nope', slug: 'abc123' });
+        expect(badKind.status).toBe(400);
+        const noSlug = await withCookie(request(app).post('/api/admin/umami/pixels/attach'))
+            .send({ kind: 'digest', slug: '  ' });
+        expect(noSlug.status).toBe(400);
+    });
+
     it('renders the panel page behind the warden cookie', async () => {
         process.env.UMAMI_API_KEY = 'test-key';
         mockedAxios.mockResolvedValueOnce({ data: { data: [], count: 0 } } as any);

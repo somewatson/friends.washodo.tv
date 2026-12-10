@@ -168,6 +168,34 @@ export function createUmamiRouter(deps: { mainApp: any }): Router {
         }
     });
 
+    /**
+     * Attach an EXISTING pixel by slug (e.g. one created directly in the Umami
+     * dashboard) without calling the API. The pixel id is looked up
+     * best-effort for the stats button; the assignment is saved even when the
+     * account listing can't be fetched. Must stay registered BEFORE the
+     * generic `pixels/:id` handler. */
+    router.post('/api/admin/umami/pixels/attach', async (req, res) => {
+        const service = svc();
+        if (!service) return badRequest(res, 'Umami settings service is not wired up.');
+        const kind = String(req.body?.kind || '') as EmailPixelKind;
+        if (!EMAIL_PIXEL_KINDS.includes(kind)) return badRequest(res, `Unknown email kind "${kind}".`);
+        const slug = String(req.body?.slug || '').trim().replace(/^\/+|\/+$/g, '');
+        if (!slug || slug.length > 100) return badRequest(res, 'Pixel slug is required (the slug shown in the Umami dashboard).');
+        const name = String(req.body?.name || '').trim();
+
+        let id = '';
+        if (admin()) {
+            try {
+                const pixels = await admin()!.listPixels();
+                const found = pixels.find((p: any) => String(p.slug) === slug);
+                if (found) id = String(found.id || '');
+            } catch { /* best-effort: still attach by slug */ }
+        }
+        service.setEmailPixel(kind, { id, slug, name: name || slug });
+        Logger.info('WARDEN_UMAMI', `Attached existing pixel by slug for kind ${kind} | Context: ${slug}`);
+        return res.json({ ok: true, settings: service.toPageModel() });
+    });
+
     router.post('/api/admin/umami/pixels/:id', async (req, res) => {
         if (!admin()) return badRequest(res, 'Umami admin client is not wired up.');
         try {

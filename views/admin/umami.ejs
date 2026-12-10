@@ -130,6 +130,22 @@
                         <button class="btn-primary" id="umamiCreatePixelBtn" type="button">Create pixel</button>
                     </div>
                     <p style="color:#6b7280; font-size:0.85em; margin:10px 0 0;">Pixels live in your Umami account via its API — Umami requires a slug of at least 8 characters, so leave it blank to auto-generate one (e.g. <code>wf-…</code>). Pixels are independent of websites: the pageview tracker is the <b>Website ID</b> in the settings above, and needs a website created in Umami (Settings → Websites) before pageviews record.</p>
+
+                    <div style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border-color, #e4e2dd);">
+                        <h4 style="margin:0 0 4px;">Attach an existing pixel</h4>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                            <select id="attachPixelKind" style="flex:0 1 150px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                                <option value="">— email kind —</option>
+                                <% kinds.forEach(function (k) { %>
+                                    <option value="<%= k %>"><%= k %></option>
+                                <% }) %>
+                            </select>
+                            <input id="attachPixelSlug" type="text" placeholder="Slug from the Umami dashboard (e.g. abc12345)" style="flex:1 1 220px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
+                            <input id="attachPixelName" type="text" placeholder="Label (optional, defaults to the slug)" style="flex:1 1 200px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
+                            <button class="btn-primary" id="umamiAttachPixelBtn" type="button">Attach to kind</button>
+                        </div>
+                        <p style="color:#6b7280; font-size:0.85em; margin:10px 0 0;">Already made a pixel in Umami directly? Paste its slug here — <b>no create call is made</b>, the kind simply reads it into the email tags (<code>{baseUrl}/pixels/{slug}</code>). Pick the kind it belongs to and hit Attach.</p>
+                    </div>
                 </div>
             </div>
 
@@ -235,6 +251,25 @@
                     const data = await res.json();
                     if (data.ok) window.location.reload();
                     else { result.textContent = '❌ ' + (data.error || 'Could not create pixel.'); }
+                } catch (err) { result.textContent = 'Could not reach the server.'; }
+            });
+
+            const attachPixelBtn = document.getElementById('umamiAttachPixelBtn');
+            if (attachPixelBtn) attachPixelBtn.addEventListener('click', async () => {
+                const kind = document.getElementById('attachPixelKind').value;
+                const slug = document.getElementById('attachPixelSlug').value.trim();
+                if (!kind) { result.textContent = 'Pick the email kind to attach the pixel to.'; return; }
+                if (!slug) { result.textContent = 'Paste the pixel slug from the Umami dashboard.'; return; }
+                result.textContent = 'Attaching…';
+                try {
+                    const res = await post('/api/admin/umami/pixels/attach', {
+                        kind,
+                        slug,
+                        name: document.getElementById('attachPixelName').value.trim() || undefined,
+                    });
+                    const data = await res.json();
+                    if (data.ok) window.location.reload();
+                    else { result.textContent = '❌ ' + (data.error || 'Could not attach pixel.'); }
                 } catch (err) { result.textContent = 'Could not reach the server.'; }
             });
         });
