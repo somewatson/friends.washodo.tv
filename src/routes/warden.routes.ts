@@ -20,6 +20,7 @@ import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
 import { loadLiveAlertsTuning, saveLiveAlertsTuning } from '../utils/liveAlerts';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 import { OAUTH_PROVIDER_LABELS, OAUTH_PROVIDERS } from '../services/oauth.service';
+import { getSupportEmail, getSupportDiscordUrl } from '../services/kofiSettings.service';
 
 /**
  * Database health for the System page: resolved file path, existence,
@@ -77,16 +78,21 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }));
     };
     // Ko-fi payment card data: this instance's webhook URL, whether the token
-    // is set, the identifier→tier mappings, and the admin-configured forward
-    // targets (staging/dev copies). Tokens live in the DB — admin-only surface.
+    // is set, the identifier→tier mappings, the admin-configured forward
+    // targets (staging/dev copies), and the public "different email?" support
+    // contact. Tokens live in the DB — admin-only surface.
     const koFiConfig = () => {
         const grantsRepo = (mainApp as any)?.grantRepo;
         const webhookUrl = `${process.env.BASE_URL || ''}/api/webhooks/ko-fi`;
+        const kofiSvc = (mainApp as any)?.kofiSettingsService;
         return {
             webhookUrl,
             tokenConfigured: Boolean(process.env.KO_FI_WEBHOOK_TOKEN),
             rewards: grantsRepo?.listKoFiRewards ? grantsRepo.listKoFiRewards() : [],
             forwards: grantsRepo?.listKoFiForwards ? grantsRepo.listKoFiForwards() : [],
+            support: kofiSvc?.toPageModel
+                ? kofiSvc.toPageModel()
+                : { supportEmail: getSupportEmail(), supportDiscordUrl: getSupportDiscordUrl() },
         };
     };
     // Tracker locals for warden pages: DB-managed settings win, env is the legacy fallback.
@@ -1462,6 +1468,30 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                     : (err?.message || String(err)),
             });
         }
+    });
+
+    // Public "Ko-fi payment made with a different email?" help box: shown on
+    // /signup, /account and /pricing. Purely DB-managed (no env side).
+    router.post('/api/admin/ko-fi/support', async (req, res) => {
+        const svc = (mainApp as any)?.kofiSettingsService;
+        if (!svc?.save) return res.status(500).json({ error: 'Ko-fi settings are not wired up on this instance.' });
+        const supportEmail = String(req.body?.supportEmail || '').trim().slice(0, 120);
+        const supportDiscordUrl = String(req.body?.supportDiscordUrl || '').trim().slice(0, 300);
+        if (supportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail)) {
+            return res.status(400).json({ error: 'Support email must look like name@example.com (or leave it empty to hide it).' });
+        }
+        if (supportDiscordUrl) {
+            let parsed: URL;
+            try { parsed = new URL(supportDiscordUrl); } catch {
+                return res.status(400).json({ error: 'Discord URL must be a valid http(s) link.' });
+            }
+            if (parsed.protocol !== 'https:') {
+                return res.status(400).json({ error: 'Discord invite must be an https link.' });
+            }
+        }
+        svc.save({ supportEmail, supportDiscordUrl });
+        Logger.info('KO_FI', 'Updated the public Ko-fi support contact.');
+        res.json({ ok: true, ...koFiConfig() });
     });
 
     router.post('/api/admin/discord/test/:guildId', async (req, res) => {

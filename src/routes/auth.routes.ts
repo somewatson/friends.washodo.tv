@@ -4,6 +4,7 @@ import { rateLimitAllow } from '../utils/rateLimit';
 import { clearSessionCookie, csrfMiddleware, csrfTokenFor, setSessionCookie } from '../services/auth.middleware';
 import { Logger } from '../services/logger.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
+import { getSupportEmail, getSupportDiscordUrl } from '../services/kofiSettings.service';
 
 const ttlDays = () => Number(process.env.SESSION_TTL_DAYS) || 30;
 
@@ -53,6 +54,8 @@ export function createAuthRouter(deps: { auth: AuthService; onSignup?: (user: { 
         res.render('auth/signup', pageLocals(req, {
             error: String(req.query.error || ''),
             oauthProviders: auth.oauthConfiguredProviders(),
+            supportEmail: getSupportEmail(),
+            supportDiscordUrl: getSupportDiscordUrl(),
         }));
     });
 

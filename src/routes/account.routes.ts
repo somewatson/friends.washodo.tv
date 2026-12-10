@@ -4,6 +4,7 @@ import { csrfMiddleware, csrfTokenFor, requireUserApi, requireUserPage } from '.
 import { OAuthProvider } from '../services/oauth.service';
 import { UserRepository } from '../repositories/userRepository';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
+import { getSupportEmail, getSupportDiscordUrl } from '../services/kofiSettings.service';
 
 /**
  * The signed-in user's account area: profile, email verification, password,
@@ -56,6 +57,8 @@ export function createAccountRouter(deps: {
             activeNav: 'account',
             user,
             tierExpiresAt: userRepo.getUserById(user.id)?.tier_expires_at || null,
+            supportEmail: getSupportEmail(),
+            supportDiscordUrl: getSupportDiscordUrl(),
             oauthConnections,
             follows,
             trackedStreamers,

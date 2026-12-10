@@ -17,6 +17,8 @@ import { UmamiSettingsRepository } from './repositories/umamiSettingsRepository'
 import { EmailLogRepository } from './repositories/emailLogRepository';
 import { MailSettingsRepository } from './repositories/mailSettingsRepository';
 import { MailSettingsService } from './services/mailSettings.service';
+import { KoFiSettingsRepository } from './repositories/kofiSettingsRepository';
+import { KoFiSettingsService } from './services/kofiSettings.service';
 import { MetricsCollector } from './services/metrics.collector';
 import { Logger } from './services/logger.service';
 import { YouTubeStateRepository } from './youtubeStateRepository';
@@ -497,6 +499,15 @@ class WashodoWardApp {
             mailSettingsService.load();
             (this as any).mailSettingsRepo = mailSettingsRepo;
             (this as any).mailSettingsService = mailSettingsService;
+
+            // Panel-managed Ko-fi support contact (help users link payments
+            // made with a different email). Pure DB config — no env side.
+            const kofiSettingsRepo = new KoFiSettingsRepository();
+            await kofiSettingsRepo.init();
+            const kofiSettingsService = new KoFiSettingsService(kofiSettingsRepo);
+            kofiSettingsService.load();
+            (this as any).kofiSettingsRepo = kofiSettingsRepo;
+            (this as any).kofiSettingsService = kofiSettingsService;
 
             // Web Push (VAPID) + fan-out of live alerts to followers.
             const pushService = new PushService((endpoint) => {

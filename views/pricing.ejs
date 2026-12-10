@@ -77,6 +77,8 @@
                 Every paid tier is a one-month grant that renews while you stay subscribed.
             </p>
 
+            <%- include('partials/kofi-help') %>
+
             <div class="pricing-cta">
                 <% if (typeof currentUser !== 'undefined' && currentUser) { %>
                     <a class="btn-primary btn-lg" href="/account">Manage my plan</a>

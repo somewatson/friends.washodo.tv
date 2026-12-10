@@ -61,3 +61,41 @@ one, staging *will* process real payments — grants land in the staging DB
 (harmless), but you're now depending on toggling the Ko-fi console back and
 forth and you risk a real payment being processed by the wrong environment.
 Forwarding keeps prod authoritative and every environment permanently testable.
+
+## Telling users how to link a payment (public help box)
+
+Grants are matched to the **email on the Ko-fi payment**. When a payer uses a
+different email than their account email, the webhook parks a **pending claim**
+(Warden → Users → tier grants → Resolve, picking the account) and nothing is
+granted until an admin links it.
+
+So supporters need a way to reach you. From **Warden → System → Payments
+(Ko-fi)** you can set two **support contact channels**, stored in the DB
+(`ko_fi_settings`, no env side):
+
+- **Support email** — e.g. `support@washodo.tv`
+- **Discord invite URL** — e.g. `https://discord.gg/…`
+
+A "☕ Ko-fi payment made with a different email?" box showing both channels is
+then rendered on **`/signup`**, **`/account`** and **`/pricing`** (the box only
+appears when at least one channel is set; empty = hidden). Saving applies
+immediately — no restart.
+
+### Does Resend give you the inbox too?
+
+**Yes, as of 2026.** Resend isn't send-only anymore:
+
+- **Receiving** (since 2025): add an MX record for your domain and any address
+  at it is received — view it in the dashboard's Emails → Receiving tab, or
+  wire an `email.received` webhook. Note the webhook carries metadata only
+  (you fetch content via the Received Emails API), and received mail is stored
+  ~30 days before purge.
+- **Inboxes** (Oct 2026): create a real shared inbox at `support@washodo.tv` on
+  your verified domain — receive, reply in threads, forward, assign to
+  teammates, all from the dashboard/API; replies go out from the same address.
+
+So the simplest setup: verify `washodo.tv` in Resend (SPF/DKIM — this is
+already done for transactional mail, see `docs/resend-setup.md`), add the **MX
+record**, create an **Inbox** at `support@washodo.tv`, and put that address in
+the panel field above. Alternatively use any mailbox provider (Google
+Workspace, Zoho…) — the inbox itself never needs to live in Resend.

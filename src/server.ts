@@ -15,6 +15,7 @@ import { createWardenRouter } from './routes/warden.routes';
 import { createChatRouter } from './routes/chat.routes';
 import { fetchLinkMetadata } from './services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
+import { getSupportEmail, getSupportDiscordUrl } from './services/kofiSettings.service';
 import { FeedEvent, FeedEventType } from './feedRepository';
 import { linkifyMentions } from './utils/feedText';
 import { buildFeedRss, RssFeedItem } from './utils/feedRss';
@@ -1249,6 +1250,8 @@ export class ApiServer {
                 csrf: ensureCsrfCookie(req, res),
                 tiers,
                 billingEnabled,
+                supportEmail: getSupportEmail(),
+                supportDiscordUrl: getSupportDiscordUrl(),
                 pricingFaq,
                 jsonLdFaq,
             });

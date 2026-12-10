@@ -260,6 +260,22 @@
                         "Test" sends a Donation-type probe (grants nothing) to prove reachability + token acceptance.
                     </p>
                 </div>
+
+                <div style="margin-top:14px; padding-top:10px; border-top:1px dashed var(--border-color, #e4e2dd);">
+                    <div style="font-weight:600; font-size:0.9em; margin-bottom:4px;">"Ko-fi payment made with a different email?" help box</div>
+                    <p style="color:#6b7280; font-size:0.85em; margin:0 0 10px; line-height:1.6;">
+                        Shown on <code>/signup</code>, <code>/account</code> and <code>/pricing</code> so supporters know how to
+                        link a payment made with a different email (grants are matched by email — mismatches land as pending
+                        claims on Warden → Users). The box only renders when at least one channel is set; leave a field empty
+                        to hide that channel.
+                    </p>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <input id="kofiSupportEmail" type="email" placeholder="support@washodo.tv" value="<%= koFi.support && koFi.support.supportEmail %>" style="flex:1 1 240px; padding:8px 10px; border:1px solid var(--border-color, #c4c7c7); border-radius:8px; background:var(--surface-subtle, #fff); color:var(--text-color, #1b1c19);">
+                        <input id="kofiSupportDiscord" type="url" placeholder="https://discord.gg/…" value="<%= koFi.support && koFi.support.supportDiscordUrl %>" style="flex:1 1 240px; padding:8px 10px; border:1px solid var(--border-color, #c4c7c7); border-radius:8px; background:var(--surface-subtle, #fff); color:var(--text-color, #1b1c19);">
+                        <button class="btn-primary" type="button" id="kofiSupportSave">Save support contact</button>
+                    </div>
+                    <div id="kofiSupportStatus" style="margin-top:8px; font-size:0.85em; color:#374151;"></div>
+                </div>
             </div>
             <% } %>
 
@@ -487,6 +503,30 @@
                     } catch (err) { koFiMsg('Could not reach the server.', false); }
                 });
             });
+            const kofiSupportSave = document.getElementById('kofiSupportSave');
+            if (kofiSupportSave) {
+                const kofiSupportStatus = document.getElementById('kofiSupportStatus');
+                kofiSupportSave.addEventListener('click', async () => {
+                    try {
+                        const res = await fetch('/api/admin/ko-fi/support', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                supportEmail: document.getElementById('kofiSupportEmail').value.trim(),
+                                supportDiscordUrl: document.getElementById('kofiSupportDiscord').value.trim(),
+                            }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok || !data.ok) {
+                            if (kofiSupportStatus) kofiSupportStatus.textContent = '❌ ' + (data.error || 'Could not save.');
+                            return;
+                        }
+                        if (kofiSupportStatus) kofiSupportStatus.textContent = '✅ Saved — live on /signup, /account and /pricing.';
+                    } catch (err) {
+                        if (kofiSupportStatus) kofiSupportStatus.textContent = '❌ Could not reach the server.';
+                    }
+                });
+            }
         });
     </script>
 
