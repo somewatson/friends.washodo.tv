@@ -30,6 +30,39 @@ export const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
     google: 'Google',
 };
 
+export interface OAuthSelfTestCheck {
+    name: string;
+    ok: boolean;
+    detail?: string;
+}
+
+export interface OAuthSelfTestResult {
+    provider: OAuthProvider;
+    ok: boolean;
+    checks: OAuthSelfTestCheck[];
+    /** The exact callback URI that must be registered in the provider console. */
+    redirectUri: string;
+    hint?: string;
+}
+
+/** Which Discord application backs the sign-in flow (for the Warden System card). */
+export interface DiscordAppInfo {
+    /**
+     * 'login'  = the dedicated login app (DISCORD_LOGIN_CLIENT_ID/SECRET),
+     * 'main'   = the main bot app is being reused (DISCORD_CLIENT_ID/SECRET),
+     * 'none'   = no Discord app configured (sign-in button is hidden).
+     */
+    kind: 'login' | 'main' | 'none';
+    /** Short human description of the app actually used. */
+    label: string;
+    /** The env keys that drive this app. */
+    keys: string;
+    /** True when the main bot app doubles as the login app (fallback). */
+    fallback: boolean;
+    /** Public client (application) id — safe to display. */
+    clientId: string;
+}
+
 /** Decode a JWT payload (base64url middle segment) — used for Twitch id_token claims. */
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
     try {
@@ -51,6 +84,25 @@ function discordAvatarUrl(user: { id?: string; avatar?: string }): string | null
 function cleanDisplayName(value: unknown, fallback: string): string {
     const text = String(value || '').trim().slice(0, 60);
     return text || fallback;
+}
+
+/** Token endpoints used by the admin self-test (the authorize URL lives above). */
+const OAUTH_TOKEN_ENDPOINTS: Record<OAuthProvider, string> = {
+    twitch: 'https://id.twitch.tv/oauth2/token',
+    discord: 'https://discord.com/api/oauth2/token',
+    google: 'https://oauth2.googleapis.com/token',
+};
+
+/** Where to find the keys — shown when the Warden tester finds a provider unconfigured. */
+function oauthSetupHint(provider: OAuthProvider): string {
+    switch (provider) {
+        case 'twitch':
+            return 'Add TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET (dev.twitch.tv/console/apps → your app) to .env, then restart.';
+        case 'discord':
+            return 'Add DISCORD_LOGIN_CLIENT_ID and DISCORD_LOGIN_CLIENT_SECRET (or reuse DISCORD_CLIENT_ID/SECRET — discord.com/developers/applications → OAuth2) to .env, then restart.';
+        case 'google':
+            return 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (console.cloud.google.com/apis/credentials → OAuth 2.0 Client IDs) to .env, then restart.';
+    }
 }
 
 /**
@@ -88,6 +140,45 @@ export class OAuthService implements OAuthGateway {
             case 'discord': return process.env.DISCORD_LOGIN_CLIENT_SECRET || process.env.DISCORD_CLIENT_SECRET || '';
             case 'google': return process.env.GOOGLE_CLIENT_SECRET || '';
         }
+    }
+
+    /**
+     * Which Discord application backs sign-in. A dedicated *login* app
+     * (DISCORD_LOGIN_CLIENT_ID/SECRET) is preferred; without it the flow falls
+     * back to the main bot app (DISCORD_CLIENT_ID/SECRET) that /warden/discord
+     * uses for guild installs. Mirrors the per-field fallback in
+     * clientId()/clientSecret() so this always matches what the exchange uses.
+     */
+    discordAppInfo(): DiscordAppInfo {
+        const loginId = process.env.DISCORD_LOGIN_CLIENT_ID || '';
+        const loginSecret = process.env.DISCORD_LOGIN_CLIENT_SECRET || '';
+        const mainId = process.env.DISCORD_CLIENT_ID || '';
+        const mainSecret = process.env.DISCORD_CLIENT_SECRET || '';
+        if (loginId && loginSecret) {
+            return {
+                kind: 'login',
+                label: 'dedicated Discord login app',
+                keys: 'DISCORD_LOGIN_CLIENT_ID / DISCORD_LOGIN_CLIENT_SECRET',
+                fallback: false,
+                clientId: loginId,
+            };
+        }
+        if (mainId && mainSecret) {
+            return {
+                kind: 'main',
+                label: 'main Discord bot app (the same app used for /warden/discord guild installs)',
+                keys: 'DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET',
+                fallback: true,
+                clientId: mainId,
+            };
+        }
+        return {
+            kind: 'none',
+            label: 'no Discord app configured — the sign-in button is hidden',
+            keys: 'DISCORD_LOGIN_CLIENT_ID / DISCORD_LOGIN_CLIENT_SECRET (or DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET)',
+            fallback: false,
+            clientId: '',
+        };
     }
 
     isConfigured(provider: OAuthProvider): boolean {
@@ -234,6 +325,79 @@ export class OAuthService implements OAuthGateway {
             emailVerified: Boolean(email && user?.email_verified),
             avatarUrl: typeof user?.picture === 'string' && user.picture ? String(user.picture) : null,
         };
+    }
+
+    /**
+     * Admin self-test (Warden → System → Account sign-in). Two layers:
+     * (1) presence — client id + secret are set; (2) a live probe — POST a
+     * deliberately-invalid code to the provider's token endpoint and classify
+     * the response:
+     *   - invalid_client / HTTP 401  → credentials rejected (wrong keys, or
+     *                                  the app doesn't exist)
+     *   - invalid_grant / invalid code → PASS — the provider recognised the
+     *                                  client and only refused the fake code
+     *   - redirect_uri_mismatch       → credentials OK, but the callback URI
+     *                                  isn't registered in the provider console
+     */
+    async selfTest(provider: OAuthProvider): Promise<OAuthSelfTestResult> {
+        const redirectUri = this.redirectUri(provider);
+        if (!this.isConfigured(provider)) {
+            return {
+                provider,
+                ok: false,
+                redirectUri,
+                checks: [
+                    { name: 'Client credentials (.env)', ok: false, detail: 'client id and/or client secret are missing — this provider\'s sign-in button is hidden' },
+                ],
+                hint: oauthSetupHint(provider),
+            };
+        }
+        const checks: OAuthSelfTestCheck[] = [
+            { name: 'Client credentials (.env)', ok: true, detail: 'client id + client secret are set' },
+        ];
+        let ok = true;
+        try {
+            const { status, data } = await this.probeTokenEndpoint(provider);
+            const error = String(data?.error || data?.message || '').toLowerCase();
+            if (status === 401 || error.includes('invalid_client')) {
+                checks.push({ name: 'Provider accepts credentials', ok: false, detail: 'the provider rejected the client id/secret (invalid_client)' });
+                ok = false;
+            } else if (error.includes('redirect_uri_mismatch')) {
+                checks.push({ name: 'Provider accepts credentials', ok: false, detail: `credentials OK, but the callback isn't registered in the provider console: ${redirectUri}` });
+                ok = false;
+            } else if (error.includes('invalid_grant') || error.includes('invalid code')) {
+                checks.push({ name: 'Provider accepts credentials', ok: true, detail: 'provider accepted the client — the deliberately-invalid test code was refused (invalid_grant), as expected' });
+            } else {
+                checks.push({ name: 'Provider accepts credentials', ok: false, detail: `unexpected response: HTTP ${status} ${JSON.stringify(data || {}).slice(0, 160)}` });
+                ok = false;
+            }
+        } catch (err: any) {
+            checks.push({ name: 'Provider reachable', ok: false, detail: `${err?.message || err}` });
+            ok = false;
+        }
+        return {
+            provider,
+            ok,
+            redirectUri,
+            checks,
+            ...(ok ? {} : { hint: 'Fix the failed check above, then restart the app and run this test again.' }),
+        };
+    }
+
+    /** Token-endpoint probe that treats 4xx bodies as data (not thrown errors). */
+    private async probeTokenEndpoint(provider: OAuthProvider): Promise<{ status: number; data: any }> {
+        const res = await axios.post(OAUTH_TOKEN_ENDPOINTS[provider], new URLSearchParams({
+            client_id: this.clientId(provider),
+            client_secret: this.clientSecret(provider),
+            grant_type: 'authorization_code',
+            code: 'warden-self-test-invalid-code',
+            redirect_uri: this.redirectUri(provider),
+        } as any), {
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            timeout: 10000,
+            validateStatus: () => true,
+        });
+        return { status: res.status, data: res.data };
     }
 
     /** Squash unhandled axios errors into the log so the callback can redirect. */

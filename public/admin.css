@@ -79,7 +79,9 @@ body {
 .nav-menu {
     flex: 1;
     padding: 10px 0;
-    overflow-x: hidden;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong, #c4c7c7) transparent;
 }
 
 .nav-item {
@@ -173,6 +175,7 @@ body {
     text-align: center;
     overflow: hidden;
     margin-top: auto;
+    flex-shrink: 0;
 }
 
 .btn-home {
@@ -181,6 +184,7 @@ body {
     justify-content: center;
     gap: 10px;
     width: 100%;
+    min-height: 44px;
     padding: 8px;
     background: var(--surface-subtle);
     color: var(--text-color);
@@ -393,6 +397,8 @@ body {
     border-radius: 10px;
     border: 1px solid var(--border-color);
     background: var(--card-bg);
+    scrollbar-width: thin;
+    scrollbar-color: var(--accent-color, #b60076) transparent;
 }
 
 .mobile-streamers-list {
@@ -1282,13 +1288,18 @@ a.btn-icon {
 .adm-chiprow-actions {
     margin-left: auto;
     display: inline-flex;
+    align-items: center;
     gap: 8px;
+    padding-left: 10px;
 }
 
 .adm-chiprow-actions a {
     font-size: 0.8rem;
     color: var(--accent-color, #b60076);
     text-decoration: none;
+    padding: 5px 7px;
+    border-radius: 6px;
+    line-height: 1;
 }
 
 .adm-chiprow-actions a:hover {

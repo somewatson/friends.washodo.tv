@@ -176,6 +176,9 @@ export class ApiServer {
         'warden-analytics': '/warden/analytics',
         'warden-umami': '/warden/umami',
         'warden-bot': '/warden/bot',
+        'warden-users': '/warden/users',
+        'warden-posts': '/warden/posts',
+        'warden-join': '/warden/join',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {

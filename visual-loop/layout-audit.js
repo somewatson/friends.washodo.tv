@@ -32,6 +32,12 @@ const VIEWPORTS = [
 const CORE_ROUTES = [
   { name: 'home', path: '/', dataRoute: 'status' },
   { name: 'public-profile', path: `/streamer/${TEST_USERNAME}`, dataRoute: 'streamer-detail' },
+  { name: 'about', path: '/about', dataRoute: 'about' },
+  { name: 'privacy', path: '/privacy', dataRoute: 'privacy' },
+  { name: 'terms', path: '/terms', dataRoute: 'terms' },
+  { name: 'pricing', path: '/pricing', dataRoute: 'pricing' },
+  { name: 'digest', path: '/digest', dataRoute: 'digest' },
+  { name: 'account', path: '/account', dataRoute: 'account' },
 ];
 
 function browserlessWs() {
@@ -58,13 +64,17 @@ async function login(page) {
   if (page.url().includes('warden-gate')) throw new Error('login failed');
 }
 
-async function ensureLoaded(page) {
+async function ensureLoaded(page, expectedDataRoute) {
   const deadline = Date.now() + 6000;
   for (;;) {
     const ready = await page.evaluate(() => Boolean(document.body && document.body.getAttribute('data-loaded') === 'true')).catch(() => false);
-    if (ready) return;
+    if (ready) break;
     if (Date.now() > deadline) throw new Error('not loaded: ' + (await page.evaluate(() => location.pathname).catch(() => '?')));
     await sleep(250);
+  }
+  const actual = await page.evaluate(() => document.body.getAttribute('data-route'));
+  if (expectedDataRoute && actual !== expectedDataRoute) {
+    throw new Error(`Route handshake mismatch: expected data-route="${expectedDataRoute}", got "${actual}"`);
   }
 }
 
@@ -103,19 +113,51 @@ const MEASURE = () => {
       if (out.widest.length >= 6) break;
     }
   }
+  // --- Contrast, alpha-aware -------------------------------------------
+  // Effective background = composite every semi-transparent layer from the
+  // element up the ancestor chain over an opaque white page backdrop (the
+  // light "rice paper" theme). This is how the browser actually paints, so a
+  // tint like rgba(182,0,118,0.07) blends to a near-white pink instead of
+  // being treated as opaque magenta (which made .nav-item.active "FAIL" with
+  // ratio 1 on every warden page).
+  const parseRgba = (s) => {
+    const m = String(s).match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const nums = m[1].split(/[,\s/]+/).map(Number).filter((n) => Number.isFinite(n));
+    if (nums.length < 3) return null;
+    return { r: nums[0], g: nums[1], b: nums[2], a: nums.length > 3 ? nums[3] : 1 };
+  };
+  const compositeUnder = (top, under) => {
+    const a = top.a + under.a * (1 - top.a);
+    if (a === 0) return { ...under };
+    return {
+      r: (top.r * top.a + under.r * under.a * (1 - top.a)) / a,
+      g: (top.g * top.a + under.g * under.a * (1 - top.a)) / a,
+      b: (top.b * top.a + under.b * under.a * (1 - top.a)) / a,
+      a,
+    };
+  };
+  const effectiveBg = (el) => {
+    const layers = [];
+    let node = el;
+    const seen = new Set();
+    while (node && node.nodeType === 1 && !seen.has(node)) {
+      seen.add(node);
+      const p = parseRgba(getComputedStyle(node).backgroundColor);
+      if (p && p.a > 0) layers.push(p);
+      node = node.parentElement;
+    }
+    let acc = { r: 255, g: 255, b: 255, a: 1 }; // assumed page backdrop
+    for (let i = layers.length - 1; i >= 0; i--) acc = compositeUnder(layers[i], acc);
+    return `rgb(${Math.round(acc.r)}, ${Math.round(acc.g)}, ${Math.round(acc.b)})`;
+  };
   for (const s of ['body', '.page-header h2', 'th', '.table-responsive td', '.nav-item', '.nav-item.active', '.sidebar-header h1', '.btn-primary', '.btn-success', '.btn-danger', '.status-pill', '.switch > .slider', 'input', '.card', '.main-header', '.logo', '.main-nav a', '.link-card', '.link-icon', '.link-name', '.link-subs', '.stat', '.stat-youtube', '.youtube-hint', '.detail-username', '.detail-tagline', '.detail-status-label', '.streamer-card', '.user-tagline']) {
     const el = document.querySelector(s);
     if (!el) continue;
     const cs = getComputedStyle(el);
-    let bg = cs.backgroundColor;
-    let node = el;
-    const seen = new Set();
-    while ((bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') && node.parentElement && !seen.has(node)) {
-      seen.add(node); node = node.parentElement; bg = getComputedStyle(node).backgroundColor;
-    }
-    out.colors.push({ sel: s, color: cs.color, bg, weight: cs.fontWeight, size: cs.fontSize });
-    const eff = node === el ? cs : getComputedStyle(node);
-    out.colors[out.colors.length - 1].effectiveBg = eff.backgroundColor;
+    // Contrast only means something where there is text to read.
+    const hasText = Boolean((el.textContent || '').trim());
+    out.colors.push({ sel: s, color: cs.color, bg: cs.backgroundColor, effectiveBg: effectiveBg(el), weight: cs.fontWeight, size: cs.fontSize, hasText });
   }
   for (const el of document.querySelectorAll('a, button, input, select, label.switch')) {
     const r = el.getBoundingClientRect();
@@ -157,7 +199,10 @@ function grade(r) { return r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'LARGE-OK
     requireAuth: true,
   });
   const targetArg = process.argv[2];
-  if (targetArg) routes = routes.filter((r) => r.name === targetArg);
+  if (targetArg) {
+    const wanted = new Set(targetArg.split(',').map((s) => s.trim()).filter(Boolean));
+    routes = routes.filter((r) => wanted.has(r.name));
+  }
 
   let browser, context;
   async function build() {
@@ -178,11 +223,12 @@ function grade(r) { return r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'LARGE-OK
       const page = await context.newPage();
       await applyViewport(page, vp);
       await page.goto(`${APP_URL}${route.path}`, { waitUntil: 'domcontentloaded' });
-      await ensureLoaded(page);
+      await ensureLoaded(page, route.dataRoute);
       const m = await page.evaluate(MEASURE);
       await page.close();
       // grade contrasts (against the effective background)
       const contrast = m.colors.map((c) => {
+        if (c.hasText === false) return { ...c, note: 'no text (empty/drawn via pseudo-element)' };
         const a = parseRgb(c.color), b = parseRgb(c.effectiveBg || c.bg);
         if (!a || !b) return { ...c, note: 'n/a' };
         const r = ratio(a, b);

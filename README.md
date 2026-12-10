@@ -1,139 +1,216 @@
 # Washodo Ward
 
-Washodo Ward is a lightweight Node.js/TypeScript hybrid service that monitors Twitch streamers, notifies multiple webhook endpoints or Mattermost Bot accounts when they go live, and provides a secure API for external websites (e.g., www.washodo.tv) to check streamer status and current uptime.
+Washodo Ward is a Node.js/TypeScript service that powers the Washodo Friends community site **and** the stream-notification bot behind it. It monitors Twitch streamers (live / 24-7 / collab batches) and YouTube channels, pushes notifications out to Discord, Mattermost, webhooks, email and browser push, and serves the public site — live status page, streamer pages, activity feed, friend chat, and user accounts with email + OAuth sign-in.
 
-## 🚀 Quick Start Guide
+**All dynamic configuration lives in the SQLite database**, managed from the Warden admin panel (`/warden`): tracked streamers, Discord guilds, Mattermost targets, webhooks, broadcasts, bot chat settings, email settings and Umami analytics. `.env` only holds credentials and secrets.
 
-To get Washodo Ward running, follow these simple steps:
+---
 
-### 1. Obtain Twitch API Keys
-1. Go to the [Twitch Developer Console](https://dev.twitch.tv/console).
-2. Register a new Application.
-3. Set the OAuth Redirect URL to `http://localhost`.
-4. Copy your **Client ID** and **Client Secret**.
+## 🏗 Architecture snapshot
 
-### 2. Configure Notifications
+| Process | Entrypoint | Port | Role |
+| --- | --- | --- | --- |
+| Web app | `src/index.ts` | `3000` (`PORT`) | Express server: public site, account/OAuth flows, cron scheduler, Warden panel |
+| Discord bot runner | `src/services/discord/bot-runner.ts` | `3001` (`DISCORD_BOT_PORT`) | Owns the single `discord.js` gateway connection; the app talks to it over the internal API |
+| Twitch chat runner | `src/services/twitch/chat-runner.ts` | `3002` (`TWITCH_CHAT_RUNNER_PORT`) | Owns the single `tmi.js` connection (chat capture + chatbot) |
 
-#### Option A: Standard Webhooks
-1. Open your webhook provider (e.g., Mattermost, Discord).
-2. Go to **Main Menu** $\rightarrow$ **Integrations** $\rightarrow$ **Incoming Webhooks**.
-3. Click **Add Incoming Webhook**, select the channel, and copy the **Webhook URL**.
+State lives in **SQLite** at `DATABASE_PATH` (default `./data/streamers.db`), created and migrated automatically on first boot.
 
-#### Option B: Mattermost Bot Accounts (Advanced)
-Bot accounts allow for more robust integration and multi-server support.
-1. Go to **System Console** $\rightarrow$ **Integrations** $\rightarrow$ **Bot Accounts** and enable bot account creation.
-2. Create a bot account, copy the **Access Token**, and invite the bot to your desired channels.
-3. Note the **Channel ID** of the channel where the bot should post.
+---
 
-### 3. Configure Environment
-Create a file named `.env` in the root directory (use `.env.example` as a template). After creating it, verify you've set everything:
+## 🚀 Get everything running
+
+### 1. Prerequisites
+
+- **Node.js 20+** (the Docker image builds on `node:22-alpine`), npm.
+- *Optional:* Docker + Compose (recommended for deployment).
+- API keys for the services you want to enable (Twitch is the only one needed for core functionality — see step 3).
+
+### 2. Install
 
 ```bash
-npm run env:check        # or: node scripts/check-env.js
+git clone <repo-url> friends.washodo.tv
+cd friends.washodo.tv
+npm install
 ```
 
-It compares `.env` to `.env.example` and reports any keys that are **missing**, **blank**, or **still a placeholder** (e.g. `your_..._here`, `password`), plus informational "extra" keys. It only prints **key names, never values**, and exits `1` if anything isn't set.
+### 3. Configure the environment
 
-```env
-# Twitch API Credentials
-TWITCH_CLIENT_ID=your_client_id_here
-TWITCH_CLIENT_SECRET=your_client_secret_here
+Copy the template and fill it in:
 
-# Database Path (for persistent state)
-DATABASE_PATH=./data/streamers.db
-
-# API Security
-API_KEY=generate_a_long_random_string_here
-
-# Bot Settings
-CHECK_INTERVAL=*/5 * * * *
-
-# API Server Port
-PORT=3000
-```
-
-> **All dynamic configuration lives in the SQLite database**, managed from the Warden admin panel (`/warden`): tracked streamers, Mattermost targets, Discord guilds, and webhooks. The legacy `WEBHOOK_URLS` / `MATTERMOST_BOTS` / `DISCORD_BOTS` / `WASHODO_MEMBERS` / `WASHODO_FRIENDS` / `TRACKED_STREAMERS` env vars have been removed — see `.env.example` for the full, current list.
-
-## 🛠 Installation & Running
-
-### Docker Compose (Recommended)
-Washodo Ward is optimized for ARM64 and x86. 
 ```bash
-docker-compose up -d
+cp .env.example .env
 ```
-*This will build the image, persist the streamer state in a local `./data` volume, and start the service.*
 
-### Host directory permissions (important before first deploy)
+Then verify nothing required is missing:
 
-The containers run as `user: "${UID}:${GID}"` from your `.env` (defaults `1000:1000`). The bind-mounted host directories — `./data` (SQLite database) and `./logs` (persisted log files) — must be **owned by that same UID:GID**, or the app cannot write to them (the logger will then fall back to stdout only).
+```bash
+npm run env:check        # prints only KEY NAMES, never values
+```
+
+`env:check` compares `.env` to `.env.example` and reports keys that are **missing**, **blank** or **still a placeholder** (`your_..._here`, `password`). It exits `1` when something isn't set.
+
+#### Required (core)
+
+| Variable | Why |
+| --- | --- |
+| `APP_ENV` | `development` \| `staging` \| `production`. Non-production environments prefix outgoing notifications with `[DEV]` / `[STAGING]`. |
+| `BASE_URL` | The public URL of the app (e.g. `https://friends.washodo.tv`). Used in OAuth redirects, message links and webhook URLs — **must match the redirect URIs you register in the Twitch/Discord/Google consoles**. |
+| `API_KEY` | Secret for the `X-API-KEY` header on admin/status APIs. |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Login for the Warden admin panel. |
+| `DATABASE_PATH` | SQLite path. **In Docker this must resolve inside the mounted volume** — use `./data/streamers.db` (a path like `/data/...` is not mounted and is wiped on every container recreate). |
+| `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` | Twitch API + the "Continue with Twitch" sign-in button. |
+| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | Discord OAuth ("connect a server" for the bot) and the sign-in fallback. |
+| `UID` / `GID` / `APP_PORT` *(Docker only)* | Container user and the published host port (defaults `1000:1000` / `3000`). |
+
+#### Optional (gated features — leave blank to disable)
+
+| Variable | Enables |
+| --- | --- |
+| `DISCORD_BOT_TOKEN` | **Legacy bootstrap fallback only.** Per-guild bot tokens are saved to the DB from Warden → Discord; this env value is used when a guild has no saved token. |
+| `DISCORD_LOGIN_CLIENT_ID` / `DISCORD_LOGIN_CLIENT_SECRET` | Dedicated Discord sign-in app (falls back to `DISCORD_CLIENT_*` when empty). |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | "Continue with Google" sign-in. |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | Transactional email (verification, password reset, digests). Host/port/user/from/cap are managed in the DB on Warden → System; **`SMTP_PASS` stays a `.env` secret**. Empty host = dev transport (emails are logged instead of sent). See `docs/resend-setup.md`. |
+| `EMAIL_FROM` / `EMAIL_DAILY_CAP` | Legacy fallbacks — the DB values on Warden → System win. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser push notifications. Generate with `npx web-push generate-vapid-keys`. |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_SUPPORTER` / `STRIPE_PRICE_VIP` | Paid tiers (supporter / VIP) via Stripe checkout. Without them upgrade buttons link to Ko-fi. |
+| `KO_FI_WEBHOOK_TOKEN` | Ko-fi payment-webhook verification. |
+| `YOUTUBE_API_KEY` | YouTube upload/live scanning + the YouTube digest. |
+| `UMAMI_API_KEY` | Server-side Umami management (Warden → Umami). The site's tracker URL / website ID are DB-managed. |
+| `CHECK_INTERVAL` / `METRICS_COLLECT_INTERVAL` / `YOUTUBE_CHECK_INTERVAL` | Cron schedules (defaults: 5 min / hourly / 30 min). |
+| `SESSION_TTL_DAYS`, `LOG_LEVEL`, `LOG_DIR` | Session length, pino verbosity, log file directory. |
+| `DISCORD_BOT_PORT` / `DISCORD_BOT_RUNNER_URL`, `TWITCH_CHAT_RUNNER_PORT` / `TWITCH_CHAT_RUNNER_URL` | Internal wiring between the app and the two runners. Docker Compose overrides the URLs with service names — leave the defaults for local runs. |
+
+> **OAuth sign-in buttons** ("Continue with Twitch/Discord/Google") only appear on `/login` and `/signup` once that provider's client id **and** secret are set. Check the live status per provider (and run a real connectivity test) on **Warden → System → Account sign-in (OAuth)**.
+
+### 4. Run
+
+#### Option A: Local development
+
+`npm run dev` starts all **three** processes (app + Discord runner + Twitch chat runner) with auto-reload:
+
+```bash
+npm run dev
+```
+
+Prefer process-managed runs (survive terminal close, restart on crash):
+
+```bash
+npm run dev:pm2          # start (pm2, auto-reloads on src/ changes)
+npm run dev:pm2:logs     # follow logs
+npm run dev:pm2:stop     # stop
+```
+
+For a compiled production run without Docker: `npm run build && npm run start:all`.
+
+#### Option B: Docker Compose (recommended for deployment)
 
 ```bash
 # 1. Create the bind-mount directories
 mkdir -p data logs
 
-# 2. Set their owner to match UID/GID in .env (change 1000:1000 if yours differ)
+# 2. Own them to match UID/GID in .env (default 1000:1000 — change if yours differ)
 sudo chown -R 1000:1000 data logs
+#    …or use your current user's ids:  sudo chown -R "$(id -u):$(id -g)" data logs
 
-# 3. Deploy
+# 3. Build & start all three services
 docker compose up -d --build
 ```
 
-Alternatively, use your current user's ids (only if they match what's in `.env`):
-```bash
-sudo chown -R "$(id -u):$(id -g)" data logs
-```
-
 > [!TIP]
-> Get this right before the first `docker compose up -d`. Wrong ownership on `data/` breaks database writes; wrong ownership on `logs/` just disables file logging (the app still logs to stdout and the in-memory ring that powers the Warden "Logs" tab).
+> Get the ownership right before the first `docker compose up`. Wrong ownership on `data/` breaks database writes; wrong ownership on `logs/` just disables file logging (the app still logs to stdout and the in-memory ring that powers the Warden "Logs" tab).
 
-> [!IMPORTANT]
-> **Avoid Double-Messaging**: If you run multiple environments (e.g., Staging and Production), **do not use the same Discord Bot Token** for both. Discord will deliver events to all active connections, causing the bot to respond twice to every command. Create a separate Bot Application in the [Discord Developer Portal](https://discord.com/developers/applications) for each environment.
+Compose runs three containers (`twitch-notifier`, `discord-bot`, `twitch-chat`) with healthchecks on the runner `/status` endpoints — the app waits for both runners to be healthy before starting.
 
-### Local Development
+### 5. First login: the Warden panel
+
+1. Open `http://localhost:3000/warden-gate` (or your deployed URL).
+2. Sign in with the `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`.
+
+### 6. Configure via the panel
+
+All of this is stored in the database — no env vars, no restarts:
+
+| Task | Where |
+| --- | --- |
+| Track streamers (member / friend / 24-7) | Warden → Manage Streamers |
+| Connect a Discord server (invites the bot, saves the per-guild channel + token) | Warden → Discord — see `docs/discord-setup.md` |
+| Add Mattermost targets (bot accounts) | Warden → Mattermost — see `docs/mattermost-setup.md` |
+| Add webhook targets (Discord webhooks, etc.) | Warden → Webhooks |
+| Broadcasts / announcements + go-live batching / "STILL LIVE" cadence | Warden → Broadcasts, Warden → Bot → Live alert volume |
+| Chatbot greetings / chat-back rules (Twitch chat) | Warden → Bot |
+| SMTP host/port/user/from + daily email cap | Warden → System → Email & billing (`SMTP_PASS` stays in `.env`) |
+| OAuth sign-in status + per-provider testers | Warden → System → Account sign-in (OAuth) |
+| YouTube channels + digest | Warden → YouTube |
+| Umami analytics | Warden → Umami |
+| User accounts / tiers | Warden → Users |
+
+### 7. Verify it works
+
 ```bash
-npm install
-npm test          # Run the test suite
-npm run build     # Compile TypeScript
-npm start         # Start the service
+npm test            # test suite
+npm run lint        # JS/CSS/HTML/TS lint
+npm run build       # TypeScript compile
+npm run verify      # deployment probe (VERIFY_API_URL / VERIFY_API_KEY, defaults localhost:3000 + API_KEY)
 ```
 
-### 🗄 Database Migration
-Config now lives in the SQLite database — there is nothing to migrate from `.env` anymore. To back up or move the database between environments, use the Warden panel (System → Database, export/import) or `scripts/db-portable.ts`.
+Check the status API (public, powers the status page):
 
-### 🗂 Streamer Categories
+```bash
+curl http://localhost:3000/api/status/:username
+```
 
-Tracked streamers are grouped by `category` (stored in `tracked_entities`):
+```json
+{ "username": "ninja", "isLive": true, "lastLive": "2026-12-10T07:00:00.000Z" }
+```
 
-| Category | Meaning |
-| --- | --- |
-| `member` | Washodo Members tier (public homepage) |
-| `friend` | Washodo Friends tier (public homepage) |
-| `247` | 24/7 / always-on streamer — own row on the public homepage |
-| `streamer` | Other tracked streamer (not shown in a public row) |
-
-**24/7 streamers** (`247`) are effectively always live, so their notifications are capped at **once per 24h** instead of the regular recurring interval. The cap applies to the first ping too — the 24/7 cap and the recurring "STILL LIVE" cadence are tunable per environment from **Warden → Bot → Live alert volume** (stored in the database). You can add/manage streamers from the Warden admin panel at **Warden → Manage Streamers** (category "24/7 Streamer").
+---
 
 ## 🔌 API & Status Page
 
-Washodo Ward provides a status page and a secure API to check if a user is live.
+The app serves the public site (`/` live status, `/streamer/:username`, `/feed` activity feed, `/chat` friend chats, `/pricing`, `/digest`) plus a small JSON API:
 
-**Endpoint:** `GET /api/status/:username`
-**Authentication:** Must include the `X-API-KEY` header.
+| Endpoint | Auth |
+| --- | --- |
+| `GET /api/status/:username` · `GET /api/status/all` | Public (`/api/status/` is on the public allow-list) |
+| `GET /api/streamers` | Public |
+| `GET /api/feed`, `GET /api/thumbnail/:username`, `GET /api/analytics/...` | Public |
+| Everything else under `/api/*` (admin APIs, etc.) | Requires the `X-API-KEY` header |
+| Anything under `/api/admin/*` | Requires the `warden_auth` cookie (Warden login) |
 
-The status page now includes **Real-time Uptime**, calculating exactly how long a streamer has been live based on Twitch's broadcast start time.
+## 🗄 Database
 
-### Example Response:
-```json
-{
-  "username": "ninja",
-  "isLive": true,
-  "uptime": "2h 15m"
-}
+Config lives in SQLite — there is nothing to migrate from `.env` anymore. The file is created and migrated automatically on first boot. To back up or move the database between environments, use **Warden → System → Export/Import** or `scripts/db-portable.ts`. Note that Umami settings and SMTP settings are DB rows too — exporting the DB carries them along.
+
+## 🧪 Development
+
+```bash
+npm run dev          # app + both runners, auto-reload (see npm run dev:pm2 for a resilient variant)
+npm test             # Jest suite
+npm run lint         # ESLint + stylelint + htmlhint
+npm run build        # tsc → dist/
+npm run env:check    # compare .env against .env.example
+npm run verify       # deployment verification probe
 ```
 
-## 🤖 GitHub CI Setup
+## ⚠️ Operational notes
 
-This project includes a GitHub Actions workflow to automatically test and verify your code. Push to GitHub to enable CI.
+> [!IMPORTANT]
+> **Avoid double-messaging across environments.** If you run multiple environments (e.g. Staging and Production), **do not use the same Discord bot token for both** — Discord delivers events to all active connections, so the bot would respond twice to every command. Create a separate bot application per environment.
+
+> [!IMPORTANT]
+> **Docker + database path.** `DATABASE_PATH` must resolve inside the mounted volume (e.g. `./data/streamers.db`). A path like `/data/...` is not mounted; SQLite then writes to the ephemeral container layer, which is **wiped on every container recreate**. The Warden System card shows the resolved path — note that "writable" does not mean "persistent".
+
+## 📚 Setup guides
+
+- [Discord integration](docs/discord-setup.md) — developer portal app, bot token, intents, OAuth redirects
+- [Mattermost bot setup](docs/mattermost-setup.md) — bot accounts + outgoing webhooks
+- [Email (Resend SMTP)](docs/resend-setup.md) — domain verification, SPF/DKIM/DMARC, daily cap
+- [YouTube integration](docs/youtube-integration-setup.md) — Google Cloud project + API key
+
+## 🤖 GitHub CI
+
+The repo includes a GitHub Actions workflow that runs the build, lint and tests automatically. Push to GitHub to enable CI.
 
 ## 📜 Credits
 

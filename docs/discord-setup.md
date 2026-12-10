@@ -2,6 +2,11 @@
 
 This guide explains how to configure the Discord Developer Portal and environment variables to enable the Washodo Ward bot's authorization and notification system.
 
+> **Not what you're looking for?** This guide covers the **main Discord bot app** (server
+> installs + alerts). For the **"Continue with Discord" sign-in** application, see
+> [`discord-login-setup.md`](./discord-login-setup.md) — they are two separate apps with
+> separate env keys (`DISCORD_CLIENT_*` here vs `DISCORD_LOGIN_CLIENT_*`).
+
 ## 🛠 Step 1: Create a Discord Application
 
 1. Go to the [Discord Developer Portal](https://discord.com/developers/applications).

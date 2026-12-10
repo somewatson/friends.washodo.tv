@@ -48,6 +48,12 @@ const CORE_ROUTES = [
   { name: 'home', path: '/', dataRoute: 'status' },
   { name: 'feed', path: '/feed', dataRoute: 'feed' },
   { name: 'chat', path: '/chat', dataRoute: 'chat' },
+  { name: 'about', path: '/about', dataRoute: 'about' },
+  { name: 'privacy', path: '/privacy', dataRoute: 'privacy' },
+  { name: 'terms', path: '/terms', dataRoute: 'terms' },
+  { name: 'pricing', path: '/pricing', dataRoute: 'pricing' },
+  { name: 'digest', path: '/digest', dataRoute: 'digest' },
+  { name: 'account', path: '/account', dataRoute: 'account' },
 ];
 
 // Discover all publicly-tracked streamer profiles (members + friends + 247s)
@@ -217,12 +223,14 @@ function pruneSessions() {
 
   const targetArg = process.argv[2];
   if (targetArg) {
-    routes = routes.filter((r) => r.name === targetArg);
+    const allNames = routes.map((r) => r.name);
+    const wanted = new Set(targetArg.split(',').map((s) => s.trim()).filter(Boolean));
+    routes = routes.filter((r) => wanted.has(r.name));
     if (!routes.length) {
-      console.error(`❌ Unknown route "${targetArg}". Options: ${[...routes.map((r) => r.name)].join(', ')}`);
+      console.error(`❌ Unknown route(s) "${targetArg}". Options: ${allNames.join(', ')}`);
       process.exit(1);
     }
-    console.log(`🎯 Targeted audit: ${targetArg}`);
+    console.log(`🎯 Targeted audit: ${routes.map((r) => r.name).join(', ')}`);
   }
   console.log(`🚀 Visual audit -> ${APP_URL}`);
   console.log(`   Routes: ${routes.map((r) => r.name).join(', ')} · viewports: ${VIEWPORTS.map((v) => v.name).join('+')} (parallel)`);

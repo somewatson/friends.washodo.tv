@@ -41,6 +41,18 @@ describe('Account pages render without error', () => {
         expect(html).toContain('name="password"');
     });
 
+    it('auth/signup.ejs — hides OAuth buttons when no provider is configured', async () => {
+        const html = await render('auth/signup.ejs', { ...base, error: '', oauthProviders: [] });
+        expect(html).not.toContain('Continue with');
+    });
+
+    it('auth/login.ejs — renders only the configured OAuth providers', async () => {
+        const html = await render('auth/login.ejs', { ...base, error: '', reset: false, next: '', oauthProviders: [{ provider: 'twitch', label: 'Twitch' }] });
+        expect(html).toContain('Continue with Twitch');
+        expect(html).not.toContain('Continue with Discord');
+        expect(html).not.toContain('Continue with Google');
+    });
+
     it('auth/verify-email.ejs — sent state', async () => {
         const html = await render('auth/verify-email.ejs', { ...base, sent: true });
         expect(html).toContain('Check your email');

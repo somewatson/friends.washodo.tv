@@ -8,7 +8,7 @@
      header. The admin <body> is display:flex, so the banner must wrap onto
      its own line (flex: 0 0 100%) and the fixed sidebar / content are offset
      down below it. Height is 26px - keep the offsets in sync. */
-  body { flex-wrap: wrap; }
+  body { flex-wrap: wrap; align-content: flex-start; }
   .sidebar { top: 26px !important; height: calc(100vh - 26px) !important; }
   .main-content { margin-top: 26px !important; }
 </style>

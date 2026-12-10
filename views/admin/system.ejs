@@ -140,6 +140,50 @@
                 </div>
             </div>
 
+            <% if (typeof oauth !== 'undefined' && oauth && oauth.providers) { %>
+            <div class="card">
+                <h3 style="margin:0 0 8px;">🔑 Account sign-in (OAuth)</h3>
+                <p style="color:#6b7280; margin:0 0 12px;">
+                    "Continue with …" buttons on <code>/login</code> and <code>/signup</code>. Each provider needs a
+                    <b>client id + secret</b> in <code>.env</code> — when either is missing, that provider's button is
+                    hidden automatically. The "Test" button probes the provider live (it sends a deliberately-invalid
+                    code to the token endpoint; an <code>invalid_grant</code> reply means your credentials are accepted).
+                    Keys are read from <code>.env</code> at boot — restart the app after changing them.
+                </p>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <% oauth.providers.forEach(function (p) { %>
+                    <div style="padding:10px 14px; border:1px solid var(--border-color, #e4e2dd); border-radius:8px;">
+                        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                            <span style="font-weight:600; min-width:80px;"><%= p.label %></span>
+                            <span class="status-pill" style="--pill-color:<%= p.configured ? '#16a34a' : '#b45309' %>;"><%= p.configured ? 'Configured' : 'Not configured' %></span>
+                            <span style="font-size:0.82em; color:#6b7280; font-family:monospace; word-break:break-all; flex:1 1 220px;"><%= p.redirectUri %></span>
+                            <button class="btn-primary" type="button" data-oauth-test="<%= p.provider %>">Test <%= p.label %></button>
+                            <button class="btn-primary" type="button" data-copy="<%= p.redirectUri %>" title="Copy the redirect URI">Copy callback URL</button>
+                        </div>
+                        <% if (p.discordApp) { %>
+                        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border-color, #e4e2dd); font-size:0.85em; color:#374151; line-height:1.65;">
+                            <b>Which app signs users in?</b> The <span style="font-weight:600;"><%= p.discordApp.label %></span>
+                            (<code><%= p.discordApp.keys %></code>).
+                            <% if (p.discordApp.fallback) { %>
+                            <span class="status-pill" style="--pill-color:#b45309;">fallback</span>
+                            <span style="color:#92400e;">The login flow is sharing the main bot app's credentials. Create a dedicated login app (see repo <code>docs/discord-login-setup.md</code>) and set <code>DISCORD_LOGIN_CLIENT_ID</code> + <code>DISCORD_LOGIN_CLIENT_SECRET</code> to keep them separate.</span>
+                            <% } else { %>
+                            <span class="status-pill" style="--pill-color:#16a34a;">dedicated login app</span>
+                            <span style="color:#374151;">This is separate from the main bot app used on <code>/warden/discord</code> — changing one never affects the other. Setup: repo <code>docs/discord-login-setup.md</code>.</span>
+                            <% } %>
+                            <div style="margin-top:6px;">
+                                Register this exact URI in the Discord Developer Portal → <b>OAuth2</b> → <b>Redirects</b> (no trailing slash):
+                                <code style="display:inline-block; margin-top:2px;"><%= p.redirectUri %></code>
+                            </div>
+                        </div>
+                        <% } %>
+                    </div>
+                    <% }) %>
+                </div>
+                <div id="oauthTestResult" style="margin-top:10px; white-space:pre-wrap; font-size:0.9em; color:#374151;"></div>
+            </div>
+            <% } %>
+
             <% if (emailBudget) { %>
             <div class="card">
                 <h3 style="margin:0 0 6px;">📮 Email budget — <%= emailBudget.day %></h3>
@@ -262,6 +306,50 @@
                     } catch (err) { result.textContent = 'Could not reach the server.'; }
                 });
             }
+            const oauthResult = document.getElementById('oauthTestResult');
+            document.querySelectorAll('[data-oauth-test]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const provider = btn.getAttribute('data-oauth-test');
+                    oauthResult.textContent = 'Testing ' + provider + '…';
+                    try {
+                        const res = await fetch('/api/admin/oauth/test/' + encodeURIComponent(provider), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                        const data = await res.json();
+                        if (data.error) { oauthResult.textContent = '❌ ' + data.error + (data.details ? ' — ' + data.details : ''); return; }
+                        const lines = (data.checks || []).map((c) => (c.ok ? '✅' : '❌') + ' ' + c.name + (c.detail ? ' — ' + c.detail : ''));
+                        lines.push('Redirect URI: ' + data.redirectUri);
+                        if (data.hint) lines.push('💡 ' + data.hint);
+                        show('OAUTH SELF-TEST (' + data.provider + '): ' + (data.ok ? 'all good' : 'issues found'), lines);
+                    } catch (err) { oauthResult.textContent = 'Could not reach the server.'; }
+                });
+            }
+            // Copy the per-provider callback (redirect) URI to the clipboard
+            // (same pattern as the Discord invite link copy on /warden/discord).
+            document.querySelectorAll('[data-copy]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const val = btn.getAttribute('data-copy') || '';
+                    if (!val) return;
+                    const original = btn.textContent;
+                    try {
+                        if (navigator.clipboard && window.isSecureContext) {
+                            await navigator.clipboard.writeText(val);
+                        } else {
+                            const ta = document.createElement('textarea');
+                            ta.value = val;
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            document.execCommand('copy');
+                            document.body.removeChild(ta);
+                        }
+                        btn.textContent = 'Copied ✓';
+                    } catch (err) {
+                        btn.textContent = 'Select & copy manually';
+                    } finally {
+                        setTimeout(() => { btn.textContent = original; }, 1600);
+                    }
+                });
+            });
         });
     </script>
 

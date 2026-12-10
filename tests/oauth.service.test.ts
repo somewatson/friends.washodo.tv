@@ -55,6 +55,8 @@ describe('configuration', () => {
         delete process.env.GOOGLE_CLIENT_ID;
         expect(service.isConfigured('google')).toBe(false);
         expect(service.authorizeUrl('google', 's1')).toBeNull();
+        // The login/signup "Continue with" buttons come from configuredProviders().
+        expect(service.configuredProviders()).not.toContain('google');
         process.env.GOOGLE_CLIENT_ID = old;
     });
 });
@@ -132,5 +134,60 @@ describe('exchange (token + profile)', () => {
     it('surfaces provider errors', async () => {
         postSpy.mockRejectedValueOnce(new Error('invalid_grant'));
         await expect(service.exchange('google', 'bad-code')).rejects.toThrow();
+    });
+});
+
+describe('selfTest (admin tester)', () => {
+    it('reports a missing provider without touching the network', async () => {
+        const old = process.env.GOOGLE_CLIENT_ID;
+        delete process.env.GOOGLE_CLIENT_ID;
+        postSpy.mockClear();
+        try {
+            const result = await service.selfTest('google');
+            expect(result.ok).toBe(false);
+            expect(result.redirectUri).toContain('/api/auth/oauth/google/callback');
+            expect(result.checks[0].name).toBe('Client credentials (.env)');
+            expect(result.checks[0].ok).toBe(false);
+            expect(postSpy).not.toHaveBeenCalled();
+        } finally {
+            process.env.GOOGLE_CLIENT_ID = old;
+        }
+    });
+
+    it('passes when the provider accepts the client (Google: invalid_grant)', async () => {
+        postSpy.mockResolvedValueOnce({ status: 400, data: { error: 'invalid_grant' } });
+        const result = await service.selfTest('google');
+        expect(result.ok).toBe(true);
+        expect(result.checks.map((c) => c.ok)).toEqual([true, true]);
+        expect(result.hint).toBeUndefined();
+    });
+
+    it('passes for the Twitch error shape (HTTP 400 "invalid code")', async () => {
+        postSpy.mockResolvedValueOnce({ status: 400, data: { status: 400, message: 'invalid code' } });
+        expect((await service.selfTest('twitch')).ok).toBe(true);
+    });
+
+    it('fails when the provider rejects the credentials (invalid_client)', async () => {
+        postSpy.mockResolvedValueOnce({ status: 401, data: { error: 'invalid_client' } });
+        const result = await service.selfTest('discord');
+        expect(result.ok).toBe(false);
+        expect(result.checks[1].ok).toBe(false);
+        expect(result.checks[1].detail).toContain('invalid_client');
+        expect(result.hint).toBeDefined();
+    });
+
+    it('flags an unregistered redirect URI (Google: redirect_uri_mismatch)', async () => {
+        postSpy.mockResolvedValueOnce({ status: 400, data: { error: 'redirect_uri_mismatch' } });
+        const result = await service.selfTest('google');
+        expect(result.ok).toBe(false);
+        expect(result.checks[1].detail).toContain('callback isn\'t registered');
+    });
+
+    it('surfaces a network-level failure separately', async () => {
+        postSpy.mockRejectedValueOnce(new Error('connect ETIMEDOUT'));
+        const result = await service.selfTest('twitch');
+        expect(result.ok).toBe(false);
+        expect(result.checks[1].name).toBe('Provider reachable');
+        expect(result.checks[1].detail).toContain('ETIMEDOUT');
     });
 });

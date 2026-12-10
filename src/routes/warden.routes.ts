@@ -18,6 +18,7 @@ import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service
 import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
 import { loadLiveAlertsTuning, saveLiveAlertsTuning } from '../utils/liveAlerts';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
+import { OAUTH_PROVIDER_LABELS, OAUTH_PROVIDERS } from '../services/oauth.service';
 
 /**
  * Database health for the System page: resolved file path, existence,
@@ -60,6 +61,20 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // ----- helpers -----------------------------------------------------------
 
     const getEnv = () => process.env.APP_ENV || 'development';
+    // Per-provider OAuth sign-in status for the System card. Keys are env-driven
+    // (TWITCH_* / DISCORD_LOGIN_* / GOOGLE_*), so this is a live read — no DB.
+    const oauthProviders = () => {
+        const svc = (mainApp as any)?.authService?.oauth;
+        return OAUTH_PROVIDERS.map((p) => ({
+            provider: p,
+            label: OAUTH_PROVIDER_LABELS[p],
+            configured: Boolean(svc?.isConfigured?.(p)),
+            redirectUri: svc?.redirectUri ? svc.redirectUri(p) : '',
+            // For Discord, say explicitly WHICH app backs sign-in: the dedicated
+            // login app (DISCORD_LOGIN_*) or the main bot app (DISCORD_CLIENT_*).
+            discordApp: p === 'discord' && svc?.discordAppInfo ? svc.discordAppInfo() : undefined,
+        }));
+    };
     // Tracker locals for warden pages: DB-managed settings win, env is the legacy fallback.
     const umamiLocals = () => {
         const svc = (mainApp as any)?.umamiSettingsService;
@@ -455,6 +470,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 vipPrice: Boolean(process.env.STRIPE_PRICE_VIP),
                 webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET),
             },
+            oauth: { providers: oauthProviders() },
         });
     }));
 
@@ -1330,6 +1346,22 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const service = (mainApp as any)?.stripeService;
         if (!service?.selfTest) return res.status(500).json({ error: 'Stripe is unavailable on this instance.' });
         res.json(await service.selfTest());
+    });
+
+    // OAuth sign-in setup tester: probes the provider's token endpoint with a
+    // deliberately-invalid code and classifies the answer (see OAuthService.selfTest).
+    router.post('/api/admin/oauth/test/:provider', async (req, res) => {
+        try {
+            const provider = String(req.params.provider || '').toLowerCase();
+            if (!OAUTH_PROVIDERS.includes(provider as any)) {
+                return res.status(400).json({ error: `Unknown OAuth provider: ${provider}` });
+            }
+            const svc = (mainApp as any)?.authService?.oauth;
+            if (!svc?.selfTest) return res.status(500).json({ error: 'OAuth sign-in is unavailable on this instance.' });
+            res.json(await svc.selfTest(provider as any));
+        } catch (err: any) {
+            res.status(500).json({ error: 'OAuth self-test failed', details: err?.message || String(err) });
+        }
     });
 
     router.post('/api/admin/discord/test/:guildId', async (req, res) => {

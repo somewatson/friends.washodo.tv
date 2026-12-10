@@ -12,6 +12,14 @@
             <div class="page-header">
                 <h2>Discord Integrations</h2>
                 <p>Configure announcement channels for Discord servers.</p>
+                <p style="color:#6b7280; font-size:0.9em; max-width:860px;">
+                    This page manages the <strong>main Discord bot app</strong> — the bot that joins servers and posts
+                    alerts (per-guild bot tokens, invite link, logs below). It is <em>not</em> the "sign in with Discord"
+                    login app: user sign-in on <code>/login</code> uses either the dedicated login app
+                    (<code>DISCORD_LOGIN_CLIENT_ID</code>/<code>SECRET</code>) or falls back to this same bot app's
+                    credentials — see Warden → System → <em>Account sign-in (OAuth)</em>, and repo
+                    <code>docs/discord-login-setup.md</code> for the login app setup.
+                </p>
             </div>
 
             <div class="card">

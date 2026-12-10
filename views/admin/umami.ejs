@@ -29,7 +29,7 @@
                     <% } %>
                 </div>
 
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px,1fr)); gap:12px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(280px,100%),1fr)); gap:12px;">
                     <div>
                         <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">Base URL</label>
                         <input id="umamiBaseUrl" type="url" placeholder="https://umami.example.com" value="<%= settings.baseUrl %>"

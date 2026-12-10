@@ -68,7 +68,10 @@ is visibly narrower than the standard** (sparse profiles used to collapse to
 profile and compare.
 
 `layout-audit.js` covers the objective fallback (overflow, contrast, tap targets)
-when vision is unavailable.
+when vision is unavailable. Contrast is alpha-aware: semi-transparent fills are
+composited over the real backdrop before the WCAG ratio is computed (so tinted
+elements like `.nav-item.active` are not mis-flagged), and textless elements
+(sliders, icons) are skipped.
 
 **Server knobs (llama.cpp / vlm-1):** the server boots with *no* minimum image
 tokens (small shots stay small → cheap). Qwen-VL warns it prefers ≥1024 tokens

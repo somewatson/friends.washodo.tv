@@ -63,6 +63,15 @@
     padding: 0;
 }
 
+/* The HTML `hidden` attribute must win over any display rule. Several
+   components (account inline-edit, .btn-plain buttons, the push invite, feed
+   pills) are toggled via `el.hidden = …` in JS while their CSS sets an
+   explicit `display` (flex/inline-flex), which silently defeated `hidden` and
+   left collapsed edit forms / nudges permanently visible. */
+[hidden] {
+    display: none !important;
+}
+
 html {
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizelegibility;
@@ -1425,6 +1434,8 @@ img {
         font-size: 0.95rem;
         letter-spacing: -0.01em;
         gap: 7px;
+        min-height: 36px;
+        padding: 4px 0;
     }
 
     .logo-mark {
@@ -1439,6 +1450,13 @@ img {
     :where(.main-nav) a {
         padding: 7px 9px;
         font-size: 0.75rem;
+    }
+
+    /* Compact header: Digest/Pricing/About can't fit a 375px row with the logo
+       and the three round buttons (they pushed the nav ~16px past the right
+       edge). They move to the footer on phones — all still reachable there. */
+    .main-nav a:nth-child(n + 4) {
+        display: none;
     }
 
     .btn-primary {
