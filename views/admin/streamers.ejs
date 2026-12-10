@@ -121,7 +121,7 @@
                                         <td class="text-center">
                                             <button class="btn-success" data-action="post" data-url="/api/admin/streamers/force-notify" data-params='<%- JSON.stringify({ username: s.username }) %>' data-confirm="Force a live notification for <%= s.username %>?" title="Force Notify (only works while live)">⚡</button>
                                             <a class="btn-primary" href="/warden/streamers/<%= s.username %>" title="Manage Profile">⚙️</a>
-                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= s.username %>" data-confirm="Remove <%= s.username %> from tracking?" data-redirect="/warden/streamers">Remove</button>
+                                            <a class="btn-danger" href="/warden/streamers/<%= s.username %>/remove" title="Remove <%= s.username %> from tracking — opens a confirmation page">Remove</a>
                                         </td>
                                     </tr>
                                 <% }) %>

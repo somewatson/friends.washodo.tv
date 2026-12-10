@@ -300,3 +300,71 @@ describe('YouTubeStateRepository', () => {
         expect(typeof last!.sent_at).toBe('string');
     });
 });
+
+describe('removing a tracked entity (cascade)', () => {
+    let stateRepo: StreamerStateRepository;
+    let ytRepo: YouTubeStateRepository;
+
+    beforeEach(async () => {
+        stateRepo = new StreamerStateRepository();
+        await stateRepo.init();
+        ytRepo = new YouTubeStateRepository();
+        await ytRepo.init();
+        process.env.DATABASE_PATH = tmpPath;
+    });
+
+    it('deletes the entity plus its channels, links, pending items and status row; leaves other streamers intact', async () => {
+        await stateRepo.addTrackedEntity('cascade-test', 'member');
+        await stateRepo.setLive('cascade-test', new Date().toISOString(), 'https://example.com/thumb.jpg', 'https://example.com/avatar.jpg');
+
+        await ytRepo.saveChannel({ streamer_id: 'cascade-test', channel_id: 'UCcc1', channel_name: 'Cascade Chan', url: 'https://example.com/cc1' });
+        await ytRepo.saveLink({ streamer_id: 'cascade-test', label: 'Twitter', url: 'https://t.co' });
+        await ytRepo.upsertPendingVideo({ streamer_id: 'cascade-test', channel_id: 'UCcc1', video_id: 'v1', title: 'Cascade vid', url: 'https://youtu.be/v1' });
+
+        // A control streamer must survive untouched.
+        await ytRepo.saveChannel({ streamer_id: 'person-a', channel_id: 'UCkeep', channel_name: 'Keep Chan', url: 'https://example.com/keep' });
+
+        // Case-insensitive lookup (usernames are stored lowercased).
+        const summary = await stateRepo.getCascadeSummary('CASCADE-TEST');
+        expect(summary.entity.username).toBe('cascade-test');
+        expect(summary.channels).toHaveLength(1);
+        expect(summary.links).toHaveLength(1);
+        expect(summary.pending).toHaveLength(1);
+        expect(summary.hasStatusRow).toBe(true);
+        expect(summary.total).toBe(4);
+
+        const removed = await stateRepo.removeTrackedEntity('CASCADE-TEST');
+        expect(removed).toEqual({ entity: 1, youtubeChannels: 1, links: 1, pending: 1, statusRow: 1 });
+
+        expect((await stateRepo.getStreamers()).map((s: any) => s.username)).not.toContain('cascade-test');
+        expect(await ytRepo.getChannelsByStreamer('cascade-test')).toHaveLength(0);
+        expect(await ytRepo.getLinksByStreamer('cascade-test')).toHaveLength(0);
+        expect((await ytRepo.getPendingItems()).filter((p: any) => p.streamer_id === 'cascade-test')).toHaveLength(0);
+        expect((await stateRepo.getLiveStatuses()).map((s: any) => s.username)).not.toContain('cascade-test');
+
+        // The control streamer's data is completely untouched.
+        expect(await ytRepo.getChannelsByStreamer('person-a')).toHaveLength(1);
+        expect((await stateRepo.getStreamers()).map((s: any) => s.username)).toContain('person-a');
+    });
+
+    it('removes a bare entity (no linked data) without touching anything else', async () => {
+        await stateRepo.addTrackedEntity('bare-test', 'friend');
+        const removed = await stateRepo.removeTrackedEntity('bare-test');
+        expect(removed).toEqual({ entity: 1, youtubeChannels: 0, links: 0, pending: 0, statusRow: 0 });
+        expect((await stateRepo.getStreamers()).map((s: any) => s.username)).not.toContain('bare-test');
+    });
+
+    it('keeps notification history when the entity is removed', async () => {
+        await stateRepo.addTrackedEntity('hist-test', 'member');
+        await stateRepo.recordNotification('hist-test', 'discord', 'target-123');
+        await stateRepo.removeTrackedEntity('hist-test');
+        // The notification_log row survives (shouldNotify sees the recent send → no new notification allowed).
+        expect(await stateRepo.shouldNotify('hist-test', 'discord', 'target-123', 60)).toBe(false);
+    });
+
+    it('reports an unknown streamer without deleting anything', async () => {
+        const summary = await stateRepo.getCascadeSummary('nobody-here');
+        expect(summary.entity).toBeNull();
+        expect(summary.total).toBe(0);
+    });
+});

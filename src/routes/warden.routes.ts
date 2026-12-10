@@ -303,6 +303,31 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // Remove-confirmation page. Every destructive action on the streamers list
+    // and the streamer detail page links here instead of popping a confirm()
+    // dialog: the page states exactly what will be deleted, lets the user go
+    // back, and requires the streamer's name typed to proceed (GitHub-style).
+    // Registered before the /warden/* catch-all below.
+    router.get('/warden/streamers/:username/remove', requireAuth(async (req, res) => {
+        const username = String(req.params.username || '').toLowerCase();
+        const summary = await stateRepo.getCascadeSummary(username);
+        if (!summary || !summary.entity) {
+            Logger.warn('Warden Streamers', `Remove page requested for unknown streamer "${username}" — redirecting to the list. | Context: { username: ${username} }`);
+            return res.redirect('/warden/streamers');
+        }
+        let backLink = `/warden/streamers/${username}`;
+        try {
+            const referer = req.get('Referer');
+            const refererPath = referer ? new URL(referer).pathname : '';
+            if (refererPath.startsWith('/warden/streamers') && !refererPath.endsWith('/remove')) backLink = refererPath;
+        } catch { /* malformed referer — default to the detail page */ }
+        res.render('admin/streamer-remove', {
+            env: getEnv(), active: 'streamers',
+            pageTitle: `Remove ${username} | Washodo Ward`,
+            username, summary, backLink,
+        });
+    }));
+
     router.get('/warden/discord', requireAuth(async (req, res) => {
         const { status, integrations } = await prepDiscord(wd());
         const setupSetting = await stateRepo.getBotSetting(SETUP_OWNERS_SETTING_KEY).catch(() => null);
@@ -926,10 +951,29 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.json({ success: true });
     });
 
-    router.delete('/api/admin/streamers/:username', async (req, res) => {
-        await stateRepo.removeTrackedEntity(req.params.username);
-        res.json({ success: true });
-    });
+    router.post('/api/admin/streamers/:username/remove', requireAuth(async (req, res) => {
+        try {
+            const username = String(req.params.username || '').toLowerCase();
+            const summary = await stateRepo.getCascadeSummary(username);
+            if (!summary || !summary.entity) {
+                return res.status(404).json({ error: `Streamer "${username}" is not tracked.` });
+            }
+            // GitHub-style guard, enforced server-side too: the caller must send
+            // the streamer's exact name. An accidental or direct API call that
+            // skips the confirmation page cannot delete anything.
+            const typed = String((req.body && req.body.confirm) || '').trim().toLowerCase();
+            if (typed !== username) {
+                Logger.warn('Warden Streamers', `Removal of "${username}" rejected — typed name did not match. | Context: { username: ${username} }`);
+                return res.status(400).json({ error: `Type "${username}" exactly to confirm removal.` });
+            }
+            const removed = await stateRepo.removeTrackedEntity(username);
+            Logger.info('Warden Streamers', `Removed "${username}" (${removed.entity} entity, ${removed.youtubeChannels} channel(s), ${removed.links} link(s), ${removed.pending} pending, ${removed.statusRow} status row). | Context: { username: ${username} }`);
+            res.json({ success: true, removed });
+        } catch (error: any) {
+            Logger.error('Warden Streamers', `Removing tracked streamer failed. | Context: { username: ${String(req.params.username || '')}, error: ${error?.message} }`);
+            res.status(500).json({ error: 'Failed to remove streamer', details: error?.message });
+        }
+    }));
 
     router.post('/api/admin/streamers/toggle-notify', async (req, res) => {
         const { username, enabled } = req.body;

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-streamer-remove">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <h2 style="margin:0;">Remove <%= username %></h2>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <a class="btn-primary" href="<%= backLink %>" style="text-decoration:none;">← Go back</a>
+                        <a class="btn-primary" href="/warden/streamers" style="text-decoration:none;">Back to Streamers</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="border-color:#fecaca; background:#fff7f7; margin-bottom:16px;">
+                <h3 style="margin:0 0 8px; color:#b91c1c;">⚠ This permanently removes <%= username %> from tracking</h3>
+                <p style="margin:0; color:#6b7280;">
+                    This cannot be undone. The roster entry and every piece of data listed below are deleted
+                    immediately when you confirm. The Twitch / YouTube accounts themselves are never touched.
+                </p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">What will be deleted</h3>
+                <p style="color:#6b7280; margin:0 0 12px;">Everything owned by <strong><%= username %></strong>.</p>
+                <ul style="margin:0; padding-left:20px; line-height:1.8;">
+                    <li>
+                        <strong>The roster entry</strong> — <%= username %> stops appearing on the status page
+                        and in live / broadcast notifications.
+                    </li>
+                    <% if (summary.channels.length) { %>
+                        <li>
+                            <strong><%= summary.channels.length %> YouTube channel<%= summary.channels.length === 1 ? '' : 's' %></strong>
+                            <ul style="margin:4px 0 0; padding-left:20px;">
+                                <% summary.channels.forEach(function (c) { %>
+                                    <li>
+                                        <%= c.channel_name || c.channel_id %>
+                                        <% if (c.url) { %>— <a href="<%= c.url %>" target="_blank" rel="noopener"><%= c.url %></a><% } %>
+                                    </li>
+                                <% }) %>
+                            </ul>
+                        </li>
+                    <% } %>
+                    <% if (summary.links.length) { %>
+                        <li>
+                            <strong><%= summary.links.length %> profile link<%= summary.links.length === 1 ? '' : 's' %></strong>
+                            <ul style="margin:4px 0 0; padding-left:20px;">
+                                <% summary.links.forEach(function (l) { %>
+                                    <li><%= l.label %> — <a href="<%= l.url %>" target="_blank" rel="noopener"><%= l.url %></a></li>
+                                <% }) %>
+                            </ul>
+                        </li>
+                    <% } %>
+                    <% if (summary.pending.length) { %>
+                        <li>
+                            <strong><%= summary.pending.length %> pending digest video<%= summary.pending.length === 1 ? '' : 's' %></strong>
+                            <ul style="margin:4px 0 0; padding-left:20px;">
+                                <% summary.pending.forEach(function (p) { %>
+                                    <li><%= p.title || p.channel_name || p.video_id %></li>
+                                <% }) %>
+                            </ul>
+                        </li>
+                    <% } %>
+                    <% if (summary.hasStatusRow) { %>
+                        <li><strong>The cached live-status row</strong> (last known live/offline state).</li>
+                    <% } %>
+                </ul>
+                <% if (summary.total === 0) { %>
+                    <p style="color:#6b7280; margin-top:8px;">No extra data is attached — only the roster entry is removed.</p>
+                <% } %>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">What is NOT deleted</h3>
+                <p style="color:#6b7280; margin:0 0 8px;">
+                    Removing <strong><%= username %></strong> keeps historical records so past activity stays intact:
+                </p>
+                <ul style="margin:0; padding-left:20px; line-height:1.8;">
+                    <li>Notification history (<code>notification_log</code>) — who was notified and when.</li>
+                    <li>Stream session analytics (<code>stream_sessions</code>) — past stream runs and stats.</li>
+                    <li>Reach / follower metrics and snapshots — aggregated growth numbers.</li>
+                    <li>Twitch chat capture history (<code>chat_messages</code>).</li>
+                </ul>
+            </div>
+
+            <div class="card" style="border-color:#fecaca; background:#fff7f7;">
+                <h3 style="margin:0 0 4px; color:#b91c1c;">Confirm removal</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">
+                    Type <strong><code><%= username %></code></strong> exactly to confirm. The button stays
+                    disabled until you type the name correctly.
+                </p>
+                <div class="form-group" style="max-width:520px;">
+                    <div class="input-wrapper">
+                        <label for="remove-confirm-input">Type the streamer's name to confirm</label>
+                        <input id="remove-confirm-input" type="text" placeholder="<%= username %>"
+                               autocomplete="off" spellcheck="false" autocapitalize="off">
+                    </div>
+                    <button class="btn-danger" id="remove-confirm-btn" type="button" disabled
+                        data-typed-del
+                        data-url="/api/admin/streamers/<%= username %>/remove"
+                        data-confirm-input="#remove-confirm-input"
+                        data-expect="<%= username %>"
+                        data-redirect="/warden/streamers">Remove <%= username %> from tracking</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

@@ -137,7 +137,7 @@ export class StreamerStateRepository {
                 notification_type TEXT DEFAULT 'live',
                 last_notified_video_id TEXT,
                 last_digest_video_id TEXT,
-                FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
+                FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username) ON DELETE CASCADE
             )
         `);
 
@@ -192,7 +192,7 @@ export class StreamerStateRepository {
                 icon_url TEXT,
                 image_url TEXT,
                 fetched_at TEXT,
-                FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username)
+                FOREIGN KEY (streamer_id) REFERENCES tracked_entities(username) ON DELETE CASCADE
             )
         `);
 
@@ -540,9 +540,69 @@ export class StreamerStateRepository {
     }
 
 
+    /**
+     * Permanently remove a tracked entity and everything owned by it.
+     *
+     * The children MUST be deleted before the parent: `youtube_channels` and
+     * `streamer_links` carry FOREIGN KEYs to `tracked_entities(username)` (SQLite
+     * enforces these by default), so deleting only the roster entry fails with
+     * `FOREIGN KEY constraint failed` whenever a streamer has a channel or link
+     * configured. The entity's other owned rows (pending digest candidates,
+     * cached live-status) are cleared at the same time so nothing orphaned
+     * lingers. All deletes run inside a transaction. Returns row counts.
+     */
     async removeTrackedEntity(username: string) {
         if (!this.db) throw new Error('Database not initialized');
-        this.db.prepare('DELETE FROM tracked_entities WHERE username = ?').run(username.toLowerCase());
+        const key = username.toLowerCase();
+        this.db.exec('BEGIN');
+        try {
+            const youtubeChannels = Number(this.db.prepare('DELETE FROM youtube_channels WHERE streamer_id = ?').run(key).changes) || 0;
+            const links = Number(this.db.prepare('DELETE FROM streamer_links WHERE streamer_id = ?').run(key).changes) || 0;
+            const pending = this.tableExists('youtube_pending')
+                ? Number(this.db.prepare('DELETE FROM youtube_pending WHERE streamer_id = ?').run(key).changes) || 0
+                : 0;
+            const statusRow = Number(this.db.prepare('DELETE FROM streamer_status WHERE username = ?').run(key).changes) || 0;
+            const entity = Number(this.db.prepare('DELETE FROM tracked_entities WHERE username = ?').run(key).changes) || 0;
+            this.db.exec('COMMIT');
+            return { entity, youtubeChannels, links, pending, statusRow };
+        } catch (err) {
+            try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+            throw err;
+        }
+    }
+
+    /**
+     * Everything that removing this entity would cascade-delete: the roster
+     * entry itself, its YouTube channels, profile links, pending digest
+     * candidates, and its cached live-status row (if any). Backs the
+     * remove-confirmation page so it always reflects exactly what the deletion
+     * will remove.
+     */
+    async getCascadeSummary(username: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        const key = username.toLowerCase();
+        const entity = (this.db.prepare('SELECT * FROM tracked_entities WHERE username = ?').get(key) as any) || null;
+        const channels = this.db.prepare('SELECT id, channel_id, channel_name, url FROM youtube_channels WHERE streamer_id = ? ORDER BY order_index ASC').all(key) as any[];
+        const links = this.db.prepare('SELECT id, label, url FROM streamer_links WHERE streamer_id = ? ORDER BY order_index ASC').all(key) as any[];
+        const pending = this.tableExists('youtube_pending')
+            ? this.db.prepare('SELECT channel_id, channel_name, video_id, title, url FROM youtube_pending WHERE streamer_id = ? ORDER BY detected_at ASC').all(key) as any[]
+            : [];
+        const hasStatusRow = (this.db.prepare('SELECT 1 AS x FROM streamer_status WHERE username = ?').get(key) as any) != null;
+        return {
+            entity,
+            channels,
+            links,
+            pending,
+            hasStatusRow,
+            total: (channels?.length || 0) + (links?.length || 0) + (pending?.length || 0) + (hasStatusRow ? 1 : 0),
+        };
+    }
+
+    /** Whether a table exists in this database (`youtube_pending` is optional — the YouTube repo creates it). */
+    private tableExists(name: string): boolean {
+        if (!this.db) return false;
+        const row = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+        return Boolean(row);
     }
 
     async toggleStreamerNotification(username: string, enabled: boolean) {

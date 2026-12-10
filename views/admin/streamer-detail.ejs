@@ -154,6 +154,16 @@
                     </div>
                 <% } %>
             </div>
+
+            <div class="card" style="border-color:#fecaca; background:#fff7f7;">
+                <h3 style="margin:0 0 4px; color:#b91c1c;">🗑 Danger Zone</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">
+                    Permanently removes <strong><%= username %></strong> from the tracked roster and deletes
+                    their YouTube channels, profile links, and pending digest items — this cannot be undone.
+                    You'll be asked to type the name to confirm.
+                </p>
+                <a class="btn-danger" href="/warden/streamers/<%= username %>/remove" style="text-decoration:none;">Remove <%= username %> from tracking…</a>
+            </div>
         </div>
     </div>
 

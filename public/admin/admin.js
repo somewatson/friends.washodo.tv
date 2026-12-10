@@ -796,6 +796,53 @@ function initFeedPostEdit() {
     });
 }
 
+// GitHub-style type-to-confirm destructive actions. The confirmation PAGE is the
+// guard (no confirm() popup or modal anywhere in this flow): the button stays
+// disabled until the typed text exactly matches data-expect, and the server
+// re-verifies the match before deleting anything.
+function initTypedDelete() {
+    document.querySelectorAll('[data-typed-del]').forEach((btn) => {
+        const input = document.querySelector(btn.getAttribute('data-confirm-input'));
+        if (!input) return;
+        const expect = String(btn.getAttribute('data-expect') || '').trim().toLowerCase();
+        const originalLabel = btn.textContent;
+
+        const setState = () => {
+            btn.disabled = input.value.trim().toLowerCase() !== expect;
+        };
+        input.addEventListener('input', setState);
+        setState();
+
+        btn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            if (btn.disabled) return;
+            const typed = input.value.trim();
+            if (typed.toLowerCase() !== expect) {
+                notify("Type the streamer's name exactly to confirm", 'error');
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Removing…';
+            try {
+                const data = await api(btn.getAttribute('data-url'), 'POST', { confirm: typed });
+                const r = (data && data.removed) || {};
+                const parts = [];
+                if (Number(r.youtubeChannels) > 0) parts.push(Number(r.youtubeChannels) + (Number(r.youtubeChannels) === 1 ? ' YouTube channel' : ' YouTube channels'));
+                if (Number(r.links) > 0) parts.push(Number(r.links) + (Number(r.links) === 1 ? ' link' : ' links'));
+                if (Number(r.pending) > 0) parts.push(Number(r.pending) + ' pending');
+                const flash = 'Removed ' + expect + (parts.length ? ' — ' + parts.join(', ') : '');
+                rememberFlash(flash);
+                notify(flash);
+                window.location.href = btn.getAttribute('data-redirect') || '/warden/streamers';
+            } catch (err) {
+                btn.disabled = false;
+                btn.textContent = originalLabel;
+                notify(err.message, 'error');
+            }
+        });
+    });
+}
+
 initDigestTimezone();
 initTimezoneClocks();
 initAnnouncementTimezone();
@@ -808,3 +855,4 @@ initYtVerify();
 initAnalyticsRefresh();
 initMentionsPicker();
 initFeedPostEdit();
+initTypedDelete();
