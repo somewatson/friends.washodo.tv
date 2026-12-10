@@ -88,6 +88,7 @@ body {
     display: flex;
     align-items: center;
     padding: 9px 16px;
+    min-height: 40px;
     color: var(--muted-color);
     text-decoration: none;
     transition: all 0.2s ease;
@@ -700,7 +701,7 @@ button:disabled {
     position: relative;
     display: inline-block;
     width: 44px;
-    height: 24px;
+    height: 40px;
 }
 
 .switch input { 
@@ -712,7 +713,7 @@ button:disabled {
 .slider {
     position: absolute;
     cursor: pointer;
-    inset: 0;
+    inset: 8px 0;
     background-color: #b0aca3;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
     transition: .4s;
@@ -1304,6 +1305,28 @@ a.btn-icon {
 
 .adm-chiprow-actions a:hover {
     text-decoration: underline;
+}
+
+/* On small screens the stream chips must not stack into a tall block that
+   pushes "All · None" below the fold — scroll the pill row in one line. */
+@media (width <= 768px) {
+    .adm-chiprow {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
+        scrollbar-color: var(--accent-color, #b60076) transparent;
+        padding-bottom: 4px;
+    }
+
+    .adm-chip {
+        flex-shrink: 0;
+    }
+
+    .adm-chiprow-actions {
+        flex-shrink: 0;
+        padding-left: 12px;
+    }
 }
 
 /* Shared ChatFeed row styles (admin page uses these since it doesn't load the

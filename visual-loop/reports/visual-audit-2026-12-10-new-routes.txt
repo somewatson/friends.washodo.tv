@@ -1,0 +1,60 @@
+# Visual Polish — New Routes Audit (2026-12-10)
+
+Fresh captures: 48 shots (12 anonymous routes x 4 viewports, local-capture.js) +
+account page (4 viewports, test login) — all `latest/` refreshed / /tmp + repo.
+Method: layout-audit.js (objectve) + 2 vision subagent passes (23 screenshots).
+
+## Result summary
+
+- Contrast: 0 FAILs anywhere (alpha-aware checker).
+- Page overflow: 0 uncontained — all wide elements scroll inside their own
+  wrappers (pricing table, warden tables).
+- Vision: ALL public pages clean. Warden pages: 5/7 clean, 2 real minor items.
+- Only systematic flag that remains: small touch targets (< 40px) on form
+  controls — cosmetics-level a11y, no visual breakage.
+
+## Real items to fix
+
+### P1 — warden-users mobile: emails wrap to multi-line cells
+`views/admin/users.ejs` sets `word-break: break-all` on the email <td>; on a
+375px card the address breaks apart and rows get very tall.
+Fix: keep the cell unbreakable (`white-space: nowrap`) — the table already
+scrolls horizontally inside its wrapper, so long emails stay one line and the
+user scrolls the column into view. (Optionally `max-width` + ellipsis.)
+
+### P1 — warden-chat-history mobile: chip row eats half the viewport
+12 stream chips flex-wrap into a 6x2 block; "All · None" lands below the fold.
+Fix: on <=768px let `.adm-chiprow` scroll horizontally in ONE row
+(`flex-wrap: nowrap; overflow-x: auto` + thin scrollbar + -webkit-overflow-
+scrolling: touch), matching `.table-responsive`'s pattern; keep All/None on the
+same row via `flex-shrink: 0`.
+
+### P2 — admin touch targets (< 40px, audit TAPS)
+Inline-styled controls in the new warden views come up short:
+- users.ejs / posts.ejs / join.ejs table buttons: `padding:7px 14px` -> 9px 16px
+  (~31px -> ~39px). Same for the small `padding:6px 12px` / `padding:5px 10px`
+  button variants and the "Save"/"Grant"/"Add"/"Revoke" buttons.
+- users.ejs selects/inputs (`padding:5px`/`6px`): bump to 7-9px vertical.
+- `.switch` (admin.css): 24px track — add vertical padding so the touch area is
+  >= 40px (`label.switch { padding: 8px 0 }` or height on the wrapper).
+- `.nav-item` (admin.css): add `min-height: 40px` (38 -> 40).
+- Public `.logo` (style.css): 38px -> ~44 (desktop) via a few px padding.
+
+## Verified non-issues (do NOT touch)
+
+- Sidebar "Return Home / Logout cropped on mobile" (vision x4): FALSE — measured
+  footer spans 534-667px inside a 667px viewport with the nav scrolling
+  internally. Existing fix works.
+- `.nav-item.active` contrast "1.0" and switch-slider "1.34": checker artifacts
+  (alpha now composited; no-text elements skipped) — both gone from output.
+- pricing table on mobile scrolling sideways + warden tables scrolling: intended.
+- account page: display-name one-line, "Alerts on this device" one-line, rows
+  wrap sanely, overflowX 0 at all viewports — all verified + committed
+  (82dc389).
+
+## Out of scope / follow-ups
+
+- `/feed` had a ~10px page-level mobile overflow (vw 385 on a 375 emulation) —
+  separate page, untouched this pass. Needs its own look.
+- `.feed-new-pill[hidden]` (style.css) is now redundant behind the global
+  `[hidden] { display: none !important }` rule — safe to delete.

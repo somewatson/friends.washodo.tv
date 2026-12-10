@@ -87,7 +87,7 @@
                             <tr style="border-bottom:1px solid var(--border-color, #f0eee9);">
                                 <td style="padding:8px 6px; font-weight:600;"><%= k %></td>
                                 <td style="padding:8px 6px;">
-                                    <select data-kind="<%= k %>" class="umami-pixel-assign" style="padding:6px 8px; border:1px solid #c4c7c7; border-radius:6px; background:#fff; max-width:220px;">
+                                    <select data-kind="<%= k %>" class="umami-pixel-assign" style="padding:8px 10px; border:1px solid #c4c7c7; border-radius:6px; background:#fff; max-width:220px;">
                                         <option value="">— none —</option>
                                         <% (pixels || []).forEach(function (p) { %>
                                             <option value="<%= p.id %>" <%= current && current.id === p.id ? 'selected' : '' %>><%= p.name %> (<%= p.slug %>)</option>
@@ -103,12 +103,12 @@
                                 </td>
                                 <td style="padding:8px 6px; text-align:center;">
                                     <% if (current) { %>
-                                        <button class="btn-primary umami-pixel-stats" data-id="<%= current.id %>" data-kind="<%= k %>" type="button" style="padding:5px 10px; font-size:0.85em;">Open stats</button>
+                                        <button class="btn-primary umami-pixel-stats" data-id="<%= current.id %>" data-kind="<%= k %>" type="button" style="padding:8px 14px; font-size:0.85em;">Open stats</button>
                                     <% } %>
                                 </td>
                                 <td style="padding:8px 6px; text-align:center;">
                                     <% if (current) { %>
-                                        <button class="btn-danger umami-pixel-clear" data-kind="<%= k %>" type="button" style="padding:5px 10px; font-size:0.85em;">Clear</button>
+                                        <button class="btn-danger umami-pixel-clear" data-kind="<%= k %>" type="button" style="padding:8px 14px; font-size:0.85em;">Clear</button>
                                     <% } %>
                                 </td>
                             </tr>

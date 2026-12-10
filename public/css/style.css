@@ -154,6 +154,7 @@ img {
     display: inline-flex;
     align-items: center;
     gap: 10px;
+    min-height: 44px;
     font-family: var(--font-headline);
     font-size: var(--fs-headline-md);
     font-weight: 600;
@@ -1434,7 +1435,7 @@ img {
         font-size: 0.95rem;
         letter-spacing: -0.01em;
         gap: 7px;
-        min-height: 36px;
+        min-height: 40px;
         padding: 4px 0;
     }
 
