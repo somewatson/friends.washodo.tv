@@ -28,7 +28,7 @@ DNS.
    (the default `no-reply@washodo.tv` is fine once `washodo.tv` is verified).
 
 > If you verify a subdomain (`send.…`), the default `EMAIL_FROM` must become
-> `Washodo Ward <no-reply@send.washodo.tv>`.
+> `Washodo Friends <no-reply@send.washodo.tv>`.
 
 ## 3. Create an API key
 
@@ -46,7 +46,7 @@ DNS.
    - **SMTP host**: `smtp.resend.com`
    - **Port**: `587`
    - **SMTP user**: `resend`
-   - **From**: `Washodo Ward <no-reply@washodo.tv>` (or `…@send.washodo.tv` if you verified that subdomain)
+   - **From**: `Washodo Friends <no-reply@washodo.tv>` (or `…@send.washodo.tv` if you verified that subdomain)
    - **Daily email cap**: `100` (free tier; this is what the budget card monitors)
 
 The SMTP user is always the literal string `resend`; the password is the API

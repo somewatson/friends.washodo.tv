@@ -479,7 +479,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             env: getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime, db: await dbHealth(stateRepo),
             email: {
                 smtpConfigured,
-                from: mailSvc ? mailSvc.getFrom() : (process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>'),
+                from: mailSvc ? mailSvc.getFrom() : (process.env.EMAIL_FROM || 'Washodo Friends <no-reply@washodo.tv>'),
                 mode: smtpConfigured ? 'smtp' : 'dev-transport',
                 settings: mailSvc ? mailSvc.toPageModel() : null,
             },

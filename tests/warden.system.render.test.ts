@@ -26,7 +26,7 @@ describe('admin/system.ejs (Warden System page)', () => {
         db: { path: './data/streamers.db', exists: true, writable: true, sizeMb: 1, modified: '2026-12-10', walMb: 0, journalMode: 'wal' },
         email: {
             smtpConfigured: false,
-            from: 'Washodo Ward <no-reply@washodo.tv>',
+            from: 'Washodo Friends <no-reply@washodo.tv>',
             mode: 'dev-transport',
             settings: {
                 smtpHost: 'smtp.resend.com',

@@ -47,7 +47,7 @@ describe('MailSettingsRepository', () => {
         expect(repo.getSettings()).toBeNull();
         const row = repo.saveSettings({
             smtpHost: 'smtp.resend.com', smtpPort: 587, smtpUser: 'resend',
-            emailFrom: 'Washodo Ward <no-reply@washodo.tv>', dailyCap: 100,
+            emailFrom: 'Washodo Friends <no-reply@washodo.tv>', dailyCap: 100,
         });
         expect(row.smtpHost).toBe('smtp.resend.com');
         expect(repo.getSettings()!.id).toBe(1);

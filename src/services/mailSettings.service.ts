@@ -3,7 +3,7 @@ import { MailSettingsRepository, MailSettingsRow } from '../repositories/mailSet
 export const MAIL_DEFAULTS = {
     port: 587,
     dailyCap: 100,
-    from: 'Washodo Ward <no-reply@washodo.tv>',
+    from: 'Washodo Friends <no-reply@washodo.tv>',
 };
 
 /**
