@@ -2870,6 +2870,7 @@ a.feed-actor-clear:hover {
     gap: var(--spacing-md);
     padding: 8px 0;
     border-bottom: 1px solid var(--color-outline-variant);
+    flex-wrap: wrap;
 }
 
 .account-row:last-child {
@@ -2884,10 +2885,23 @@ a.feed-actor-clear:hover {
 }
 
 .account-value {
-    flex: 1;
+    flex: 1 1 240px;
     min-width: 0;
     overflow-wrap: anywhere;
     color: var(--color-on-surface);
+}
+
+/* Trailing controls (buttons, toggles, the push actions block): stay whole and
+   sit at the row end. If the row is too narrow they wrap below the value
+   instead of crushing it into a ~1-char column (which used to stack values
+   like "Alerts on this device" letter-by-letter, and squeezed the email /
+   alert texts into 3-4 fragile lines). */
+.account-row > .btn-plain,
+.account-row > .toggle,
+.account-actions {
+    flex: 0 0 auto;
+    margin-left: auto;
+    margin-top: 2px;
 }
 
 .account-inline-edit {
@@ -3696,6 +3710,20 @@ a.feed-actor-clear:hover {
 
     .account-label {
         flex: none;
+    }
+
+    /* The 240px flex-basis / row-end margins are only for the HORIZONTAL row
+       layout; in this stacked column they'd become a 240px-tall value box and
+       push the controls to the right edge. Keep column mode natural. */
+    .account-value {
+        flex: 1 1 auto;
+    }
+
+    .account-row > .btn-plain,
+    .account-row > .toggle,
+    .account-actions {
+        margin-left: 0;
+        margin-top: 0;
     }
 }
 /* stylelint-enable no-descending-specificity */
