@@ -2,6 +2,8 @@ import * as nodemailer from 'nodemailer';
 import { Logger } from './logger.service';
 import { emailPixelHtmlFor } from './umami.service';
 import { EmailPixelKind } from '../repositories/umamiSettingsRepository';
+import { EmailLogRepository, EmailSendStatus, utcDayLabel } from '../repositories/emailLogRepository';
+import { getMailHost, getMailPort, getMailUser, getMailFrom, mailIsConfigured } from './mailSettings.service';
 
 export interface MailInput {
     to: string;
@@ -16,28 +18,45 @@ export interface MailInput {
  * Transactional email (verification, password reset, later digests/live alerts).
  *
  * Two modes:
- *  - SMTP configured (SMTP_HOST set): real send via nodemailer.
+ *  - SMTP configured (host set in Warden → System, or legacy SMTP_HOST): real
+ *    send via nodemailer. The transporter is built LAZILY from the panel-managed
+ *    settings (secret password stays in `.env`), so a settings save applies
+ *    without a restart.
  *  - otherwise: "dev transport" — the message is logged instead of sent so the
  *    account flows work from a laptop/CI without an SMTP server.
  *
  * Failures are logged, never thrown — email is a non-critical side effect.
  */
-const smtpConfigured = Boolean(process.env.SMTP_HOST);
 let transporter: nodemailer.Transporter | null = null;
+let transporterKey = '';
 
-if (smtpConfigured) {
-    const port = Number(process.env.SMTP_PORT) || 587;
+/** Build (or rebuild when host/port/user changed) the nodemailer transport. */
+function ensureTransporter(): nodemailer.Transporter | null {
+    const host = getMailHost();
+    if (!host) {
+        transporter = null;
+        transporterKey = '';
+        return null;
+    }
+    const port = getMailPort();
+    const user = getMailUser();
+    const key = `${host}|${port}|${user}`;
+    if (transporter && transporterKey === key) return transporter;
     transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
+        host,
         port,
         secure: port === 465,
-        auth: process.env.SMTP_USER
-            ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' }
+        auth: user
+            ? { user, pass: process.env.SMTP_PASS || '' }
             : undefined,
     });
+    transporterKey = key;
+    return transporter;
 }
 
-export const emailEnabled = smtpConfigured;
+export function emailEnabled(): boolean {
+    return mailIsConfigured();
+}
 
 /**
  * Worker for the panel's "test email" button: verifies the transport (SMTP
@@ -45,12 +64,13 @@ export const emailEnabled = smtpConfigured;
  * which is itself the honest test, and its link/body appears in the logs.
  */
 export async function testEmail(to: string): Promise<{ ok: boolean; mode: 'smtp' | 'dev-transport'; error?: string }> {
-    if (!transporter) {
+    const tr = ensureTransporter();
+    if (!tr) {
         await sendEmail({ to: String(to || 'no-reply'), subject: 'Washodo — test email', html: '<p>Test email from the Warden panel — this was logged because SMTP isn\u2019t configured yet.</p>' });
         return { ok: true, mode: 'dev-transport' };
     }
     try {
-        await transporter.verify();
+        await tr.verify();
     } catch (err: any) {
         return { ok: false, mode: 'smtp', error: `SMTP auth failed: ${err?.message || err}` };
     }
@@ -61,12 +81,16 @@ export async function testEmail(to: string): Promise<{ ok: boolean; mode: 'smtp'
 }
 
 export async function sendEmail(input: MailInput): Promise<boolean> {
-    const from = process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>';
+    const from = getMailFrom();
     // Umami email pixel (if one is mapped+enabled for this kind). Appending is a
     // pure string op — an invalid/missing pixel yields '' and delivery is unaffected.
     const pixel = emailPixelHtmlFor(input.kind);
     const html = pixel ? `${input.html}\n${pixel}` : input.html;
-    if (!transporter) {
+    const tr = ensureTransporter();
+
+    let ok: boolean;
+    let status: EmailSendStatus;
+    if (!tr) {
         const plain = String(html || '')
             .replace(/<[^>]+>/g, ' ')
             .replace(/&amp;/g, '&')
@@ -77,15 +101,43 @@ export async function sendEmail(input: MailInput): Promise<boolean> {
             .trim();
         Logger.info('EMAIL', `[dev transport] To: ${input.to} | Subject: ${input.subject}`);
         Logger.info('EMAIL', `[dev transport] ${plain}`);
-        return true;
+        ok = true;
+        status = 'dev';
+    } else {
+        try {
+            await tr.sendMail({ from, to: input.to, subject: input.subject, html, text: input.text });
+            Logger.info('EMAIL', `Sent "${input.subject}" to ${input.to}`);
+            ok = true;
+            status = 'sent';
+        } catch (err: any) {
+            Logger.error('EMAIL', `Failed to send to ${input.to} | Context: ${err?.message}`, err);
+            ok = false;
+            status = 'failed';
+        }
     }
+
+    // Write the send log for the Warden budget card — best-effort only, it must
+    // never break (or slow down past its own single insert) the actual send.
+    await logEmailSend(input, status).catch(() => { /* logging never affects delivery */ });
+    return ok;
+}
+
+let emailLogRepo: EmailLogRepository | null = null;
+
+async function logEmailSend(input: MailInput, status: EmailSendStatus): Promise<void> {
     try {
-        await transporter.sendMail({ from, to: input.to, subject: input.subject, html, text: input.text });
-        Logger.info('EMAIL', `Sent "${input.subject}" to ${input.to}`);
-        return true;
+        if (!emailLogRepo) {
+            emailLogRepo = new EmailLogRepository();
+            await emailLogRepo.init();
+        }
+        emailLogRepo.logSend({
+            utcDay: utcDayLabel(),
+            kind: input.kind || 'other',
+            recipient: String(input.to || ''),
+            status,
+        });
     } catch (err: any) {
-        Logger.error('EMAIL', `Failed to send to ${input.to} | Context: ${err?.message}`, err);
-        return false;
+        Logger.warn('EMAIL', `Could not write send log | Context: ${err?.message || err}`);
     }
 }
 

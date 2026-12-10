@@ -415,13 +415,40 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             'Poll Interval': process.env.CHECK_INTERVAL || '*/5 * * * *',
             'Metrics Interval': process.env.METRICS_COLLECT_INTERVAL || '0 * * * *',            'Base URL': process.env.BASE_URL || '—',
         };
+        // Email budget snapshot (Resend free-tier monitor): today's sends vs. the
+        // daily cap + per-kind breakdown + the newest rows. Monitor-only.
+        const mailSvc = (mainApp as any)?.mailSettingsService;
+        const smtpConfigured = mailSvc ? mailSvc.isConfigured() : Boolean(process.env.SMTP_HOST);
+        const emailLogRepo = (mainApp as any)?.emailLogRepo;
+        let emailBudget: any = null;
+        if (emailLogRepo?.summaryForDay) {
+            try {
+                const day = new Date().toISOString().slice(0, 10);
+                const cap = mailSvc?.getDailyCap ? mailSvc.getDailyCap() : Math.max(1, Number(process.env.EMAIL_DAILY_CAP) || 100);
+                const summary = emailLogRepo.summaryForDay(day);
+                const sent = summary.sent;
+                emailBudget = {
+                    day,
+                    cap,
+                    ...summary,
+                    byKind: emailLogRepo.byKindForDay ? emailLogRepo.byKindForDay(day) : [],
+                    recent: emailLogRepo.recentSends ? emailLogRepo.recentSends(8) : [],
+                    remaining: Math.max(0, cap - sent),
+                    pct: Math.round((sent / cap) * 100),
+                };
+            } catch (err: any) {
+                Logger.warn('WARDEN_SYSTEM', `Email budget snapshot failed | Context: ${err?.message || err}`);
+            }
+        }
         res.render('admin/system', {
             env: getEnv(), active: 'system', pageTitle: 'System Tools | Washodo Ward', runtime, db: await dbHealth(stateRepo),
             email: {
-                smtpConfigured: Boolean(process.env.SMTP_HOST),
-                from: process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>',
-                mode: process.env.SMTP_HOST ? 'smtp' : 'dev-transport',
+                smtpConfigured,
+                from: mailSvc ? mailSvc.getFrom() : (process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>'),
+                mode: smtpConfigured ? 'smtp' : 'dev-transport',
+                settings: mailSvc ? mailSvc.toPageModel() : null,
             },
+            emailBudget,
             stripe: {
                 configured: Boolean(process.env.STRIPE_SECRET_KEY),
                 supporterPrice: Boolean(process.env.STRIPE_PRICE_SUPPORTER),
@@ -430,6 +457,37 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             },
         });
     }));
+
+    // Panel-editable SMTP settings (host/port/user/from/daily cap). The password
+    // is a secret and is intentionally NOT here — it stays in .env (SMTP_PASS).
+    router.post('/api/admin/email/settings', async (req, res) => {
+        const service = (mainApp as any)?.mailSettingsService;
+        if (!service) return res.status(400).json({ error: 'Mail settings service is not wired up.' });
+        const smtpHost = String(req.body?.smtpHost || '').trim();
+        const smtpPort = Number(req.body?.smtpPort);
+        const smtpUser = String(req.body?.smtpUser || '').trim();
+        const emailFrom = String(req.body?.emailFrom || '').trim();
+        const dailyCap = Number(req.body?.dailyCap);
+        if (smtpHost && !/^[a-z0-9.:-]+$/i.test(smtpHost)) {
+            return res.status(400).json({ error: 'SMTP host looks invalid (hostname or IP, e.g. smtp.resend.com).' });
+        }
+        if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+            return res.status(400).json({ error: 'SMTP port must be an integer 1–65535.' });
+        }
+        if (emailFrom && !/<[^<>]+@[^<>]+>/.test(emailFrom) && !/^[^\s@]+@[^\s@]+$/.test(emailFrom)) {
+            return res.status(400).json({ error: 'From must look like "Name <addr@domain>" or addr@domain.' });
+        }
+        if (!Number.isFinite(dailyCap) || dailyCap < 1 || dailyCap > 1_000_000) {
+            return res.status(400).json({ error: 'Daily cap must be a positive number.' });
+        }
+        try {
+            service.save({ smtpHost, smtpPort, smtpUser, emailFrom, dailyCap: Math.floor(dailyCap) });
+            return res.json({ ok: true, settings: service.toPageModel(), smtpConfigured: service.isConfigured() });
+        } catch (err: any) {
+            Logger.error('WARDEN_MAIL', `Save mail settings failed | Context: ${err?.message || err}`);
+            return res.status(500).json({ error: `Save failed: ${err?.message || err}` });
+        }
+    });
 
     router.get('/warden/logs', requireAuth((req, res) => {
         const type = typeof req.query.type === 'string' ? req.query.type : undefined;

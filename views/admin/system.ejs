@@ -70,15 +70,49 @@
 
             <div class="card">
                 <h3 style="margin:0 0 8px;">📧 Email & billing</h3>
-                <p style="color:#6b7280; margin:0 0 6px;">These read from <code>.env</code> at boot (restart to apply) — they are intentionally not in the database.</p>
+                <p style="color:#6b7280; margin:0 0 6px;">
+                    SMTP host / port / user / From / daily cap are managed here and saved to the database (applies immediately).
+                    The <b>password stays a secret in <code>.env</code></b> (<code>SMTP_PASS</code>) — it is never stored or displayed in the panel.
+                </p>
                 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
                     <span class="status-pill" style="--pill-color:<%= email.smtpConfigured ? '#16a34a' : '#b45309' %>;"><%= email.smtpConfigured ? 'SMTP configured' : 'SMTP NOT configured' %></span>
+                    <% if (email.settings) { %>
+                        <span class="status-pill" style="--pill-color:<%= email.settings.passwordConfigured ? '#16a34a' : '#b45309' %>;"><%= email.settings.passwordConfigured ? 'Password set (.env)' : 'SMTP_PASS missing (.env)' %></span>
+                    <% } %>
                     <span style="font-size:0.9em; padding-top:6px; color:#374151;">From: <code><%= email.from %></code></span>
                 </div>
                 <% if (!email.smtpConfigured) { %>
                     <div style="margin-top:10px; padding:12px 14px; border-radius:8px; background:rgb(251 191 36 / 12%); border:1px solid rgb(217 119 6 / 30%); color:#92400e; line-height:1.6; font-size:0.92em;">
-                        <strong>Verification &amp; password-reset emails are NOT being sent.</strong> The app is in dev-transport mode: each email (and its link) is logged instead — find them under <b>Logs</b> or in the app log. Set <code>SMTP_HOST</code>/<code>SMTP_PORT</code>/<code>SMTP_USER</code>/<code>SMTP_PASS</code> in <code>.env</code> and restart.
+                        <strong>Verification &amp; password-reset emails are NOT being sent.</strong> The app is in dev-transport mode: each email (and its link) is logged instead — find them under <b>Logs</b> or in the app log. Set the <b>SMTP host below</b> and put the password (<code>SMTP_PASS</code>) in <code>.env</code>, then restart.
                     </div>
+                <% } %>
+                <% if (email.settings) { %>
+                <div style="margin-top:14px; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px,1fr)); gap:12px;">
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">SMTP host</label>
+                        <input id="mailHost" type="text" placeholder="smtp.resend.com" value="<%= email.settings.smtpHost %>" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">Port</label>
+                        <input id="mailPort" type="number" min="1" max="65535" value="<%= email.settings.smtpPort %>" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">SMTP user</label>
+                        <input id="mailUser" type="text" placeholder="resend" value="<%= email.settings.smtpUser %>" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">From</label>
+                        <input id="mailFrom" type="text" placeholder="Washodo Ward &lt;no-reply@washodo.tv&gt;" value="<%= email.settings.emailFrom %>" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">Daily email cap (monitor only)</label>
+                        <input id="mailDailyCap" type="number" min="1" max="1000000" value="<%= email.settings.dailyCap %>" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                    </div>
+                </div>
+                <div style="margin-top:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <button class="btn-primary" id="mailSettingsSaveBtn" type="button">Save email settings</button>
+                    <span style="font-size:0.85em; color:#6b7280;">Changes apply immediately — no restart. The password still comes from <code>SMTP_PASS</code> in <code>.env</code>.</span>
+                </div>
                 <% } %>
                 <% if (typeof stripe !== 'undefined') { %>
                     <div style="margin-top:14px;">
@@ -105,6 +139,60 @@
                     <div id="setupTestResult" style="margin-top:10px; white-space:pre-wrap; font-size:0.9em; color:#374151;"></div>
                 </div>
             </div>
+
+            <% if (emailBudget) { %>
+            <div class="card">
+                <h3 style="margin:0 0 6px;">📮 Email budget — <%= emailBudget.day %></h3>
+                <p style="color:#6b7280; margin:0 0 12px;">
+                    Real sends vs. your daily cap (<code>EMAIL_DAILY_CAP</code>, default 100 = Resend free tier).
+                    This is a <b>monitor only</b> — it never blocks sending. <code>dev</code> rows are dev-transport
+                    runs that never reached the provider.
+                </p>
+
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                    <span class="status-pill" style="--pill-color:<%= emailBudget.pct >= 100 ? '#dc2626' : (emailBudget.pct >= 80 ? '#b45309' : '#16a34a') %>;"><%= emailBudget.sent %> / <%= emailBudget.cap %> sent</span>
+                    <span class="status-pill" style="--pill-color:<%= emailBudget.remaining > 0 ? '#16a34a' : '#dc2626' %>;"><%= emailBudget.remaining %> remaining</span>
+                    <span class="status-pill" style="--pill-color:<%= emailBudget.failed ? '#dc2626' : '#16a34a' %>;"><%= emailBudget.failed %> failed</span>
+                    <% if (emailBudget.dev) { %><span class="status-pill" style="--pill-color:#6b7280;"><%= emailBudget.dev %> dev</span><% } %>
+                </div>
+
+                <div style="height:10px; background:#f0eee9; border-radius:6px; overflow:hidden; margin-bottom:16px;">
+                    <div style="height:100%; width:<%= Math.min(100, emailBudget.pct) %>%; background:<%= emailBudget.pct >= 100 ? '#dc2626' : (emailBudget.pct >= 80 ? '#b45309' : '#16a34a') %>;"></div>
+                </div>
+
+                <% if (emailBudget.byKind.length) { %>
+                <table style="width:100%; border-collapse:collapse; font-size:0.9em; margin-bottom:14px;">
+                    <thead>
+                        <tr style="text-align:left; color:#6b7280; border-bottom:1px solid var(--border-color, #e4e2dd);">
+                            <th style="padding:6px;">Kind</th>
+                            <th style="padding:6px;">Sent</th>
+                            <th style="padding:6px;">Failed</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <% emailBudget.byKind.forEach(function (k) { %>
+                        <tr style="border-bottom:1px solid var(--border-color, #f0eee9);">
+                            <td style="padding:6px;"><%= k.kind %></td>
+                            <td style="padding:6px;"><%= k.sent %></td>
+                            <td style="padding:6px;"><%= k.failed %></td>
+                        </tr>
+                        <% }) %>
+                    </tbody>
+                </table>
+                <% } %>
+
+                <% if (emailBudget.recent.length) { %>
+                <div>
+                    <div style="font-size:0.85rem; color:#6b7280; margin-bottom:6px;">Most recent sends</div>
+                    <div style="font-family:monospace; font-size:0.8rem; line-height:1.7;">
+                        <% emailBudget.recent.forEach(function (r) { %>
+                        <div><%= r.sent_at.replace('T', ' ').slice(0, 19) %> · <%= r.status %> · <%= r.kind %> · <%= r.recipient %></div>
+                        <% }) %>
+                    </div>
+                </div>
+                <% } %>
+            </div>
+            <% } %>
 
             <div class="card">
                 <h3 style="margin:0 0 8px;">Restore state</h3>
@@ -149,6 +237,28 @@
                         const data = await res.json();
                         const lines = (data.checks || []).map((c) => (c.ok ? '✅' : '❌') + ' ' + c.name + (c.detail ? ' — ' + c.detail : ''));
                         show('STRIPE SELF-TEST: ' + (data.ok ? 'all good' : 'issues found'), lines);
+                    } catch (err) { result.textContent = 'Could not reach the server.'; }
+                });
+            }
+            const mailSaveBtn = document.getElementById('mailSettingsSaveBtn');
+            if (mailSaveBtn) {
+                mailSaveBtn.addEventListener('click', async () => {
+                    result.textContent = 'Saving…';
+                    try {
+                        const res = await fetch('/api/admin/email/settings', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                smtpHost: document.getElementById('mailHost').value.trim(),
+                                smtpPort: Number(document.getElementById('mailPort').value) || 587,
+                                smtpUser: document.getElementById('mailUser').value.trim(),
+                                emailFrom: document.getElementById('mailFrom').value.trim(),
+                                dailyCap: Number(document.getElementById('mailDailyCap').value) || 100,
+                            }),
+                        });
+                        const data = await res.json();
+                        if (data.ok) show(['✅ Email settings saved. Transport: ' + (data.smtpConfigured ? 'SMTP (' + data.settings.smtpHost + ')' : 'dev-transport (no host set)') + '. Password unchanged (' + (data.settings.passwordConfigured ? 'set in .env' : 'SMTP_PASS missing in .env') + ').']);
+                        else show(['❌ ' + (data.error || 'Failed to save.')]);
                     } catch (err) { result.textContent = 'Could not reach the server.'; }
                 });
             }

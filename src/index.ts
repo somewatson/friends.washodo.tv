@@ -14,6 +14,9 @@ import { getEnvPrefix } from './utils/env';
 import { UmamiAnalytics } from './services/umami.service';
 import { UmamiSettingsService, UmamiAdminClient } from './services/umami.service';
 import { UmamiSettingsRepository } from './repositories/umamiSettingsRepository';
+import { EmailLogRepository } from './repositories/emailLogRepository';
+import { MailSettingsRepository } from './repositories/mailSettingsRepository';
+import { MailSettingsService } from './services/mailSettings.service';
 import { MetricsCollector } from './services/metrics.collector';
 import { Logger } from './services/logger.service';
 import { YouTubeStateRepository } from './youtubeStateRepository';
@@ -477,6 +480,23 @@ class WashodoWardApp {
             (this as any).umamiSettingsRepo = umamiSettingsRepo;
             (this as any).umamiSettingsService = umamiSettingsService;
             (this as any).umamiAdminClient = umamiAdminClient;
+
+            // Email send log: per-send rows feeding the Warden "Email budget"
+            // card (Resend free-tier monitoring). email.service logs into this
+            // table lazily on first send; this instance serves the admin reads.
+            const emailLogRepo = new EmailLogRepository();
+            await emailLogRepo.init();
+            (this as any).emailLogRepo = emailLogRepo;
+
+            // Panel-managed SMTP settings (host/port/user/from/cap in SQLite;
+            // SMTP_PASS stays a .env secret). email.service builds its
+            // transporter lazily from the live config pushed by this service.
+            const mailSettingsRepo = new MailSettingsRepository();
+            await mailSettingsRepo.init();
+            const mailSettingsService = new MailSettingsService(mailSettingsRepo);
+            mailSettingsService.load();
+            (this as any).mailSettingsRepo = mailSettingsRepo;
+            (this as any).mailSettingsService = mailSettingsService;
 
             // Web Push (VAPID) + fan-out of live alerts to followers.
             const pushService = new PushService((endpoint) => {
