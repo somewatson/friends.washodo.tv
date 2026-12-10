@@ -184,6 +184,85 @@
             </div>
             <% } %>
 
+            <% if (koFi) { %>
+            <div class="card">
+                <h3 style="margin:0 0 8px;">☕ Payments (Ko-fi)</h3>
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                    <span style="font-weight:600; min-width:150px;">Webhook URL</span>
+                    <span class="status-pill" style="--pill-color:<%= koFi.tokenConfigured ? '#16a34a' : '#b45309' %>;"><%= koFi.tokenConfigured ? 'token configured' : 'token missing — refuses all payloads' %></span>
+                    <code style="flex:1 1 260px; word-break:break-all; font-size:0.85em;"><%= koFi.webhookUrl %></code>
+                    <button class="btn-primary" type="button" data-copy="<%= koFi.webhookUrl %>" title="Copy this instance's webhook URL">Copy</button>
+                </div>
+                <p style="color:#6b7280; font-size:0.85em; margin:8px 0 0;">
+                    Register <code><%= koFi.webhookUrl %></code> in <b>Ko-fi → Settings → Payment webhooks</b>, then set
+                    <code>KO_FI_WEBHOOK_TOKEN</code> in <code>.env</code> to the verification token Ko-fi shows (restart after changing).
+                    Only this <b>production</b> instance should point at the real Ko-fi account.
+                </p>
+
+                <div style="margin-top:14px; padding-top:10px; border-top:1px dashed var(--border-color, #e4e2dd);">
+                    <div style="font-weight:600; font-size:0.9em; margin-bottom:6px;">Item → tier mapping <span style="color:#6b7280; font-weight:400;">(edit on Warden → Users)</span></div>
+                    <% if (koFi.rewards && koFi.rewards.length) { %>
+                    <ul style="margin:0; padding-left:18px; color:#374151; font-size:0.85em; line-height:1.8;">
+                        <% koFi.rewards.forEach(function (r) { %>
+                        <li><code><%= r.ko_fi_identifier %></code> → <b><%= r.tier %></b><% if (r.days) { %> (<%= r.days %>d)<% } else { %> (subscription)<% } %><%= r.is_active ? '' : ' — paused' %></li>
+                        <% }) %>
+                    </ul>
+                    <% } else { %>
+                    <div style="color:#6b7280; font-size:0.85em;">No mappings yet — add them on Warden → Users → tier grants.</div>
+                    <% } %>
+                </div>
+
+                <div style="margin-top:14px; padding-top:10px; border-top:1px dashed var(--border-color, #e4e2dd);">
+                    <div style="font-weight:600; font-size:0.9em; margin-bottom:4px;">Forward verified webhooks to other environments</div>
+                    <p style="color:#6b7280; font-size:0.85em; margin:0 0 10px; line-height:1.6;">
+                        After a real payload is verified here it is re-delivered to every <b>active</b> target, each with its <b>own</b>
+                        token (this instance's Ko-fi token never leaves). Point these at your staging / dev
+                        <code>/api/webhooks/ko-fi</code> URLs — never at this page's own URL (that would loop forever).
+                    </p>
+                    <table style="width:100%; border-collapse:collapse; font-size:0.85em;">
+                        <thead>
+                            <tr style="text-align:left; color:#6b7280; border-bottom:1px solid var(--border-color, #e4e2dd);">
+                                <th style="padding:6px;">Label</th>
+                                <th style="padding:6px;">Target URL</th>
+                                <th style="padding:6px;">Token sent</th>
+                                <th style="padding:6px;">Status</th>
+                                <th style="padding:6px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <% if (!koFi.forwards || !koFi.forwards.length) { %>
+                            <tr><td colspan="5" style="padding:8px; color:#6b7280;">No forward targets yet — add one below (e.g. staging, dev).</td></tr>
+                            <% } else { koFi.forwards.forEach(function (f) { %>
+                            <tr style="border-bottom:1px solid var(--border-color, #f0eee9); vertical-align:top;">
+                                <td style="padding:6px; font-weight:600;"><%= f.label %></td>
+                                <td style="padding:6px; word-break:break-all; font-family:monospace; font-size:0.8em;"><%= f.url %></td>
+                                <td style="padding:6px; word-break:break-all; font-family:monospace; font-size:0.8em;"><%= f.token %></td>
+                                <td style="padding:6px;"><span class="status-pill" style="--pill-color:<%= f.is_active ? '#16a34a' : '#9ca3af' %>;"><%= f.is_active ? 'active' : 'paused' %></span></td>
+                                <td style="padding:6px; white-space:nowrap;">
+                                    <button class="btn-primary" type="button" data-kofi-toggle="<%= f.id %>"><%= f.is_active ? 'Pause' : 'Resume' %></button>
+                                    <button class="btn-primary" type="button" data-kofi-test="<%= f.id %>">Test</button>
+                                    <button class="btn-primary" type="button" data-kofi-delete="<%= f.id %>">Remove</button>
+                                </td>
+                            </tr>
+                            <% }) } %>
+                        </tbody>
+                    </table>
+                    <div id="koFiTestResult" style="margin-top:8px; white-space:pre-wrap; font-size:0.85em; color:#374151;"></div>
+                    <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <input id="kofiLabel" type="text" placeholder="Label (staging, dev…)" style="flex:0 1 150px; padding:8px 10px; border:1px solid var(--border-color, #c4c7c7); border-radius:8px; background:var(--surface-subtle, #fff); color:var(--text-color, #1b1c19);">
+                        <input id="kofiUrl" type="url" placeholder="https://staging…/api/webhooks/ko-fi" style="flex:1 1 280px; padding:8px 10px; border:1px solid var(--border-color, #c4c7c7); border-radius:8px; background:var(--surface-subtle, #fff); color:var(--text-color, #1b1c19);">
+                        <input id="kofiToken" type="password" placeholder="That environment's KO_FI_WEBHOOK_TOKEN" style="flex:1 1 240px; padding:8px 10px; border:1px solid var(--border-color, #c4c7c7); border-radius:8px; background:var(--surface-subtle, #fff); color:var(--text-color, #1b1c19);">
+                        <button class="btn-primary" type="button" id="kofiAddBtn">Add forward</button>
+                    </div>
+                    <p style="color:#6b7280; font-size:0.8em; margin:8px 0 0;">
+                        Each target keeps its own verification secret — set this to the <code>KO_FI_WEBHOOK_TOKEN</code> of the
+                        environment it points at, so a replay of a captured payload can't be accepted by the wrong environment.
+                        "Test" sends a Donation-type probe (grants nothing) to prove reachability + token acceptance.
+                    </p>
+                </div>
+            </div>
+            <% } %>
+
             <% if (emailBudget) { %>
             <div class="card">
                 <h3 style="margin:0 0 6px;">📮 Email budget — <%= emailBudget.day %></h3>
@@ -348,6 +427,64 @@
                     } finally {
                         setTimeout(() => { btn.textContent = original; }, 1600);
                     }
+                });
+            });
+            // Ko-fi payments card: add / pause / resume / remove / test forward targets.
+            const koFiResult = document.getElementById('koFiTestResult');
+            const koFiMsg = (text, ok) => { if (koFiResult) koFiResult.textContent = (ok ? '✅ ' : '❌ ') + text; };
+            const kofiAddBtn = document.getElementById('kofiAddBtn');
+            if (kofiAddBtn) {
+                kofiAddBtn.addEventListener('click', async () => {
+                    const label = document.getElementById('kofiLabel').value.trim();
+                    const url = document.getElementById('kofiUrl').value.trim();
+                    const token = document.getElementById('kofiToken').value.trim();
+                    koFiMsg('Adding…', true);
+                    try {
+                        const res = await fetch('/api/admin/ko-fi/forwards', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ label, url, token }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok || !data.ok) { koFiMsg(data.error || 'Failed to add the forward target.', false); return; }
+                        location.reload();
+                    } catch (err) { koFiMsg('Could not reach the server.', false); }
+                });
+            }
+            document.querySelectorAll('[data-kofi-toggle], [data-kofi-delete]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const isDelete = btn.hasAttribute('data-kofi-delete');
+                    const id = isDelete ? btn.getAttribute('data-kofi-delete') : btn.getAttribute('data-kofi-toggle');
+                    if (isDelete && !window.confirm('Remove this forward target permanently?')) return;
+                    koFiMsg(isDelete ? 'Removing…' : 'Updating…', true);
+                    try {
+                        const res = await fetch(
+                            isDelete
+                                ? '/api/admin/ko-fi/forwards/' + encodeURIComponent(id)
+                                : '/api/admin/ko-fi/forwards/' + encodeURIComponent(id) + '/toggle',
+                            { method: isDelete ? 'DELETE' : 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+                        );
+                        const data = await res.json();
+                        if (!res.ok || !data.ok) { koFiMsg(data.error || 'That stopped working — reload the page.', false); return; }
+                        location.reload();
+                    } catch (err) { koFiMsg('Could not reach the server.', false); }
+                });
+            });
+            document.querySelectorAll('[data-kofi-test]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const id = btn.getAttribute('data-kofi-test');
+                    koFiMsg('Sending probe…', true);
+                    try {
+                        const res = await fetch('/api/admin/ko-fi/forwards/' + encodeURIComponent(id) + '/test', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+                        });
+                        const data = await res.json();
+                        if (data && typeof data.ok !== 'undefined') {
+                            koFiMsg(data.label + ' → HTTP ' + (data.status || '—') + '. ' + (data.detail || ''), data.ok);
+                        } else {
+                            koFiMsg('Unexpected server reply.', false);
+                        }
+                    } catch (err) { koFiMsg('Could not reach the server.', false); }
                 });
             });
         });

@@ -27,6 +27,7 @@ import { createOAuthRouter } from './routes/oauth.routes';
 import { createNotificationRouter } from './routes/notification.routes';
 import { createPostRouter } from './routes/post.routes';
 import { createGrantsRouter } from './routes/grants.routes';
+import { GrantRepository } from './repositories/grantRepository';
 import { createBillingRouter } from './routes/billing.routes';
 import { ensureCsrfCookie, sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
@@ -479,7 +480,8 @@ export class ApiServer {
             }
             const grantService = (this.mainApp as any)?.grantService as GrantService | undefined;
             if (grantService) {
-                this.app.use(createGrantsRouter({ grants: grantService }));
+                const grantsRepo = (this.mainApp as any)?.grantRepo as GrantRepository | undefined;
+                this.app.use(createGrantsRouter(grantsRepo ? { grants: grantService, grantRepo: grantsRepo } : { grants: grantService }));
                 const stripe = (this.mainApp as any)?.stripeService as StripeService | undefined;
                 if (userRepo && stripe) {
                     this.app.use(createBillingRouter({ stripe, grants: grantService, userRepo }));

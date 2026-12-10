@@ -37,6 +37,17 @@ export interface ChannelPointRedemptionRow {
     processed: number;
 }
 
+/** A Ko-fi webhook fan-out target (staging/dev copies), managed on Warden → System. */
+export interface KoFiForwardRow {
+    id: number;
+    label: string;
+    url: string;
+    /** Verification token sent TO this target — never shared with other targets. */
+    token: string;
+    is_active: boolean;
+    created_at: string;
+}
+
 /** Tier ranking for computing the effective tier (higher = stronger). */
 export const TIER_RANK: Record<string, number> = { free: 0, supporter: 1, vip: 2 };
 
@@ -114,6 +125,17 @@ export class GrantRepository {
                 UNIQUE (source, source_ref)
             )
         `);
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS ko_fi_forwards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label TEXT NOT NULL,
+                url TEXT NOT NULL,
+                token TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_ko_fi_forwards_active ON ko_fi_forwards (is_active)');
     }
 
     private requireDb(): DatabaseSync {
@@ -254,6 +276,50 @@ export class GrantRepository {
         const res = this.requireDb().prepare('INSERT OR IGNORE INTO channel_point_rewards (reward_title, reward_id, tier, days, is_active) VALUES (?, ?, ?, ?, 1)')
             .run(input.title || null, input.rewardId || null, input.tier, input.days);
         return Number(res.changes) > 0;
+    }
+
+    // ----- Ko-fi webhook forwarding targets (staging / dev copies) --------------------
+
+    listKoFiForwards(): KoFiForwardRow[] {
+        const rows = this.requireDb().prepare('SELECT * FROM ko_fi_forwards ORDER BY id').all() as any[];
+        return (rows || []).map((r) => this.koFiForwardRow(r));
+    }
+
+    getActiveKoFiForwards(): KoFiForwardRow[] {
+        const rows = this.requireDb().prepare('SELECT * FROM ko_fi_forwards WHERE is_active = 1 ORDER BY id').all() as any[];
+        return (rows || []).map((r) => this.koFiForwardRow(r));
+    }
+
+    addKoFiForward(input: { label: string; url: string; token: string }): KoFiForwardRow | null {
+        const res = this.requireDb().prepare('INSERT INTO ko_fi_forwards (label, url, token, is_active, created_at) VALUES (?, ?, ?, 1, ?)')
+            .run(input.label, input.url, input.token, this.now());
+        return this.getKoFiForwardById(Number(res.lastInsertRowid));
+    }
+
+    getKoFiForwardById(id: number): KoFiForwardRow | null {
+        const row = this.requireDb().prepare('SELECT * FROM ko_fi_forwards WHERE id = ?').get(id) as any;
+        return row ? this.koFiForwardRow(row) : null;
+    }
+
+    setKoFiForwardActive(id: number, active: boolean): boolean {
+        const res = this.requireDb().prepare('UPDATE ko_fi_forwards SET is_active = ? WHERE id = ?').run(active ? 1 : 0, id);
+        return Number(res.changes) > 0;
+    }
+
+    deleteKoFiForward(id: number): boolean {
+        const res = this.requireDb().prepare('DELETE FROM ko_fi_forwards WHERE id = ?').run(id);
+        return Number(res.changes) > 0;
+    }
+
+    private koFiForwardRow(r: any): KoFiForwardRow {
+        return {
+            id: Number(r.id),
+            label: String(r.label),
+            url: String(r.url),
+            token: String(r.token || ''),
+            is_active: Number(r.is_active) === 1,
+            created_at: String(r.created_at),
+        };
     }
 
     // ----- channel point redemptions (written by the chat-runner) -----------------------

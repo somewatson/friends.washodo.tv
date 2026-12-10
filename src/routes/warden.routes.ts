@@ -2,6 +2,7 @@ import { Router } from 'express';
 import cronParser from 'cron-parser';
 import fs from 'fs';
 import path from 'path';
+import axios from 'axios';
 import { Logger } from '../services/logger.service';
 import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg, prepDashboardStats, prepTargets } from '../services/warden-data';
 import { AnnouncementAssembler } from '../services/announcement.assembler';
@@ -74,6 +75,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             // login app (DISCORD_LOGIN_*) or the main bot app (DISCORD_CLIENT_*).
             discordApp: p === 'discord' && svc?.discordAppInfo ? svc.discordAppInfo() : undefined,
         }));
+    };
+    // Ko-fi payment card data: this instance's webhook URL, whether the token
+    // is set, the identifier→tier mappings, and the admin-configured forward
+    // targets (staging/dev copies). Tokens live in the DB — admin-only surface.
+    const koFiConfig = () => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        const webhookUrl = `${process.env.BASE_URL || ''}/api/webhooks/ko-fi`;
+        return {
+            webhookUrl,
+            tokenConfigured: Boolean(process.env.KO_FI_WEBHOOK_TOKEN),
+            rewards: grantsRepo?.listKoFiRewards ? grantsRepo.listKoFiRewards() : [],
+            forwards: grantsRepo?.listKoFiForwards ? grantsRepo.listKoFiForwards() : [],
+        };
     };
     // Tracker locals for warden pages: DB-managed settings win, env is the legacy fallback.
     const umamiLocals = () => {
@@ -471,6 +485,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET),
             },
             oauth: { providers: oauthProviders() },
+            koFi: koFiConfig(),
         });
     }));
 
@@ -1361,6 +1376,91 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json(await svc.selfTest(provider as any));
         } catch (err: any) {
             res.status(500).json({ error: 'OAuth self-test failed', details: err?.message || String(err) });
+        }
+    });
+
+    // ----- Ko-fi webhook fan-out (staging / dev forward targets) --------------
+    // When a real Ko-fi payload is verified here, it is re-delivered to every
+    // active target with THAT target's own verification token (the real Ko-fi
+    // token never leaves this instance). Each mutation returns the fresh card
+    // config so the panel can re-render without a reload.
+
+    router.post('/api/admin/ko-fi/forwards', async (req, res) => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        if (!grantsRepo?.addKoFiForward) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const label = String(req.body?.label || '').trim().slice(0, 80);
+        const url = String(req.body?.url || '').trim();
+        const token = String(req.body?.token || '').trim();
+        if (!label) return res.status(400).json({ error: 'A label is required (e.g. "staging").' });
+        let parsed: URL;
+        try { parsed = new URL(url); } catch { return res.status(400).json({ error: 'Forward URL must be a valid http(s) URL.' }); }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return res.status(400).json({ error: 'Forward URL must be http(s).' });
+        }
+        const own = `${process.env.BASE_URL || ''}/api/webhooks/ko-fi`;
+        if (url === own) {
+            return res.status(400).json({ error: 'That is this instance\u2019s own webhook URL — forwarding to it would loop forever.' });
+        }
+        if (token.length < 4 || token.length > 200) {
+            return res.status(400).json({ error: 'Token must be 4–200 characters (the receiving environment\u2019s KO_FI_WEBHOOK_TOKEN).' });
+        }
+        grantsRepo.addKoFiForward({ label, url, token });
+        Logger.info('KO_FI_FWD', `Added forward target ${label} | Context: ${url}`);
+        res.json({ ok: true, ...koFiConfig() });
+    });
+
+    router.post('/api/admin/ko-fi/forwards/:id/toggle', async (req, res) => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        if (!grantsRepo?.setKoFiForwardActive) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const id = Number(req.params.id);
+        const f = grantsRepo.getKoFiForwardById ? grantsRepo.getKoFiForwardById(id) : null;
+        if (!f) return res.status(404).json({ error: 'That forward target no longer exists.' });
+        grantsRepo.setKoFiForwardActive(id, !f.is_active);
+        res.json({ ok: true, ...koFiConfig() });
+    });
+
+    router.delete('/api/admin/ko-fi/forwards/:id', async (req, res) => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        if (!grantsRepo?.deleteKoFiForward) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        if (!grantsRepo.deleteKoFiForward(Number(req.params.id))) {
+            return res.status(404).json({ error: 'That forward target no longer exists.' });
+        }
+        res.json({ ok: true, ...koFiConfig() });
+    });
+
+    router.post('/api/admin/ko-fi/forwards/:id/test', async (req, res) => {
+        const grantsRepo = (mainApp as any)?.grantRepo;
+        if (!grantsRepo?.getKoFiForwardById) return res.status(500).json({ error: 'Grants are not enabled on this instance.' });
+        const f = grantsRepo.getKoFiForwardById(Number(req.params.id));
+        if (!f) return res.status(404).json({ error: 'That forward target no longer exists.' });
+        // Donation-type probe: proves reachability + token acceptance without
+        // granting anything (handleKoFiWebhook refuses Donations, accepted:false).
+        const payload = { type: 'Donation', email: '', amount: 1, verification_token: f.token, timestamp: new Date().toISOString() };
+        try {
+            const remote = await axios.post(f.url, payload, {
+                headers: { 'Content-Type': 'application/json' },
+                timeout: 10000,
+            });
+            const ok = remote.status >= 200 && remote.status < 300;
+            res.json({
+                ok,
+                label: f.label,
+                url: f.url,
+                status: remote.status,
+                detail: ok
+                    ? `Target accepted the probe (a Donation grants nothing, but verification passed). HTTP ${remote.status}.`
+                    : `Target returned HTTP ${remote.status}.`,
+            });
+        } catch (err: any) {
+            res.json({
+                ok: false,
+                label: f.label,
+                url: f.url,
+                status: err?.response?.status || 0,
+                detail: (err?.response?.status === 403)
+                    ? 'HTTP 403 — the target refused the token. Set this target\u2019s token to that environment\u2019s KO_FI_WEBHOOK_TOKEN.'
+                    : (err?.message || String(err)),
+            });
         }
     });
 
