@@ -127,6 +127,56 @@ describe('YouTubeNotificationService — scanning', () => {
         // one channel failed, but the other still produced a candidate
         expect(ytRepo.upsertPendingVideo).toHaveBeenCalledTimes(1);
     });
+
+    it('does not touch the API when the key is still the placeholder', async () => {
+        const { service, ytRepo } = makeService({ apiKey: 'your_youtube_api_key_here' });
+        const svc: any = service;
+        await svc.checkAllChannels();
+        expect(ytRepo.getEnabledChannels).not.toHaveBeenCalled();
+        expect(svc.ytClient.isConfigured()).toBe(false);
+    });
+
+    it('pauses all scans after a run where EVERY channel fails (broken key — no Google spam)', async () => {
+        const { service, ytRepo } = makeService({ apiKey: 'key' });
+        const svc: any = service;
+        // Like a rejected key: every channel call throws.
+        svc.ytClient.fetchChannelDetails = jest.fn().mockRejectedValue(new Error('Request failed with status code 400'));
+        svc.ytClient.getLatestVideoAndShorts = jest.fn();
+        ytRepo.getEnabledChannels.mockResolvedValue([
+            { ...baseChannel({ id: 1, channel_id: 'UCa', channel_name: 'A' }) },
+            { ...baseChannel({ id: 2, channel_id: 'UCb', channel_name: 'B' }) },
+        ]);
+
+        await svc.checkAllChannels(); // run 1 — both fail → backoff armed
+        expect(svc.backoffUntil).toBeGreaterThan(Date.now());
+        expect(ytRepo.getEnabledChannels).toHaveBeenCalledTimes(1);
+
+        await svc.checkAllChannels(); // run 2 — skipped during backoff
+        expect(ytRepo.getEnabledChannels).toHaveBeenCalledTimes(1);
+    });
+
+    it('a fully successful run resets the failure counter', async () => {
+        const { service, ytRepo } = makeService({ apiKey: 'key' });
+        const svc: any = service;
+        svc.ytClient.fetchChannelDetails = jest.fn().mockRejectedValue(new Error('nope'));
+        svc.ytClient.getLatestVideoAndShorts = jest.fn();
+        ytRepo.getEnabledChannels.mockResolvedValue([baseChannel({})]);
+
+        await svc.checkAllChannels(); // single channel fails → api-level (all failed)
+        expect(svc.backoffUntil).toBeGreaterThan(Date.now());
+
+        // Next run succeeds → counter resets (and future runs are not skipped).
+        svc.ytClient.fetchChannelDetails = jest.fn().mockResolvedValue({ uploadsPlaylistId: 'PL_OK' });
+        svc.ytClient.getLatestVideoAndShorts = jest.fn().mockResolvedValue({
+            newest: { videoId: 'ok', isLive: false }, shorts: [], latest: null,
+        });
+        // Manually clear the armed backoff to simulate the window passing.
+        svc.backoffUntil = 0;
+
+        await svc.checkAllChannels();
+        expect(svc.consecutiveFailedRuns).toBe(0);
+        expect(ytRepo.upsertPendingVideo).toHaveBeenCalled();
+    });
 });
 
 describe('YouTubeNotificationService — feed events', () => {

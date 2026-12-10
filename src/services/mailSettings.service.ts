@@ -86,7 +86,10 @@ export class MailSettingsService {
     }
 
     isConfigured(): boolean {
-        return Boolean((this.cfg?.smtpHost || '').trim());
+        // The SENDER uses the effective host (DB wins, SMTP_HOST env is the
+        // legacy fallback) — the panel indicator must agree with it, or the UI
+        // lies ("NOT configured" while emails go out over .env SMTP).
+        return Boolean(this.getHost());
     }
 
     getHost(): string {
@@ -114,13 +117,18 @@ export class MailSettingsService {
 
     /** Sanitised snapshot for the System page + API responses (no secrets). */
     toPageModel() {
+        const dbHost = (this.cfg?.smtpHost || '').trim();
+        const envHost = (process.env.SMTP_HOST || '').trim();
         return {
-            smtpHost: this.getHost(),
+            smtpHost: dbHost || envHost,
             smtpPort: this.getPort(),
             smtpUser: this.getUser(),
             emailFrom: this.getFrom(),
             dailyCap: this.getDailyCap(),
             passwordConfigured: Boolean(process.env.SMTP_PASS),
+            // Where the host actually comes from — so the panel can say
+            // "host from .env (SMTP_HOST)" vs "host from panel (DB)".
+            hostSource: dbHost ? 'panel' : (envHost ? 'env' : 'none'),
         };
     }
 }

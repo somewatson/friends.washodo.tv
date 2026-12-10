@@ -2,6 +2,7 @@ import { Router } from 'express';
 import cronParser from 'cron-parser';
 import { Logger } from '../services/logger.service';
 import { YouTubeClient } from '../clients/youtube.client';
+import { looksLikePlaceholder } from '../utils/placeholders';
 import { prepYoutube, prepTargets } from '../services/warden-data';
 
 /**
@@ -63,9 +64,10 @@ async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string,
  */
 let ytApiCheckCache: { at: number, result: any } | null = null;
 export async function youtubeApiStatus(): Promise<{ configured: boolean, active: boolean, message: string }> {
-    const key = process.env.YOUTUBE_API_KEY;
-    if (!key) {
-        return { configured: false, active: false, message: 'YOUTUBE_API_KEY is not set — live notifications and subscriber stats are disabled.' };
+    const key = process.env.YOUTUBE_API_KEY || '';
+    if (looksLikePlaceholder(key)) {
+        // Placeholder/empty keys never touch the API (and never get probed).
+        return { configured: false, active: false, message: 'YOUTUBE_API_KEY is missing or still a placeholder (your_…_here) — live notifications and subscriber stats are disabled, and no API calls are made. Set a real key in .env and restart.' };
     }
     if (ytApiCheckCache && Date.now() - ytApiCheckCache.at < 60_000) return ytApiCheckCache.result;
 

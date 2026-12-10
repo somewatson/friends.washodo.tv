@@ -1,22 +1,38 @@
 import axios from 'axios';
 import { YouTubeChannel } from '../youtubeStateRepository';
 import { Logger } from '../services/logger.service';
+import { looksLikePlaceholder } from '../utils/placeholders';
 
 export class YouTubeClient {
     private apiKey: string;
     private baseUrl = 'https://www.googleapis.com/youtube/v3';
 
     constructor() {
-        const key = process.env.YOUTUBE_API_KEY;
-        if (!key) {
-            Logger.warn('YouTubeClient', 'YOUTUBE_API_KEY is not defined in environment variables. YouTube notifications will be disabled.');
+        const key = process.env.YOUTUBE_API_KEY || '';
+        if (looksLikePlaceholder(key)) {
+            Logger.warn('YouTubeClient', key
+                ? 'YOUTUBE_API_KEY is still the example placeholder — YouTube notifications are disabled and NO API calls are made.'
+                : 'YOUTUBE_API_KEY is not defined in environment variables. YouTube notifications will be disabled.');
             this.apiKey = '';
             return;
         }
         this.apiKey = key;
     }
 
+    /** True only when a REAL key exists (placeholder/empty values are "not configured"). */
+    isConfigured(): boolean {
+        return Boolean(this.apiKey);
+    }
+
+    /** Called by every method that would otherwise send the key to the API. */
+    private requireConfigured(): void {
+        if (!this.apiKey) {
+            throw new Error('YOUTUBE_API_KEY is missing or a placeholder — refusing to call the YouTube Data API.');
+        }
+    }
+
     async fetchChannelDetails(channelId: string) {
+        this.requireConfigured();
         const response = await axios.get(`${this.baseUrl}/channels`, {
             params: {
                 part: 'snippet,contentDetails,statistics',
@@ -42,6 +58,7 @@ export class YouTubeClient {
     }
 
     async getLatestVideo(uploadsPlaylistId: string) {
+        this.requireConfigured();
         const response = await axios.get(`${this.baseUrl}/playlistItems`, {
             params: {
                 part: 'snippet,contentDetails',
@@ -142,6 +159,11 @@ export class YouTubeClient {
      * picker (newest non-short upload) used by the public profile page.
      */
     async getLatestVideoAndShorts(uploadsPlaylistId: string, shortsSourceUrl?: string): Promise<{ latest: any, shorts: any[], newest: any }> {
+        if (!this.apiKey) {
+            // Public display paths degrade to "no data" instead of throwing;
+            // the scanner never gets here (checkAllChannels gates on isConfigured).
+            return { latest: null, shorts: [], newest: null };
+        }
         const playlist = await axios.get(`${this.baseUrl}/playlistItems`, {
             params: { part: 'snippet,contentDetails', playlistId: uploadsPlaylistId, maxResults: 50, key: this.apiKey }
         });
@@ -238,6 +260,7 @@ export class YouTubeClient {
     }
 
     async batchFetchChannelDetails(channelIds: string[]) {
+        this.requireConfigured();
         // API allows up to 50 IDs per request
         const results = [];
         for (let i = 0; i < channelIds.length; i += 50) {
@@ -261,7 +284,7 @@ export class YouTubeClient {
      */
     async fetchChannelMetrics(channelIds: string[]): Promise<Map<string, { subscriberCount: number, viewCount: number, videoCount: number }>> {
         const map = new Map<string, { subscriberCount: number, viewCount: number, videoCount: number }>();
-        if (!channelIds || channelIds.length === 0) return map;
+        if (!channelIds || channelIds.length === 0 || !this.apiKey) return map; // unconfigured → no API calls
         try {
             const items = await this.batchFetchChannelDetails(channelIds);
             for (const item of items) {

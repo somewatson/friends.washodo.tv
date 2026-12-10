@@ -28,6 +28,17 @@ export class YouTubeNotificationService {
     /** Safety cap: if more channels have news than this, the rest roll over to the next digest. */
     private static DIGEST_ITEM_CAP = 60;
 
+    /**
+     * Failure gate (anti-Google-spam). When a scan run fails for a MAJORITY of
+     * channels (i.e. the key/API is broken, not one bad channel), we pause
+     * subsequent runs for an exponential window (15m → 30m → … → 4h). Bumped
+     * per run, not per channel, so one broken channel never silences the scan.
+     */
+    private consecutiveFailedRuns = 0;
+    private backoffUntil = 0;
+    private static readonly BACKOFF_MIN = 15 * 60 * 1000;
+    private static readonly BACKOFF_MAX = 4 * 3600 * 1000;
+
     constructor(
         ytRepo: YouTubeStateRepository,
         discordNotifier: DiscordNotifier,
@@ -46,22 +57,40 @@ export class YouTubeNotificationService {
     }
 
     async checkAllChannels() {
-        if (!this.ytClient['apiKey']) {
-            if (process.env.DEBUG === 'true') {
-                Logger.debug('YOUTUBE', 'Skipping scan because YOUTUBE_API_KEY is missing.');
-            }
+        if (!this.ytClient.isConfigured()) {
+            Logger.debug('YOUTUBE', 'Skipping scan — YOUTUBE_API_KEY is missing or still a placeholder (no API calls made).');
+            return;
+        }
+        if (Date.now() < this.backoffUntil) {
+            Logger.debug('YOUTUBE', `Skipping scan — in failure backoff for another ${Math.ceil((this.backoffUntil - Date.now()) / 1000)}s.`);
             return;
         }
 
         Logger.info('YOUTUBE', 'Starting scan of enabled YouTube channels...');
         const channels = await this.ytRepo.getEnabledChannels();
 
+        let failures = 0;
         for (const channel of channels) {
             try {
                 await this.checkChannel(channel);
             } catch (err: any) {
-                Logger.error('YOUTUBE', `Error checking channel ${channel.channel_name}: ${err.message}`, err);
+                failures += 1;
+                Logger.error('YOUTUBE', `Error checking channel ${channel.channel_name}: ${err.message}`);
             }
+        }
+
+        // API-level failure? EVERY channel in the run failed = the shared
+        // key/API is broken (a single broken channel never pauses the rest,
+        // and never trips this even on a one-channel run it retries later).
+        const apiLevelFailure = failures > 0 && channels.length > 0 && failures >= channels.length;
+        if (apiLevelFailure) {
+            this.consecutiveFailedRuns += 1;
+            const shift = Math.max(0, this.consecutiveFailedRuns - 1);
+            const backoffMs = Math.min(YouTubeNotificationService.BACKOFF_MIN * Math.pow(2, shift), YouTubeNotificationService.BACKOFF_MAX);
+            this.backoffUntil = Date.now() + backoffMs;
+            Logger.warn('YOUTUBE', `Pausing YouTube scans for ${Math.round(backoffMs / 60000)}m after run #${this.consecutiveFailedRuns} failed on ${failures}/${channels.length} channel(s) — protecting the Google API quota.`);
+        } else {
+            this.consecutiveFailedRuns = 0;
         }
     }
 

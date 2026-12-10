@@ -76,6 +76,9 @@
                 </p>
                 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
                     <span class="status-pill" style="--pill-color:<%= email.smtpConfigured ? '#16a34a' : '#b45309' %>;"><%= email.smtpConfigured ? 'SMTP configured' : 'SMTP NOT configured' %></span>
+                    <% if (email.settings && email.smtpConfigured && email.settings.hostSource) { %>
+                        <span class="status-pill" style="--pill-color:#16a34a;">host from <%= email.settings.hostSource === 'panel' ? 'panel (DB)' : email.settings.hostSource === 'env' ? '.env — SMTP_HOST' : '' %></span>
+                    <% } %>
                     <% if (email.settings) { %>
                         <span class="status-pill" style="--pill-color:<%= email.settings.passwordConfigured ? '#16a34a' : '#b45309' %>;"><%= email.settings.passwordConfigured ? 'Password set (.env)' : 'SMTP_PASS missing (.env)' %></span>
                     <% } %>
@@ -83,7 +86,7 @@
                 </div>
                 <% if (!email.smtpConfigured) { %>
                     <div style="margin-top:10px; padding:12px 14px; border-radius:8px; background:rgb(251 191 36 / 12%); border:1px solid rgb(217 119 6 / 30%); color:#92400e; line-height:1.6; font-size:0.92em;">
-                        <strong>Verification &amp; password-reset emails are NOT being sent.</strong> The app is in dev-transport mode: each email (and its link) is logged instead — find them under <b>Logs</b> or in the app log. Set the <b>SMTP host below</b> and put the password (<code>SMTP_PASS</code>) in <code>.env</code>, then restart.
+                        <strong>Verification &amp; password-reset emails are NOT being sent.</strong> The app is in dev-transport mode: each email (and its link) is logged instead — find them under <b>Logs</b> or in the app log. Set the <b>SMTP host in the fields below</b> (saved to the DB) or set <code>SMTP_HOST</code> in <code>.env</code>, put the password (<code>SMTP_PASS</code>) in <code>.env</code>, then restart.
                     </div>
                 <% } %>
                 <% if (email.settings) { %>
@@ -416,7 +419,7 @@
                         show('OAUTH SELF-TEST (' + data.provider + '): ' + (data.ok ? 'all good' : 'issues found'), lines);
                     } catch (err) { oauthResult.textContent = 'Could not reach the server.'; }
                 });
-            }
+            });
             // Copy the per-provider callback (redirect) URI to the clipboard
             // (same pattern as the Discord invite link copy on /warden/discord).
             document.querySelectorAll('[data-copy]').forEach((btn) => {
