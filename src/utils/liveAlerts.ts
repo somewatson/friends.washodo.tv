@@ -84,3 +84,15 @@ export async function saveLiveAlertsTuning(stateRepo: any, input: Partial<LiveAl
     if (input.crewChannel !== undefined) tasks.push(set(LIVE_TUNING_KEYS.crewChannel, String(input.crewChannel || '').trim()));
     await Promise.allSettled(tasks);
 }
+
+/**
+ * Drop live-batch events whose streamer currently has notifications disabled.
+ * The batch enqueue is gated on `notify_enabled`, but a toggle can be flipped
+ * while the window is open — the flush re-checks so "notify off" stays
+ * authoritative at send time (Discord + Mattermost both dispatch from here).
+ * Usernames are compared case-insensitively. Pure, exported for tests.
+ */
+export function filterNotifyEnabled<T extends { username?: string }>(events: T[], notifyEnabledUsernames: Iterable<string>): T[] {
+    const allowed = new Set(Array.from(notifyEnabledUsernames || [], (u) => String(u).toLowerCase()));
+    return (events || []).filter((ev) => allowed.has(String(ev?.username || '').toLowerCase()));
+}

@@ -12,6 +12,8 @@ import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
 import { getEnvPrefix } from './utils/env';
 import { UmamiAnalytics } from './services/umami.service';
+import { UmamiSettingsService, UmamiAdminClient } from './services/umami.service';
+import { UmamiSettingsRepository } from './repositories/umamiSettingsRepository';
 import { MetricsCollector } from './services/metrics.collector';
 import { Logger } from './services/logger.service';
 import { YouTubeStateRepository } from './youtubeStateRepository';
@@ -26,7 +28,7 @@ import { MemberDigestService } from './services/member.digest.service';
 import { GrantService } from './services/grant.service';
 import { StripeService } from './services/stripe.service';
 import { LiveBatchService } from './services/live.batch.service';
-import { loadLiveAlertsTuning, LIVE_ALERTS_DEFAULTS } from './utils/liveAlerts';
+import { filterNotifyEnabled, loadLiveAlertsTuning, LIVE_ALERTS_DEFAULTS } from './utils/liveAlerts';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -307,7 +309,10 @@ class WashodoWardApp {
 
                     // Platform announcements (Discord/Mattermost) go through the
                     // collab batcher when enabled; per-user alerts above stay instant.
-                    if (liveBatch && tuning.batchingEnabled) {
+                    // The per-streamer "notify" toggle gates the enqueue: the flush
+                    // pings every platform for whoever is in the batch, so a streamer
+                    // with notifications disabled must never join it.
+                    if (liveBatch && tuning.batchingEnabled && entity.notify_enabled) {
                         const batchEvent: import('./services/live.batch.service').BatchGoLive = {
                             username,
                             displayName: String(streamData.displayName || streamData.user_login || username),
@@ -317,6 +322,8 @@ class WashodoWardApp {
                         };
                         if (streamData.user_id) batchEvent.broadcasterId = String(streamData.user_id);
                         await Promise.resolve(liveBatch.enqueue(batchEvent)).catch((err: any) => Logger.warn('LIVE_BATCH', `Batch enqueue failed for ${username} | Context: ${err?.message}`));
+                    } else if (liveBatch && tuning.batchingEnabled && process.env.DEBUG === 'true') {
+                        Logger.debug('LIVE_BATCH', `Skipping batch enqueue for ${username} — notifications are disabled.`);
                     }
                 } else if (justWentOffline) {
                     Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
@@ -459,6 +466,18 @@ class WashodoWardApp {
             (this as any).grantService = grantService;
             (this as any).stripeService = stripeService;
 
+            // Umami analytics: dynamic config in SQLite (Warden → Umami), secret
+            // (UMAMI_API_KEY) stays in .env. Loaded once at boot; the panel
+            // refreshes the cached runtime config on every save.
+            const umamiSettingsRepo = new UmamiSettingsRepository();
+            await umamiSettingsRepo.init();
+            const umamiSettingsService = new UmamiSettingsService(umamiSettingsRepo);
+            umamiSettingsService.load();
+            const umamiAdminClient = new UmamiAdminClient(() => umamiSettingsService.getBaseUrl());
+            (this as any).umamiSettingsRepo = umamiSettingsRepo;
+            (this as any).umamiSettingsService = umamiSettingsService;
+            (this as any).umamiAdminClient = umamiAdminClient;
+
             // Web Push (VAPID) + fan-out of live alerts to followers.
             const pushService = new PushService((endpoint) => {
                 userRepo.removePushSubscription(endpoint);
@@ -520,7 +539,16 @@ class WashodoWardApp {
                     return mattermostNotifier.postToChannel(channel, text).catch(() => false);
                 },
                 onFlush: async (batch, reason) => {
-                    const list = batch.map((ev) => ({
+                    // Re-verify the per-streamer "notify" toggle at flush time: a
+                    // toggle can be flipped while the batch window is open, and the
+                    // enqueue event does not carry the flag — so "notify off" is
+                    // enforced authoritatively here, before either platform sends.
+                    const notifyEnabled = new Set(
+                        (await stateRepo.getStreamers().catch(() => []))
+                            .filter((e: any) => Number(e?.notify_enabled) === 1)
+                            .map((e: any) => String(e?.username || '')),
+                    );
+                    const list = filterNotifyEnabled(batch, notifyEnabled).map((ev) => ({
                         user_name: ev.displayName,
                         user_login: ev.username,
                         title: ev.title,
@@ -529,6 +557,10 @@ class WashodoWardApp {
                         category: ev.category || null,
                     }));
                     try {
+                        if (list.length === 0) {
+                            Logger.info('LIVE_BATCH', `Flush (${reason}) skipped — every queued streamer has notifications disabled.`);
+                            return;
+                        }
                         if (list.length === 1) {
                             const solo = list[0];
                             if (solo) {

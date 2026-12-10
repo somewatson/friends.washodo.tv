@@ -1,4 +1,4 @@
-import { LIVE_ALERTS_DEFAULTS, LIVE_TUNING_KEYS, loadLiveAlertsTuning, saveLiveAlertsTuning } from '../src/utils/liveAlerts';
+import { filterNotifyEnabled, LIVE_ALERTS_DEFAULTS, LIVE_TUNING_KEYS, loadLiveAlertsTuning, saveLiveAlertsTuning } from '../src/utils/liveAlerts';
 
 function botSettings(values: Record<string, string>) {
     return {
@@ -44,5 +44,26 @@ describe('live-alert tuning', () => {
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.recurringMinutes, '360');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.crewChannel, 'crew-id');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.batchWindowMin, '10');
+    });
+});
+
+describe('filterNotifyEnabled (batch flush re-verification)', () => {
+    it('keeps only streamers with notifications currently enabled', () => {
+        const events = [{ username: 'alice' }, { username: 'bob' }, { username: 'dax' }];
+        const allowed = new Set(['alice', 'DAX']);
+        expect(filterNotifyEnabled(events, allowed)).toEqual([{ username: 'alice' }, { username: 'dax' }]);
+    });
+
+    it('matches usernames case-insensitively', () => {
+        expect(filterNotifyEnabled([{ username: 'MiXeD' }], ['mixed'])).toEqual([{ username: 'MiXeD' }]);
+    });
+
+    it('returns [] when every streamer is disabled — nothing to dispatch', () => {
+        expect(filterNotifyEnabled([{ username: 'alice' }], new Set())).toEqual([]);
+    });
+
+    it('tolerates empty or missing input', () => {
+        expect(filterNotifyEnabled([], new Set(['alice']))).toEqual([]);
+        expect(filterNotifyEnabled(undefined as any, new Set())).toEqual([]);
     });
 });

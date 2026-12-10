@@ -10,6 +10,7 @@ import { fetchLinkMetadata, LinkMetadata } from '../services/link-metadata.servi
 import { extractMentions } from '../utils/feedText';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
+import { createUmamiRouter } from './umami.routes';
 import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
@@ -59,6 +60,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // ----- helpers -----------------------------------------------------------
 
     const getEnv = () => process.env.APP_ENV || 'development';
+    // Tracker locals for warden pages: DB-managed settings win, env is the legacy fallback.
+    const umamiLocals = () => {
+        const svc = (mainApp as any)?.umamiSettingsService;
+        return {
+            umamiWebsiteId: (svc?.getWebsiteId?.() || UMAMI_WEBSITE_ID) as string,
+            umamiScriptUrl: (svc?.getScriptUrl?.() || UMAMI_SCRIPT_URL) as string,
+        };
+    };
     const ytRepo = mainApp?.ytRepo;
     const feedRepo = () => mainApp?.feedRepo;
     const userRepo = () => (mainApp as any)?.userRepo;
@@ -121,8 +130,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 description: 'Sign in to the admin panel.',
                 body: 'Invalid credentials. <a href="/warden-gate">Try again</a>',
                 env: getEnv(),
-                umamiWebsiteId: UMAMI_WEBSITE_ID,
-                umamiScriptUrl: UMAMI_SCRIPT_URL,
+                ...umamiLocals(),
                 bodyAttrs: '',
             });
         }
@@ -143,8 +151,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 description: 'User accounts are not enabled on this instance.',
                 body: 'The user repository is not wired up.',
                 env: getEnv(),
-                umamiWebsiteId: UMAMI_WEBSITE_ID,
-                umamiScriptUrl: UMAMI_SCRIPT_URL,
+                ...umamiLocals(),
                 bodyAttrs: '',
             });
         }
@@ -228,7 +235,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (!leads.length) return res.json({ ok: true, sent: 0, skipped: 0 });
             const base = process.env.BASE_URL || 'https://friends.washodo.tv';
             const results = await Promise.allSettled(leads.map((lead: { id: number; email: string }) => (async () => {
-                const ok = await sendEmail({ to: lead.email, subject: 'Your Washodo Friends account is ready', html: inviteEmailHtml(`${base}/signup`) });
+                const ok = await sendEmail({ to: lead.email, subject: 'Your Washodo Friends account is ready', html: inviteEmailHtml(`${base}/signup`), kind: 'invite' });
                 if (ok) await stateRepo.markJoinRequestInvited(lead.id);
                 return { ok, email: lead.email };
             })()));
@@ -899,6 +906,10 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // here, before the /warden/* catch-all, so /warden/youtube resolves to the
     // page instead of redirecting.
     router.use(createYoutubeRouter(wd()));
+
+    // Umami analytics panel (connection + per-email-kind tracking pixels). Same
+    // reason: must mount before the /warden/* catch-all below.
+    router.use(createUmamiRouter({ mainApp }));
 
     router.get(/^\/warden\/.*/, requireAuth((req, res) => res.redirect('/warden/streamers')));
 

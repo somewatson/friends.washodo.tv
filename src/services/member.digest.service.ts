@@ -52,6 +52,7 @@ export class MemberDigestService {
                                 posts,
                                 feedUrl,
                             }),
+                            kind: 'digest',
                         });
                         if (ok) emailed++;
                     } catch (err: any) {

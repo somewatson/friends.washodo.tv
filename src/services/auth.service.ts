@@ -36,7 +36,7 @@ export class AuthService {
         const html = kind === 'verification'
             ? verificationEmailHtml(user.displayName || user.email, url)
             : passwordResetEmailHtml(user.displayName || user.email, url);
-        return sendEmail({ to: user.email, subject: kind === 'verification' ? 'Welcome to Washodo — verify your email' : 'Reset your password — Washodo', html });
+        return sendEmail({ to: user.email, subject: kind === 'verification' ? 'Welcome to Washodo — verify your email' : 'Reset your password — Washodo', html, kind: kind === 'verification' ? 'verification' : 'password_reset' });
     }
 
     async register(input: { email: string; password: string; displayName?: string }): Promise<{ user: PublicUser; verificationEmailSent: boolean }> {

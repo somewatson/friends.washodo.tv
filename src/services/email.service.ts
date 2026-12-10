@@ -1,11 +1,15 @@
 import * as nodemailer from 'nodemailer';
 import { Logger } from './logger.service';
+import { emailPixelHtmlFor } from './umami.service';
+import { EmailPixelKind } from '../repositories/umamiSettingsRepository';
 
 export interface MailInput {
     to: string;
     subject: string;
     html: string;
     text?: string;
+    /** Email kind → appends the matching Umami tracking pixel (per-kind, panel-managed). */
+    kind?: EmailPixelKind;
 }
 
 /**
@@ -58,8 +62,12 @@ export async function testEmail(to: string): Promise<{ ok: boolean; mode: 'smtp'
 
 export async function sendEmail(input: MailInput): Promise<boolean> {
     const from = process.env.EMAIL_FROM || 'Washodo Ward <no-reply@washodo.tv>';
+    // Umami email pixel (if one is mapped+enabled for this kind). Appending is a
+    // pure string op — an invalid/missing pixel yields '' and delivery is unaffected.
+    const pixel = emailPixelHtmlFor(input.kind);
+    const html = pixel ? `${input.html}\n${pixel}` : input.html;
     if (!transporter) {
-        const plain = String(input.html || '')
+        const plain = String(html || '')
             .replace(/<[^>]+>/g, ' ')
             .replace(/&amp;/g, '&')
             .replace(/&lt;/g, '<')
@@ -72,7 +80,7 @@ export async function sendEmail(input: MailInput): Promise<boolean> {
         return true;
     }
     try {
-        await transporter.sendMail({ from, to: input.to, subject: input.subject, html: input.html, text: input.text });
+        await transporter.sendMail({ from, to: input.to, subject: input.subject, html, text: input.text });
         Logger.info('EMAIL', `Sent "${input.subject}" to ${input.to}`);
         return true;
     } catch (err: any) {

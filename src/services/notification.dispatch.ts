@@ -62,6 +62,7 @@ export class NotificationDispatch {
                             to: user.email,
                             subject: `${prefix}${event.channelName} is live`,
                             html: liveAlertEmailHtml(event),
+                            kind: 'live_alert',
                         });
                         if (sent) delivered++;
                     }

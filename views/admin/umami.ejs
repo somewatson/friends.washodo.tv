@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-umami">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Umami Analytics</h2>
+                <p>Track opens of the emails this server sends — one invisible tracking pixel per email kind, optionally reporting into your Umami instance.</p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">Connection</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">
+                    The base URL and website ID are stored in the database and managed here. The <b>API key stays a secret in <code>.env</code></b>
+                    (<code>UMAMI_API_KEY</code>) — this panel never sees or stores it. Unset keys disable the management buttons below but do not break the site.
+                </p>
+
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+                    <span class="status-pill" style="--pill-color:<%= settings.apiKeyConfigured ? '#16a34a' : '#b45309' %>;"><%= settings.apiKeyConfigured ? 'API key configured' : 'UMAMI_API_KEY not set' %></span>
+                    <span class="status-pill" style="--pill-color:<%= settings.enabled ? '#16a34a' : '#b45309' %>;"><%= settings.enabled ? 'Email tracking ON' : 'Email tracking OFF' %></span>
+                    <% if (settings.baseUrl) { %>
+                        <span class="status-pill" style="--pill-color:#16a34a;">Instance: <code style="color:inherit;"><%= settings.baseUrl %></code></span>
+                    <% } %>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px,1fr)); gap:12px;">
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">Base URL</label>
+                        <input id="umamiBaseUrl" type="url" placeholder="https://umami.example.com" value="<%= settings.baseUrl %>"
+                               style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:0.8rem; color:#374151; margin-bottom:4px;">Website ID</label>
+                        <input id="umamiWebsiteId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="<%= settings.websiteId %>"
+                               style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff; font-family:monospace;">
+                    </div>
+                </div>
+
+                <label class="toggle-item" style="display:flex; align-items:center; gap:10px; margin-top:14px;">
+                    <label class="switch">
+                        <input type="checkbox" id="umamiEnabled" <%= settings.enabled ? 'checked' : '' %>><span class="slider"></span>
+                    </label>
+                    <span class="toggle-label">Track email opens (append pixels to outgoing email)</span>
+                </label>
+
+                <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
+                    <button class="btn-primary" id="umamiSaveBtn" type="button">Save connection</button>
+                    <button class="btn-primary" id="umamiTestBtn" type="button">Test connection</button>
+                </div>
+                <div id="umamiResult" style="margin-top:10px; white-space:pre-wrap; font-size:0.9em; color:#374151;"></div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">Email tracking pixels</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">
+                    Umami v3 “pixels” are 1×1 invisible images. One pixel per email kind: verification, password reset, invites,
+                    live alerts, uploads, the community digest, and the (future) rollup. Assign a pixel below and every email of that kind
+                    carries it automatically — nothing to change in the email code.
+                </p>
+
+                <% if (pixelsError) { %>
+                    <div style="margin:0 0 14px; padding:12px 14px; border-radius:8px; background:rgb(251 191 36 / 12%); border:1px solid rgb(217 119 6 / 30%); color:#92400e; line-height:1.6; font-size:0.92em;">
+                        <strong>Could not load pixels from Umami:</strong> <%= pixelsError %><br>
+                        Set <code>UMAMI_API_KEY</code> in <code>.env</code> (and a Base URL above), restart, then retry.
+                    </div>
+                <% } %>
+
+                <table style="width:100%; border-collapse:collapse; font-size:0.92em;">
+                    <thead>
+                        <tr style="text-align:left; color:#6b7280; border-bottom:1px solid var(--border-color, #e4e2dd);">
+                            <th style="padding:8px 6px;">Email kind</th>
+                            <th style="padding:8px 6px;">Pixel</th>
+                            <th style="padding:8px 6px;">Embed (email)</th>
+                            <th style="padding:8px 6px;"></th>
+                            <th style="padding:8px 6px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <% kinds.forEach(function (k) { %>
+                            <% var current = settings.emailPixels[k] || null; %>
+                            <tr style="border-bottom:1px solid var(--border-color, #f0eee9);">
+                                <td style="padding:8px 6px; font-weight:600;"><%= k %></td>
+                                <td style="padding:8px 6px;">
+                                    <select data-kind="<%= k %>" class="umami-pixel-assign" style="padding:6px 8px; border:1px solid #c4c7c7; border-radius:6px; background:#fff; max-width:220px;">
+                                        <option value="">— none —</option>
+                                        <% (pixels || []).forEach(function (p) { %>
+                                            <option value="<%= p.id %>" <%= current && current.id === p.id ? 'selected' : '' %>><%= p.name %> (<%= p.slug %>)</option>
+                                        <% }) %>
+                                    </select>
+                                </td>
+                                <td style="padding:8px 6px;">
+                                    <% if (current && current.slug && settings.baseUrl) { %>
+                                        <code style="font-size:0.8em; word-break:break-all;">&lt;img src="<%= settings.baseUrl %>/pixels/<%= current.slug %>" width="1" height="1"&gt;</code>
+                                    <% } else { %>
+                                        <span style="color:#9ca3af;">—</span>
+                                    <% } %>
+                                </td>
+                                <td style="padding:8px 6px; text-align:center;">
+                                    <% if (current) { %>
+                                        <button class="btn-primary umami-pixel-stats" data-id="<%= current.id %>" data-kind="<%= k %>" type="button" style="padding:5px 10px; font-size:0.85em;">Open stats</button>
+                                    <% } %>
+                                </td>
+                                <td style="padding:8px 6px; text-align:center;">
+                                    <% if (current) { %>
+                                        <button class="btn-danger umami-pixel-clear" data-kind="<%= k %>" type="button" style="padding:5px 10px; font-size:0.85em;">Clear</button>
+                                    <% } %>
+                                </td>
+                            </tr>
+                        <% }) %>
+                    </tbody>
+                </table>
+
+                <div style="margin-top:18px; padding-top:16px; border-top:1px solid var(--border-color, #e4e2dd);">
+                    <h4 style="margin:0 0 8px;">Create a pixel</h4>
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                        <input id="pixelName" type="text" placeholder="e.g. washodo-digest" style="flex:1 1 180px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
+                        <input id="pixelSlug" type="text" placeholder="slug (optional, auto-generated)" style="flex:1 1 200px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px;">
+                        <select id="pixelKind" style="flex:1 1 160px; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; background:#fff;" title="Optionally assign straight to an email kind">
+                            <option value="">— assign to kind (optional) —</option>
+                            <% kinds.forEach(function (k) { %>
+                                <option value="<%= k %>"><%= k %></option>
+                            <% }) %>
+                        </select>
+                        <button class="btn-primary" id="umamiCreatePixelBtn" type="button">Create pixel</button>
+                    </div>
+                    <p style="color:#6b7280; font-size:0.85em; margin:10px 0 0;">Pixels are created in your Umami account via its API. Delete any pixel from Umami itself or via its row above (deleting also unassigns it from every email kind).</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 10px;">How it works — and what to expect</h3>
+                <ul style="margin:0; padding-left:18px; color:#374151; line-height:1.7; font-size:0.92em;">
+                    <li>A pixel is a 1×1 image appended to the HTML of outgoing email. When the recipient’s mail client loads images, Umami records an open.</li>
+                    <li>Gmail and Outlook <b>block images by default</b> — so pixel counts are a best-effort floor, not an exact open rate.</li>
+                    <li>No cookies or personal data are sent by the pixel itself; it records the open (IP / user-agent) in Umami like a page view.</li>
+                    <li>The pixel is added only when tracking is <b>ON</b> and that kind has a pixel assigned — otherwise email is sent exactly as before.</li>
+                    <li>An unreachable Umami instance never affects email delivery: the pixel is part of the message body, not a delivery dependency.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const result = document.getElementById('umamiResult');
+            const show = (lines) => { result.textContent = lines.join('\n'); };
+
+            const post = async (url, body) => {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                return res;
+            };
+
+            const saveBtn = document.getElementById('umamiSaveBtn');
+            if (saveBtn) saveBtn.addEventListener('click', async () => {
+                result.textContent = 'Saving…';
+                try {
+                    const res = await post('/api/admin/umami/settings', {
+                        baseUrl: document.getElementById('umamiBaseUrl').value.trim(),
+                        websiteId: document.getElementById('umamiWebsiteId').value.trim(),
+                        enabled: document.getElementById('umamiEnabled').checked ? 1 : 0,
+                    });
+                    const data = await res.json();
+                    if (data.ok) show(['✅ Connection settings saved. Tracking is ' + (data.settings.enabled ? 'ON' : 'OFF') + '.']);
+                    else show(['❌ ' + (data.error || 'Failed to save.')]);
+                } catch (err) { show(['Could not reach the server.']); }
+            });
+
+            const testBtn = document.getElementById('umamiTestBtn');
+            if (testBtn) testBtn.addEventListener('click', async () => {
+                result.textContent = 'Testing…';
+                try {
+                    const res = await post('/api/admin/umami/test', {});
+                    const data = await res.json();
+                    if (data.ok) show(['✅ Connected to Umami — ' + data.count + ' website(s) on the account.'].concat((data.websites || []).slice(0, 5).map((w) => '  • ' + (w.name || w.id))));
+                    else show(['❌ ' + (data.error || 'Could not connect.')]);
+                } catch (err) { show(['Could not reach the server.']); }
+            });
+
+            const assignSelects = document.querySelectorAll('.umami-pixel-assign');
+            assignSelects.forEach((sel) => sel.addEventListener('change', async () => {
+                try {
+                    const res = await post('/api/admin/umami/pixels/assign', {
+                        kind: sel.dataset.kind,
+                        pixelId: sel.value,
+                    });
+                    const data = await res.json();
+                    if (data.ok) window.location.reload();
+                    else { result.textContent = '❌ ' + (data.error || 'Could not assign pixel.'); }
+                } catch (err) { result.textContent = 'Could not reach the server.'; }
+            }));
+
+            document.querySelectorAll('.umami-pixel-clear').forEach((btn) => btn.addEventListener('click', async () => {
+                try {
+                    const res = await post('/api/admin/umami/pixels/assign', { kind: btn.dataset.kind, pixelId: '' });
+                    const data = await res.json();
+                    if (data.ok) window.location.reload();
+                    else { result.textContent = '❌ ' + (data.error || 'Could not clear pixel.'); }
+                } catch (err) { result.textContent = 'Could not reach the server.'; }
+            }));
+
+            document.querySelectorAll('.umami-pixel-stats').forEach((btn) => btn.addEventListener('click', async () => {
+                result.textContent = 'Loading stats…';
+                try {
+                    const res = await fetch('/api/admin/umami/pixels/' + encodeURIComponent(btn.dataset.id) + '/stats?period=30d');
+                    const data = await res.json();
+                    if (data.ok) {
+                        const s = data.stats || {};
+                        const pageviews = (s.pageviews !== undefined ? s.pageviews : (s.visitors !== undefined ? s.visitors : '—'));
+                        show(['📊 Open stats (last 30 days) — ' + (btn.dataset.kind || 'pixel'), '  pageviews: ' + pageviews, '  (full charts live in the Umami dashboard — Pixels screen)']);
+                    } else { show(['❌ ' + (data.error || 'Could not load stats.')]); }
+                } catch (err) { show(['Could not reach the server.']); }
+            }));
+
+            const createBtn = document.getElementById('umamiCreatePixelBtn');
+            if (createBtn) createBtn.addEventListener('click', async () => {
+                const name = document.getElementById('pixelName').value.trim();
+                if (!name) { result.textContent = 'Pixel name is required.'; return; }
+                result.textContent = 'Creating…';
+                try {
+                    const res = await post('/api/admin/umami/pixels', {
+                        name,
+                        slug: document.getElementById('pixelSlug').value.trim() || undefined,
+                        kind: document.getElementById('pixelKind').value || undefined,
+                    });
+                    const data = await res.json();
+                    if (data.ok) window.location.reload();
+                    else { result.textContent = '❌ ' + (data.error || 'Could not create pixel.'); }
+                } catch (err) { result.textContent = 'Could not reach the server.'; }
+            });
+        });
+    </script>
+
+    <%- include('partials/footer') %>

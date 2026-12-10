@@ -174,6 +174,7 @@ export class ApiServer {
         'warden-system': '/warden/system',
         'warden-logs': '/warden/logs',
         'warden-analytics': '/warden/analytics',
+        'warden-umami': '/warden/umami',
         'warden-bot': '/warden/bot',
     };
 
@@ -288,11 +289,13 @@ export class ApiServer {
     }
 
     private getUmamiId(): string {
-        return UMAMI_WEBSITE_ID;
+        const svc = (this.mainApp as any)?.umamiSettingsService;
+        return (svc?.getWebsiteId?.() || UMAMI_WEBSITE_ID) as string;
     }
 
     private getUmamiScriptUrl(): string {
-        return UMAMI_SCRIPT_URL;
+        const svc = (this.mainApp as any)?.umamiSettingsService;
+        return (svc?.getScriptUrl?.() || UMAMI_SCRIPT_URL) as string;
     }
 
     /** Locals shared by every public view that includes partials/head.ejs. */
