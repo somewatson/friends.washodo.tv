@@ -1,7 +1,6 @@
 import request from 'supertest';
 import express from 'express';
 import { InteractiveReceiver } from '../src/services/interactive.receiver';
-import { WebhookNotifier } from '../src/services/webhook.service';
 import { TwitchClient } from '../clients/twitch.client';
 import axios from 'axios';
 
@@ -21,12 +20,12 @@ describe('InteractiveReceiver', () => {
             getStreamStatus: jest.fn(),
         };
         
-        // Set environment variables for server config
-        process.env.MATTERMOST_BOTS = 'validToken|http://test-server.com|botToken';
-        
-        // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
+        // Server config comes from the DB (getMattermostConfigs); the legacy
+        // MATTERMOST_BOTS env fallback has been removed.
         mockStateRepo = {
-            getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            getMattermostConfigs: jest.fn().mockResolvedValue([
+                { webhook_token: 'validToken', server_url: 'http://test-server.com', bot_token: 'botToken', channel_id: 'chan1' },
+            ]),
             getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
             saveMattermostLog: jest.fn().mockResolvedValue(undefined),
         };

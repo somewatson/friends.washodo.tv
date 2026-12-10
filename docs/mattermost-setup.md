@@ -11,7 +11,7 @@ Ensure you have a Bot Account created:
 1. Go to **Product Menu > Integrations > Bot Accounts**.
 2. Create a bot (if not already done) and copy the **Bot Access Token**.
 3. Add this token to your bot's `.env` file as `MATTERMOST_BOT_TOKEN`.
-4. **Schedule Text**: Add the `BOT_SCHEDULE_TEXT` variable to your `.env` file to customize the message displayed by the `!schedule` command.
+4. **Schedule Text**: The `!schedule` command now shows your active **Broadcasts** (managed under **Warden → Broadcasts**). The old `BOT_SCHEDULE_TEXT` env var was deprecated — add/update announcements there instead.
 5. Invite the bot account to the channels where you want it to be interactive.
 
 ## 3. Outgoing Webhook Configuration

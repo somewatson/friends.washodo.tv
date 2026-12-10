@@ -25,39 +25,26 @@ export class MattermostNotifier {
   }
 
   async initializeServers(): Promise<void> {
-    // 1. Try loading from Database (Preferred)
-      try {
-        const dbConfigs = await this.stateRepo.getMattermostConfigs();
-        if (dbConfigs && dbConfigs.length > 0) {
-          this.servers = dbConfigs.map((cfg: any) => ({
-            webhookToken: cfg.webhook_token,
-            serverUrl: cfg.server_url,
-            botToken: cfg.bot_token,
-            channelId: cfg.channel_id,
-            isActive: Boolean(cfg.is_active),
-            notifyTwitch: Boolean(cfg.notify_twitch),
-            notifyYoutube: Boolean(cfg.notify_youtube),
-            notifyBroadcasts: cfg.notify_broadcasts === undefined ? true : Boolean(cfg.notify_broadcasts),
-            label: cfg.label
-          }));
-          return;
-        }
-      } catch (err) {
-        Logger.error('MattermostNotifier', `Error loading configs from DB: ${err}`);
+    // All Mattermost targets come from the database (managed in the Warden
+    // panel). The legacy MATTERMOST_BOTS env fallback has been removed.
+    try {
+      const dbConfigs = await this.stateRepo.getMattermostConfigs();
+      if (dbConfigs && dbConfigs.length > 0) {
+        this.servers = dbConfigs.map((cfg: any) => ({
+          webhookToken: cfg.webhook_token,
+          serverUrl: cfg.server_url,
+          botToken: cfg.bot_token,
+          channelId: cfg.channel_id,
+          isActive: Boolean(cfg.is_active),
+          notifyTwitch: Boolean(cfg.notify_twitch),
+          notifyYoutube: Boolean(cfg.notify_youtube),
+          notifyBroadcasts: cfg.notify_broadcasts === undefined ? true : Boolean(cfg.notify_broadcasts),
+          label: cfg.label
+        }));
       }
-
-    // 2. Fallback to Environment Variable
-    const botsEnv = process.env.MATTERMOST_BOTS || '';
-    const serverStrings = botsEnv.split(',').filter(Boolean);
-    
-    this.servers = serverStrings.map(str => {
-      const [webhookToken, serverUrl, botToken, channelId] = str.split('|');
-      if (!webhookToken || !serverUrl || !botToken || !channelId) {
-        Logger.warn('MattermostNotifier', `Invalid server config found in env: ${str}`);
-        return null;
-      }
-      return { webhookToken, serverUrl, botToken, channelId };
-    }).filter((s): s is ServerConfig => s !== null);
+    } catch (err) {
+      Logger.error('MattermostNotifier', `Error loading configs from DB: ${err}`);
+    }
   }
 
   async sendMattermostTest(message: string, config: any): Promise<void> {
@@ -92,7 +79,7 @@ export class MattermostNotifier {
       const activeCount = this.servers.filter(s => s.isActive).length;
       Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length} (${activeCount} active)`);
       if (this.servers.length === 0) {
-        Logger.warn('MattermostNotifier', 'No servers configured in database or MATTERMOST_BOTS');
+        Logger.warn('MattermostNotifier', 'No servers configured in the database');
         return;
       }
     

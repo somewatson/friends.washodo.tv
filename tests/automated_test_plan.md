@@ -14,8 +14,8 @@ This document outlines the automated tests to be written for features that have 
 ## 2. Discord Integration
 **Implemented Status:** Verified in `src/services/discord.notifier.ts`.
 - [ ] **Test: Config Parsing**
-    - **Objective:** Verify that `DISCORD_BOTS` environment variable (token|channelId) is parsed correctly into internal config objects.
-    - **Method:** Unit test `DiscordNotifier` by mocking `process.env` and inspecting the `configs` array.
+    - **Objective:** Verify that Discord integrations from the database (`discord_integrations`) are parsed correctly into internal config objects.
+    - **Method:** Unit test `DiscordNotifier` by mocking `stateRepo.getDiscordIntegrations` and inspecting the `configs` array.
 - [ ] **Test: Command Handling (Logic)**
     - **Objective:** Verify that `handleCommand` correctly identifies commands like `!help`, `!status`, `!live`, `!schedule`, `!streamers`, `!uptime`, and `!check`.
     - **Method:** Unit test `handleCommand` by mocking the `message` object and asserting the response sent via `message.reply`.
@@ -26,7 +26,7 @@ This document outlines the automated tests to be written for features that have 
 ## 3. Interactive Bot (Mattermost)
 **Implemented Status:** Verified in `src/services/interactive.receiver.ts`.
 - [ ] **Test: Webhook Token Validation**
-    - **Objective:** Verify that `/mattermost/webhook` only accepts requests with a valid token from `MATTERMOST_BOTS`.
+    - **Objective:** Verify that `/mattermost/webhook` only accepts requests with a token matching a database-configured server.
     - **Method:** Use `supertest` to send POST requests with valid and invalid tokens; assert 200 OK vs 401 Unauthorized.
 - [ ] **Test: Command Routing**
     - **Objective:** Verify that the bot responds correctly to `!help`, `!status`, `!live`, `!schedule`, `!streamers`, `!uptime`, and `!check`.
@@ -48,7 +48,7 @@ This document outlines the automated tests to be written for features that have 
     - **Method:** Initialize `StateManager` with a schema missing the column and verify it is added after `load()`.
 
 ## 5. Core Twitch Notifier
-**Implemented Status:** Verified in `src/clients/twitch.client.ts` and `src/services/webhook.service.ts`.
+**Implemented Status:** Verified in `src/clients/twitch.client.ts` and `src/webhookNotifier.ts`.
 - [ ] **Test: Twitch API Client (Mocked)**
     - **Objective:** Verify that `getStreamStatus` correctly parses Twitch API responses into a simplified status list.
     - **Method:** Mock the Twitch API response and assert the output of `getStreamStatus`.

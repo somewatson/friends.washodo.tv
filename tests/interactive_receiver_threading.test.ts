@@ -19,12 +19,13 @@ describe('InteractiveReceiver Threading', () => {
             getStreamStatus: jest.fn().mockResolvedValue([]),
         } as TwitchClient;
 
-        // Configure environment for a test server
-        process.env.MATTERMOST_BOTS = 'test-token|http://test-server.com|test-bot-token';
-
-        // DB path returns no configs, so initializeServers() falls back to MATTERMOST_BOTS
+        // Configure the server from the DB (the legacy MATTERMOST_BOTS env
+        // fallback has been removed). The bare-token key lets any channel
+        // with a valid token through, matching the old env behaviour.
         const mockStateRepo = {
-            getMattermostConfigs: jest.fn().mockResolvedValue([]),
+            getMattermostConfigs: jest.fn().mockResolvedValue([
+                { webhook_token: 'test-token', server_url: 'http://test-server.com', bot_token: 'test-bot-token', channel_id: 'channel_abc' },
+            ]),
             getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
             saveMattermostLog: jest.fn().mockResolvedValue(undefined),
         };

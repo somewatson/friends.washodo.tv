@@ -39,7 +39,6 @@ function sentToSendChannel(): string | null {
 describe('DiscordNotifier two-channel routing', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        delete process.env.DISCORD_BOTS;
         process.env.DISCORD_BOT_TOKEN = 'token';
         mockedAxios.post.mockResolvedValue({ data: { success: true } });
         mockedAxios.get.mockResolvedValue({ data: {} });

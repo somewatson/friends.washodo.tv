@@ -15,7 +15,6 @@ let tmpPath: string;
 beforeAll(async () => {
     tmpPath = path.join(os.tmpdir(), `receiver-digest-test-${Date.now()}.db`);
     process.env.DATABASE_PATH = tmpPath;
-    process.env.MATTERMOST_BOTS = 'validToken|http://test-server.com|botToken';
 
     const ytRepo = new YouTubeStateRepository();
     await ytRepo.init();
@@ -27,13 +26,14 @@ beforeAll(async () => {
 
 afterAll(() => {
     delete process.env.DATABASE_PATH;
-    delete process.env.MATTERMOST_BOTS;
     try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
 });
 
 function makeReceiver() {
     const mockStateRepo = {
-        getMattermostConfigs: jest.fn().mockResolvedValue([]),
+        getMattermostConfigs: jest.fn().mockResolvedValue([
+            { webhook_token: 'validToken', server_url: 'http://test-server.com', bot_token: 'botToken', channel_id: 'chan1' },
+        ]),
         getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
         saveMattermostLog: jest.fn().mockResolvedValue(undefined),
     };

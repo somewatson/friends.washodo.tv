@@ -39,26 +39,20 @@ It compares `.env` to `.env.example` and reports any keys that are **missing**, 
 TWITCH_CLIENT_ID=your_client_id_here
 TWITCH_CLIENT_SECRET=your_client_secret_here
 
-# Standard Webhooks (Comma-separated)
-WEBHOOK_URLS=url1,url2
-
-# Mattermost Bots (Format: token|url|channelId, ...)
-# Example: token1|https://mattermost.server1.com|channel123,token2|https://mattermost.server2.com|channel456
-MATTERMOST_BOTS=
-
 # Database Path (for persistent state)
-DATABASE_PATH=/app/data/streamers.db
+DATABASE_PATH=./data/streamers.db
 
 # API Security
 API_KEY=generate_a_long_random_string_here
 
 # Bot Settings
-TRACKED_STREAMERS=streamer1,streamer2
 CHECK_INTERVAL=*/5 * * * *
 
 # API Server Port
 PORT=3000
 ```
+
+> **All dynamic configuration lives in the SQLite database**, managed from the Warden admin panel (`/warden`): tracked streamers, Mattermost targets, Discord guilds, and webhooks. The legacy `WEBHOOK_URLS` / `MATTERMOST_BOTS` / `DISCORD_BOTS` / `WASHODO_MEMBERS` / `WASHODO_FRIENDS` / `TRACKED_STREAMERS` env vars have been removed — see `.env.example` for the full, current list.
 
 ## 🛠 Installation & Running
 
@@ -104,18 +98,7 @@ npm start         # Start the service
 ```
 
 ### 🗄 Database Migration
-If you are moving from an older version that used `.env` lists for members/friends, you can migrate them into the SQLite database:
-
-**Local:**
-```bash
-npx ts-node scripts/import-env-to-db.ts
-```
-
-**Docker Compose:**
-```bash
-docker compose exec app npx ts-node scripts/import-env-to-db.ts
-```
-*(Ensure your `.env` file is present and the database volume is mounted)*.
+Config now lives in the SQLite database — there is nothing to migrate from `.env` anymore. To back up or move the database between environments, use the Warden panel (System → Database, export/import) or `scripts/db-portable.ts`.
 
 ### 🗂 Streamer Categories
 
@@ -128,7 +111,7 @@ Tracked streamers are grouped by `category` (stored in `tracked_entities`):
 | `247` | 24/7 / always-on streamer — own row on the public homepage |
 | `streamer` | Other tracked streamer (not shown in a public row) |
 
-**24/7 streamers** (`247`) are effectively always live, so their notifications are capped at **once per 24h** instead of the regular recurring interval (`RECURRING_NOTIFICATION_MINUTES`, default 3h). The cap applies to the first ping too. Tunable via `ALWAYS_ON_NOTIFY_MINUTES` (default `1440`). You can add/manage them from the Warden admin panel at **Warden → Manage Streamers** (category "24/7 Streamer").
+**24/7 streamers** (`247`) are effectively always live, so their notifications are capped at **once per 24h** instead of the regular recurring interval. The cap applies to the first ping too — the 24/7 cap and the recurring "STILL LIVE" cadence are tunable per environment from **Warden → Bot → Live alert volume** (stored in the database). You can add/manage streamers from the Warden admin panel at **Warden → Manage Streamers** (category "24/7 Streamer").
 
 ## 🔌 API & Status Page
 

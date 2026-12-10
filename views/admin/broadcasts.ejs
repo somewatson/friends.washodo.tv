@@ -14,6 +14,19 @@
                 <p>Manage global settings and scheduled announcements.</p>
             </div>
 
+            <div class="card" style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:12px; padding:16px; margin-bottom:16px;">
+                <div style="font-weight:700; margin:0 0 6px;">📅 Also powers the <code>!schedule</code> bot command</div>
+                <p style="margin:0; color:#374151;">
+                    When a chat user asks your bot for <code>!schedule</code> (Discord or Mattermost), it replies with the
+                    currently-active announcements from this page — filtered by the <strong>Discord</strong> /
+                    <strong>Mattermost</strong> toggles on each announcement, exactly like go-live broadcasts. An announcement
+                    only shows up in <code>!schedule</code> when it is <strong>Active</strong>, its date window is in effect,
+                    and the matching platform toggle is on. If nothing qualifies, the bot replies
+                    <em>"No schedule configured."</em> — so keep at least one announcement active here to keep
+                    <code>!schedule</code> useful.
+                </p>
+            </div>
+
             <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
                 <div>
                     <h3 style="margin:0 0 4px;">Scheduled Announcements</h3>

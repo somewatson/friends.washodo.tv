@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-webhooks">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Webhooks</h2>
+                <p>Configure plain webhook URLs (e.g. Discord incoming webhooks or custom endpoints) to receive go-live alerts.</p>
+            </div>
+
+            <div class="card">
+                <form class="form-group" action="/api/admin/webhooks" method="post" data-form="record">
+                    <p style="grid-column:1/-1; margin:0 0 4px; color:#6b7280; font-size:0.85rem;">
+                        Enter a webhook URL that accepts a JSON body with a <strong>text</strong> field (the alert message). Webhooks are an optional sink alongside Discord and Mattermost.
+                    </p>
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="wh-url">Webhook URL</label>
+                        <input id="wh-url" type="url" name="url" placeholder="https://hooks.example.com/..." required>
+                    </div>
+                    <div class="input-wrapper">
+                        <label for="wh-label">Label</label>
+                        <input id="wh-label" type="text" name="label" placeholder="e.g. Discord #alerts">
+                    </div>
+                    <button class="btn-primary" type="submit" style="width:auto;">Add Webhook</button>
+                </form>
+
+                <% if (!webhooks.length) { %>
+                    <div class="empty-state"><div class="icon">🔗</div><h3>No Webhooks</h3><p>Add webhook URLs to send go-live alerts to custom endpoints.</p></div>
+                <% } else { %>
+                    <p style="color:#6b7280; font-size:0.9em; margin:0 0 8px;">
+                        <strong>Active</strong> turns the webhook on/off entirely.
+                    </p>
+                    <div class="table-responsive">
+                        <table>
+                            <thead><tr><th>Label</th><th>URL</th><th class="text-center">Active</th><th>Actions</th></tr></thead>
+                            <tbody>
+                                <% webhooks.forEach(function (w) { %>
+                                    <tr>
+                                        <td><span style="font-weight:600;"><%= w.label || '—' %></span></td>
+                                        <td><%= w.url %></td>
+                                        <td class="col-toggle text-center">
+                                            <label class="switch">
+                                                <input type="checkbox" <%= w.is_active ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/webhooks/toggle" data-params='<%- JSON.stringify({ id: w.id, active: '__CHECKED__' }) %>' data-redirect="/warden/webhooks">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </td>
+                                        <td>
+                                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                                                <button class="btn-success" data-test-webhook="<%= w.id %>">Test</button>
+                                                <span class="wh-test-status" role="status" hidden style="font-size:0.8rem; font-weight:600;"></span>
+                                            </div>
+                                            <button class="btn-danger" data-action="del" data-url="/api/admin/webhooks/<%= w.id %>" data-confirm="Remove this webhook?" data-redirect="/warden/webhooks">Remove</button>
+                                        </td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // "Test" button on each webhook row — inline feedback like the Mattermost page.
+        (function () {
+            function cleanErr(err) {
+                var msg = (err && err.message) || 'Test failed';
+                try {
+                    var parsed = JSON.parse(msg);
+                    if (parsed && parsed.error) msg = parsed.error;
+                } catch (_) { /* plain text */ }
+                if (/^\s*</.test(msg)) msg = 'Server error (HTTP 500) \u2014 see the logs for "Webhook test failed".';
+                return msg;
+            }
+
+            document.addEventListener('click', async function (e) {
+                var btn = e.target.closest('[data-test-webhook]');
+                if (!btn) return;
+                e.preventDefault();
+                var status = btn.parentElement.querySelector('.wh-test-status');
+                function setStatus(text, isError) {
+                    if (!status) return;
+                    status.textContent = text;
+                    status.style.color = isError ? '#ba1a1a' : '#1e7e34';
+                    status.hidden = false;
+                }
+                var original = btn.textContent;
+                btn.disabled = true;
+                btn.textContent = 'Sending\u2026';
+                setStatus('Sending test message\u2026', false);
+                try {
+                    await api('/api/admin/webhooks/test/' + btn.getAttribute('data-test-webhook'), 'POST', null);
+                    setStatus('✅ Test message sent \u2014 check the endpoint.', false);
+                    notify('Test message sent', 'success');
+                } catch (err) {
+                    var msg = cleanErr(err);
+                    setStatus('⚠️ ' + msg, true);
+                    notify(msg, 'error');
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = original;
+                }
+            });
+        })();
+    </script>
+
+    <%- include('partials/footer') %>

@@ -257,15 +257,9 @@ async function bootstrap() {
             notifyYoutube: Boolean(i.notify_youtube)
         })).filter((c: any) => c.token && c.channelId) as DiscordConfig[];
 
-        // Also include env bots
-        const discordEnv = process.env.DISCORD_BOTS || '';
-        const envConfigs = discordEnv.split(',').filter(Boolean).map(str => {
-            const [token, channelId] = str.split('|');
-            return (token && channelId) ? { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false } : null;
-        }).filter((c): c is DiscordConfig => c !== null);
-
-        const allConfigs = [...configs, ...envConfigs];
-        const uniqueConfigs = Array.from(new Map(allConfigs.map(c => [c.channelId, c])).values());
+        // All Discord integrations come from the database (managed in the
+        // Warden panel); the legacy DISCORD_BOTS env fallback has been removed.
+        const uniqueConfigs = Array.from(new Map(configs.map(c => [c.channelId, c])).values());
 
         await sessionManager.start(uniqueConfigs);
     } catch (error) {

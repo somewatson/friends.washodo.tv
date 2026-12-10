@@ -36,38 +36,30 @@ export class InteractiveReceiver {
   }
 
   private async initializeServers(): Promise<void> {
-    // 1. Try loading from Database (Preferred)
+    // All Mattermost targets come from the database (managed in the Warden
+    // panel). The legacy MATTERMOST_BOTS env fallback has been removed.
     try {
       const dbConfigs = await this.stateRepo.getMattermostConfigs();
       if (dbConfigs && dbConfigs.length > 0) {
         dbConfigs.forEach((cfg: any) => {
-          const key = `${cfg.webhook_token}:${cfg.channel_id}`;
-          this.servers.set(key, { 
-            webhookToken: cfg.webhook_token, 
-            serverUrl: cfg.server_url, 
-            botToken: cfg.bot_token 
-          });
+          const server = {
+            webhookToken: cfg.webhook_token,
+            serverUrl: cfg.server_url,
+            botToken: cfg.bot_token,
+          };
+          // Prefer the exact webhook-token + channel match; also keep the
+          // bare-token key so a valid token works from any channel (matches
+          // the behaviour of the old MATTERMOST_BOTS env registration).
+          this.servers.set(`${cfg.webhook_token}:${cfg.channel_id}`, server);
+          if (!this.servers.has(cfg.webhook_token)) {
+            this.servers.set(cfg.webhook_token, server);
+          }
           Logger.info('Receiver', `Configured server from DB: ${cfg.server_url} (Channel: ${cfg.channel_id})`);
         });
-        return;
       }
     } catch (err) {
       Logger.error('Receiver', `Error loading configs from DB: ${err}`);
     }
-
-    // 2. Fallback to Environment Variable
-    const botsEnv = process.env.MATTERMOST_BOTS || '';
-    const serverStrings = botsEnv.split(',').filter(Boolean);
-    
-    serverStrings.forEach(str => {
-      const [webhookToken, serverUrl, botToken] = str.split('|');
-      if (webhookToken && serverUrl && botToken) {
-        this.servers.set(webhookToken, { webhookToken, serverUrl, botToken });
-        Logger.info('Receiver', `Configured server from env: ${serverUrl}`);
-      } else {
-        Logger.warn('Receiver', `Invalid server config found in env: ${str}`);
-      }
-    });
   }
 
   private setupRoutes(): void {

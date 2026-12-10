@@ -12,9 +12,13 @@
  *   - EXTRA:        present in .env but not declared in the example (info only)
  *
  * Only key NAMES (and why they're not set) are ever printed — never values.
- * Exits 1 when anything is missing, empty, or a placeholder.
+ * Exits 1 when anything is missing, empty, or a placeholder. With
+ * `--missing-only` (deploy-friendly) it exits 1 only for keys that are
+ * ABSENT from the env file — empty/placeholder values still print as info
+ * but don't fail, so intentionally-optional keys (SMTP = dev transport,
+ * Stripe = Ko-fi fallback, VAPID = push disabled) don't block a deploy.
  *
- * Usage: node scripts/check-env.js [examplePath] [envPath]
+ * Usage: node scripts/check-env.js [--missing-only] [examplePath] [envPath]
  *        (defaults to .env.example and .env in the repo root)
  */
 const fs = require('fs');
@@ -52,8 +56,12 @@ function parse(file) {
     return vars;
 }
 
-const examplePath = path.resolve(process.argv[2] || '.env.example');
-const envPath = path.resolve(process.argv[3] || '.env');
+const args = process.argv.slice(2);
+const missingOnly = args.includes('--missing-only');
+const positional = args.filter(a => a !== '--missing-only');
+
+const examplePath = path.resolve(positional[0] || '.env.example');
+const envPath = path.resolve(positional[1] || '.env');
 
 const example = parse(examplePath);
 const actual = parse(envPath);
@@ -74,7 +82,11 @@ placeholders.sort();
 
 const extra = [...actual.keys()].filter((k) => !example.has(k)).sort();
 
-const bad = missing.length + empty.length + placeholders.length;
+// In --missing-only mode, empty/placeholder values are reported but tolerated:
+// they represent intentionally-optional features, not deploy blockers.
+const bad = missingOnly
+    ? missing.length
+    : missing.length + empty.length + placeholders.length;
 
 console.log(`Example keys: ${example.size} · ${path.basename(envPath)} keys: ${actual.size} · not set: ${bad}`);
 
@@ -90,7 +102,9 @@ if (placeholders.length) {
     console.log(`\n⚠ PLACEHOLDER (still the example default — not a real value):`);
     for (const k of placeholders) console.log(`  - ${k}`);
 }
-if (!bad) console.log('\n✔ All keys from the example are set with real values.');
+if (!bad && !missingOnly) console.log('\n✔ All keys from the example are set with real values.');
+if (!bad && missingOnly && !empty.length && !placeholders.length) console.log('\n✔ All keys from the example are present with real values.');
+if (!bad && missingOnly && (empty.length || placeholders.length)) console.log(`\n✔ All required keys are present (${empty.length + placeholders.length} optional key(s) left blank/placeholder — tolerated in --missing-only mode).`);
 
 if (extra.length) {
     console.log(`\nℹ EXTRA in ${path.basename(envPath)} (not declared in .env.example, ${extra.length}):`);

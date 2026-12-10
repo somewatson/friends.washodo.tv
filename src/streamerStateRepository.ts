@@ -72,6 +72,18 @@ export class StreamerStateRepository {
         `);
 
         this.db.exec(`
+            CREATE TABLE IF NOT EXISTS webhooks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT,
+                label TEXT,
+                is_active INTEGER DEFAULT 1,
+                notify_twitch INTEGER DEFAULT 1,
+                notify_broadcasts INTEGER DEFAULT 1,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        `);
+
+        this.db.exec(`
             CREATE TABLE IF NOT EXISTS broadcast_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 cron_schedule TEXT DEFAULT '0 12 * * *',
@@ -696,6 +708,28 @@ export class StreamerStateRepository {
             .run(label, id);
     }
 
+    async getWebhooks() {
+        if (!this.db) throw new Error('Database not initialized');
+        return this.db.prepare('SELECT * FROM webhooks').all() as any[];
+    }
+
+    async addWebhook(webhook: { url: string, label: string }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('INSERT INTO webhooks (url, label) VALUES (?, ?)')
+            .run(webhook.url, webhook.label);
+    }
+
+    async removeWebhook(id: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('DELETE FROM webhooks WHERE id = ?').run(id);
+    }
+
+    async toggleWebhook(id: number, active: boolean) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE webhooks SET is_active = ? WHERE id = ?')
+            .run(active ? 1 : 0, id);
+    }
+
     async getBroadcastSettings() {
         throw new Error('Deprecated: Use individual announcement settings instead.');
     }
@@ -1314,6 +1348,14 @@ export class StreamerStateRepository {
                 this.db.prepare(
                     "INSERT INTO discord_integrations (guild_id, channel_id, owner_id, bot_token) VALUES (?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, bot_token = excluded.bot_token"
                 ).run(integration.guild_id, integration.channel_id, integration.owner_id || null, integration.bot_token || null);
+            }
+        }
+
+        if (data.webhooks && Array.isArray(data.webhooks)) {
+            for (const webhook of data.webhooks) {
+                this.db.prepare(
+                    "INSERT INTO webhooks (id, url, label, is_active) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET url = excluded.url, label = excluded.label, is_active = excluded.is_active"
+                ).run(webhook.id, webhook.url, webhook.label, webhook.is_active !== undefined ? webhook.is_active : 1);
             }
         }
 

@@ -20,6 +20,8 @@ export class DiscordNotifier {
     }
 
     private async initializeConfigs(): Promise<void> {
+        // All Discord targets come from the database (managed in the Warden
+        // panel). The legacy DISCORD_BOTS env fallback has been removed.
         try {
             const integrations = await this.stateRepo.getDiscordIntegrations();
             if (integrations && integrations.length > 0) {
@@ -33,26 +35,10 @@ export class DiscordNotifier {
                     notifyYoutube: Boolean(i.notify_youtube),
                     notifyBroadcasts: i.notify_broadcasts === undefined ? true : Boolean(i.notify_broadcasts)
                 })).filter((c: any) => c.token && c.channelId) as DiscordConfig[];
- 
-                if (this.configs.length > 0) {
-                    return;
-                }
             }
         } catch (err) {
             Logger.error('DiscordNotifier', `Error loading configs from DB: ${err}`);
         }
- 
-        const discordEnv = process.env.DISCORD_BOTS || '';
-        const configStrings = discordEnv.split(',').filter(Boolean);
- 
-        this.configs = configStrings.map(str => {
-            const [token, channelId] = str.split('|');
-            if (!token || !channelId) {
-                Logger.warn('DiscordNotifier', `Invalid server config found in env: ${str}`);
-                return null;
-            }
-            return { token, channelId, isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true };
-        }).filter((c): c is DiscordConfig => c !== null);
     }
 
     async syncConfigsFromDb(): Promise<void> {
@@ -239,7 +225,7 @@ export class DiscordNotifier {
         Logger.info('DiscordNotifier', `notify called for ${streamer.user_name}. Configs found: ${this.configs.length} (${activeConfigs.length} active)`);
 
         if (this.configs.length === 0) {
-            Logger.warn('DiscordNotifier', 'No servers configured in database or DISCORD_BOTS');
+            Logger.warn('DiscordNotifier', 'No Discord integrations configured in the database');
             return;
         }
 

@@ -32,6 +32,14 @@
                         <label>Start: <input type="date" name="start_date" value="<%= ann && ann.start_date ? ann.start_date.slice(0,10) : '' %>"></label>
                         <label>End: <input type="date" name="end_date" value="<%= ann && ann.end_date ? ann.end_date.slice(0,10) : '' %>"></label>
                     </div>
+                    <div style="grid-column:1/-1; background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px;">
+                        <label style="font-weight:600; display:block; margin-bottom:4px;">💬 Also feeds <code>!schedule</code></label>
+                        <p style="color:#6b7280; font-size:0.85rem; margin:0;">
+                            Active announcements with the <strong>Discord</strong> or <strong>Mattermost</strong> toggle on are
+                            what your bot shows when a user asks <code>!schedule</code>. Toggle a platform off here and it stops
+                            appearing in that platform's schedule reply (and stops receiving go-live broadcasts).
+                        </p>
+                    </div>
 
                     <div style="grid-column:1/-1; background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px;">
                         <label style="font-weight:600; display:block; margin-bottom:4px;">Schedule</label>

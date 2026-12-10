@@ -15,7 +15,6 @@ function buildStateRepo(rows: any[]) {
 describe('MattermostNotifier.broadcast', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        process.env.MATTERMOST_BOTS = '';
         mockedAxios.post.mockResolvedValue({ data: {} });
     });
 
@@ -49,7 +48,6 @@ describe('MattermostNotifier.broadcast', () => {
 describe('MattermostNotifier.sendYoutubeDigest', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        process.env.MATTERMOST_BOTS = '';
         mockedAxios.post.mockResolvedValue({ data: {} });
     });
 

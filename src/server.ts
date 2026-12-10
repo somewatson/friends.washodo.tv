@@ -153,7 +153,7 @@ export class ApiServer {
         clientId: process.env.TWITCH_CLIENT_ID || '',
         clientSecret: process.env.TWITCH_CLIENT_SECRET || '',
     });
-    private notifier = new WebhookNotifier();
+    private notifier: WebhookNotifier;
     private stateRepo: StreamerStateRepository;
     private server: any;
     private mainApp: any;
@@ -167,6 +167,7 @@ export class ApiServer {
         'warden-discord-logs': '/warden/discord-logs',
         'warden-mattermost': '/warden/mattermost',
         'warden-mattermost-logs': '/warden/mattermost-logs',
+        'warden-webhooks': '/warden/webhooks',
         'warden-chat-history': '/warden/chat-history',
         'warden-broadcasts': '/warden/broadcasts',
         'warden-feed': '/warden/feed',
@@ -178,6 +179,7 @@ export class ApiServer {
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
         this.stateRepo = stateRepo;
+        this.notifier = new WebhookNotifier(stateRepo);
         this.mainApp = mainApp;
         this.joinService = new JoinService(stateRepo);
         this.setupMiddleware();

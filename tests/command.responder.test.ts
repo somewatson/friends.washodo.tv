@@ -52,4 +52,38 @@ describe('command responder — replies', () => {
         const reply = await respondToCommand('mattermost', 'support', [], { stateRepo: {}, twitch: {} });
         expect(reply).toContain('ko-fi.com/washodo');
     });
+
+    it('!schedule shows active Broadcasts announcements for the platform', async () => {
+        const stateRepo = {
+            getAnnouncements: jest.fn().mockResolvedValue([
+                { text: 'Friday collab at 9PM PST', is_active: 1, discord_enabled: 1, mattermost_enabled: 0, twitch_enabled: 0, start_date: null, end_date: null },
+                { text: 'Sunday hangout at 12PM PST', is_active: 1, discord_enabled: 0, mattermost_enabled: 1, twitch_enabled: 0, start_date: null, end_date: null },
+            ]),
+        };
+        const discordReply = await respondToCommand('discord', 'schedule', [], { stateRepo, twitch: {} });
+        expect(discordReply).toContain('Friday collab at 9PM PST');
+        expect(discordReply).not.toContain('Sunday hangout');
+
+        const mmReply = await respondToCommand('mattermost', 'schedule', [], { stateRepo, twitch: {} });
+        expect(mmReply).toContain('Sunday hangout at 12PM PST');
+        expect(mmReply).not.toContain('Friday collab');
+    });
+
+    it('!schedule falls back when no announcements are active', async () => {
+        const stateRepo = { getAnnouncements: jest.fn().mockResolvedValue([]) };
+        const reply = await respondToCommand('discord', 'schedule', [], { stateRepo, twitch: {} });
+        expect(reply).toContain('No schedule configured.');
+    });
+
+    it('!schedule never reads BOT_SCHEDULE_TEXT', async () => {
+        process.env.BOT_SCHEDULE_TEXT = 'stale env text';
+        try {
+            const stateRepo = { getAnnouncements: jest.fn().mockResolvedValue([]) };
+            const reply = await respondToCommand('discord', 'schedule', [], { stateRepo, twitch: {} });
+            expect(reply).toContain('No schedule configured.');
+            expect(reply).not.toContain('stale env text');
+        } finally {
+            delete process.env.BOT_SCHEDULE_TEXT;
+        }
+    });
 });

@@ -326,6 +326,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs });
     }));
 
+    router.get('/warden/webhooks', requireAuth(async (req, res) => {
+        const webhooks = await stateRepo.getWebhooks();
+        res.render('admin/webhooks', { env: getEnv(), active: 'webhooks', pageTitle: 'Webhooks | Washodo Ward', webhooks });
+    }));
+
     router.get('/warden/broadcasts', requireAuth(async (req, res) => {
         const announcements = await stateRepo.getAnnouncements();
         const hydrated = (announcements || []).map((a: any) => {
@@ -1533,13 +1538,48 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     });
 
+    // ----- webhooks -------------------------------------------------------------
+
+    router.get('/api/admin/webhooks', async (req, res) => res.json(await stateRepo.getWebhooks()));
+    router.post('/api/admin/webhooks', async (req, res) => {
+        const { url, label } = req.body || {};
+        if (!url) return res.status(400).json({ error: 'URL is required' });
+        await stateRepo.addWebhook({ url: String(url).trim(), label: String(label || '').trim() });
+        res.json({ success: true });
+    });
+    router.delete('/api/admin/webhooks/:id', async (req, res) => {
+        await stateRepo.removeWebhook(parseInt(String(req.params.id), 10));
+        res.json({ success: true });
+    });
+    router.post('/api/admin/webhooks/toggle', async (req, res) => {
+        const { id, active } = req.body;
+        if (id === undefined || active === undefined) return res.status(400).json({ error: 'id and active are required' });
+        await stateRepo.toggleWebhook(parseInt(String(id), 10), Boolean(active));
+        res.json({ success: true });
+    });
+    router.post('/api/admin/webhooks/test/:id', async (req, res) => {
+        try {
+            const webhooks = await stateRepo.getWebhooks();
+            const webhook = (webhooks || []).find((w: any) => Number(w.id) === Number(req.params.id));
+            if (!webhook) return res.status(404).json({ error: 'Webhook not found' });
+            const axios = require('axios');
+            const env = getEnv();
+            const prefix = (env && env !== 'production') ? `[${String(env).toUpperCase()}] ` : '';
+            await axios.post(webhook.url, { text: `${prefix}🧪 **Test from Washodo Ward Admin**\n\nIf you can read this, go-live alerts will use this webhook.` }, { timeout: 10000 });
+            res.json({ success: true });
+        } catch (error: any) {
+            Logger.error('Warden', `Webhook test failed: ${error.message}`);
+            res.status(500).json({ error: error.message || 'Webhook test failed' });
+        }
+    });
+
     // ----- database portability ------------------------------------------------
 
     router.get('/api/admin/db/export', async (req, res) => {
         const dbPath = process.env.DATABASE_PATH || './data/streamers.db';
         const { DatabaseSync } = require('node:sqlite');
         const db = new DatabaseSync(dbPath);
-        const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'tracked_entities'];
+        const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'webhooks', 'tracked_entities'];
         const data: any = {};
         for (const table of tables) {
             data[table] = db.prepare(`SELECT * FROM ${table}`).all();

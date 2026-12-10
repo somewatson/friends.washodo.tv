@@ -1,6 +1,7 @@
 import { Logger } from './logger.service';
 import { buildStatusMessage, buildStreamersMessage, buildLiveMessage, buildUptimeMessage } from '../utils/streamerList';
 import { getEnvPrefix } from '../utils/env';
+import { AnnouncementAssembler } from './announcement.assembler';
 
 /**
  * Shared command responder — one command set, one reply implementation, used by
@@ -92,8 +93,16 @@ export async function respondToCommand(platform: CommandPlatform, command: strin
             return buildStatusMessage(stateRepo, twitch);
 
         case 'schedule': {
-            const setting = await stateRepo?.getBotSetting?.('schedule_text');
-            const schedule = setting?.value || process.env.BOT_SCHEDULE_TEXT || 'No schedule configured.';
+            // The static BOT_SCHEDULE_TEXT env var was superseded by the
+            // Broadcasts system — !schedule now shows the currently-active
+            // announcements for this platform (assembled the same way go-live
+            // broadcasts are). Falls back cleanly when none are active.
+            const announcements = (await stateRepo?.getAnnouncements?.().catch(() => []) || []) as any[];
+            const assembled = announcements.length
+                ? await AnnouncementAssembler.assemble(announcements, 0)
+                : null;
+            const schedule = assembled?.[platform]?.trim();
+            if (!schedule) return '📅 **Current Schedule**\nNo schedule configured.';
             return `📅 **Current Schedule**\n${schedule}`;
         }
 

@@ -41,28 +41,36 @@ describe('DiscordNotifier', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        mockStateRepo = buildMockStateRepo();
+        mockStateRepo = buildMockStateRepo({
+            getDiscordIntegrations: jest.fn().mockResolvedValue([
+                { guild_id: 'g1', channel_id: 'channel1', bot_token: 'token1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+                { guild_id: 'g2', channel_id: 'channel2', bot_token: 'token2', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            ]),
+        });
         mockTwitchClient = {};
 
-        process.env.DISCORD_BOTS = 'token1|channel1,token2|channel2';
         notifier = new DiscordNotifier(mockStateRepo, mockTwitchClient);
     });
 
-    it('should correctly parse DISCORD_BOTS environment variable', async () => {
+    it('should correctly parse Discord integrations from the database', async () => {
         await flushAsync();
         const configs = (notifier as any).configs;
         expect(configs).toHaveLength(2);
-        expect(configs[0]).toEqual({ token: 'token1', channelId: 'channel1', isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true });
-        expect(configs[1]).toEqual({ token: 'token2', channelId: 'channel2', isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true });
+        expect(configs[0]).toEqual({ token: 'token1', guildId: 'g1', channelId: 'channel1', announcementsChannelId: null, isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true });
+        expect(configs[1]).toEqual({ token: 'token2', guildId: 'g2', channelId: 'channel2', announcementsChannelId: null, isActive: true, notifyTwitch: true, notifyYoutube: false, notifyBroadcasts: true });
     });
 
-    it('should ignore invalid server configs', async () => {
-        process.env.DISCORD_BOTS = 'validToken|validChannel,invalidConfig,anotherInvalid|';
+    it('should ignore integrations without a token or channel', async () => {
+        mockStateRepo.getDiscordIntegrations.mockResolvedValue([
+            { guild_id: 'g1', channel_id: 'channel1', bot_token: 'token1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            { guild_id: 'g2', channel_id: 'channel2', bot_token: '', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            { guild_id: 'g3', channel_id: '', bot_token: 'token3', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+        ]);
         const newNotifier = new DiscordNotifier(mockStateRepo, mockTwitchClient);
         await flushAsync();
         const configs = (newNotifier as any).configs;
         expect(configs).toHaveLength(1);
-        expect(configs[0].token).toBe('validToken');
+        expect(configs[0].token).toBe('token1');
     });
 });
 
@@ -179,8 +187,11 @@ describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        process.env.DISCORD_BOTS = 'token1|channel1';
-        mockStateRepo = buildMockStateRepo();
+        mockStateRepo = buildMockStateRepo({
+            getDiscordIntegrations: jest.fn().mockResolvedValue([
+                { guild_id: 'g1', channel_id: 'channel1', bot_token: 'token1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
+            ]),
+        });
         notifier = new DiscordNotifier(mockStateRepo, {});
         return flushAsync();
     });
@@ -236,7 +247,6 @@ describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
     it('picks up integrations added to the DB after construction (no restart needed)', async () => {
         // Simulate production: the app booted with 2 guilds, then a 3rd was
         // added via !setup/OAuth/admin while the process was still running.
-        process.env.DISCORD_BOTS = '';
         mockStateRepo.getDiscordIntegrations
             .mockResolvedValueOnce([
                 { guild_id: 'g1', channel_id: 'ch1', bot_token: 't1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
@@ -261,7 +271,6 @@ describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
     });
 
     it('logs a skip reason when a config has notifyTwitch disabled', async () => {
-        process.env.DISCORD_BOTS = '';
         mockStateRepo.getDiscordIntegrations.mockResolvedValue([
             { guild_id: 'g1', channel_id: 'ch1', bot_token: 't1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1 },
             { guild_id: 'g2', channel_id: 'ch2', bot_token: 't2', is_active: 1, notify_twitch: 0, notify_youtube: 0, notify_broadcasts: 1 },
@@ -283,7 +292,6 @@ describe('DiscordNotifier.notify (posts to the Bot Runner)', () => {
 describe('DiscordNotifier.broadcast', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        process.env.DISCORD_BOTS = '';
         mockedAxios.post.mockResolvedValue({ data: {} });
     });
 

@@ -28,8 +28,6 @@ tmp
 bin
 *.tgz
 test_*.ts
-test-mm-bots.ts
-test-mm-auth.ts
 test-webhook.sh
 check-live.sh
 get_profile_pic_debug.ts
