@@ -1,7 +1,8 @@
 import axios from 'axios';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
-import { resolveCooldownMinutes } from '../utils/notification';
+import { resolveCooldownMinutes, starCount } from '../utils/notification';
+import type { CooldownTuning } from '../utils/notification';
 import { Logger } from './logger.service';
 import { DiscordConfig, DISCORD_COOLDOWNS } from './discord/types';
 import { UmamiAnalytics } from './umami.service';
@@ -334,7 +335,7 @@ export class DiscordNotifier {
         const lines = [...new Set(streamers.map((s: any) => `**${s.user_name || s.user_login}** — ${s.title || 'Live now'}\nhttps://twitch.tv/${s.user_login}`))];
         const description = lines.join('\n').slice(0, 3800);
         const thumbnail = streamers[0]?.thumbnail_url ? String(streamers[0].thumbnail_url).replace('{width}', '400').replace('{height}', '225') : null;
-        const title = `${getEnvPrefix()}🎉 ${streamers.length} streamers just went live`;
+        const title = `${getEnvPrefix()}🎉 ${starCount(streamers.length)} streamers just went live`;
 
         for (const config of active) {
             try {
@@ -365,18 +366,20 @@ export class DiscordNotifier {
      * streamer whose reminder is due on that server is listed in a single
      * message instead of N separate pings. Records each due streamer.
      */
-    async remindStillLive(streamers: any[], scheduleText = '', tuning: { recurringMinutes: number }): Promise<void> {
+    async remindStillLive(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
         if (!streamers?.length) return;
         await this.syncConfigsFromDb();
         if (await this.isRateLimited()) return;
         const active = this.configs.filter(c => c.isActive && c.notifyTwitch);
         if (!active.length) return;
-        const cooldown = tuning.recurringMinutes;
 
         for (const config of active) {
             const due: any[] = [];
             for (const s of streamers) {
                 try {
+                    // 24/7 streams obey alwaysOnMinutes (default once per 24h);
+                    // everyone else uses the recurring interval.
+                    const cooldown = resolveCooldownMinutes(s.category, true, tuning);
                     if (await this.stateRepo.shouldNotify(s.user_login, 'discord', config.channelId, cooldown)) due.push(s);
                 } catch { /* keep going */ }
             }
@@ -389,7 +392,7 @@ export class DiscordNotifier {
                         await axios.post(`${BOT_RUNNER_URL}/send`, {
                             token: config.token,
                             channelId: config.channelId,
-                            embed: { color: 0xa970ff, title: `${getEnvPrefix()}🔔 Still live (${due.length})`, description, thumbnail: null },
+                            embed: { color: 0xa970ff, title: `${getEnvPrefix()}🔔 Still live ${starCount(due.length)}`, description, thumbnail: null },
                         });
                     },
                     3,

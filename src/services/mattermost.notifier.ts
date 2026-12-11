@@ -1,7 +1,8 @@
 import axios from 'axios';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
-import { resolveCooldownMinutes } from '../utils/notification';
+import { resolveCooldownMinutes, starCount } from '../utils/notification';
+import type { CooldownTuning } from '../utils/notification';
 import { Logger } from './logger.service';
 
 interface ServerConfig {
@@ -165,7 +166,7 @@ export class MattermostNotifier {
     if (!active.length) return;
     const prefix = getEnvPrefix();
     const lines = [...new Set(streamers.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
-    const message = `${prefix}🎉 ${streamers.length} streamers just went live\n\n${lines.join('\n\n')}`.slice(0, 3800);
+    const message = `${prefix}🎉 ${starCount(streamers.length)} streamers just went live\n\n${lines.join('\n\n')}`.slice(0, 3800);
 
     for (const server of active) {
       try {
@@ -195,24 +196,26 @@ export class MattermostNotifier {
   /**
    * One grouped "still live" recap per server (the recurring path).
    */
-  async remindStillLive(streamers: any[], scheduleText = '', tuning: { recurringMinutes: number }): Promise<void> {
+  async remindStillLive(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
     if (!streamers?.length) return;
     await this.initializeServers();
     const active = this.servers.filter(s => s.isActive && s.notifyTwitch);
     if (!active.length) return;
     const prefix = getEnvPrefix();
-    const cooldown = tuning.recurringMinutes;
 
     for (const server of active) {
       const due: any[] = [];
       for (const s of streamers) {
         try {
+          // 24/7 streams obey alwaysOnMinutes (default once per 24h);
+          // everyone else uses the recurring interval.
+          const cooldown = resolveCooldownMinutes(s.category, true, tuning);
           if (await this.stateRepo.shouldNotify(s.user_login, 'mattermost', server.channelId, cooldown)) due.push(s);
         } catch { /* keep going */ }
       }
       if (!due.length) continue;
       const lines = [...new Set(due.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
-      const message = `${prefix}🔔 Still live (${due.length})\n\n${lines.join('\n\n')}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800);
+      const message = `${prefix}🔔 Still live ${starCount(due.length)}\n\n${lines.join('\n\n')}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800);
       try {
         await withRetry(
           () => axios.post(`${server.serverUrl}/api/v4/posts`, {

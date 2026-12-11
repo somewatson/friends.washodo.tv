@@ -10,6 +10,15 @@ export const ALWAYS_ON_CATEGORY = '247';
 export const DEFAULT_ALWAYS_ON_NOTIFY_MINUTES = 1440; // once per day
 export const DEFAULT_RECURRING_NOTIFY_MINUTES = 240;  // every 4h
 
+/**
+ * Visual count for the "Still live" recap title: one ★ per streamer with the
+ * number always shown (★ 1, ★★ 2, ★★★ 3, …). Zero yields an empty string.
+ */
+export function starCount(count: number): string {
+    const n = Math.max(0, Math.round(Number(count) || 0));
+    return n > 0 ? `${'★'.repeat(n)} ${n}` : '';
+}
+
 export interface CooldownTuning {
     recurringMinutes: number;
     alwaysOnMinutes: number;

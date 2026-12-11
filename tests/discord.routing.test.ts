@@ -12,6 +12,7 @@ function buildRepo(integration: any) {
         getGlobalState: jest.fn().mockResolvedValue(null),
         shouldNotify: jest.fn().mockResolvedValue(true),
         recordNotification: jest.fn(),
+        bumpNotificationVolume: jest.fn(),
         markDiscordIntegrationInactive: jest.fn(),
         saveDiscordLog: jest.fn(),
         getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
@@ -99,11 +100,58 @@ describe('DiscordNotifier two-channel routing', () => {
                 { user_name: 'Bob', user_login: 'bob', title: 'B' },
             ],
             '',
-            { recurringMinutes: 240 },
+            { recurringMinutes: 240, alwaysOnMinutes: 1440 },
         );
         const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
         expect(sends).toHaveLength(1); // one recap, not two per-streamer pings
-        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live (2)');
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live ★★ 2');
         expect(repo.recordNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it('remindStillLive renders one star for a single due streamer', async () => {
+        const notifier = new DiscordNotifier(buildRepo(integration));
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remindStillLive(
+            [{ user_name: 'Solo', user_login: 'solo', title: 'S' }],
+            '',
+            { recurringMinutes: 240, alwaysOnMinutes: 1440 },
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1);
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live ★ 1');
+    });
+
+    it('remindStillLive applies the 24/7 cooldown (alwaysOnMinutes) to 247 streamers', async () => {
+        const notifier = new DiscordNotifier(buildRepo(integration));
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remindStillLive(
+            [
+                { user_name: 'Always', user_login: 'always', title: 'A', category: '247' },
+                { user_name: 'Normal', user_login: 'normal', title: 'N', category: 'member' },
+            ],
+            '',
+            { recurringMinutes: 240, alwaysOnMinutes: 1440 },
+        );
+        const repo = (notifier as any).stateRepo;
+        const alwaysArgs = repo.shouldNotify.mock.calls.find((c: any[]) => c[0] === 'always');
+        const normalArgs = repo.shouldNotify.mock.calls.find((c: any[]) => c[0] === 'normal');
+        expect(alwaysArgs[3]).toBe(1440); // capped to once per 24h
+        expect(normalArgs[3]).toBe(240);  // recurring interval
+    });
+
+    it('liveBatch renders the star count in the go-live roundup title', async () => {
+        const notifier = new DiscordNotifier(buildRepo(integration));
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.liveBatch([
+            { user_name: 'Alice', user_login: 'alice', title: 'A' },
+            { user_name: 'Bob', user_login: 'bob', title: 'B' },
+            { user_name: 'Carol', user_login: 'carol', title: 'C' },
+        ]);
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1);
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('★★★ 3 streamers just went live');
     });
 });
