@@ -260,6 +260,7 @@ export class ApiServer {
                 '/warden/',
                 '/api/discord/callback',
                 '/api/twitch/callback',
+                '/api/twitch-chatbot', // browser OAuth start for the Twitch chatbot (no X-API-KEY from the browser)
                 '/admin',
                 '/api/admin',
                 '/css/',
