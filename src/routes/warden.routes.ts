@@ -1002,10 +1002,35 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     });
 
-    // --- Reaction-GIF uploads (per reply type, saved under public/images) ---
+    // --- Reaction-GIF uploads (per reply type) ---
+    // GIFs live in the writable data volume (./data is mounted + appuser-owned
+    // in the container), NOT under public/ which is read-only inside the image.
+    // The URL keeps the /images/chat-gifs/… shape, served by the GET route
+    // added below. Eager mkdir here would crash prod boots (EACCES), so the
+    // directory is created lazily and guarded.
+    const DATA_ROOT = path.dirname(process.env.DATABASE_PATH || path.join('data', 'streamers.db'));
+    const GIF_DIR = path.join(DATA_ROOT, 'chat-gifs');
+    const ensureGifDir = (): boolean => {
+        try { fs.mkdirSync(GIF_DIR, { recursive: true }); return true; }
+        catch (error: any) {
+            Logger.warn('Warden Bot', `GIF storage dir not writable: ${GIF_DIR} | Context: ${error?.message}`);
+            return false;
+        }
+    };
 
-    const GIF_DIR = path.join(process.cwd(), 'public', 'images', 'chat-gifs');
-    fs.mkdirSync(GIF_DIR, { recursive: true });
+    // Serve uploaded reaction GIFs from the data volume (public prefix, so the
+    // API-key middleware already lets browsers through).
+    router.get('/images/chat-gifs/:file', (req, res) => {
+        const name = path.basename(String(req.params?.file || ''));
+        if (!/^[a-z0-9_-]+\.gif$/i.test(name)) return res.status(400).end();
+        const file = path.join(GIF_DIR, name);
+        if (!fs.existsSync(file)) return res.status(404).end();
+        res.setHeader('Content-Type', 'image/gif');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        const stream = fs.createReadStream(file);
+        stream.on('error', () => { if (!res.headersSent) res.status(404).end(); });
+        stream.pipe(res);
+    });
 
     const gifUpload = multer({
         storage: multer.diskStorage({
@@ -1031,6 +1056,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Upload (or replace) the reaction GIF for a reply type.
     const gifUploadMw = gifUpload.single('gif');
     router.post('/api/admin/bot/gif-upload', (req, res) => {
+        if (!ensureGifDir()) return res.status(500).json({ error: 'GIF storage folder is not writable — check the server data volume' });
         gifUploadMw(req, res, (err: unknown) => {
             if (err) {
                 const msg = err instanceof multer.MulterError
@@ -1071,8 +1097,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const known = await stateRepo.getBotSetting(`smalltalk_gif_${type}`);
             await stateRepo.setBotSetting(`smalltalk_gif_${type}`, '0');
             if (known?.value && String(known.value).startsWith('/images/chat-gifs/')) {
-                const file = path.join(process.cwd(), 'public', String(known.value).replace(/^\//, ''));
-                fs.unlink(file, () => { /* best-effort cleanup */ });
+                const name = path.basename(String(known.value));
+                fs.unlink(path.join(GIF_DIR, name), () => { /* best-effort cleanup */ });
             }
             resetChatConfigCache();
             Logger.info('Warden Bot', `Removed reaction GIF for ${type}`);

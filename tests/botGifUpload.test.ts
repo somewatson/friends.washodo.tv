@@ -8,7 +8,7 @@ import { StreamerStateRepository } from '../src/streamerStateRepository';
 import { YouTubeStateRepository } from '../src/youtubeStateRepository';
 import { createWardenRouter } from '../src/routes/warden.routes';
 
-const GIF_DIR = path.join(process.cwd(), 'public', 'images', 'chat-gifs');
+const GIF_DIR = path.join(os.tmpdir(), 'chat-gifs'); // same dir the code derives from DATABASE_PATH
 const VALID_GIF = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(64, 1), Buffer.from([0x3b])]);
 const NON_GIF = Buffer.from('this is definitely not a gif, just text padding padding');
 
@@ -74,7 +74,12 @@ describe('POST /api/admin/bot/gif-upload', () => {
         expect(res.body.url).toMatch(/^\/images\/chat-gifs\/thanks-\d+\.gif$/);
         const stored = await stateRepo.getBotSetting('smalltalk_gif_thanks');
         expect(stored?.value).toBe(res.body.url);
-        expect(fs.existsSync(path.join(process.cwd(), 'public', String(res.body.url).replace(/^\//, '')))).toBe(true);
+        // The file lives in the writable data dir and is served by the route.
+        const name = String(res.body.url).split('/').pop();
+        expect(fs.existsSync(path.join(GIF_DIR, name))).toBe(true);
+        const served = await request(app).get(String(res.body.url));
+        expect(served.status).toBe(200);
+        expect(String(served.headers['content-type'] || '')).toMatch(/image\/gif/);
     });
 
     it('rejects a file whose bytes are not a GIF', async () => {
