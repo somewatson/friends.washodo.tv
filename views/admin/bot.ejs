@@ -59,6 +59,7 @@
                         <button class="btn-primary" type="submit">Save alert volume</button>
                         <button type="button" class="btn-success" data-test-crew>Test batch question</button>
                         <span class="crew-test-status" role="status" hidden style="font-size:0.85rem; font-weight:600;"></span>
+                        <span style="font-size:0.8rem; color:#6b7280;">Reply <code>@wardbot yes</code>/<code>no</code> in that channel within 5 min to see the simulated reply.</span>
                     </div>
                 </form>
             </div>
@@ -420,7 +421,7 @@
         setStatus('Sending test question…', false);
         try {
             await api('/api/admin/notifications/crew-test', 'POST', null);
-            setStatus('✅ Sent — check the crew channel.', false);
+            setStatus('✅ Sent — reply @wardbot yes/no in that channel within 5 min to see the simulated reply.', false);
             window.notify ? window.notify('Test question sent', 'success') : undefined;
         } catch (err) {
             let msg = (err && err.message) || 'Test failed';

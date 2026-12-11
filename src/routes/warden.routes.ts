@@ -761,14 +761,18 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             }
             const env = process.env.APP_ENV;
             const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
-            const text = `${prefix}🧪 [TEST] This is what the batch "more coming?" question looks like (sent from the Warden panel). In a real batch it lists the streamers and waits for a Reply @bot yes/no.`;
+            const text = `${prefix}🧪 [TEST] This is what the batch "more coming?" question looks like (sent from the Warden panel). Reply @wardbot yes/no to see the simulated response.`;
             const ok = crewRows.length
                 ? await mainApp?.mattermostNotifier?.postToChannelByServer?.(String(crewRows[0]?.server_url || ''), channel, text)
                 : await mainApp?.mattermostNotifier?.postToChannel?.(channel, text);
             if (!ok) {
                 return res.status(502).json({ error: 'Failed to post the test question — check the "MattermostNotifier" logs.' });
             }
-            res.json({ ok: true, channel });
+            // Arm a simulated crew check on that channel: for the next few
+            // minutes a "@wardbot yes"/"no" reply gets the same responses a
+            // real batch would give (verified end-to-end without a go-live).
+            const armed = await mainApp?.interactiveReceiver?.armCrewTest?.(channel, 5 * 60_000) || false;
+            res.json({ ok: true, channel, armed });
         } catch (error: any) {
             Logger.error('Warden MM', `Crew test failed: ${error.message}`);
             res.status(500).json({ error: error.message || 'Crew test failed' });

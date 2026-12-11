@@ -24,7 +24,15 @@ async function api(path, method = 'GET', body = null) {
     try {
         const options = { method, headers: { 'Content-Type': 'application/json' }, signal: controller.signal };
         if (body !== null && body !== undefined) options.body = JSON.stringify(body);
-        const res = await fetch(BASE_URL + path, options);
+        let res;
+        try {
+            res = await fetch(BASE_URL + path, options);
+        } catch (err) {
+            // Network/DNS/CORS failures surface as a bare 'Failed to fetch' —
+            // name the call so the toast (and logs) say what actually failed.
+            const why = err && err.name === 'AbortError' ? 'Timed out' : ((err && err.message) || 'Failed to fetch');
+            throw new Error(why + ' (' + method + ' ' + path + ')', { cause: err });
+        }
         if (!res.ok) {
             let message = '';
             try {

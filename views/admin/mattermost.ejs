@@ -147,7 +147,7 @@
             <div class="card">
                 <h3 style="margin:0 0 6px;">🧪 Test the batch question</h3>
                 <p style="color:#6b7280; margin:0 0 12px; line-height:1.6;">
-                    Post a sample &ldquo;more coming?&rdquo; question to the channel assigned to the <strong>Batch collab check</strong> above — verifies the bot token + channel without waiting for a real 2+ go-live batch.
+                    Post a sample &ldquo;more coming?&rdquo; question to the channel assigned to the <strong>Batch collab check</strong> above — then <strong>reply <code>@wardbot yes</code> or <code>no</code> in that channel within 5 minutes</strong> and the bot answers with the <em>same</em> responses a real batch would give. Verifies the whole loop without waiting for a real 2+ go-live batch.
                 </p>
                 <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                     <button type="button" class="btn-success" data-test-crew>Send test question</button>
@@ -332,7 +332,7 @@
                     setCrewStatus('Sending test question…', false);
                     try {
                         await api('/api/admin/notifications/crew-test', 'POST', null);
-                        setCrewStatus('✅ Sent \u2014 check the crew channel.', false);
+                        setCrewStatus('✅ Sent \u2014 reply @wardbot yes/no in that channel within 5 min to see the simulated reply.', false);
                         notify('Test question sent', 'success');
                     } catch (err) {
                         var cMsg = cleanErr(err);

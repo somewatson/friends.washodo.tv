@@ -22,6 +22,8 @@ export class InteractiveReceiver {
   private stateRepo: any;
   private servers: Map<string, ServerConfig> = new Map();
   private smalltalk = new Smalltalk();
+  /** ChannelId → expiry for the simulated crew check (see armCrewTest). */
+  private crewTestUntil = new Map<string, number>();
 
   constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any) {
     this.app = express();
@@ -123,6 +125,26 @@ export class InteractiveReceiver {
       if (/\b(no|nope|thats all|that is all|done|flush)\b/.test(lowerReply)) {
         await this.liveBatch.crewReply('no');
         await this.sendResponse(channelId, '👌 Rounding up the roundup then.', serverConfig, rootId, false);
+        return 'crew-reply';
+      }
+    }
+
+    // Simulated crew check (the "Test batch question" button): while armed on
+    // this channel, a yes/no reply gets the exact same responses a real batch
+    // would give, so the whole reply loop can be verified without waiting for
+    // a live 2+ go-live. One-shot + TTL; a real pending batch always wins.
+    if (this.liveBatch?.hasPendingCheck !== true && this.isCrewTestArmed(channelId) && !trimmedText.startsWith('!')) {
+      const testReply = trimmedText.toLowerCase();
+      const testYes = /\b(yes|yeah|yep|y|more|more coming|more to come)\b/.test(testReply);
+      const testNo = /\b(no|nope|thats all|that is all|done|flush)\b/.test(testReply);
+      if (testYes || testNo) {
+        this.crewTestUntil.delete(channelId);
+        if (testYes) {
+          await this.sendResponse(channelId, '👍 Got it — extending the window a little.', serverConfig, rootId, false);
+        } else {
+          await this.sendResponse(channelId, '👌 Rounding up the roundup then.', serverConfig, rootId, false);
+        }
+        Logger.info('Receiver', `Simulated crew reply (${testYes ? 'yes' : 'no'}) in channel ${channelId}.`);
         return 'crew-reply';
       }
     }
@@ -234,6 +256,29 @@ export class InteractiveReceiver {
 
   public getApp(): express.Application {
     return this.app;
+  }
+
+  /**
+   * Arm a simulated crew check on a channel (the "Test batch question"
+   * button): while armed, a yes/no reply there gets the same responses a real
+   * batch would give. One-shot — the first yes/no disarms it — with a TTL so
+   * an unanswered arm never lingers.
+   */
+  public armCrewTest(channelId: string, ttlMs: number = 5 * 60_000): void {
+    const ch = String(channelId || '').trim();
+    if (!ch) return;
+    this.crewTestUntil.set(ch, Date.now() + Math.max(1000, ttlMs));
+    Logger.info('Receiver', `Crew test armed on channel ${ch} for ~${Math.round(Math.max(1000, ttlMs) / 1000)}s — simulating a yes/no reply works.`);
+  }
+
+  private isCrewTestArmed(channelId: string): boolean {
+    const expires = this.crewTestUntil.get(String(channelId || ''));
+    if (expires === undefined) return false;
+    if (Date.now() > expires) {
+      this.crewTestUntil.delete(channelId);
+      return false;
+    }
+    return true;
   }
 
   public listen(port: number): void {

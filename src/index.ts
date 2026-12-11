@@ -633,6 +633,9 @@ class WashodoWardApp {
             (this as any).liveBatch = liveBatch;
 
             const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch);
+            // Exposed for admin endpoints (e.g. the crew-test button arms a
+            // simulated crew check through the same process).
+            (this as any).interactiveReceiver = receiver;
 
             // Start the API Server for the website and integrate the receiver's routes
             const apiServer = new ApiServer(stateRepo, receiver, this);
