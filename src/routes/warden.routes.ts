@@ -2089,6 +2089,18 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         } catch (error: any) { res.status(500).json({ error: 'Failed to toggle announcement', details: error.message }); }
     });
 
+    // Designate this announcement as THE !schedule message (single). Mutual
+    // exclusivity: turning one on clears every other announcement's flag.
+    router.post('/api/admin/announcements/:id/schedule', async (req, res) => {
+        try {
+            const id = Number(req.params.id);
+            const active = req.body?.active === true || req.body?.active === 1 || req.body?.active === '1' || req.body?.active === '__CHECKED__';
+            if (active) await stateRepo.setScheduleAnnouncement(id);
+            else await stateRepo.clearScheduleAnnouncement(id);
+            res.json({ success: true });
+        } catch (error: any) { res.status(500).json({ error: 'Failed to update the schedule flag', details: error.message }); }
+    });
+
     // ----- analytics (notification) + logs + cron -------------------------------
 
     router.get('/api/admin/analytics', async (req, res) => {

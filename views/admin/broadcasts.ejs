@@ -16,14 +16,19 @@
 
             <div class="card" style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:12px; padding:16px; margin-bottom:16px;">
                 <div style="font-weight:700; margin:0 0 6px;">📅 Also powers the <code>!schedule</code> bot command</div>
+                <p style="margin:0 0 10px; color:#374151;">
+                    Flip the <strong>📅 Schedule</strong> toggle on <strong>one</strong> announcement to make <code>!schedule</code> show
+                    just that message (instead of stacking every active one). Only one can be the schedule message at a time —
+                    turning one on automatically turns the others off. <code>!schedule</code> still respects the
+                    <strong>Active</strong> state, date window, and the <strong>Discord</strong>/<strong>Mattermost</strong>
+                    toggles below.
+                </p>
                 <p style="margin:0; color:#374151;">
                     When a chat user asks your bot for <code>!schedule</code> (Discord or Mattermost), it replies with the
                     currently-active announcements from this page — filtered by the <strong>Discord</strong> /
-                    <strong>Mattermost</strong> toggles on each announcement, exactly like go-live broadcasts. An announcement
-                    only shows up in <code>!schedule</code> when it is <strong>Active</strong>, its date window is in effect,
-                    and the matching platform toggle is on. If nothing qualifies, the bot replies
-                    <em>"No schedule configured."</em> — so keep at least one announcement active here to keep
-                    <code>!schedule</code> useful.
+                    <strong>Mattermost</strong> toggles on each announcement, exactly like go-live broadcasts. If nothing
+                    qualifies, the bot replies <em>"No schedule configured."</em> — so keep at least one announcement active
+                    here to keep <code>!schedule</code> useful.
                 </p>
             </div>
 
@@ -69,6 +74,9 @@
                                 <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
                                     <label class="toggle-item" style="margin:0;"><span class="toggle-label" style="font-weight:600;">Active</span>
                                         <label class="switch"><input type="checkbox" <%= a.is_active ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/toggle" data-params='<%- JSON.stringify({ field: 'is_active', value: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
+                                    </label>
+                                    <label class="toggle-item" style="margin:0;"><span class="toggle-label" style="font-weight:600;">📅 Schedule</span>
+                                        <label class="switch"><input type="checkbox" <%= a.is_schedule ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/announcements/<%= a.id %>/schedule" data-params='<%- JSON.stringify({ active: '__CHECKED__' }) %>' data-redirect="/warden/broadcasts"><span class="slider"></span></label>
                                     </label>
                                     <div>
                                         <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/announcements/move" data-params='<%- JSON.stringify({ id: a.id, direction: 'up' }) %>' data-redirect="/warden/broadcasts" <%= index === 0 ? 'disabled' : '' %>>↑</button>

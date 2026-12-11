@@ -1012,6 +1012,11 @@ export class StreamerStateRepository {
         const isSchedule = announcement.is_schedule ? 1 : 0;
         // undefined keeps the stored value; null explicitly clears the channels.
         const mmTargets = announcement.mm_targets === undefined ? undefined : String(announcement.mm_targets || '');
+        // Designating a schedule message is exclusive: only ONE announcement
+        // may be the !schedule message, so claiming it clears any other.
+        const clearOtherSchedules = (exceptId: number) => {
+            this.db!.prepare('UPDATE announcements SET is_schedule = 0 WHERE is_schedule = 1 AND id != ?').run(exceptId);
+        };
         if (announcement.id) {
             if (mmTargets === undefined) {
                 this.db.prepare(`
@@ -1026,11 +1031,37 @@ export class StreamerStateRepository {
                     WHERE id = ?
                 `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, mmTargets || null, announcement.id);
             }
+            if (isSchedule) clearOtherSchedules(announcement.id);
         } else {
             const cols = 'text, order_index, is_active, discord_enabled, mattermost_enabled, twitch_enabled, start_date, end_date, cron_schedule, is_schedule, mm_targets';
             const q = '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
-            this.db.prepare(`INSERT INTO announcements (${cols}) VALUES (${q})`).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, mmTargets || null);
+            const res = this.db.prepare(`INSERT INTO announcements (${cols}) VALUES (${q})`).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, mmTargets || null);
+            if (isSchedule) clearOtherSchedules(Number(res.lastInsertRowid));
         }
+    }
+
+    /**
+     * Designate ONE announcement as the single !schedule message: every other
+     * announcement's flag is cleared (a broadcast list toggle / the form both
+     * keep the invariant that at most one schedule message exists).
+     */
+    async setScheduleAnnouncement(id: number): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.exec('BEGIN');
+        try {
+            this.db.prepare('UPDATE announcements SET is_schedule = 0 WHERE is_schedule = 1').run();
+            this.db.prepare('UPDATE announcements SET is_schedule = 1 WHERE id = ?').run(id);
+            this.db.exec('COMMIT');
+        } catch (err) {
+            try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+            throw err;
+        }
+    }
+
+    /** Remove the !schedule designation from one announcement (no one is left as schedule). */
+    async clearScheduleAnnouncement(id: number): Promise<void> {
+        if (!this.db) return;
+        this.db.prepare('UPDATE announcements SET is_schedule = 0 WHERE id = ?').run(id);
     }
 
     async deleteAnnouncement(id: number) {
