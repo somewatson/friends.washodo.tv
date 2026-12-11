@@ -33,6 +33,20 @@ describe('command responder — replies', () => {
         expect(helpText('discord')).toContain('!setup');
     });
 
+    it('!help on Twitch is a compact one-liner without room-revealing commands', () => {
+        const t = helpText('twitch');
+        expect(t).toContain('🤖 Bot:');
+        expect(t).not.toContain('!streamers');
+        expect(t).not.toContain('!live');
+        expect(t).not.toContain('!check');
+        expect(t).not.toContain('!uptime');
+        expect(t).not.toContain('Bot Help Menu');
+        expect(t).not.toContain('\n'); // Twitch renders one line
+        for (const cmd of ['!status', '!schedule', '!digest', '!support', '!privacy', '!help']) {
+            expect(t).toContain(cmd);
+        }
+    });
+
     it('!digest is a text-only pointer to the styled public page', () => {
         expect(digestLinkReply()).toContain('/digest');
     });

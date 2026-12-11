@@ -44,6 +44,12 @@ export function siteUrl(): string {
 
 /** `!help` — lists only the commands allowed on this platform. */
 export function helpText(platform: CommandPlatform): string {
+    // Twitch chat has no line breaks: one tight line, no bullets/header,
+    // listing only what the bot answers in a public room (no channel hopping).
+    if (platform === 'twitch') {
+        const cmds = COMMAND_KEYWORDS.filter((k) => isCommandAllowed(platform, k));
+        return `🤖 Bot: ${cmds.map((c) => `!${c}`).join(' · ')} — reply with a command for details`;
+    }
     const lines = [
         '🤖 **Bot Help Menu**',
         '- `!status`: Bot health + tracking summary',
