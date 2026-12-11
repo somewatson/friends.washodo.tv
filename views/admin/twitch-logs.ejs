@@ -18,15 +18,15 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
                     <h3 style="margin:0;">Recent Interactions</h3>
                     <form method="get" action="/warden/twitch-logs" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                        <input type="text" name="channel" placeholder="Channel (with or without #)" value="<%= channel || '' %>" style="max-width:190px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" autocomplete="off">
-                        <select name="kind" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <input type="text" name="channel" placeholder="Channel (with or without #)" value="<%= channel || '' %>" style="max-width:190px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" autocomplete="off">
+                        <select name="kind" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                             <option value="">All kinds</option>
                             <% ['command', 'mention', 'chatback', 'cooldown_skipped'].forEach(function (k) { %>
                                 <option value="<%= k %>" <%= kind === k ? 'selected' : '' %>><%= k %></option>
                             <% }) %>
                         </select>
-                        <button class="btn-primary" type="submit" style="padding:8px 12px;">Filter</button>
-                        <a class="btn-primary" href="/warden/twitch-logs" style="padding:8px 12px; text-decoration:none;">Reset</a>
+                        <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
+                        <a class="btn-primary" href="/warden/twitch-logs" style="padding:9px 16px; text-decoration:none;">Reset</a>
                     </form>
                 </div>
 

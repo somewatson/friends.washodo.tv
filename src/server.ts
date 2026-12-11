@@ -181,6 +181,7 @@ export class ApiServer {
         'warden-users': '/warden/users',
         'warden-posts': '/warden/posts',
         'warden-join': '/warden/join',
+        'warden-twitch-logs': '/warden/twitch-logs',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
