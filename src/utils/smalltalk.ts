@@ -92,7 +92,8 @@ export function gifUrlFor(cfg: ChatConfig, type: GifType): string | null {
 export function normalizeSmalltalk(text: string): string {
     return String(text || '')
         .toLowerCase()
-        .replace(/<@!?\d+>/g, ' ')
+        .replace(/<@!?\d+>/g, ' ')      // Discord mention tokens
+        .replace(/@[a-z0-9_.-]+/g, ' ') // Mattermost @username mentions
         .replace(/[.,!?]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();

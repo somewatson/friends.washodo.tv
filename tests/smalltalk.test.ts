@@ -16,6 +16,19 @@ describe('smalltalkReply (pure rule matcher)', () => {
         expect(smalltalkReply('how are you')).toBeTruthy();
     });
 
+    it('ignores a leading @mention so first-word rules still match (Mattermost @wardbot …)', () => {
+        // Thank-you already worked (it scans any word); the bug was that
+        // greeting/bye/wellbeing only check the FIRST word, which became
+        // '@wardbot' and never matched.
+        expect(smalltalkReply('@wardbot ty')).toBeTruthy();
+        expect(smalltalkReply('@wardbot cya')).toBeTruthy();
+        expect(smalltalkReply('@wardbot how are you')).toBeTruthy();
+        expect(smalltalkReply('@wardbot hello')).toBeTruthy();
+        expect(classifyReply(smalltalkReply('@wardbot cya'))).toBe('bye');
+        // A mention anywhere (not just at the start) must be stripped too.
+        expect(smalltalkReply('hello @wardbot')).toBeTruthy();
+    });
+
     it('ignores pleasantries when they are turned off, keeping greetings', () => {
         expect(smalltalkReply('hello', false)).toBeTruthy();
         expect(smalltalkReply('thanks', false)).toBeNull();
