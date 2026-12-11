@@ -402,21 +402,35 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     router.get('/warden/broadcasts', requireAuth(async (req, res) => {
         const announcements = await stateRepo.getAnnouncements();
+        const todayISO = new Date().toISOString().slice(0, 10);
         const hydrated = (announcements || []).map((a: any) => {
             let nextRun: string | null = null;
             if (a.cron_schedule) {
                 try { nextRun = cronParser.parse(a.cron_schedule).next().toString(); } catch { nextRun = null; }
             }
+            // Date-window check: an announcement only counts as schedulable
+            // when today is inside its start→end range (when either is set).
+            let inWindow = true;
+            if (a.start_date && todayISO < String(a.start_date).slice(0, 10)) inWindow = false;
+            if (a.end_date && todayISO > String(a.end_date).slice(0, 10)) inWindow = false;
             return {
                 id: a.id,
                 text: a.text,
                 is_active: Boolean(a.is_active),
+                is_schedule: Number(a.is_schedule) === 1,
                 discord_enabled: Boolean(a.discord_enabled),
                 mattermost_enabled: Boolean(a.mattermost_enabled),
                 twitch_enabled: Boolean(a.twitch_enabled),
                 cron_schedule: a.cron_schedule || null,
+                start_date: a.start_date || null,
+                end_date: a.end_date || null,
+                start_date_only: a.start_date ? String(a.start_date).slice(0, 10) : null,
+                end_date_only: a.end_date ? String(a.end_date).slice(0, 10) : null,
+                in_window: inWindow,
                 order_index: a.order_index || 0,
                 next_run: nextRun,
+                last_sent_at: a.last_sent_at || null,
+                last_sent_summary: a.last_sent_summary || null,
             };
         });
         res.render('admin/broadcasts', { env: getEnv(), active: 'broadcasts', pageTitle: 'Community Broadcasts | Washodo Ward', announcements: hydrated });
