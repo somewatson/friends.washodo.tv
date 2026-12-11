@@ -94,6 +94,14 @@ export function ensureCsrfCookie(req: Request, res: Response): string {
 export function csrfMiddleware(req: Request, res: Response, next: NextFunction): void {
     ensureCsrfCookie(req, res);
     if (!SAFE_METHODS.has(req.method)) {
+        // Admin API paths are a separate security domain from the member
+        // account surface: they're gated by the warden_auth cookie (+ API key),
+        // not the member session, and the admin panel does not carry a CSRF
+        // token. These routers are root-mounted, so without this exemption the
+        // member CSRF check would also reject legitimate admin POSTs that fall
+        // through the warden router (e.g. /api/admin/analytics/refresh).
+        if (req.path.startsWith('/api/admin')) return next();
+
         const token = (req as any).csrfToken;
         const body = (req.body as Record<string, unknown>) || {};
         const provided = (typeof req.headers['x-csrf-token'] === 'string' && req.headers['x-csrf-token']) ||

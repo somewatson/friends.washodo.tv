@@ -5,8 +5,9 @@ const BASE_URL = window.location.origin;
 
 function notify(message, type = 'success') {
     if (type === 'error') console.error('[admin]', message);
-    const text = typeof message === 'string' ? message
+    let text = typeof message === 'string' ? message
         : (message && typeof message === 'object' ? JSON.stringify(message) : String(message || ''));
+    if (!text) text = 'Done';
     const toast = document.getElementById('notification-toast');
     if (!toast) return;
     toast.textContent = text;
@@ -593,6 +594,8 @@ function initAnalyticsRefresh() {
         setStatus('Collecting Twitch, Discord &amp; YouTube — this can take a while…', '#b45309');
         try {
             await api('/api/admin/analytics/refresh', 'POST', {});
+            rememberFlash('Analytics refreshed');
+            notify('Analytics refreshed');
             const updated = await pollUntilUpdated();
             if (!updated) setStatus('Still running in the background — reloading to show what we have.', '#6b7280');
             else setStatus('Done.', '#16a34a');
@@ -658,6 +661,7 @@ function initYtVerify() {
             render(await api('/api/admin/youtube/verify', 'POST', {}));
         } catch (err) {
             panel.innerHTML = '<span style="color:var(--danger-color);">Verify failed: ' + escapeHtml(err.message) + '</span>';
+            notify(err.message, 'error');
         }
     });
 

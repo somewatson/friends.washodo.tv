@@ -194,8 +194,10 @@
                     urlInput.value = data.url;
                     copyBtn.disabled = false;
                     if (feedback) feedback.textContent = 'Link ready — copy it and send to the moderator.';
+                    if (window.notify) window.notify('Invite link ready — copy it and send to the moderator', 'success');
                 } catch (err) {
                     if (feedback) feedback.textContent = 'Error: ' + err.message;
+                    if (window.notify) window.notify(err.message || 'Could not generate the invite link', 'error');
                 } finally {
                     getBtn.disabled = false;
                 }
@@ -211,8 +213,10 @@
                         document.execCommand('copy');
                     }
                     if (feedback) feedback.textContent = 'Copied to clipboard.';
+                    if (window.notify) window.notify('Copied to clipboard', 'success');
                 } catch (err) {
                     if (feedback) feedback.textContent = 'Clipboard blocked — select the link and copy manually.';
+                    if (window.notify) window.notify('Clipboard blocked — select the link and copy manually', 'error');
                 }
             });
 

@@ -40,7 +40,7 @@ const TEXT_TYPES = new Set([0, 5]);
 
 export async function reconcileChannels(provider: SetupChannelProvider, opts: { storedLiveId?: string | null } = {}): Promise<ReconcileResult> {
     const channels = await provider.listChannels();
-    const textChannels = (channels || []).filter((c) => TEXT_TYPES.has(c.type));
+    const textChannels = (channels || []).filter((c) => Boolean(c) && TEXT_TYPES.has(c.type));
 
     // ----- live (alerts) channel ------------------------------------------------
     let liveId: string;
@@ -90,11 +90,17 @@ export function discordJsSetupProvider(guild: any): SetupChannelProvider {
     return {
         async listChannels() {
             const fetched = await guild.channels.fetch();
-            return Array.from(fetched.values()).map((c: any) => ({
-                id: String(c.id || ''),
-                name: String(c.name || ''),
-                type: Number(c.type ?? 0),
-            }));
+            // discord.js collections can hold null entries for channels that
+            // vanished mid-fetch or couldn't be resolved — skipping them keeps
+            // the reconcile from blowing up with "Cannot read properties of
+            // null (reading 'id')".
+            return Array.from(fetched.values())
+                .filter((c) => Boolean(c))
+                .map((c: any) => ({
+                    id: String(c.id || ''),
+                    name: String(c.name || ''),
+                    type: Number(c.type ?? 0),
+                }));
         },
         async createChannel(name, topic) {
             let ch: any;
@@ -103,10 +109,12 @@ export function discordJsSetupProvider(guild: any): SetupChannelProvider {
             } catch {
                 ch = await guild.channels.create({ name, type: 0, topic });
             }
+            if (!ch) throw new Error('Channel create returned nothing — check the bot has Manage Channels permissions.');
             return { id: String(ch.id) };
         },
         async renameChannel(id, name) {
             const ch = await guild.channels.fetch(id);
+            if (!ch) throw new Error('Channel not found for rename.');
             await ch.setName(name);
         },
     };

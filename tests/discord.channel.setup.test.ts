@@ -74,6 +74,28 @@ describe('reconcileChannels (two-channel setup)', () => {
         expect(r.liveAction).toBe('remaining_live');
         expect(provider.calls.filter((c) => c.kind === 'rename')).toHaveLength(0);
     });
+
+    it('skips null entries in the channel list (discord.js cache quirk)', async () => {
+        const nullListProvider: SetupChannelProvider = {
+            async listChannels() { return [null as any, { id: 'live-1', name: LIVE_CHANNEL_NAME, type: 0 }]; },
+            async createChannel(name) { return { id: `new-${name}` }; },
+            async renameChannel() { /* noop */ },
+        };
+        const r = await reconcileChannels(nullListProvider);
+        expect(r.liveChannelId).toBe('live-1');
+        expect(r.liveAction).toBe('remaining_live');
+        expect(r.announcementsChannelId).toBe(`new-${DIGEST_CHANNEL_NAME}`);
+    });
+});
+
+describe('discordJsSetupProvider', () => {
+    it('filters null channel entries from guild.channels.fetch()', async () => {
+        const { discordJsSetupProvider } = require('../src/services/discord/channel.setup') as typeof import('../src/services/discord/channel.setup');
+        const values = [null, { id: 'c1', name: 'general', type: 0 }];
+        const guild = { channels: { fetch: async () => ({ values: () => values }) } } as any;
+        const list = await discordJsSetupProvider(guild).listChannels();
+        expect(list).toEqual([{ id: 'c1', name: 'general', type: 0 }]);
+    });
 });
 
 describe('discord setup owner allowlist', () => {

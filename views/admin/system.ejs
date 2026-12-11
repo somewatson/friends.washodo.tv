@@ -180,6 +180,7 @@
                             </div>
                         </div>
                         <% } %>
+                        <div class="oauth-test-result" data-oauth-result="<%= p.provider %>" style="margin-top:8px; white-space:pre-wrap; font-size:0.85em; color:#374151; line-height:1.6;"></div>
                     </div>
                     <% }) %>
                 </div>
@@ -404,20 +405,32 @@
                     } catch (err) { result.textContent = 'Could not reach the server.'; }
                 });
             }
-            const oauthResult = document.getElementById('oauthTestResult');
+            const oauthBox = (provider) => document.querySelector('[data-oauth-result="' + provider + '"]') || document.getElementById('oauthTestResult');
             document.querySelectorAll('[data-oauth-test]').forEach((btn) => {
                 btn.addEventListener('click', async () => {
                     const provider = btn.getAttribute('data-oauth-test');
-                    oauthResult.textContent = 'Testing ' + provider + '…';
+                    const box = oauthBox(provider);
+                    if (!box) return;
+                    box.textContent = 'Testing ' + provider + '…';
                     try {
                         const res = await fetch('/api/admin/oauth/test/' + encodeURIComponent(provider), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                         const data = await res.json();
-                        if (data.error) { oauthResult.textContent = '❌ ' + data.error + (data.details ? ' — ' + data.details : ''); return; }
+                        if (data.error) {
+                            const msg = '❌ ' + data.error + (data.details ? ' — ' + data.details : '');
+                            box.textContent = msg;
+                            notify(msg, 'error');
+                            return;
+                        }
                         const lines = (data.checks || []).map((c) => (c.ok ? '✅' : '❌') + ' ' + c.name + (c.detail ? ' — ' + c.detail : ''));
                         lines.push('Redirect URI: ' + data.redirectUri);
                         if (data.hint) lines.push('💡 ' + data.hint);
-                        show('OAUTH SELF-TEST (' + data.provider + '): ' + (data.ok ? 'all good' : 'issues found'), lines);
-                    } catch (err) { oauthResult.textContent = 'Could not reach the server.'; }
+                        const label = 'OAUTH SELF-TEST (' + (data.provider || provider) + '): ' + (data.ok ? 'all good' : 'issues found');
+                        box.textContent = label + '\n' + lines.join('\n');
+                        notify(label, data.ok ? 'success' : 'error');
+                    } catch (err) {
+                        box.textContent = 'Could not reach the server.';
+                        notify(err.message || 'Could not reach the server.', 'error');
+                    }
                 });
             });
             // Copy the per-provider callback (redirect) URI to the clipboard
