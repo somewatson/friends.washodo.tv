@@ -133,6 +133,13 @@
                         <button type="button" class="btn-success" data-add-pick style="padding:8px 14px;">Assign</button>
                         <span class="picker-status" role="status" style="font-size:0.85rem; font-weight:600;"></span>
                     </div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px;">
+                        <button type="button" data-toggle-manual style="background:none;border:none;color:#a970ff;cursor:pointer;font-size:0.85rem;padding:0;">…or paste a channel ID</button>
+                        <span data-manual-wrap hidden style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                            <input type="text" data-manual-channel placeholder="Mattermost channel ID" style="padding:7px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color); min-width:220px;">
+                            <button type="button" class="btn-success" data-add-manual style="padding:6px 12px;">Assign</button>
+                        </span>
+                    </div>
                 </div>
                 <% }); %>
             </div>
@@ -190,8 +197,12 @@
                     try {
                         var res = await api('/api/admin/mattermost/channels', 'POST', { serverId: id });
                         var chans = (res && res.channels) || [];
+                        var warns = (res && res.warnings) || [];
                         chSel.innerHTML = '';
-                        if (!chans.length) { setStatus(row, 'No channels found — is the bot a member of the team?', true); return; }
+                        if (!chans.length) {
+                            setStatus(row, (warns && warns.length ? warns.join(' ') : 'No channels found — use "paste a channel ID" below.'), true);
+                            return;
+                        }
                         var groups = {};
                         chans.forEach(function (ch) { (groups[ch.team_name] = groups[ch.team_name] || []).push(ch); });
                         Object.keys(groups).forEach(function (team) {
@@ -206,9 +217,41 @@
                             chSel.appendChild(og);
                         });
                         chSel.disabled = false;
-                        setStatus(row, 'Loaded — pick a channel, then Assign.', false);
+                        var loadedMsg = 'Loaded — pick a channel, then Assign.';
+                        if (warns && warns.length) loadedMsg = 'Loaded (' + warns.join(' ') + ')';
+                        setStatus(row, loadedMsg, warns && warns.length ? true : false);
                     } catch (err) { setStatus(row, cleanErr(err), true); }
                     finally { loadBtn.disabled = false; }
+                    return;
+                }
+
+                var toggleManual = e.target.closest('[data-toggle-manual]');
+                if (toggleManual) {
+                    e.preventDefault();
+                    var rowWrap = rowFor(toggleManual);
+                    var wrap = rowWrap.querySelector('[data-manual-wrap]');
+                    if (wrap) wrap.hidden = !wrap.hidden;
+                    return;
+                }
+
+                var addManual = e.target.closest('[data-add-manual]');
+                if (addManual) {
+                    e.preventDefault();
+                    var row = rowFor(addManual);
+                    var srvSel = row.querySelector('[data-picker-server]');
+                    var serverOpt = srvSel.options[srvSel.selectedIndex];
+                    var manualId = String(row.querySelector('[data-manual-channel]').value || '').trim();
+                    if (!serverOpt || !serverOpt.getAttribute('data-url')) { setStatus(row, 'Pick a server first', true); return; }
+                    if (!manualId) { setStatus(row, 'Enter the channel ID first', true); return; }
+                    var serverUrlM = serverOpt.getAttribute('data-url');
+                    var picksM = rowPicks(row);
+                    if (row.getAttribute('data-multiple') !== '1') {
+                        picksM = [{ server_url: serverUrlM, channel_id: manualId }];
+                    } else {
+                        if (picksM.some(function (p) { return p.channel_id === manualId; })) { setStatus(row, 'That channel is already assigned', true); return; }
+                        picksM.push({ server_url: serverUrlM, channel_id: manualId });
+                    }
+                    await savePicks(row, picksM);
                     return;
                 }
 

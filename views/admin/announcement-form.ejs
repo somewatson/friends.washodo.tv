@@ -90,6 +90,13 @@
                             <button type="button" class="btn-success" data-add-ann-mm style="padding:8px 14px;">Add channel</button>
                             <span data-ann-picker-status style="font-size:0.85rem; font-weight:600;"></span>
                         </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                            <button type="button" data-toggle-ann-manual style="background:none;border:none;color:#a970ff;cursor:pointer;font-size:0.85rem;padding:0;">…or paste a channel ID</button>
+                            <span data-ann-manual-wrap hidden style="display:flex; gap:8px; align-items:center;">
+                                <input type="text" data-ann-manual placeholder="Mattermost channel ID" style="padding:7px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color); min-width:220px;">
+                                <button type="button" class="btn-success" data-add-ann-manual style="padding:6px 12px;">Add</button>
+                            </span>
+                        </div>
                     </div>
 
                     <div class="modal-footer">
@@ -148,8 +155,9 @@
                 try {
                     var res = await api('/api/admin/mattermost/channels', 'POST', { serverId: id });
                     var chans = (res && res.channels) || [];
+                    var warns = (res && res.warnings) || [];
                     chSel.innerHTML = '';
-                    if (!chans.length) { st('No channels found — is the bot a member?', true); return; }
+                    if (!chans.length) { st(warns && warns.length ? warns.join(' ') : 'No channels found — use "paste a channel ID".', true); return; }
                     var groups = {};
                     chans.forEach(function (ch) { (groups[ch.team_name] = groups[ch.team_name] || []).push(ch); });
                     Object.keys(groups).forEach(function (team) {
@@ -164,9 +172,38 @@
                         chSel.appendChild(og);
                     });
                     chSel.disabled = false;
-                    st('Loaded — pick a channel, then Add.', false);
+                    st(warns && warns.length ? 'Loaded (' + warns.join(' ') + ')' : 'Loaded — pick a channel, then Add.', warns && warns.length ? true : false);
                 } catch (err) { st(cleanErr(err), true); }
                 finally { load.disabled = false; }
+                return;
+            }
+            var tglAnn = e.target.closest('[data-toggle-ann-manual]');
+            if (tglAnn) {
+                e.preventDefault();
+                var annWrap = document.querySelector('[data-ann-manual-wrap]');
+                if (annWrap) annWrap.hidden = !annWrap.hidden;
+                return;
+            }
+            var addManual = e.target.closest('[data-add-ann-manual]');
+            if (addManual) {
+                e.preventDefault();
+                var srvSelM = document.querySelector('[data-ann-server]');
+                var srvOptM = srvSelM.options[srvSelM.selectedIndex];
+                var manualId = String(document.querySelector('[data-ann-manual]').value || '').trim();
+                var statusM = document.querySelector('[data-ann-picker-status]');
+                function stM(t, isErr) { if (statusM) { statusM.textContent = t; statusM.style.color = isErr ? '#ba1a1a' : '#1e7e34'; } }
+                if (!srvOptM || !srvOptM.getAttribute('data-url')) { stM('Pick a server first', true); return; }
+                if (!manualId) { stM('Enter the channel ID first', true); return; }
+                var listM = picks();
+                if (listM.some(function (x) { return x.channel_id === manualId; })) { stM('That channel is already added', true); return; }
+                var cfgM = configs.find(function (c) { return Number(c.id) === Number(srvSelM.value); });
+                listM.push({
+                    server_url: srvOptM.getAttribute('data-url'),
+                    channel_id: manualId,
+                    server_label: cfgM ? (cfgM.label || cfgM.server_url) : srvOptM.getAttribute('data-url'),
+                });
+                setPicks(listM);
+                stM('Added — remember to Save the announcement.', false);
                 return;
             }
             var add = e.target.closest('[data-add-ann-mm]');

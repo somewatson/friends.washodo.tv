@@ -16,6 +16,7 @@ import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { createUmamiRouter } from './umami.routes';
 import { loadChatConfig, resetChatConfigCache, GIF_TYPES, GifType } from '../utils/smalltalk';
+import { loadWelcome247Config, resetWelcome247Cache, WELCOME_MAX_CHARS, DEFAULT_WELCOME_247_MESSAGE } from '../utils/twitchWelcome';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service';
@@ -637,6 +638,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Chat-rule settings + behaviour documentation for the bot (Discord & Mattermost).
     router.get('/warden/bot', requireAuth(async (req, res) => {
         const settings = await loadChatConfig(stateRepo);
+        const welcomeSettings = await loadWelcome247Config(stateRepo).catch(() => ({ enabled: true, message: DEFAULT_WELCOME_247_MESSAGE }));
         const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
         const runner = await (mainApp?.twitchChatClient?.getStatus?.().catch(() => ({})) || Promise.resolve({}));
         let modded: any[] = [];
@@ -650,6 +652,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                     const override = Number(s.mod_override);
                     return {
                         username: String(s.username).toLowerCase(),
+                        is247: String(s.category || '').toLowerCase() === '247',
                         modStatus: override === 1 ? true : override === 2 ? false : Number(s.mod_status) === 1,
                         modCheckedAt: s.mod_checked_at || null,
                         modOverride: override || 0,
@@ -690,6 +693,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
+            welcomeSettings,
             volume: await loadLiveAlertsTuning(stateRepo),
             mattermostConfigs,
             crewRows,
@@ -1107,6 +1111,25 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save chat settings', details: error.message });
+        }
+    });
+
+    // Save the 24/7 first-timer welcome settings from /warden/bot. A separate
+    // endpoint on purpose: the smalltalk form above posts only its own fields,
+    // and a shared handler with absent keys would clobber this feature's.
+    router.post('/api/admin/bot/welcome-settings', async (req, res) => {
+        try {
+            const { welcomeEnabled, welcomeMessage } = req.body || {};
+            const tpl = String(welcomeMessage || '').trim();
+            if (tpl.length > WELCOME_MAX_CHARS) {
+                return res.status(400).json({ error: `Welcome message is limited to ${WELCOME_MAX_CHARS} characters` });
+            }
+            await stateRepo.setBotSetting('welcome247_enabled', welcomeEnabled ? '1' : '0');
+            await stateRepo.setBotSetting('welcome247_message', tpl || DEFAULT_WELCOME_247_MESSAGE);
+            resetWelcome247Cache();
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save welcome settings', details: error.message });
         }
     });
 
@@ -2136,51 +2159,97 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (!botToken) return res.status(400).json({ error: 'A bot token is required to list channels.' });
 
             const headers = { 'Authorization': `Bearer ${botToken}`, 'Content-Type': 'application/json' };
+            const onRetry = (label: string) => (err: any, attempt: number) => Logger.info('MM Channels', `${label} retry ${attempt}: ${err.message}`);
 
-            const teams = await withRetry(
-                () => axios.get(`${serverUrl}/api/v4/teams`, { headers, timeout: 10000 }),
+            // 1) Identity — classifies the token before anything else (401 ⇒
+            // stale/rotated token). Bots authorize via /users/me per the docs.
+            const me = await withRetry(
+                () => axios.get(`${serverUrl}/api/v4/users/me`, { headers, timeout: 10000 }),
                 2,
                 1000,
-                (err: any, attempt: number) => Logger.info('MM Channels', `Teams retry ${attempt}: ${err.message}`),
-            ).then((r) => (r.data as any[]) || []).catch((err: any) => { throw mmChannelsError('Could not load teams', err); });
+                onRetry('Me'),
+            ).then((r) => r.data || null).catch((err: any) => { throw mmChannelsError('Token rejected', err); });
 
+            const warnings: string[] = [];
+
+            // 2) Teams — the bot-scoped endpoint (/users/me/teams) is the one
+            // bots are allowed to call; GET /teams needs list_all_teams
+            // (sysadmin) on most versions. Fall back to /teams in case the
+            // token IS an admin.
+            let teams: any[] = [];
+            try {
+                teams = await withRetry(
+                    () => axios.get(`${serverUrl}/api/v4/users/me/teams`, { headers, timeout: 10000 }),
+                    2,
+                    1000,
+                    onRetry('Teams'),
+                ).then((r) => (r.data as any[]) || []).catch(() => null) || [];
+                if (!teams.length) {
+                    // 403/[] from the scoped call — an admin token may still
+                    // list everything via /teams.
+                    try {
+                        const adminTeams = await withRetry(
+                            () => axios.get(`${serverUrl}/api/v4/teams`, { headers, timeout: 10000 }),
+                            2,
+                            1000,
+                            onRetry('Teams'),
+                        ).then((r) => (r.data as any[]) || []).catch(() => null) || [];
+                        if (adminTeams.length) teams = adminTeams;
+                    } catch { /* keep scoped (empty) result */ }
+                }
+            } catch (err: any) {
+                throw mmChannelsError('Could not load teams', err);
+            }
+            if (!teams.length) {
+                warnings.push('This token is not a member of any team — invite the bot to the team (Team → Manage Members).');
+            }
+
+            // 3) Channels per team. A failing team is skipped with a warning —
+            // one restricted team never hides the others.
             const channels: any[] = [];
             for (const team of teams || []) {
                 const tid = String(team?.id || '');
                 const teamName = String(team?.display_name || team?.name || '') || 'Unknown team';
                 if (!tid) continue;
                 let page = 0;
-                for (;;) {
-                    const rows = await withRetry(
-                        () => axios.get(`${serverUrl}/api/v4/teams/${tid}/channels`, {
-                            headers,
-                            params: { page, per_page: 200 },
-                            timeout: 10000,
-                        }),
-                        2,
-                        1000,
-                        (err: any, attempt: number) => Logger.info('MM Channels', `Channels retry ${attempt}: ${err.message}`),
-                    ).then((r) => (r.data as any[]) || []).catch((err: any) => {
-                        throw mmChannelsError(`Could not load channels for ${teamName}`, err);
-                    });
-                    if (!rows.length) break;
-                    for (const ch of rows || []) {
-                        const type = String(ch?.type || 'O');
-                        if (type === 'D' || type === 'G') continue; // no DMs / group messages
-                        channels.push({
-                            id: String(ch?.id || ''),
-                            name: String(ch?.name || ''),
-                            display_name: String(ch?.display_name || ch?.name || ''),
-                            type,
-                            team_id: tid,
-                            team_name: teamName,
-                        });
+                try {
+                    for (;;) {
+                        const rows = await withRetry(
+                            () => axios.get(`${serverUrl}/api/v4/teams/${tid}/channels`, {
+                                headers,
+                                params: { page, per_page: 200 },
+                                timeout: 10000,
+                            }),
+                            2,
+                            1000,
+                            onRetry('Channels'),
+                        ).then((r) => (r.data as any[]) || []);
+                        if (!rows.length) break;
+                        for (const ch of rows || []) {
+                            const type = String(ch?.type || 'O');
+                            if (type === 'D' || type === 'G') continue; // no DMs / group messages
+                            channels.push({
+                                id: String(ch?.id || ''),
+                                name: String(ch?.name || ''),
+                                display_name: String(ch?.display_name || ch?.name || ''),
+                                type,
+                                team_id: tid,
+                                team_name: teamName,
+                            });
+                        }
+                        if ((rows || []).length < 200) break;
+                        page += 1;
                     }
-                    if ((rows || []).length < 200) break;
-                    page += 1;
+                } catch (err: any) {
+                    warnings.push(`Could not list channels for ${teamName} (token lacks read access) — paste a channel ID instead.`);
+                    Logger.warn('MM Channels', `Channel listing failed for ${teamName} | Context: ${(err as Error)?.message || err}`);
                 }
             }
-            res.json({ ok: true, serverUrl, channels });
+            if (teams.length && !channels.length && !warnings.length) {
+                warnings.push('This team has no channels the bot can see — add the bot to the channel if it is private.');
+            }
+
+            res.json({ ok: true, serverUrl, me: me?.username || me?.display_name || null, teamsFound: (teams || []).length, channels, warnings });
         } catch (error: any) {
             const status = Number(error?.status) >= 400 ? Number(error.status) : 502;
             res.status(status).json({ error: error?.message || 'Failed to list channels' });
