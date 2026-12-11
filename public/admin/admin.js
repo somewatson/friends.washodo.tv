@@ -4,12 +4,17 @@
 const BASE_URL = window.location.origin;
 
 function notify(message, type = 'success') {
+    if (type === 'error') console.error('[admin]', message);
+    const text = typeof message === 'string' ? message
+        : (message && typeof message === 'object' ? JSON.stringify(message) : String(message || ''));
     const toast = document.getElementById('notification-toast');
     if (!toast) return;
-    toast.textContent = message;
+    toast.textContent = text;
     toast.className = type === 'success' ? 'toast-success' : 'toast-error';
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 4000);
+    clearTimeout(toast._hideTimer);
+    // Errors stay up longer so the reason is actually readable.
+    toast._hideTimer = setTimeout(() => toast.classList.remove('show'), type === 'error' ? 8500 : 4000);
 }
 
 async function api(path, method = 'GET', body = null) {
@@ -19,7 +24,21 @@ async function api(path, method = 'GET', body = null) {
         const options = { method, headers: { 'Content-Type': 'application/json' }, signal: controller.signal };
         if (body !== null && body !== undefined) options.body = JSON.stringify(body);
         const res = await fetch(BASE_URL + path, options);
-        if (!res.ok) throw new Error((await res.text()) || (method + ' failed'));
+        if (!res.ok) {
+            let message = '';
+            try {
+                const data = await res.json();
+                if (data && typeof data.error === 'string' && data.error) message = data.error;
+            } catch { /* body is not JSON */ }
+            if (!message) {
+                try { message = (await res.text()).trim().slice(0, 200); } catch { message = ''; }
+            }
+            if (res.status === 401) message = message || 'Not authorized.';
+            else if (res.status === 403) message = message || 'Request rejected (403).';
+            else if (res.status === 429) message = 'Rate limited — try again in a moment.';
+            else if (res.status >= 500) message = 'Server error — check the logs.';
+            throw new Error((message || ('HTTP ' + res.status)) + ' (' + method + ' ' + path + ')');
+        }
         return res.json();
     } finally {
         clearTimeout(timer);

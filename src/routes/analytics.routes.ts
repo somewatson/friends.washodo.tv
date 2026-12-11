@@ -18,6 +18,17 @@ export function createAnalyticsRouter(deps: {
     const router = Router();
     const { stateRepo, mainApp } = deps;
 
+    // Admin analytics endpoints are not part of the warden router, so they have
+    // no inherited /api/admin cookie guard — add it here explicitly (returns
+    // JSON 401 the admin panel can surface). /api/analytics/* stays public.
+    router.use('/api/admin/analytics', (req: any, res: any, next: () => void) => {
+        if (!req.cookies?.warden_auth) {
+            Logger.warn('Warden Auth', `Rejected ${req.method} ${req.path} (missing warden_auth cookie).`);
+            return res.status(401).json({ error: 'Unauthorized: Please login via /admin-login' });
+        }
+        next();
+    });
+
     let refreshInFlight = false;
 
     /** Cached aggregate reach numbers. Fast: reads SQLite only. */

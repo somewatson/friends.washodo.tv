@@ -1043,6 +1043,21 @@ a.btn-icon {
     transform: translateX(200%);
     transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
     z-index: 3000;
+    max-width: min(520px, calc(100vw - 60px));
+    overflow-wrap: anywhere;
+}
+
+#notification-toast.show {
+    transform: translateX(0);
+}
+
+#notification-toast.toast-success {
+    background: #16a34a;
+}
+
+#notification-toast.toast-error {
+    background: #d92d20;
+    box-shadow: 0 10px 24px rgb(217 45 32 / 40%);
 }
 
 .empty-state {
