@@ -139,6 +139,17 @@ function logInteraction(channel: string, tags: any, kind: 'command' | 'mention' 
         .catch(() => { /* analytics is best-effort; never blocks chat */ });
 }
 
+/**
+ * Tag the captured chat row (by Twitch msg_id) with the reply the bot just
+ * sent, so the /chat feed (and the admin history) can show the reply inline
+ * under the chatter's message. Fire-and-forget.
+ */
+function tagChatReply(msgId: string, reply: string | null): void {
+    if (!msgId) return;
+    stateRepo.tagChatMessageReply(msgId, reply)
+        .catch((error: any) => Logger.debug('ChatRunner', `Reply tag failed | Context: ${error?.message}`));
+}
+
 async function onMessage(channel: string, tags: any, message: string, self: boolean): Promise<void> {
     if (self) return;
     lastMessageAt = Date.now();
@@ -204,7 +215,9 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                         // Twitch chat has no Markdown — drop the **/` markers
                         // the shared responder emits for Discord/Mattermost.
                         const trimmed = reply.length > 500 ? `${reply.slice(0, 497)}…` : reply;
-                        await client.say(room, twitchPlainText(trimmed));
+                        const said = twitchPlainText(trimmed);
+                        await client.say(room, said);
+                        tagChatReply(msgId, said);
                     }
                 } catch (error: any) {
                     Logger.debug('ChatRunner', `Command handling failed in #${room} | Context: ${error?.message}`);
@@ -217,7 +230,7 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
         const pure = smalltalkReply(text, cfg.pleasantries);
         const reply = smalltalk.maybeReply(text, room);
         if (reply) {
-            try { await client.say(room, reply); }
+            try { await client.say(room, reply); tagChatReply(msgId, reply); }
             catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
         }
         // Log only interactions that actually addressed the bot — bare chat

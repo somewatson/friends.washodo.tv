@@ -139,6 +139,14 @@
             body.textContent = String(m.message || '');
             row.appendChild(head);
             row.appendChild(body);
+            // The bot's reply (when washodobot answered this message) shown
+            // inline right under it.
+            if (m.bot_reply) {
+                const rep = document.createElement('div');
+                rep.className = 'chat-row-reply';
+                rep.textContent = '🤖 ' + String(m.bot_reply);
+                row.appendChild(rep);
+            }
             return row;
         },
         render(forceFollow, preserveOlder) {

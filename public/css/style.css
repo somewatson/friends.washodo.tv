@@ -2364,6 +2364,20 @@ a.feed-actor-clear:hover {
     overflow-wrap: anywhere;
 }
 
+/* washodobot's inline reply under the chatter's message (tagged in chat_messages). */
+.chat-row-reply {
+    margin-top: 4px;
+    padding: 4px 10px;
+    border-left: 3px solid #a970ff;
+    border-radius: 4px;
+    background: rgb(169 112 255 / 8%);
+    color: var(--color-on-surface-variant, #444748);
+    font-size: 0.82rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .chat-embeds {
     margin: 18px 0 0;
     padding: 10px 12px 14px;

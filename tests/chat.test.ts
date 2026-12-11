@@ -9,6 +9,47 @@ import axios from 'axios';
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
+describe('chat_messages bot_reply tagging', () => {
+    const files: string[] = [];
+    const freshRepo = async () => {
+        const p = path.join(os.tmpdir(), `chat-reply-test-${Date.now()}-${files.length}.db`);
+        files.push(p);
+        process.env.DATABASE_PATH = p;
+        const repo = new StreamerStateRepository();
+        await repo.init();
+        return repo;
+    };
+    afterAll(() => {
+        process.env.DATABASE_PATH = './data/streamers.db';
+        for (const f of files) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
+    });
+
+    it('tags the reply on the captured row and surfaces it in getChatMessages', async () => {
+        const repo = await freshRepo();
+        await repo.insertChatMessage({
+            msg_id: 'm1',
+            channel: 'alice',
+            username: 'bob',
+            display_name: 'Bob',
+            message: '!help',
+        });
+        await repo.tagChatMessageReply('m1', 'Here help.');
+        const rows = await repo.getChatMessages({ channel: 'alice', limit: 10 });
+        expect(rows).toHaveLength(1);
+        expect(rows[0].bot_reply).toBe('Here help.');
+
+        // A tag for an uncaptured msg_id is a silent no-op, not a failure.
+        await expect(repo.tagChatMessageReply('nope', 'x')).resolves.toBeUndefined();
+    });
+
+    it('leaves bot_reply null for messages the bot ignored', async () => {
+        const repo = await freshRepo();
+        await repo.insertChatMessage({ msg_id: 'm2', channel: 'bob', username: 'erin', message: 'hello everyone' });
+        const rows = await repo.getChatMessages({ channel: 'bob', limit: 10 });
+        expect(rows[0].bot_reply).toBeNull();
+    });
+});
+
 describe('chat.service — pure composition', () => {
     const groups = [
         { session_id: 's1', host: 'alice', participants: ['alice', 'bob', 'carol'] },

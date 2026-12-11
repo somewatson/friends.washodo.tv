@@ -160,6 +160,7 @@ export class StreamerStateRepository {
                 source_room_id TEXT,
                 source_id TEXT,
                 tmi_sent_ts INTEGER,
+                bot_reply TEXT,
                 created_at TEXT
             )
         `);
@@ -466,6 +467,13 @@ export class StreamerStateRepository {
         if (!annColumnNames.includes('is_schedule')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding is_schedule column to announcements...');
             this.db.exec('ALTER TABLE announcements ADD COLUMN is_schedule INTEGER DEFAULT 0');
+        }
+
+        // Chat capture: bot's reply text, tagged when the runner answers a message.
+        const chatColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as any[];
+        if (!chatColumns.map((c: any) => c.name).includes('bot_reply')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding bot_reply column to chat_messages...');
+            try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN bot_reply TEXT'); } catch { /* concurrent migration */ }
         }
 
         // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.
@@ -951,7 +959,7 @@ export class StreamerStateRepository {
         const limit = Math.min(Math.max(1, Number(opts.limit) || 50), 200);
 
         const placeholders = channels.map(() => '?').join(',');
-        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
+        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, bot_reply, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
         const params: any[] = [...channels];
         if (opts.beforeRowId) { sql += ' AND rowid < ?'; params.push(Number(opts.beforeRowId)); }
         if (opts.afterRowId) { sql += ' AND rowid > ?'; params.push(Number(opts.afterRowId)); }
@@ -972,6 +980,12 @@ export class StreamerStateRepository {
         const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
         const res = this.db.prepare('DELETE FROM chat_messages WHERE created_at < ?').run(cutoff);
         return Number(res.changes || 0);
+    }
+
+    /** Attach the bot's reply to the captured row under that chatter's message. */
+    async tagChatMessageReply(msgId: string, reply: string | null): Promise<void> {
+        if (!this.db) return;
+        this.db.prepare('UPDATE chat_messages SET bot_reply = ? WHERE msg_id = ?').run(reply || null, msgId);
     }
 
     /** Record a bot-directed Twitch interaction (command / mention / chat-back). */
