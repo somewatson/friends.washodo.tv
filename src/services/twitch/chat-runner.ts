@@ -233,11 +233,14 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
             try { await client.say(room, reply); tagChatReply(msgId, reply); }
             catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
         }
-        // Log only interactions that actually addressed the bot — bare chat
-        // (and pleasantries aimed at the room) stays in the raw capture only.
-        if (mentioned) {
-            const kind = reply ? 'chatback' : (pure ? 'cooldown_skipped' : 'mention');
-            logInteraction(room, tags, kind, message, reply);
+        // Interaction logging: every chat-back the bot SENDS counts (it talked
+        // to someone), even without being @-mentioned; bot-addressed messages
+        // that get no reply in return are tagged mention / cooldown_skipped.
+        if (reply) {
+            logInteraction(room, tags, 'chatback', message, reply);
+        } else if (mentioned) {
+            const kind = pure ? 'cooldown_skipped' : 'mention';
+            logInteraction(room, tags, kind, message, null);
         }
     } catch (error: any) {
         Logger.debug('ChatRunner', `Chat-back evaluation failed | Context: ${error?.message}`);
