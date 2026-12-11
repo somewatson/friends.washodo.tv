@@ -390,8 +390,16 @@ class WashodoWardApp {
                             url: `https://twitch.tv/${username}`,
                             category: entity.category || null,
                         });
-                        if (assembled.twitch) {
-                            await Promise.resolve(twitchChatClient.sendMessage(username, assembled.twitch)).catch(() => { /* non-critical */ });
+                        // Say hello in the streamer's chat ONCE when their
+                        // stream starts. Broadly-applied announcement text used
+                        // to ride along here and got re-sent every check cycle —
+                        // scheduled broadcasts now go out on their own cron jobs
+                        // (executeBroadcast), so the greeting stays plain.
+                        if (justWentLive) {
+                            await Promise.resolve(twitchChatClient.sendMessage(
+                                username,
+                                `🔴 ${String(streamData?.displayName || streamData?.user_login || username)} is live — come hang out!`,
+                            )).catch(() => { /* non-critical */ });
                         }
                     } else if (process.env.DEBUG === 'true') {
                         Logger.debug('LIVE_BATCH', `${username} pending in the live batch — deferring per-server ping.`);

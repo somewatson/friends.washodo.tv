@@ -616,9 +616,17 @@ export class ApiServer {
             try {
                 const service = new TwitchChatbotService(this.stateRepo);
                 const profile = await service.exchangeCode(code);
-                // Ask the chat-runner to reconnect with the new identity.
+                // Ask the chat-runner to reconnect with the new identity. The
+                // runner may be mid-reconnect itself — 10s timeout + one retry
+                // so a busy moment here can't flap the "timeout" warn.
                 try {
-                    await axios.post(`${process.env.TWITCH_CHAT_RUNNER_URL || 'http://localhost:3002'}/reload`, {}, { timeout: 5000 });
+                    const reload = async () => axios.post(`${process.env.TWITCH_CHAT_RUNNER_URL || 'http://localhost:3002'}/reload`, {}, { timeout: 10000 });
+                    try {
+                        await reload();
+                    } catch {
+                        await new Promise((r) => setTimeout(r, 1000));
+                        await reload();
+                    }
                 } catch (e) {
                     Logger.warn('Twitch OAuth', `Chat runner reload after connect failed | Context: ${(e as any)?.message}`);
                 }

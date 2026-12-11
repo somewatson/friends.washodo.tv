@@ -29,7 +29,9 @@ export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedu
 export const COMMANDS_BY_PLATFORM: Record<CommandPlatform, ReadonlySet<string>> = {
     discord: new Set(COMMAND_KEYWORDS),
     mattermost: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'setup')),
-    twitch: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'setup')),
+    // Twitch is a public room — keep the room-revealing commands (streamers /
+    // live / check / uptime) out so chat can't be used to jump channels.
+    twitch: new Set(['help', 'privacy', 'support', 'status', 'schedule', 'digest']),
 };
 
 export function isCommandAllowed(platform: CommandPlatform, keyword: string): boolean {

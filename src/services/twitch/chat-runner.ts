@@ -9,6 +9,7 @@ import { TwitchClient } from '../../clients/twitch.client';
 import { TwitchChatbotService } from '../twitch-chatbot.service';
 import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
 import { isCommandAllowed, respondToCommand } from '../command.responder';
+import { stripBotMention, twitchPlainText } from '../../utils/twitchChat';
 
 /**
  * Twitch Chat Runner — a decoupled process (mirrors the Discord bot-runner)
@@ -155,10 +156,17 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
     try {
         const cfg = await loadChatConfig(stateRepo);
         smalltalk.configure(cfg);
-        const text = String(message || '');
+        const rawText = String(message || '');
+        const login = identity?.login || '';
+        const userId = identity?.userId || null;
+        const mentioned = mentionsBot(rawText, login, userId);
+        // A leading "@washodobot …" is stripped so mentions trigger commands
+        // and chat-back exactly like bare text would.
+        const text = stripBotMention(rawText, login, userId);
         // Commands take priority: same shared responder as Discord/Mattermost,
-        // gated to the Twitch-appropriate set (no !setup). Reply in a channel
-        // only where the bot is modded, from the source room (never a mirror).
+        // gated to the Twitch-appropriate set (no !live/!streamers channel
+        // hopping, no !setup). Reply in a channel only where the bot is
+        // modded, from the source room (never a mirror).
         if (text.startsWith('!')) {
             const m = String(text).match(/^!([^\s!]+)\s*([\s\S]*)$/);
             const keyword = ((m && m[1]) || '').toLowerCase();
@@ -168,8 +176,10 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                 try {
                     const reply = await respondToCommand('twitch', keyword, args, { stateRepo, twitch: twitchApi });
                     if (reply && client && connected) {
-                        const replyMsg = reply.length > 500 ? `${reply.slice(0, 497)}…` : reply;
-                        await client.say(room, replyMsg);
+                        // Twitch chat has no Markdown — drop the **/` markers
+                        // the shared responder emits for Discord/Mattermost.
+                        const trimmed = reply.length > 500 ? `${reply.slice(0, 497)}…` : reply;
+                        await client.say(room, twitchPlainText(trimmed));
                     }
                 } catch (error: any) {
                     Logger.debug('ChatRunner', `Command handling failed in #${room} | Context: ${error?.message}`);
@@ -177,7 +187,6 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
             }
             return; // commands answered above; chat-back never fires for them
         }
-        const mentioned = mentionsBot(text, identity?.login || '', identity?.userId || null);
         if (cfg.scope === 'mentioned' && !mentioned) return;
         const reply = smalltalk.maybeReply(text, room);
         if (reply) {
@@ -398,7 +407,7 @@ async function refreshModState(): Promise<{ modded: string[]; awaiting: string[]
             });
             const moderated = new Set((res.data?.data || []).map((d: any) =>
                 String(d.broadcaster_login || d.user_login || '').toLowerCase().replace(/^#/, '').trim()).filter(Boolean));
-            Logger.info('ChatRunner', `Get Moderated Channels: @${tok.login} moderates ${moderated.size} channel(s).`,);
+            Logger.info('ChatRunner', `Get Moderated Channels: @${tok.login} moderates ${moderated.size} channel(s): [${[...moderated].join(', ')}]`);
             for (const [room, enabled] of Array.from(chatEnabled.entries())) {
                 if (!enabled || overrides.has(room)) continue;
                 const mod = moderated.has(room);

@@ -226,60 +226,21 @@
                     <table>
                         <thead><tr><th>Command</th><th>What it does</th><th>Platform</th></tr></thead>
                         <tbody>
+                            <% (typeof commandRows !== 'undefined' && commandRows.length ? commandRows : []).forEach(function (row) { %>
+                                <tr>
+                                    <td><code><%= row.command %></code></td>
+                                    <td><%= row.desc %></td>
+                                    <td>
+                                        <% if (!row.platforms.length) { %>—<% } else { %>
+                                            <span class="status-pill" style="--pill-color:#a970ff;"><%= row.platforms.join(' + ') %></span>
+                                        <% } %>
+                                    </td>
+                                </tr>
+                            <% }) %>
                             <tr>
-                                <td><code>!status</code></td>
-                                <td>Bot health and tracking summary.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!streamers</code></td>
-                                <td>Lists all tracked streamers and their status.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!live</code></td>
-                                <td>Who is live right now.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!check &lt;username&gt;</code></td>
-                                <td>Checks a specific streamer&rsquo;s status.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!uptime &lt;username&gt;</code></td>
-                                <td>How long a streamer has been live.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!schedule</code></td>
-                                <td>Shows the currently-active Broadcasts announcements (managed under <strong>Warden → Broadcasts</strong>).</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!digest</code></td>
-                                <td>Shows the most recent YouTube digest (read-only; it never consumes the pending queue).</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!setup</code></td>
-                                <td>Creates the 📯-ward-bot announcement channel.</td>
-                                <td><span class="status-pill" style="--pill-color:#38bdf8;">Discord only</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!support</code></td>
-                                <td>Shares the Washodo Ko-fi page (tip / membership).</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!privacy</code></td>
-                                <td>Privacy policy and terms.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
-                            </tr>
-                            <tr>
-                                <td><code>!help</code></td>
-                                <td>Shows this command list in chat.</td>
-                                <td><span class="status-pill" style="--pill-color:#a970ff;">Discord + Mattermost</span></td>
+                                <td colspan="3" style="font-size:0.85em; color:#6b7280; padding-top:8px;">
+                                    On <strong>Twitch chat</strong> the room-revealing commands (<code>!streamers</code>, <code>!live</code>, <code>!check</code>, <code>!uptime</code>) are deliberately removed so chat can&rsquo;t be used to jump channels — say <code>!help</code> there to see what&rsquo;s available.
+                                </td>
                             </tr>
                         </tbody>
                     </table>

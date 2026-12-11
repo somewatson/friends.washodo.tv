@@ -20,6 +20,7 @@ import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service
 import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
 import { loadLiveAlertsTuning, saveLiveAlertsTuning } from '../utils/liveAlerts';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
+import { isCommandAllowed } from '../services/command.responder';
 import { OAUTH_PROVIDER_LABELS, OAUTH_PROVIDERS } from '../services/oauth.service';
 import { getSupportEmail, getSupportDiscordUrl } from '../services/kofiSettings.service';
 
@@ -588,6 +589,30 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             modded = chatRows.filter((r: any) => r.modStatus);
             awaitingMod = chatRows.filter((r: any) => !r.modStatus);
         } catch { /* fall through with empty lists */ }
+        // Command table: derived from the shared responder's per-platform gating
+        // so the panel can never drift from what each platform actually answers.
+        const COMMAND_ROWS: Array<{ command: string; desc: string }> = [
+            { command: '!status', desc: 'Bot health and tracking summary.' },
+            { command: '!streamers', desc: 'Lists all tracked streamers and their status.' },
+            { command: '!live', desc: 'Who is live right now.' },
+            { command: '!check', desc: 'Checks a specific streamer&rsquo;s status.' },
+            { command: '!uptime', desc: 'How long a streamer has been live.' },
+            { command: '!schedule', desc: 'Shows the currently-active Broadcasts announcements.' },
+            { command: '!digest', desc: 'Shows the most recent YouTube digest (read-only).' },
+            { command: '!setup', desc: 'Creates the 📯-ward-bot announcement channel.' },
+            { command: '!support', desc: 'Shares the Washodo Ko-fi page (tip / membership).' },
+            { command: '!privacy', desc: 'Privacy policy and terms.' },
+            { command: '!help', desc: 'Shows this command list in chat.' },
+        ];
+        const commandRows = COMMAND_ROWS.map((row) => {
+            const keyword = String(row.command).replace(/^!/, '');
+            const platforms: string[] = [];
+            if (isCommandAllowed('discord', keyword)) platforms.push('Discord');
+            if (isCommandAllowed('mattermost', keyword)) platforms.push('Mattermost');
+            if (isCommandAllowed('twitch', keyword)) platforms.push('Twitch');
+            return { command: row.command, desc: row.desc, platforms };
+        });
+
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
@@ -596,6 +621,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             runner,
             modded,
             awaitingMod,
+            commandRows,
             baseUrl: process.env.BASE_URL || 'https://friends.washodo.tv',
             callbackUri: `${process.env.BASE_URL || 'https://friends.washodo.tv'}/api/twitch/callback`,
         });

@@ -12,10 +12,15 @@ describe('command responder — platform gating', () => {
         for (const k of textCommands) {
             expect(isCommandAllowed('discord', k)).toBe(true);
             expect(isCommandAllowed('mattermost', k)).toBe(true);
-            expect(isCommandAllowed('twitch', k)).toBe(true);
+        }
+        // Twitch deliberately drops the room-revealing commands so chat can't
+        // be used to jump channels.
+        for (const k of COMMAND_KEYWORDS) {
+            const allowedOnTwitch = !['setup', 'streamers', 'live', 'check', 'uptime'].includes(k);
+            expect(isCommandAllowed('twitch', k)).toBe(allowedOnTwitch);
         }
         expect(isCommandAllowed('twitch', 'PRIVACY')).toBe(true); // case-insensitive, strips !
-        expect(isCommandAllowed('twitch', '!live')).toBe(true);
+        expect(isCommandAllowed('twitch', '!live')).toBe(false);
         expect(isCommandAllowed('twitch', 'bogus')).toBe(false);
     });
 });
@@ -37,8 +42,8 @@ describe('command responder — replies', () => {
         expect(await respondToCommand('twitch', 'nope', [], { stateRepo: {}, twitch: {} })).toBeNull();
     });
 
-    it('!check without args returns the usage hint', async () => {
-        const reply = await respondToCommand('twitch', 'check', [], { stateRepo: {}, twitch: {} });
+    it('!check without args returns the usage hint (where allowed)', async () => {
+        const reply = await respondToCommand('discord', 'check', [], { stateRepo: {}, twitch: {} });
         expect(reply).toContain('Usage: `!check <username>`');
     });
 
