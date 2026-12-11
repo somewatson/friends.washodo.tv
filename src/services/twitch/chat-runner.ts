@@ -384,21 +384,33 @@ app.post('/mod-check', async (_req, res) => {
                 continue;
             }
             checked.push(room);
+            let mods: string[] = [];
+            let definitive = true;
             try {
-                const mods = await withTimeout((client as any).mods(room), 10000);
-                const mod = Array.isArray(mods) && mods.some((u: any) => String(u).toLowerCase() === me);
-                modStates.set(room, mod);
-                stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
-                (mod ? modded : awaitingMod).push(room);
+                mods = await withTimeout(Promise.resolve((client as any).mods(room)), 8000);
             } catch (error: any) {
-                Logger.debug('ChatRunner', `mods() failed for #${room} | Context: ${error?.message}`);
-                modStates.set(room, false);
-                awaitingMod.push(room);
+                definitive = false;
+                Logger.warn('ChatRunner', `mods() failed/timed out for #${room} | Context: ${error?.message}`);
             }
+            const mod = definitive && Array.isArray(mods) && mods.some((u: any) => String(u).toLowerCase() === me);
+            modStates.set(room, mod);
+            (mod ? modded : awaitingMod).push(room);
+            if (mod) {
+                Logger.info('ChatRunner', `#${room}: @${me} confirmed modded.`);
+                stateRepo.updateChatModStatus(room, true).catch(() => { /* non-critical */ });
+            } else if (definitive) {
+                if (mods.length > 0) {
+                    // The room HAS mods — the bot just isn't one of them. That
+                    // usually means the streamer /mod'd a different account.
+                    Logger.warn('ChatRunner', `#${room} has ${mods.length} moderator(s) [${mods.slice(0, 20).join(', ')}] but @${me} is not among them — the streamer should run '/mod ${me}'`);
+                }
+                stateRepo.updateChatModStatus(room, false).catch(() => { /* non-critical */ });
+            }
+            // timeout/error → no definitive answer → leave the stored value alone
             await sleep(500); // /mods is a chat command — gentle pacing
         }
-        Logger.info('ChatRunner', `Mod re-check: ${checked.length} queried → ${modded.length} modded, ${awaitingMod.length} awaiting.`);
-        res.json({ success: true, authenticated: Boolean(me), checked, modded, awaitingMod });
+        Logger.info('ChatRunner', `Mod re-check: login=${me || '(anonymous)'}, ${checked.length} queried → ${modded.length} modded, ${awaitingMod.length} awaiting.`);
+        res.json({ success: true, authenticated: Boolean(me), login: me || null, checked, modded, awaitingMod });
     } catch (error: any) {
         res.status(500).json({ error: error?.message || String(error) });
     }
