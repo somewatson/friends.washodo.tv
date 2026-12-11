@@ -1,3 +1,4 @@
+import { EmbedBuilder } from 'discord.js';
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
@@ -46,14 +47,19 @@ export class DiscordCommandHandler {
                         const chat = this.smalltalk.maybeReply(text, channelKey);
                         if (chat) {
                             // Attach the community hey-GIF to greeting replies
-                            // when toggled on in /warden/bot. Discord doesn't
-                            // render markdown images, so we send the bare .gif
-                            // URL and let Discord auto-embed it as the animated
-                            // image. Commands/pleasantries skip it.
-                            const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
-                                ? `${chat}\n${greetingGifUrl()}`
-                                : chat;
-                            await message.reply(reply);
+                            // when toggled on in /warden/bot. Discord has no
+                            // markdown-image support, so the GIF rides in the
+                            // embed's image field — it renders as the image,
+                            // with no visible URL/link text in the reply.
+                            // Commands and pleasantries skip it entirely.
+                            if (chatConfig.gifOnGreetings && isGreetingReply(chat)) {
+                                const gifEmbed = new EmbedBuilder()
+                                    .setColor(0xa970ff)
+                                    .setImage(greetingGifUrl());
+                                await message.reply({ content: chat, embeds: [gifEmbed] });
+                            } else {
+                                await message.reply(chat);
+                            }
                             await this.stateRepo.saveDiscordLog({
                                 username: message.author.tag,
                                 guild_name: message.guild?.name || 'DM',
@@ -126,11 +132,15 @@ export class DiscordCommandHandler {
                         this.smalltalk.configure(chatConfig);
                         const chat = this.smalltalk.maybeReply(text, message.guild?.id || 'DM');
                         if (chatConfig.enabled && chat) {
-                            // Bare .gif URL so Discord embeds it as the image.
-                            const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
-                                ? `${chat}\n${greetingGifUrl()}`
-                                : chat;
-                            await message.reply(reply);
+                            // Embed image (no markdown-image support on Discord).
+                            if (chatConfig.gifOnGreetings && isGreetingReply(chat)) {
+                                const gifEmbed = new EmbedBuilder()
+                                    .setColor(0xa970ff)
+                                    .setImage(greetingGifUrl());
+                                await message.reply({ content: chat, embeds: [gifEmbed] });
+                            } else {
+                                await message.reply(chat);
+                            }
                             return;
                         }
                     } catch { /* fall through to the hint */ }
