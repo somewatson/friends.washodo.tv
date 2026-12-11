@@ -1,6 +1,7 @@
 import express from 'express';
 import tmi from 'tmi.js';
 import dotenv from 'dotenv';
+import axios from 'axios';
 import { Logger } from '../logger.service';
 import { StreamerStateRepository } from '../../streamerStateRepository';
 import { GrantRepository } from '../../repositories/grantRepository';
@@ -17,9 +18,9 @@ import { isCommandAllowed, respondToCommand } from '../command.responder';
  *   - CHATS ONLY WHERE THE BOT IS MODDED: chat-back, /send and /broadcast all
  *     require the bot to be a moderator in that channel (per our standard, the
  *     crew asks streamers to /mod the bot outside the app — no in-chat ask);
- *   - tracks per-channel mod status from tmi USERSTATE on join (POST /mod-check
- *     force-rejoins rooms to re-learn it on demand) and persists it so the
- *     admin panel can show a "awaiting /mod" ping list;
+ *   - tracks per-channel mod status (manual overrides from the admin, plus a
+ *     Helix "Get Moderated Channels" check with the bot's token) and persists
+ *     it so the admin panel can show a "awaiting /mod" ping list;
  *   - exposes an internal HTTP API (/send, /broadcast, /reload, /mod-check, /status).
  *
  * Stays alive across main-app restarts. Anonymous until a chatbot is connected
@@ -359,57 +360,74 @@ app.post('/reload', async (_req, res) => {
  * "awaiting /mod" to "modded" without a reconnect or toggle dance.
  */
 /**
- * Re-qualify each joined channel by forcing a fresh USERSTATE: part + rejoin,
- * then read Twitch's per-account statement (trackUserState persists it). This
- * is the reliable signal — tmi's `client.mods()` route (/mods) gets replied to
- * with usage_mods in shared-chat rooms and never yields the list.
+ * Re-derive per-channel mod state from the two trustworthy sources and persist
+ * it: (1) manual admin overrides (mod_override 1/2 — always win), (2) Twitch's
+ * Helix API "Get Moderated Channels" called with the bot's own user token
+ * (needs the user:read:moderated_channels scope; until the bot is re-authorized
+ * it 401s and we fall back to overrides only).
  */
+async function refreshModState(): Promise<{ modded: string[]; awaiting: string[] }> {
+    const modded: string[] = [];
+    const awaiting: string[] = [];
+    const overrides = new Map<string, number>();
+    try {
+        for (const r of (await stateRepo.getChatModOverrides()) || []) {
+            const room = String(r.username || '').toLowerCase().replace(/^#/, '').trim();
+            if (room) overrides.set(room, Number(r.mod_override) || 0);
+        }
+    } catch { /* best-effort */ }
+
+    for (const [room, mode] of overrides) {
+        const mod = mode === 1;
+        modStates.set(room, mod);
+        (mod ? modded : awaiting).push(room);
+    }
+
+    try {
+        const tok = await chatbotService.getValidAccessToken();
+        if (!tok?.accessToken || !tok?.userId) {
+            Logger.warn('ChatRunner', 'Mod state: no chatbot identity connected — relying on manual overrides only.');
+        } else {
+            const res = await axios.get('https://api.twitch.tv/helix/moderation/channels', {
+                params: { user_id: tok.userId, first: 100 },
+                headers: {
+                    Authorization: `Bearer ${tok.accessToken}`,
+                    'Client-Id': process.env.TWITCH_CLIENT_ID || '',
+                },
+                timeout: 10000,
+            });
+            const moderated = new Set((res.data?.data || []).map((d: any) =>
+                String(d.broadcaster_login || d.user_login || '').toLowerCase().replace(/^#/, '').trim()).filter(Boolean));
+            Logger.info('ChatRunner', `Get Moderated Channels: @${tok.login} moderates ${moderated.size} channel(s).`,);
+            for (const [room, enabled] of Array.from(chatEnabled.entries())) {
+                if (!enabled || overrides.has(room)) continue;
+                const mod = moderated.has(room);
+                modStates.set(room, mod);
+                await stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
+                (mod ? modded : awaiting).push(room);
+            }
+        }
+    } catch (error: any) {
+        const status = error?.response?.status;
+        const msg = String(error?.response?.data?.message || error?.message || error);
+        if (status === 401 || /scope|authoriz|missing/i.test(msg)) {
+            Logger.warn('ChatRunner', `Mod API unavailable (${status || 'err'}): ${msg} — re-authorize the bot on /warden/bot for user:read:moderated_channels, or set per-channel overrides on /warden/streamers.`);
+        } else {
+            Logger.warn('ChatRunner', `Mod API failed | Context: ${msg}`);
+        }
+    }
+    return { modded, awaiting };
+}
+
 app.post('/mod-check', async (_req, res) => {
     try {
         if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected' });
         await refreshJoinedChannels(); // keep the chat_bot participation map current
         const me = identity?.login ? String(identity.login).toLowerCase() : '';
-        const checked: string[] = [];
-        const modded: string[] = [];
-        const awaitingMod: string[] = [];
-        for (const [room, enabled] of Array.from(chatEnabled.entries())) {
-            if (!enabled) continue;
-            // Without an identity there's no stable account to check — the
-            // anonymous nick is never a modded bot.
-            if (!me) {
-                modStates.set(room, false);
-                awaitingMod.push(room);
-                stateRepo.updateChatModStatus(room, false).catch(() => { /* non-critical */ });
-                continue;
-            }
-            checked.push(room);
-            try {
-                if (joinedChannels.has(room)) {
-                    try { await client.part(room); } catch { /* best-effort */ }
-                    joinedChannels.delete(room);
-                }
-                modStates.delete(room); // don't let a stale value impersonate a fresh answer
-                await client.join(room);
-                joinedChannels.add(room);
-            } catch (error: any) {
-                Logger.warn('ChatRunner', `Re-join failed for #${room} | Context: ${error?.message || error}`);
-                awaitingMod.push(room);
-                continue;
-            }
-            await sleep(700); // let the join USERSTATE land (trackUserState persists it)
-            if (!modStates.has(room)) {
-                Logger.warn('ChatRunner', `#${room}: no fresh USERSTATE after rejoin — leaving previous value.`);
-                awaitingMod.push(room);
-                continue;
-            }
-            const mod = modStates.get(room) === true;
-            await stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
-            (mod ? modded : awaitingMod).push(room);
-            Logger.info('ChatRunner', `#${room}: rejoin USERSTATE says @${me} mod=${mod}.`);
-            await sleep(300);
-        }
-        Logger.info('ChatRunner', `Mod re-check (rejoin): login=${me || '(anonymous)'}, ${checked.length} queried → ${modded.length} modded, ${awaitingMod.length} awaiting.`);
-        res.json({ success: true, authenticated: Boolean(me), login: me || null, checked, modded, awaitingMod });
+        const { modded, awaiting } = await refreshModState();
+        const checked = [...modded, ...awaiting];
+        Logger.info('ChatRunner', `Mod re-check: login=${me || '(anonymous)'}, ${checked.length} → ${modded.length} modded, ${awaiting.length} awaiting.`);
+        res.json({ success: true, authenticated: Boolean(me), login: me || null, checked, modded, awaitingMod: awaiting });
     } catch (error: any) {
         res.status(500).json({ error: error?.message || String(error) });
     }
@@ -445,6 +463,9 @@ async function bootstrap() {
         await stateRepo.init();
         await grantRepo.init();
         await connectClient();
+        // Populate per-channel mod state at boot (manual overrides + API, if
+        // the scope is present) so chat-back/broadcast gating works immediately.
+        refreshModState().catch(() => { /* non-critical */ });
 
         // Daily retention prune (30-day window).
         setInterval(() => {

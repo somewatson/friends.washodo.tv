@@ -27,7 +27,9 @@ export class TwitchChatbotService {
             client_id: this.clientId,
             redirect_uri: this.redirectUri,
             response_type: 'code',
-            scope: 'chat:read chat:edit',
+            // user:read:moderated_channels lets /mod-check ask the Helix API
+            // which channels the bot moderates (authoritative; no /mods/IRC).
+            scope: 'chat:read chat:edit user:read:moderated_channels',
             force_verify: 'true',
         });
         if (state) params.set('state', state);

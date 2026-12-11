@@ -105,7 +105,8 @@ export class StreamerStateRepository {
                 order_index INTEGER DEFAULT 0,
                 chat_bot INTEGER DEFAULT 1,
                 mod_status INTEGER DEFAULT 0,
-                mod_checked_at TEXT
+                mod_checked_at TEXT,
+                mod_override INTEGER DEFAULT 0
             )
         `);
 
@@ -389,6 +390,10 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding mod_checked_at column to tracked_entities...');
             this.db.exec('ALTER TABLE tracked_entities ADD COLUMN mod_checked_at TEXT');
         }
+        if (!trackedColumnNames.includes('mod_override')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding mod_override column to tracked_entities...');
+            this.db.exec('ALTER TABLE tracked_entities ADD COLUMN mod_override INTEGER DEFAULT 0');
+        }
 
         const mattermostColumns = this.db.prepare('PRAGMA table_info(mattermost_configs)').all() as any[];
         const mattermostColumnNames = mattermostColumns.map(col => col.name);
@@ -627,10 +632,30 @@ export class StreamerStateRepository {
     /** Persist the chat bot's detected mod status for one channel (from tmi USERSTATE). */
     async updateChatModStatus(username: string, mod: boolean) {
         if (!this.db) throw new Error('Database not initialized');
+        // Never clobber a manual override row (mod_override 1/2): the operator's
+        // word wins until they set it back to Auto (0).
         this.db.prepare(`
             UPDATE tracked_entities SET mod_status = ?, mod_checked_at = ?
-            WHERE username = ?
+            WHERE username = ? AND IFNULL(mod_override, 0) = 0
         `).run(mod ? 1 : 0, new Date().toISOString(), username.toLowerCase());
+    }
+
+    /** Manually force a channel's mod state (0 = auto, 1 = modded, 2 = not modded). */
+    async setStreamerModOverride(username: string, mode: number) {
+        if (!this.db) throw new Error('Database not initialized');
+        const clamped = mode === 1 ? 1 : mode === 2 ? 2 : 0;
+        this.db.prepare('UPDATE tracked_entities SET mod_override = ?, mod_checked_at = ? WHERE username = ?')
+            .run(clamped, new Date().toISOString(), username.toLowerCase());
+    }
+
+    /** Chat-bot channels with a manual mod override (username → 1 modded / 2 not-modded). */
+    async getChatModOverrides(): Promise<Array<{ username: string, mod_override: number }>> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(`
+            SELECT username, mod_override FROM tracked_entities
+            WHERE chat_bot = 1 AND IFNULL(mod_override, 0) != 0
+        `).all() as any[];
+        return (rows || []).map((r: any) => ({ username: String(r.username || '').toLowerCase(), mod_override: Number(r.mod_override) || 0 }));
     }
 
     /** Tracked, active Twitch channels where the bot is allowed to chat (chat_bot=1). */

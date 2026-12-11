@@ -112,10 +112,22 @@
                                         <td class="col-toggle text-center">
                                             <% if (s.platform !== 'youtube') { %>
                                                 <label class="switch">
-                                                    <input type="checkbox" <%= s.chat_bot ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/toggle-chatbot" data-params='<%- JSON.stringify({ username: s.username, enabled: '__CHECKED__' }) %>' data-redirect="/warden/streamers">
+                                                    <input type="checkbox" <%= s.chat_bot ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/toggle-chatbot" data-params='<%- JSON.stringify({ username: s.username, enabled: "__CHECKED__" }) %>' data-redirect="/warden/streamers">
                                                     <span class="slider"></span>
                                                 </label>
-                                                <% if (s.chat_bot) { %><div style="font-size:0.68em; color:<%= s.mod_status ? '#16a34a' : '#b60076' %>;"><%= s.mod_status ? 'modded ✓' : 'awaiting /mod' %></div><% } %>
+                                                <% if (s.chat_bot) {
+                                                    var override = Number(s.mod_override) || 0;
+                                                    var showing = override === 1 ? true : override === 2 ? false : (Number(s.mod_status) === 1);
+                                                %>
+                                                    <div style="font-size:0.68em; color:<%= showing ? '#16a34a' : '#b60076' %>;">
+                                                        <%= showing ? 'modded ✓' : 'awaiting /mod' %><%= override !== 0 ? ' (manual)' : '' %>
+                                                    </div>
+                                                    <select data-change-action="post" data-url="/api/admin/streamers/mod-override" data-params='<%- JSON.stringify({ username: s.username, override: "__VALUE__" }) %>' data-redirect="/warden/streamers" title="Manual mod state — Auto uses detection, or force it yourself" style="margin-top:4px; font-size:0.72em; padding:3px 6px; border:1px solid var(--border-color); border-radius:5px; background:var(--surface-subtle); color:var(--text-color); max-width:110px;">
+                                                        <option value="0" <%= override === 0 ? 'selected' : '' %>>Auto</option>
+                                                        <option value="1" <%= override === 1 ? 'selected' : '' %>>Modded</option>
+                                                        <option value="2" <%= override === 2 ? 'selected' : '' %>>Not mod</option>
+                                                    </select>
+                                                <% } %>
                                             <% } else { %>—<% } %>
                                         </td>
                                         <td class="text-center">

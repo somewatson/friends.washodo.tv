@@ -83,10 +83,18 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
     const el = e.target.closest('[data-change-action]');
     if (!el) return;
-    const params = resolveChecked(parseParams(el), el.checked);
+    const params = parseParams(el);
+    // Selects post their chosen value via a `__VALUE__` placeholder (checked
+    // doesn't exist on a <select>; e.g. the per-streamer mod-override control).
+    if (el.tagName === 'SELECT') {
+        for (const k of Object.keys(params)) {
+            if (params[k] === '__VALUE__') params[k] = el.value;
+        }
+    }
+    const resolved = resolveChecked(params, el.checked);
     const previous = el.checked;
     try {
-        const data = await api(el.getAttribute('data-url'), 'POST', params);
+        const data = await api(el.getAttribute('data-url'), 'POST', resolved);
         const flash = buildFlash(el, 'POST', data);
         rememberFlash(flash);
         notify(flash);

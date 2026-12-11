@@ -574,11 +574,16 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const streamers = await stateRepo.getStreamers();
             const chatRows = (streamers || [])
                 .filter((s: any) => s && String(s.platform || 'twitch') !== 'youtube' && Number(s.chat_bot) !== 0 && String(s.username || '').trim())
-                .map((s: any) => ({
-                    username: String(s.username).toLowerCase(),
-                    modStatus: Number(s.mod_status) === 1,
-                    modCheckedAt: s.mod_checked_at || null,
-                }));
+                .map((s: any) => {
+                    // Manual override wins over auto-detection (0 = auto).
+                    const override = Number(s.mod_override);
+                    return {
+                        username: String(s.username).toLowerCase(),
+                        modStatus: override === 1 ? true : override === 2 ? false : Number(s.mod_status) === 1,
+                        modCheckedAt: s.mod_checked_at || null,
+                        modOverride: override || 0,
+                    };
+                });
             modded = chatRows.filter((r: any) => r.modStatus);
             awaitingMod = chatRows.filter((r: any) => !r.modStatus);
         } catch { /* fall through with empty lists */ }
@@ -1102,6 +1107,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to update chat participation', details: error?.message });
+        }
+    });
+
+    // Manual mod override per streamer (0 auto / 1 modded / 2 not modded) —
+    // the crew's source of truth when auto-detection can't see the room yet.
+    router.post('/api/admin/streamers/mod-override', async (req, res) => {
+        try {
+            const { username, override } = req.body;
+            const mode = Number(override) === 1 ? 1 : Number(override) === 2 ? 2 : 0;
+            await stateRepo.setStreamerModOverride(String(username || ''), mode);
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to set mod override', details: error?.message });
         }
     });
 
