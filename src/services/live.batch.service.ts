@@ -1,5 +1,6 @@
 import { Logger } from './logger.service';
 import { LiveAlertsTuning } from '../utils/liveAlerts';
+import { buildCrewCheckContent, CrewCheckContent } from '../utils/crewCheck';
 
 export interface BatchGoLive {
     username: string;
@@ -16,7 +17,7 @@ export interface LiveBatchDeps {
     getTuning(): Promise<LiveAlertsTuning>;
     getSharedChatSessions(broadcasterIds: string[]): Promise<Array<{ session_id: string; participants?: Array<{ broadcaster_id?: string }> }>>;
     /** Post the collab-check question to the crew channel; false when unavailable. */
-    askCrew(text: string): Promise<boolean>;
+    askCrew(content: CrewCheckContent): Promise<boolean>;
     /** The batch is over — dispatch the roundup (or the solo ping). */
     onFlush(batch: BatchGoLive[], reason: FlushReason): Promise<void>;
 }
@@ -111,12 +112,12 @@ export class LiveBatchService {
 
     private async maybeAskCrew(tuning: LiveAlertsTuning): Promise<void> {
         if (this.askedAt > 0) return;
-        const names = this.queue.map((q) => q.displayName).join(', ');
-        const text = this.sharedChatDetected
-            ? `🎬 Looks like a shared-chat collab — I can see ${names} linked up. More joining? Reply @bot yes/no.`
-            : `🎬 ${this.queue.length} streamers just went live (${names}). More coming? Reply @bot yes/no.`;
+        const content = buildCrewCheckContent(
+            this.queue.map((q) => ({ displayName: q.displayName, thumbnailUrl: q.thumbnailUrl })),
+            { sharedChat: this.sharedChatDetected },
+        );
         this.askedAt = Date.now();
-        const ok = await this.deps.askCrew(text);
+        const ok = await this.deps.askCrew(content);
         if (!ok) Logger.info('LIVE_BATCH', 'Crew check skipped (no Mattermost crew channel available).');
     }
 
@@ -146,7 +147,7 @@ export class LiveBatchService {
             if (prev.size > 0 && members.size > prev.size) {
                 await this.extend(CREW_EXTEND_MIN);
                 const names = this.queue.filter((q) => q.broadcasterId && members.has(q.broadcasterId)).map((q) => q.displayName).join(', ');
-                await this.deps.askCrew(`➕ ${names} — a new member joined the shared chat, so I'm extending the window a little.`);
+                await this.deps.askCrew({ message: `➕ ${names} — a new member joined the shared chat, so I'm extending the window a little.` });
                 Logger.info('LIVE_BATCH', `Auto-extended: new shared-chat member joined (${names}).`);
             }
             this.sessionMembers.set(sid, members);

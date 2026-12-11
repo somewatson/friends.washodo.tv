@@ -10,7 +10,7 @@ const ev = (username: string, broadcasterId = `id-${username}`): BatchGoLive => 
 interface Harness {
     svc: LiveBatchService;
     flushes: Array<{ batch: BatchGoLive[]; reason: FlushReason }>;
-    asks: string[];
+    asks: any[];
     sessions: Array<{ session_id: string; participants: Array<{ broadcaster_id: string }> }>;
 }
 
@@ -20,7 +20,7 @@ function build(): Harness {
     harness.svc = new LiveBatchService({
         getTuning: async () => LIVE_ALERTS_DEFAULTS,
         getSharedChatSessions: jest.fn(async () => harness.sessions),
-        askCrew: jest.fn(async (t) => { asks.push(t); return true; }),
+        askCrew: jest.fn(async (t: any) => { asks.push(t); return true; }),
         onFlush: jest.fn(async (batch, reason) => { flushes.push({ batch: [...batch], reason }); }),
     });
     return harness;
@@ -94,8 +94,8 @@ describe('LiveBatchService', () => {
         }];
         await h.svc.enqueue(ev('alice'));
         await h.svc.enqueue(ev('bob'));
-        expect(h.asks.some((t) => t.includes('shared-chat collab'))).toBe(true);
-        expect(h.asks.some((t) => t.includes('alice'))).toBe(true);
+        expect(h.asks.some((t) => JSON.stringify(t).includes('shared-chat collab'))).toBe(true);
+        expect(h.asks.some((t) => JSON.stringify(t).includes('alice'))).toBe(true);
     });
 
     it('auto-extends when a new member joins the shared chat mid-window', async () => {
@@ -106,7 +106,7 @@ describe('LiveBatchService', () => {
         h.sessions = [{ session_id: 's1', participants: [{ broadcaster_id: 'id-alice' }, { broadcaster_id: 'id-bob' }] }];
         await h.svc.enqueue(ev('bob'));
 
-        expect(h.asks.some((t) => t.includes('joined the shared chat'))).toBe(true);
+        expect(h.asks.some((t) => JSON.stringify(t).includes('joined the shared chat'))).toBe(true);
         // Window was extended: no flush at 16 min (original end was 15), flush later.
         await jest.advanceTimersByTimeAsync(16 * MIN);
         expect(h.flushes).toHaveLength(0);

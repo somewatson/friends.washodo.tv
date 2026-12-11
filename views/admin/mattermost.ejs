@@ -92,7 +92,7 @@
                     var chans = (typeof actionChannels !== 'undefined' && actionChannels[a.key]) || [];
                     var acPicks = chans.map(function (p) { return { server_url: p.server_url, channel_id: p.channel_id }; });
                 %>
-                <div class="mm-action" data-action="<%= a.key %>" data-multiple="<%= a.multiple ? 1 : 0 %>" style="padding:14px 0; border-top:1px solid var(--border-color);">
+                <div class="mm-action" data-action-key="<%= a.key %>" data-multiple="<%= a.multiple ? 1 : 0 %>" style="padding:14px 0; border-top:1px solid var(--border-color);">
                     <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                         <div>
                             <div style="font-weight:600;"><%= a.icon %> <%= a.name %> <small style="font-weight:normal; color:#6b7280;"><%= a.multiple ? '(multiple channels)' : '(one channel)' %></small></div>
@@ -176,7 +176,7 @@
             }
 
             async function savePicks(row, picks) {
-                var action = row.getAttribute('data-action');
+                var action = row.getAttribute('data-action-key');
                 try {
                     await api('/api/admin/action-channels', 'POST', { action: action, picks: picks });
                     window.location.reload();

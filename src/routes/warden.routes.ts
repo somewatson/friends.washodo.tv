@@ -22,6 +22,7 @@ import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service';
 import { SETUP_OWNERS_SETTING_KEY } from '../utils/discordSetup';
 import { loadLiveAlertsTuning, saveLiveAlertsTuning } from '../utils/liveAlerts';
+import { buildCrewCheckContent } from '../utils/crewCheck';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 import { isCommandAllowed } from '../services/command.responder';
 import { OAUTH_PROVIDER_LABELS, OAUTH_PROVIDERS } from '../services/oauth.service';
@@ -761,10 +762,16 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             }
             const env = process.env.APP_ENV;
             const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
-            const text = `${prefix}🧪 [TEST] This is what the batch "more coming?" question looks like (sent from the Warden panel). Reply @wardbot yes/no to see the simulated response.`;
+            // Same rich crew-check card the real batch posts ('So far… more
+            // coming?' with the batch explanation), sample names clearly marked.
+            const content = buildCrewCheckContent(
+                [{ displayName: 'Aether' }, { displayName: 'Binho' }],
+                { test: true, sharedChat: false },
+            );
+            const message = `${prefix}${content.message}`;
             const ok = crewRows.length
-                ? await mainApp?.mattermostNotifier?.postToChannelByServer?.(String(crewRows[0]?.server_url || ''), channel, text)
-                : await mainApp?.mattermostNotifier?.postToChannel?.(channel, text);
+                ? await mainApp?.mattermostNotifier?.postToChannelByServer?.(String(crewRows[0]?.server_url || ''), channel, message, content.attachments)
+                : await mainApp?.mattermostNotifier?.postToChannel?.(channel, message, content.attachments);
             if (!ok) {
                 return res.status(502).json({ error: 'Failed to post the test question — check the "MattermostNotifier" logs.' });
             }

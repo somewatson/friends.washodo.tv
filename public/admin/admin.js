@@ -91,13 +91,15 @@ function buildFlash(el, method, data) {
 document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-action]');
     if (!el) return;
+    const actionUrl = el.getAttribute('data-url');
+    if (!actionUrl) { console.warn('[admin] action element is missing data-url', el); return; }
     e.preventDefault();
     if (el.getAttribute('data-confirm') && !window.confirm(el.getAttribute('data-confirm'))) return;
 
     const method = (el.getAttribute('data-action') === 'del' ? 'DELETE' : 'POST').toUpperCase();
     const params = resolveChecked(parseParams(el), true);
     try {
-        const data = await api(el.getAttribute('data-url'), method, params);
+        const data = await api(actionUrl, method, params);
         const flash = buildFlash(el, method, data);
         rememberFlash(flash);
         notify(flash);
@@ -111,6 +113,8 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
     const el = e.target.closest('[data-change-action]');
     if (!el) return;
+    const changeUrl = el.getAttribute('data-url');
+    if (!changeUrl) { console.warn('[admin] change element is missing data-url', el); return; }
     const params = parseParams(el);
     // Selects post their chosen value via a `__VALUE__` placeholder (checked
     // doesn't exist on a <select>; e.g. the per-streamer mod-override control).
@@ -122,7 +126,7 @@ document.addEventListener('change', async (e) => {
     const resolved = resolveChecked(params, el.checked);
     const previous = el.checked;
     try {
-        const data = await api(el.getAttribute('data-url'), 'POST', resolved);
+        const data = await api(changeUrl, 'POST', resolved);
         const flash = buildFlash(el, 'POST', data);
         rememberFlash(flash);
         notify(flash);
@@ -146,7 +150,9 @@ document.addEventListener('submit', async (e) => {
     });
 
     try {
-        await api(form.getAttribute('action'), 'POST', data);
+        const formAction = form.getAttribute('action');
+        if (!formAction) { console.warn('[admin] form is missing action', form); return; }
+        await api(formAction, 'POST', data);
         rememberFlash('Saved');
         notify('Saved');
         redirectTo(form.getAttribute('data-redirect'));

@@ -573,19 +573,19 @@ class WashodoWardApp {
             const liveBatch = new LiveBatchService({
                 getTuning: () => loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS),
                 getSharedChatSessions: (ids) => twitchClient.getSharedChatSessions(ids),
-                askCrew: async (text) => {
+                askCrew: async (content) => {
                     // Action-centric: the batch question posts to the 'crew'
                     // action row (one channel), with the legacy tuning value as a
                     // fallback — it is its own channel, never part of a fan-out.
                     const crewRows = await stateRepo.getActionChannels?.('crew').catch(() => []) || [];
                     if (crewRows.length) {
                         const row = crewRows[0];
-                        return mattermostNotifier.postToChannelByServer(String(row?.server_url || ''), String(row?.channel_id || ''), text).catch(() => false);
+                        return mattermostNotifier.postToChannelByServer(String(row?.server_url || ''), String(row?.channel_id || ''), content.message, content.attachments).catch(() => false);
                     }
                     const t = await loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS);
                     const channel = t.crewChannel || (await mattermostNotifier.getFirstActiveChannelId?.().catch(() => null) || '');
                     if (!channel) return false;
-                    return mattermostNotifier.postToChannel(channel, text).catch(() => false);
+                    return mattermostNotifier.postToChannel(channel, content.message, content.attachments).catch(() => false);
                 },
                 onFlush: async (batch, reason) => {
                     // Re-verify the per-streamer "notify" toggle at flush time: a

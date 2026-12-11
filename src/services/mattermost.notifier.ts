@@ -80,13 +80,12 @@ export class MattermostNotifier {
   }
 
   /** Post one message to one channel with its server's bot token. */
-  private async postRaw(server: ServerConfig, channelId: string, message: string): Promise<boolean> {
+  private async postRaw(server: ServerConfig, channelId: string, message: string, attachments?: any[]): Promise<boolean> {
     try {
+      const payload: any = { channel_id: channelId, message: String(message).slice(0, 4000) };
+      if (attachments && attachments.length) payload.props = { attachments };
       await withRetry(
-        () => axios.post(`${String(server.serverUrl).replace(/\/$/, '')}/api/v4/posts`, {
-          channel_id: channelId,
-          message: String(message).slice(0, 4000),
-        }, {
+        () => axios.post(`${String(server.serverUrl).replace(/\/$/, '')}/api/v4/posts`, payload, {
           headers: { 'Authorization': `Bearer ${server.botToken}` },
           timeout: 10000, // 10s timeout
         }),
@@ -255,7 +254,7 @@ export class MattermostNotifier {
    * Post one message to a specific channel (the collab check / crew notes).
    * Resolves the owning server by exact channel id, else the first active one.
    */
-  async postToChannel(channelId: string, message: string): Promise<boolean> {
+  async postToChannel(channelId: string, message: string, attachments?: any[]): Promise<boolean> {
     await this.initializeServers();
     const server = this.servers.find(s => s.channelId === channelId) || this.servers.find(s => s.isActive);
     if (!server) {
@@ -263,11 +262,10 @@ export class MattermostNotifier {
       return false;
     }
     try {
+      const payload: any = { channel_id: server.channelId, message: String(message).slice(0, 3800) };
+      if (attachments && attachments.length) payload.props = { attachments };
       await withRetry(
-        () => axios.post(`${server.serverUrl}/api/v4/posts`, {
-          channel_id: server.channelId,
-          message: String(message).slice(0, 3800),
-        }, {
+        () => axios.post(`${server.serverUrl}/api/v4/posts`, payload, {
           headers: { 'Authorization': `Bearer ${server.botToken}` },
           timeout: 10000,
         }),
@@ -295,7 +293,7 @@ export class MattermostNotifier {
    * Resolves the bot token by server url — the action-centric equivalent of
    * postToChannel, used by the 'crew' action row.
    */
-  async postToChannelByServer(serverUrl: string, channelId: string, message: string): Promise<boolean> {
+  async postToChannelByServer(serverUrl: string, channelId: string, message: string, attachments?: any[]): Promise<boolean> {
     await this.initializeServers();
     const srv = String(serverUrl || '').trim();
     const server = this.servers.find(s => String(s.serverUrl).trim() === srv && s.isActive)
@@ -304,7 +302,7 @@ export class MattermostNotifier {
       Logger.warn('MattermostNotifier', `postToChannelByServer: no bot config for server ${srv}.`);
       return false;
     }
-    return this.postRaw(server, String(channelId || ''), message);
+    return this.postRaw(server, String(channelId || ''), message, attachments);
   }
 
   /**
