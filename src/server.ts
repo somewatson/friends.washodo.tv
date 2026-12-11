@@ -11,6 +11,7 @@ import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import path from 'path';
 import { createAnalyticsRouter } from './routes/analytics.routes';
+import { createAssetRouter } from './routes/assets.routes';
 import { createWardenRouter } from './routes/warden.routes';
 import { createChatRouter } from './routes/chat.routes';
 import { fetchLinkMetadata } from './services/link-metadata.service';
@@ -432,6 +433,11 @@ export class ApiServer {
         if (interactiveApp) {
             this.app.use(interactiveApp);
         }
+
+        // Same-origin proxy for Google Fonts + Phosphor icons: the browser only
+        // ever fetches our origin, so LAN/dev boxes without public DNS stop
+        // logging ERR_NAME_NOT_RESOLVED (the server fetches + caches upstream).
+        this.app.use(createAssetRouter());
         
         // Inject dependencies for API access
         const ytRepo = (this.mainApp as any).ytRepo;
