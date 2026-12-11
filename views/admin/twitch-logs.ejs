@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-twitch-logs">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>Twitch Bot Interactions</h2>
+                <p>Who talked to <strong>washodobot</strong> — commands, mentions, and chat-back — and what it replied. Kept for 180 days.</p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
+                    <h3 style="margin:0;">Recent Interactions</h3>
+                    <form method="get" action="/warden/twitch-logs" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <input type="text" name="channel" placeholder="Channel (with or without #)" value="<%= channel || '' %>" style="max-width:190px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" autocomplete="off">
+                        <select name="kind" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                            <option value="">All kinds</option>
+                            <% ['command', 'mention', 'chatback', 'cooldown_skipped'].forEach(function (k) { %>
+                                <option value="<%= k %>" <%= kind === k ? 'selected' : '' %>><%= k %></option>
+                            <% }) %>
+                        </select>
+                        <button class="btn-primary" type="submit" style="padding:8px 12px;">Filter</button>
+                        <a class="btn-primary" href="/warden/twitch-logs" style="padding:8px 12px; text-decoration:none;">Reset</a>
+                    </form>
+                </div>
+
+                <% if (!logs.length) { %>
+                    <div class="empty-state"><div class="icon">🤖</div><h3>No interactions found</h3><p>When someone runs a command, mentions washodobot, or triggers chat-back, it shows up here. Chat capture (including every raw message) lives on the Twitch Chat page.</p></div>
+                <% } else { %>
+                    <div style="display:flex; flex-direction:column; gap:12px;">
+                        <% logs.forEach(function (l) { %>
+                            <%
+                                var kindColor = l.kind === 'command' ? '#a970ff'
+                                    : l.kind === 'chatback' ? '#16a34a'
+                                    : l.kind === 'cooldown_skipped' ? '#b45309'
+                                    : '#38bdf8';
+                            %>
+                            <div class="interaction-card" style="background: rgba(0,0,0,0.03); border-left: 4px solid <%- kindColor %>; border-radius: 4px; padding: 12px; border: 1px solid #e4e2dd;">
+                                <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; font-size:0.85em; flex-wrap:wrap; gap:4px;">
+                                    <div>
+                                        <strong style="color:#1b1c19; margin-right:8px;"><%= l.display_name || l.username || 'unknown' %></strong>
+                                        <span style="color:#6b7280;">#<%= l.channel %></span>
+                                    </div>
+                                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                        <span class="status-pill" style="--pill-color:<%- kindColor %>;"><%= l.kind %></span>
+                                        <span style="color:#9ca3af; font-family:monospace;"><%= l.created_at ? new Date(l.created_at).toLocaleString() : 'Unknown' %></span>
+                                    </div>
+                                </div>
+                                <div style="color:#374151; line-height:1.5; white-space:pre-wrap; margin-bottom:8px;"><%= l.message %></div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <% if (l.command) { %><span class="status-pill" style="--pill-color:#a970ff;"><%= l.command %></span><% } %>
+                                    <% if (l.bot_reply) { %><span style="color:#16a34a; font-size:0.88em; white-space:pre-wrap;">🤖 <%= l.bot_reply %></span><% } else { %><span style="color:#9ca3af; font-size:0.85em;">no reply sent</span><% } %>
+                                </div>
+                            </div>
+                        <% }) %>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

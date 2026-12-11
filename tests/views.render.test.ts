@@ -262,6 +262,23 @@ describe('EJS views render without error', () => {
         expect(html).toContain('/js/admin-chat.js');
     });
 
+    it('admin/twitch-logs.ejs', async () => {
+        const html = await render('admin/twitch-logs.ejs', {
+            env: 'development',
+            active: 'twitch-logs',
+            pageTitle: 'Twitch Bot Interactions | Washodo Ward',
+            logs: [
+                { channel: 'alice', username: 'bob', display_name: 'Bob', kind: 'chatback', message: '@washodobot hey', bot_reply: 'Heyy hey! 👋', command: null, created_at: new Date().toISOString() },
+            ],
+            channel: null,
+            kind: null,
+        });
+        expect(html).toContain('data-route="warden-twitch-logs"');
+        expect(html).toContain('Twitch Bot Interactions');
+        expect(html).toContain('Heyy hey');
+        expect(html).toContain('chatback');
+    });
+
     it('admin/bot.ejs', async () => {
         const html = await render('admin/bot.ejs', {
             env: 'development',

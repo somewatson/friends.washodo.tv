@@ -165,6 +165,27 @@ export class StreamerStateRepository {
         `);
         try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_messages_channel ON chat_messages (channel, rowid)'); } catch { /* index best-effort */ }
 
+        // Bot-directed Twitch chat interactions (commands, mentions, chat-back,
+        // cooldown skips) — who talked TO the bot and what it replied. Much
+        // rarer than raw chat, so this is kept longer (180-day prune in the
+        // runner) than the 30-day chat capture.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS twitch_bot_interactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel TEXT NOT NULL,
+                user_id TEXT,
+                username TEXT,
+                display_name TEXT,
+                kind TEXT NOT NULL,
+                message TEXT,
+                bot_reply TEXT,
+                command TEXT,
+                tmi_sent_ts INTEGER,
+                created_at TEXT
+            )
+        `);
+        try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_twitch_bot_interactions_created ON twitch_bot_interactions (created_at)'); } catch { /* index best-effort */ }
+
         // Connected Twitch chatbot account (OAuth user token with chat:read/edit).
         // Single row; secrets live only here, never rendered to the UI or logged.
         this.db.exec(`
@@ -950,6 +971,57 @@ export class StreamerStateRepository {
         if (!this.db) return 0;
         const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
         const res = this.db.prepare('DELETE FROM chat_messages WHERE created_at < ?').run(cutoff);
+        return Number(res.changes || 0);
+    }
+
+    /** Record a bot-directed Twitch interaction (command / mention / chat-back). */
+    async logTwitchBotInteraction(e: {
+        channel: string;
+        user_id?: string | null;
+        username?: string | null;
+        display_name?: string | null;
+        kind: 'command' | 'mention' | 'chatback' | 'cooldown_skipped';
+        message?: string | null;
+        bot_reply?: string | null;
+        command?: string | null;
+        tmi_sent_ts?: number | null;
+    }): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(
+            `INSERT INTO twitch_bot_interactions (channel, user_id, username, display_name, kind, message, bot_reply, command, tmi_sent_ts, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+            String(e.channel).toLowerCase().replace(/^#/, ''),
+            e.user_id || null,
+            e.username || null,
+            e.display_name || null,
+            e.kind,
+            e.message ?? null,
+            e.bot_reply ?? null,
+            e.command || null,
+            e.tmi_sent_ts != null ? Number(e.tmi_sent_ts) : null,
+            new Date().toISOString(),
+        );
+    }
+
+    /** Newest-first bot interaction log (optional channel / kind filters). */
+    async getTwitchBotInteractions(opts: { limit?: number, channel?: string | null, kind?: string | null } = {}): Promise<Array<Record<string, any>>> {
+        if (!this.db) return [];
+        const limit = Math.min(500, Math.max(1, Number(opts.limit) || 200));
+        const where: string[] = [];
+        const params: any[] = [];
+        if (opts.channel) { where.push('LOWER(channel) = ?'); params.push(String(opts.channel).toLowerCase().replace(/^#/, '')); }
+        if (opts.kind) { where.push('kind = ?'); params.push(String(opts.kind)); }
+        const sql = `SELECT * FROM twitch_bot_interactions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`;
+        params.push(limit);
+        return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    /** Delete bot-interaction log rows older than `days` days; returns rows removed. */
+    async pruneTwitchBotInteractions(days: number): Promise<number> {
+        if (!this.db) return 0;
+        const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
+        const res = this.db.prepare('DELETE FROM twitch_bot_interactions WHERE created_at < ?').run(cutoff);
         return Number(res.changes || 0);
     }
 

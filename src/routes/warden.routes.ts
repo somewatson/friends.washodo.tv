@@ -391,6 +391,15 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/mattermost-logs', { env: getEnv(), active: 'mattermost-logs', pageTitle: 'Mattermost Logs | Washodo Ward', logs });
     }));
 
+    // Bot-directed Twitch interactions (who talked TO washodobot and what it
+    // replied) — captured by the chat-runner, kept 180 days.
+    router.get('/warden/twitch-logs', requireAuth(async (req, res) => {
+        const channel = typeof req.query.channel === 'string' && req.query.channel ? String(req.query.channel).trim() : null;
+        const kind = typeof req.query.kind === 'string' && req.query.kind ? String(req.query.kind).trim() : null;
+        const logs = await stateRepo.getTwitchBotInteractions({ limit: 200, channel, kind });
+        res.render('admin/twitch-logs', { env: getEnv(), active: 'twitch-logs', pageTitle: 'Twitch Bot Interactions | Washodo Ward', logs, channel, kind });
+    }));
+
     router.get('/warden/mattermost', requireAuth(async (req, res) => {
         const configs = await stateRepo.getMattermostConfigs();
         res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs });

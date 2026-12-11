@@ -7,9 +7,10 @@ import { StreamerStateRepository } from '../../streamerStateRepository';
 import { GrantRepository } from '../../repositories/grantRepository';
 import { TwitchClient } from '../../clients/twitch.client';
 import { TwitchChatbotService } from '../twitch-chatbot.service';
-import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
+import { Smalltalk, loadChatConfig, smalltalkReply } from '../../utils/smalltalk';
 import { isCommandAllowed, respondToCommand } from '../command.responder';
 import { stripBotMention, twitchPlainText } from '../../utils/twitchChat';
+import { UmamiAnalytics } from '../umami.service';
 
 /**
  * Twitch Chat Runner — a decoupled process (mirrors the Discord bot-runner)
@@ -115,6 +116,29 @@ function canChatIn(channel: string): boolean {
     return chatEnabled.get(channel) === true && modStates.get(channel) === true;
 }
 
+/**
+ * Fire-and-forget bookkeeping for a bot-directed interaction: persist to the
+ * interaction log + count in Umami. Never blocks or retries chat delivery —
+ * logging is a side effect, exactly like the Discord command handler.
+ */
+function logInteraction(channel: string, tags: any, kind: 'command' | 'mention' | 'chatback' | 'cooldown_skipped', message: string, reply: string | null, command?: string | null): void {
+    const entry = {
+        channel,
+        user_id: tags?.['user-id'] != null ? String(tags['user-id']) : null,
+        username: tags?.username != null ? String(tags.username) : null,
+        display_name: tags?.['display-name'] != null ? String(tags['display-name']) : null,
+        kind,
+        message: String(message || ''),
+        bot_reply: reply,
+        command: command || null,
+        tmi_sent_ts: tags?.['tmi-sent-ts'] != null ? Number(tags['tmi-sent-ts']) : null,
+    };
+    stateRepo.logTwitchBotInteraction(entry)
+        .catch((error: any) => Logger.debug('ChatRunner', `Interaction log write failed | Context: ${error?.message}`));
+    UmamiAnalytics.trackEvent('Twitch Bot Interaction', { channel, kind }, { url: '/chat' })
+        .catch(() => { /* analytics is best-effort; never blocks chat */ });
+}
+
 async function onMessage(channel: string, tags: any, message: string, self: boolean): Promise<void> {
     if (self) return;
     lastMessageAt = Date.now();
@@ -173,8 +197,9 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
             if (isCommandAllowed('twitch', keyword)) {
                 const rest = (m && m[2]) || '';
                 const args = rest.trim().split(/\s+/).filter(Boolean);
+                let reply: string | null = null;
                 try {
-                    const reply = await respondToCommand('twitch', keyword, args, { stateRepo, twitch: twitchApi });
+                    reply = await respondToCommand('twitch', keyword, args, { stateRepo, twitch: twitchApi });
                     if (reply && client && connected) {
                         // Twitch chat has no Markdown — drop the **/` markers
                         // the shared responder emits for Discord/Mattermost.
@@ -184,14 +209,22 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                 } catch (error: any) {
                     Logger.debug('ChatRunner', `Command handling failed in #${room} | Context: ${error?.message}`);
                 }
+                logInteraction(room, tags, 'command', message, reply, keyword);
             }
             return; // commands answered above; chat-back never fires for them
         }
         if (cfg.scope === 'mentioned' && !mentioned) return;
+        const pure = smalltalkReply(text, cfg.pleasantries);
         const reply = smalltalk.maybeReply(text, room);
         if (reply) {
             try { await client.say(room, reply); }
             catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
+        }
+        // Log only interactions that actually addressed the bot — bare chat
+        // (and pleasantries aimed at the room) stays in the raw capture only.
+        if (mentioned) {
+            const kind = reply ? 'chatback' : (pure ? 'cooldown_skipped' : 'mention');
+            logInteraction(room, tags, kind, message, reply);
         }
     } catch (error: any) {
         Logger.debug('ChatRunner', `Chat-back evaluation failed | Context: ${error?.message}`);
@@ -476,10 +509,13 @@ async function bootstrap() {
         // the scope is present) so chat-back/broadcast gating works immediately.
         refreshModState().catch(() => { /* non-critical */ });
 
-        // Daily retention prune (30-day window).
+        // Daily retention prune: 30-day raw chat window + 180-day interaction log.
         setInterval(() => {
             stateRepo.pruneChatMessages(30).then((n) => {
                 if (n > 0) Logger.info('ChatRunner', `Pruned ${n} chat message(s) older than 30 days.`);
+            }).catch(() => { /* non-critical */ });
+            stateRepo.pruneTwitchBotInteractions(180).then((n) => {
+                if (n > 0) Logger.info('ChatRunner', `Pruned ${n} bot interaction(s) older than 180 days.`);
             }).catch(() => { /* non-critical */ });
         }, 24 * 3600 * 1000).unref();
 
