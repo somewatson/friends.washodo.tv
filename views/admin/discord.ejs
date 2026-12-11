@@ -27,8 +27,10 @@
                 <div style="font-weight:bold; margin-top:8px;">
                     <% if (status.rateLimited) { %>
                         🔴 <span style="color: var(--danger-color)">Rate Limited</span> — retry after <%= status.retryAfter ? status.retryAfter + 's' : 'unknown' %>
-                    <% } else if (status.connected) { %>
+                    <% } else if (status.connected && status.botCount > 0) { %>
                         🟢 <span style="color: var(--success-color)">Operational</span> — <%= status.botCount || 0 %> bots connected
+                    <% } else if (status.connected) { %>
+                        🟡 <span style="color:#b45309">No bots connected</span> — <%= status.botCount || 0 %> bots online
                     <% } else { %>
                         ⚪ <span style="color:#6b7280">Disconnected</span>
                     <% } %>
@@ -40,7 +42,12 @@
                         <% }) %>
                     </div>
                 <% } %>
-                <% if (!status.connected || status.rateLimited) { %>
+                <% if (status.connected && status.botCount === 0) { %>
+                    <div style="margin-top:12px; padding:12px 14px; border-radius:8px; background:rgb(251 191 36 / 10%); border:1px solid rgb(217 119 6 / 30%); color:#92400e; font-size:0.9em; line-height:1.6;">
+                        ⚠️ <strong>No Discord bot is connected right now</strong> — “Set up channels”, <code>!setup</code>, tests and digests will fail with <em>“No bots online”</em> until a bot logs in. This usually means an integration has no bot token (or an invalid one), Discord is throttling logins, or the bot-runner restarted recently. Try <strong>Force Retry Login</strong> below; if it stays at 0, restart the bot-runner.
+                    </div>
+                <% } %>
+                <% if (!status.connected || status.rateLimited || status.botCount === 0) { %>
                     <button class="btn-primary" style="margin-top:12px;" data-action="post" data-url="/api/admin/discord/retry" data-redirect="/warden/discord">Force Retry Login</button>
                 <% } %>
             </div>

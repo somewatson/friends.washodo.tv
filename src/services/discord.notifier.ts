@@ -91,9 +91,21 @@ export class DiscordNotifier {
      * Reconcile a guild's two channels (live + digest) via the bot-runner —
      * idempotent: rename-lazy, create-if-missing. Returns both channel ids.
      */
-    public async setupGuildChannels(guildId: string, storedLiveId?: string | null): Promise<{ liveChannelId: string, announcementsChannelId: string }> {
-        const response = await axios.post(`${BOT_RUNNER_URL}/setup-channels`, { guildId, storedLiveId: storedLiveId || undefined }, { timeout: 15000 });
-        return response.data;
+    public async setupGuildChannels(guildId: string, storedLiveId?: string | null, token?: string | null): Promise<{ liveChannelId: string, announcementsChannelId: string }> {
+        try {
+            const response = await axios.post(`${BOT_RUNNER_URL}/setup-channels`, {
+                guildId,
+                storedLiveId: storedLiveId || undefined,
+                token: token || undefined,
+            }, { timeout: 15000 });
+            return response.data;
+        } catch (error: any) {
+            // The runner returns the real reason in its JSON body ("No bots
+            // online", "Unknown Guild", "Missing Permissions") — surface that
+            // instead of the bare axios "Request failed with status code 500".
+            const detail = error?.response?.data?.error;
+            throw new Error(detail ? String(detail) : (error?.message || 'Setup failed'));
+        }
     }
 
     /** Legacy alias used by the OAuth/sync flows — reconciles live + digest now. */

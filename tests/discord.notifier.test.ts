@@ -311,3 +311,32 @@ describe('DiscordNotifier.broadcast', () => {
         expect(sends[0][1]).toEqual(expect.objectContaining({ channelId: 'on' }));
     });
 });
+
+describe('DiscordNotifier.setupGuildChannels', () => {
+    it('passes the integration bot token through to the runner', async () => {
+        mockedAxios.post.mockResolvedValueOnce({ data: { liveChannelId: 'live-1', announcementsChannelId: 'digest-1' } });
+        const notifier = new DiscordNotifier(buildMockStateRepo(), {});
+        const result = await notifier.setupGuildChannels('guild-9', 'stored-live', 'token-9');
+        expect(result).toEqual({ liveChannelId: 'live-1', announcementsChannelId: 'digest-1' });
+        expect(mockedAxios.post).toHaveBeenCalledWith(
+            'http://localhost:3001/setup-channels',
+            { guildId: 'guild-9', storedLiveId: 'stored-live', token: 'token-9' },
+            expect.objectContaining({ timeout: 15000 }),
+        );
+    });
+
+    it('surfaces the runner error body instead of the generic axios message', async () => {
+        mockedAxios.post.mockRejectedValueOnce({
+            response: { data: { error: 'No bots online' } },
+            message: 'Request failed with status code 500',
+        });
+        const notifier = new DiscordNotifier(buildMockStateRepo(), {});
+        await expect(notifier.setupGuildChannels('guild-9')).rejects.toThrow('No bots online');
+    });
+
+    it('falls back to the axios message when the runner gives no detail', async () => {
+        mockedAxios.post.mockRejectedValueOnce(new Error('network down'));
+        const notifier = new DiscordNotifier(buildMockStateRepo(), {});
+        await expect(notifier.setupGuildChannels('guild-9')).rejects.toThrow('network down');
+    });
+});

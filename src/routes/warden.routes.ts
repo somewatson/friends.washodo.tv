@@ -1473,7 +1473,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             const integrations = await stateRepo.getDiscordIntegrations();
             const existing = (integrations || []).find((i: any) => String(i.guild_id) === guildId);
-            const result = await notifier.setupGuildChannels(guildId, existing?.channel_id || undefined);
+            const result = await notifier.setupGuildChannels(guildId, existing?.channel_id || undefined, existing?.bot_token || undefined);
             await stateRepo.saveDiscordIntegration(
                 guildId,
                 result.liveChannelId,

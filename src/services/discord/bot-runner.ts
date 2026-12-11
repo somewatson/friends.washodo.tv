@@ -153,8 +153,10 @@ app.post('/create-channel', async (req, res) => {
 
 // Reconcile a guild's two channels (live + digest), idempotent.
 app.post('/setup-channels', async (req, res) => {
-    const { guildId, storedLiveId } = req.body || {};
-    const client = sessionManager.clients.values().next().value;
+    const { guildId, storedLiveId, token } = req.body || {};
+    // Prefer the integration's own bot token (the bot invited to that guild);
+    // fall back to the first connected bot for legacy/global setups.
+    const client = token ? sessionManager.clients.get(token) : sessionManager.clients.values().next().value;
     if (!client) return res.status(500).json({ error: 'No bots online' });
     try {
         const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
