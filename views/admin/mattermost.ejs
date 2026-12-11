@@ -14,6 +14,25 @@
                 <p>Configure webhooks for Mattermost servers.</p>
             </div>
 
+            <div style="margin:0 0 16px; padding:12px 14px; border-radius:8px; background:rgb(182 0 118 / 6%); border:1px solid rgb(182 0 118 / 25%); line-height:1.7; font-size:0.93rem; color:var(--text-color);">
+                <%
+                    var crewVolume = (typeof volume !== 'undefined' && volume) ? String(volume.crewChannel || '').trim() : '';
+                    var crewLabel = '';
+                    if (crewVolume) {
+                        var matched = (configs || []).find(function (m) { return m && m.channel_id === crewVolume; });
+                        crewLabel = matched ? (matched.label || matched.server_url) + ' (' + crewVolume + ')' : 'custom chat ID ' + crewVolume;
+                    } else {
+                        var firstActiveCfg = (configs || []).find(function (m) { return m && m.is_active; });
+                        crewLabel = firstActiveCfg ? 'Auto → ' + (firstActiveCfg.label || firstActiveCfg.server_url) : 'Auto — no active target yet';
+                    }
+                %>
+                💬 <strong>Batch collab checks</strong> — when streamers go live in a batch, the bot asks "<em>more coming?</em>" in a <strong>crew channel</strong> before sending the roundup. Currently set to <strong><%= crewLabel %></strong>. Configure it on <a href="/warden/bot">Chat Rules → Live alert volume</a>.
+                <div style="margin-top:10px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <button type="button" class="btn-success" data-test-crew>Send test question</button>
+                    <span class="crew-test-status" role="status" hidden style="font-size:0.85rem; font-weight:600;"></span>
+                </div>
+            </div>
+
             <div class="card">
                 <form class="form-group" action="/api/admin/mattermost" method="post" data-form="record">
                     <p style="grid-column:1/-1; margin:0 0 4px; color:#6b7280; font-size:0.85rem;">
@@ -131,6 +150,37 @@
                     await api('/api/admin/mattermost/test/' + btn.getAttribute('data-test-mm'), 'POST', null);
                     setStatus('✅ Test message sent \u2014 check the channel.', false);
                     notify('Test message sent', 'success');
+                } catch (err) {
+                    var msg = cleanErr(err);
+                    setStatus('⚠️ ' + msg, true);
+                    notify(msg, 'error');
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = original;
+                }
+            });
+
+            // "Send test question" — post a sample batch collab-check to the crew
+            // channel (same endpoint as the Chat Rules button).
+            document.addEventListener('click', async function (e) {
+                var btn = e.target.closest('[data-test-crew]');
+                if (!btn) return;
+                e.preventDefault();
+                var status = document.querySelector('.crew-test-status');
+                function setStatus(text, isError) {
+                    if (!status) return;
+                    status.textContent = text;
+                    status.style.color = isError ? '#ba1a1a' : '#1e7e34';
+                    status.hidden = false;
+                }
+                var original = btn.textContent;
+                btn.disabled = true;
+                btn.textContent = 'Sending\u2026';
+                setStatus('Sending test question\u2026', false);
+                try {
+                    await api('/api/admin/notifications/crew-test', 'POST', null);
+                    setStatus('✅ Sent \u2014 check the crew channel.', false);
+                    notify('Test question sent', 'success');
                 } catch (err) {
                     var msg = cleanErr(err);
                     setStatus('⚠️ ' + msg, true);

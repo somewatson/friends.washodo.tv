@@ -39,10 +39,28 @@
                     <label style="font-size:0.85rem; color:#374151;">24/7 cap (min)
                         <input type="number" name="alwaysOnMinutes" value="<%= volume.alwaysOnMinutes %>" min="30" max="10080" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                     </label>
-                    <label style="font-size:0.85rem; color:#374151; grid-column:1/-1;">Crew channel (Mattermost chat id — empty = first active target)
-                        <input type="text" name="crewChannel" value="<%= volume.crewChannel %>" placeholder="Leave empty to fall back to the first active notify target" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    <% var savedCrew = String(volume.crewChannel || '').trim();
+                       var crewConfigs = (typeof mattermostConfigs !== 'undefined' && mattermostConfigs) || [];
+                       var firstActiveCrew = crewConfigs.find(function (m) { return m && m.is_active; }) || null;
+                       var crewIsConfig = crewConfigs.some(function (m) { return m && m.channel_id === savedCrew; });
+                    %>
+                    <label style="font-size:0.85rem; color:#374151; grid-column:1/-1;">Crew channel — where the batch collab check is asked
+                        <select name="crewChannel" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
+                            <option value="" <%= savedCrew ? '' : 'selected' %>>Auto — first active target<%= firstActiveCrew ? ' (' + (firstActiveCrew.label || firstActiveCrew.server_url) + ')' : '' %></option>
+                            <% if (savedCrew && !crewIsConfig) { %>
+                                <option value="<%= savedCrew %>" selected>Custom chat ID — <%= savedCrew %></option>
+                            <% } %>
+                            <% (crewConfigs || []).forEach(function (m) { if (!m || !m.channel_id) return; %>
+                                <option value="<%= m.channel_id %>" <%= m.channel_id === savedCrew ? 'selected' : '' %>><%= m.label || m.server_url %> (…<%= String(m.channel_id).slice(-6) %>)</option>
+                            <% }); %>
+                        </select>
+                        <span style="display:block; margin-top:4px; color:#6b7280; font-size:0.8rem; line-height:1.6;">When 2+ streamers go live, the bot asks "more coming?" in this channel before sending the roundup. Auto posts to the first <strong>active</strong> target<%= firstActiveCrew ? ' (' + (firstActiveCrew.label || firstActiveCrew.server_url) + ')' : '' %>; manage targets on <a href="/warden/mattermost">Mattermost Configs</a>.</span>
                     </label>
-                    <div style="grid-column:1/-1;"><button class="btn-primary" type="submit">Save alert volume</button></div>
+                    <div style="grid-column:1/-1; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <button class="btn-primary" type="submit">Save alert volume</button>
+                        <button type="button" class="btn-success" data-test-crew>Test batch question</button>
+                        <span class="crew-test-status" role="status" hidden style="font-size:0.85rem; font-weight:600;"></span>
+                    </div>
                 </form>
             </div>
             <% } %>
@@ -342,6 +360,37 @@
             const input = form.querySelector('input[type=file][data-upload]');
             if (btn && input) btn.disabled = true;
         });
+    });
+
+    // "Test batch question" — post a sample collab-check to the crew channel.
+    document.addEventListener('click', async function (e) {
+        const btn = e.target.closest('[data-test-crew]');
+        if (!btn) return;
+        e.preventDefault();
+        const status = document.querySelector('.crew-test-status');
+        function setStatus(text, isError) {
+            if (!status) return;
+            status.textContent = text;
+            status.style.color = isError ? '#ba1a1a' : '#1e7e34';
+            status.hidden = false;
+        }
+        const original = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Sending…';
+        setStatus('Sending test question…', false);
+        try {
+            await api('/api/admin/notifications/crew-test', 'POST', null);
+            setStatus('✅ Sent — check the crew channel.', false);
+            window.notify ? window.notify('Test question sent', 'success') : undefined;
+        } catch (err) {
+            let msg = (err && err.message) || 'Test failed';
+            try { const parsed = JSON.parse(msg); if (parsed && parsed.error) msg = parsed.error; } catch (_) { /* plain text */ }
+            setStatus('⚠️ ' + msg, true);
+            window.notify ? window.notify(msg, 'error') : undefined;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = original;
+        }
     });
     </script>
 

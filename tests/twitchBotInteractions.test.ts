@@ -54,6 +54,12 @@ describe('twitch_bot_interactions log', () => {
         const before = await repo.getTwitchBotInteractions({ limit: 10 });
         expect(before).toHaveLength(1);
 
+        // Backdate the row: insert and prune both stamp "now", and when they land
+        // in the same millisecond the ISO strings are identical — so the strict
+        // '<' matches nothing and the prune looks like a no-op. A fixed old
+        // timestamp makes the prune assertion deterministic.
+        (repo as any).db.prepare('UPDATE twitch_bot_interactions SET created_at = ?').run('2000-01-01T00:00:00.000Z');
+
         const n = await repo.pruneTwitchBotInteractions(0); // older than *now* → everything
         expect(n).toBe(1);
         const after = await repo.getTwitchBotInteractions({ limit: 10 });

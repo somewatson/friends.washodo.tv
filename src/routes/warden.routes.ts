@@ -402,7 +402,10 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     router.get('/warden/mattermost', requireAuth(async (req, res) => {
         const configs = await stateRepo.getMattermostConfigs();
-        res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs });
+        // Crew channel (batch collab check) — read-only here so the page can show
+        // where it points; the control itself lives on /warden/bot.
+        const volume = await loadLiveAlertsTuning(stateRepo).catch(() => null);
+        res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs, volume });
     }));
 
     router.get('/warden/webhooks', requireAuth(async (req, res) => {
@@ -650,10 +653,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             return { command: row.command, desc: row.desc, platforms };
         });
 
+        // Mattermost targets power the crew-channel dropdown (batch collab check).
+        const mattermostConfigs = await stateRepo.getMattermostConfigs();
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
             volume: await loadLiveAlertsTuning(stateRepo),
+            mattermostConfigs,
             chatbot,
             runner,
             modded,
@@ -696,6 +702,33 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ ok: true });
         } catch (err: any) {
             res.status(400).json({ error: `Could not save tuning: ${err?.message || err}` });
+        }
+    });
+
+    // Send a sample batch collab-check ("more coming?") question to the crew
+    // channel — verifies the bot token + channel without waiting for a real
+    // 2+ go-live batch. Uses the exact same posting path as the live batch
+    // (askCrew → MattermostNotifier.postToChannel), including the fallback to
+    // the first active target when no crew channel is set.
+    router.post('/api/admin/notifications/crew-test', async (req, res) => {
+        try {
+            const tuning = await loadLiveAlertsTuning(stateRepo);
+            const channel = String(tuning.crewChannel || '').trim()
+                || (await mainApp?.mattermostNotifier?.getFirstActiveChannelId?.().catch(() => null) || '');
+            if (!channel) {
+                return res.status(400).json({ error: 'No crew channel set and no active Mattermost target to fall back to.' });
+            }
+            const env = process.env.APP_ENV;
+            const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
+            const text = `${prefix}🧪 [TEST] This is what the batch "more coming?" question looks like (sent from the Warden panel). In a real batch it lists the streamers and waits for a Reply @bot yes/no.`;
+            const ok = await mainApp?.mattermostNotifier?.postToChannel?.(channel, text);
+            if (!ok) {
+                return res.status(502).json({ error: 'Failed to post the test question — check the "MattermostNotifier" logs.' });
+            }
+            res.json({ ok: true, channel });
+        } catch (error: any) {
+            Logger.error('Warden MM', `Crew test failed: ${error.message}`);
+            res.status(500).json({ error: error.message || 'Crew test failed' });
         }
     });
 
