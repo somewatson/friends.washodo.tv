@@ -39,23 +39,22 @@
                     <label style="font-size:0.85rem; color:#374151;">24/7 cap (min)
                         <input type="number" name="alwaysOnMinutes" value="<%= volume.alwaysOnMinutes %>" min="30" max="10080" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                     </label>
-                    <% var savedCrew = String(volume.crewChannel || '').trim();
-                       var crewConfigs = (typeof mattermostConfigs !== 'undefined' && mattermostConfigs) || [];
-                       var firstActiveCrew = crewConfigs.find(function (m) { return m && m.is_active; }) || null;
-                       var crewIsConfig = crewConfigs.some(function (m) { return m && m.channel_id === savedCrew; });
-                    %>
-                    <label style="font-size:0.85rem; color:#374151; grid-column:1/-1;">Crew channel — where the batch collab check is asked
-                        <select name="crewChannel" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
-                            <option value="" <%= savedCrew ? '' : 'selected' %>>Auto — first active target<%= firstActiveCrew ? ' (' + (firstActiveCrew.label || firstActiveCrew.server_url) + ')' : '' %></option>
-                            <% if (savedCrew && !crewIsConfig) { %>
-                                <option value="<%= savedCrew %>" selected>Custom chat ID — <%= savedCrew %></option>
+                    <% var savedCrew = String(volume.crewChannel || '').trim(); %>
+                    <div style="grid-column:1/-1; padding:10px 12px; border-radius:8px; background:rgba(169,112,255,0.06); border:1px solid rgba(169,112,255,0.25);">
+                        <input type="hidden" name="crewChannel" value="<%= savedCrew %>">
+                        <div style="font-size:0.85rem; color:#374151; line-height:1.6;">
+                            🎬 <strong>Batch collab check channel</strong> — where the &ldquo;more coming?&rdquo; question is asked when 2+ streamers go live.
+                            <% var crewNow = (typeof crewRows !== 'undefined' && crewRows && crewRows.length) ? crewRows[0] : null; %>
+                            <% if (crewNow) { %>
+                                Currently <strong><%= crewNow.server_url || '—' %> · …<%= String(crewNow.channel_id || '').slice(-6) %></strong>.
+                            <% } else if (savedCrew) { %>
+                                Currently <strong>custom chat ID …<%= String(savedCrew).slice(-6) %></strong>.
+                            <% } else { %>
+                                Not assigned yet — falls back to the first active target.
                             <% } %>
-                            <% (crewConfigs || []).forEach(function (m) { if (!m || !m.channel_id) return; %>
-                                <option value="<%= m.channel_id %>" <%= m.channel_id === savedCrew ? 'selected' : '' %>><%= m.label || m.server_url %> (…<%= String(m.channel_id).slice(-6) %>)</option>
-                            <% }); %>
-                        </select>
-                        <span style="display:block; margin-top:4px; color:#6b7280; font-size:0.8rem; line-height:1.6;">When 2+ streamers go live, the bot asks "more coming?" in this channel before sending the roundup. Auto posts to the first <strong>active</strong> target<%= firstActiveCrew ? ' (' + (firstActiveCrew.label || firstActiveCrew.server_url) + ')' : '' %>; manage targets on <a href="/warden/mattermost">Mattermost Configs</a>.</span>
-                    </label>
+                            Pick (or change) it under <a href="/warden/mattermost#mm-where">Mattermost → Where messages go</a>.
+                        </div>
+                    </div>
                     <div style="grid-column:1/-1; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                         <button class="btn-primary" type="submit">Save alert volume</button>
                         <button type="button" class="btn-success" data-test-crew>Test batch question</button>

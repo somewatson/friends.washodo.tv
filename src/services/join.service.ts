@@ -105,8 +105,11 @@ export class JoinService {
             const cfg = await loadJoinConfig(this.stateRepo);
             if (!cfg.enabled) return;
             const envPrefix = getEnvPrefix();
-            // OAuth accounts may carry a synthetic placeholder email (no address
-            // shared) — surface the name, not the placeholder.
+            // Action-centric: the 'signup' action row (server + channel) wins
+            // when present; the join page's own fields stay as the fallback.
+            const signupRows = (await this.stateRepo?.getActionChannels?.('signup').catch(() => [])) || [];
+            const channel = signupRows.length ? String(signupRows[0]?.channel_id || cfg.botChannel) : cfg.botChannel;
+            const server = signupRows.length ? String(signupRows[0]?.server_url || cfg.botServer) : cfg.botServer;
             const synthetic = /@oauth\.local$/i.test(String(email || ''));
             const emailLine = synthetic
                 ? '**Email:** <not shared — signed up via a connected account>'
@@ -114,8 +117,8 @@ export class JoinService {
             await postJoinMessage(this.stateRepo, {
                 mode: cfg.mode,
                 webhook: cfg.webhook,
-                channel: cfg.botChannel,
-                server: cfg.botServer,
+                channel,
+                server,
                 mention: cfg.mention,
                 text: `${envPrefix}New account signup`,
                 attachments: [{

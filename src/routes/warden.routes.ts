@@ -10,6 +10,7 @@ import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSv
 import { AnnouncementAssembler } from '../services/announcement.assembler';
 import { getEnvPrefix } from '../utils/env';
 import { fetchLinkMetadata, LinkMetadata } from '../services/link-metadata.service';
+import { withRetry } from '../utils/resilience';
 import { extractMentions } from '../utils/feedText';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
@@ -52,6 +53,21 @@ async function dbHealth(stateRepo: any): Promise<{ path: string, exists: boolean
     try { fs.accessSync(exists ? abs : path.dirname(abs), fs.constants.W_OK); writable = true; } catch { writable = false; }
     try { journalMode = (await stateRepo.getJournalMode?.()) || null; } catch { journalMode = null; }
     return { path: abs, exists, writable, sizeMb, modified, walMb, journalMode };
+}
+
+/** Readable upstream error for the Mattermost channel listing. */
+function mmChannelsError(message: string, err: any): Error {
+    const data = err?.response?.data;
+    let detail = err?.message || '';
+    if (data && typeof data === 'object') detail = data.message || data.error || JSON.stringify(data);
+    else if (typeof data === 'string') detail = data;
+    if (detail === 'Error: timeout of 10000ms exceeded') detail = 'timed out';
+    const status = err?.response?.status
+        ? ` (HTTP ${err.response.status})`
+        : (err?.code === 'ECONNABORTED' ? ' (timed out)' : err?.code === 'ECONNREFUSED' ? ' (connection refused)' : '');
+    const e = new Error(`${message}${status}: ${detail}`);
+    (e as any).status = err?.response?.status || (err?.code ? 502 : 500);
+    return e;
 }
 
 /**
@@ -402,10 +418,18 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     router.get('/warden/mattermost', requireAuth(async (req, res) => {
         const configs = await stateRepo.getMattermostConfigs();
-        // Crew channel (batch collab check) — read-only here so the page can show
-        // where it points; the control itself lives on /warden/bot.
+        // Crew channel info (read-only here — the control lives in the
+        // "Where messages go" card on this page / Chat Rules).
         const volume = await loadLiveAlertsTuning(stateRepo).catch(() => null);
-        res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs, volume });
+        const rows = ((await stateRepo.getActionChannels().catch(() => [])) || []) as any[];
+        const actionChannels: Record<string, any[]> = { crew: [], signup: [], live: [], youtube: [] };
+        for (const r of rows || []) {
+            const key = String(r?.action || '');
+            if (!key) continue;
+            if (!actionChannels[key]) actionChannels[key] = [];
+            actionChannels[key].push(r);
+        }
+        res.render('admin/mattermost', { env: getEnv(), active: 'mattermost', pageTitle: 'Mattermost Configs | Washodo Ward', configs, volume, actionChannels });
     }));
 
     router.get('/warden/webhooks', requireAuth(async (req, res) => {
@@ -463,13 +487,18 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     }));
 
     router.get('/warden/broadcasts/new', requireAuth(async (req, res) => {
-        res.render('admin/announcement-form', { env: getEnv(), active: 'broadcasts', pageTitle: 'New Announcement | Washodo Ward', ann: null });
+        const mmConfigs = await stateRepo.getMattermostConfigs().catch(() => [])
+            .then((rows: any[]) => (rows || []).filter((c: any) => Number(c.is_active) !== 0 && c.bot_token && c.server_url));
+        res.render('admin/announcement-form', { env: getEnv(), active: 'broadcasts', pageTitle: 'New Announcement | Washodo Ward', ann: null, mmConfigs, mmTargets: [] });
     }));
 
     router.get('/warden/broadcasts/:id/edit', requireAuth(async (req, res) => {
         const id = parseInt(String(req.params.id || ''), 10);
         const ann = (await stateRepo.getAnnouncements()).find((a: any) => a.id === id) || null;
-        res.render('admin/announcement-form', { env: getEnv(), active: 'broadcasts', pageTitle: 'Edit Announcement | Washodo Ward', ann });
+        const mmConfigs = await stateRepo.getMattermostConfigs().catch(() => [])
+            .then((rows: any[]) => (rows || []).filter((c: any) => Number(c.is_active) !== 0 && c.bot_token && c.server_url));
+        const mmTargets = ann ? stateRepo.announcementMattermostTargets(ann) : [];
+        res.render('admin/announcement-form', { env: getEnv(), active: 'broadcasts', pageTitle: 'Edit Announcement | Washodo Ward', ann, mmConfigs, mmTargets });
     }));
 
     router.get('/warden/analytics', requireAuth(async (req, res) => {
@@ -655,11 +684,15 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
         // Mattermost targets power the crew-channel dropdown (batch collab check).
         const mattermostConfigs = await stateRepo.getMattermostConfigs();
+        // The canonical crew channel now lives on the "Where messages go" card
+        // (action 'crew'); surface it here so the Chat Rules page stays truthful.
+        const crewRows = (await stateRepo.getActionChannels?.('crew').catch(() => [])) || [];
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
             volume: await loadLiveAlertsTuning(stateRepo),
             mattermostConfigs,
+            crewRows,
             chatbot,
             runner,
             modded,
@@ -713,15 +746,21 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.post('/api/admin/notifications/crew-test', async (req, res) => {
         try {
             const tuning = await loadLiveAlertsTuning(stateRepo);
-            const channel = String(tuning.crewChannel || '').trim()
-                || (await mainApp?.mattermostNotifier?.getFirstActiveChannelId?.().catch(() => null) || '');
+            // Prefer the 'crew' action row ("Where messages go" on Mattermost
+            // Configs); fall back to the legacy tuning value, then auto.
+            const crewRows = (await stateRepo.getActionChannels?.('crew').catch(() => [])) || [];
+            let channel = crewRows.length ? String(crewRows[0]?.channel_id || '').trim() : '';
+            if (!channel) channel = String(tuning.crewChannel || '').trim();
+            if (!channel) channel = (await mainApp?.mattermostNotifier?.getFirstActiveChannelId?.().catch(() => null) || '');
             if (!channel) {
-                return res.status(400).json({ error: 'No crew channel set and no active Mattermost target to fall back to.' });
+                return res.status(400).json({ error: 'No crew channel is assigned — pick one under "Where messages go" on Mattermost Configs.' });
             }
             const env = process.env.APP_ENV;
             const prefix = (env && env !== 'production') ? `[${env.toUpperCase()}] ` : '';
             const text = `${prefix}🧪 [TEST] This is what the batch "more coming?" question looks like (sent from the Warden panel). In a real batch it lists the streamers and waits for a Reply @bot yes/no.`;
-            const ok = await mainApp?.mattermostNotifier?.postToChannel?.(channel, text);
+            const ok = crewRows.length
+                ? await mainApp?.mattermostNotifier?.postToChannelByServer?.(String(crewRows[0]?.server_url || ''), channel, text)
+                : await mainApp?.mattermostNotifier?.postToChannel?.(channel, text);
             if (!ok) {
                 return res.status(502).json({ error: 'Failed to post the test question — check the "MattermostNotifier" logs.' });
             }
@@ -1877,10 +1916,26 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const announcements = await stateRepo.getAnnouncements();
             const activeAnnouncements = announcements.filter((a: any) => a.is_active);
             const hasDiscord = activeAnnouncements.some((a: any) => a.discord_enabled);
-            const hasMattermost = activeAnnouncements.some((a: any) => a.mattermost_enabled);
             const discordTargets = hasDiscord ? await mainApp.discordNotifier.getActiveTargets() : [];
-            const mattermostTargets = hasMattermost ? await mainApp.mattermostNotifier.getActiveTargets() : [];
-            res.json({ announcements: activeAnnouncements, targets: { discord: discordTargets.filter((t: any) => t.guildName !== 'Error'), mattermost: mattermostTargets.filter((t: any) => t.label !== 'Error') } });
+            // Per-announcement Mattermost channels: each broadcast lands ONLY in
+            // the channels explicitly picked on its form (mm_targets) — no
+            // fan-out to every config.
+            const configs = (await stateRepo.getMattermostConfigs().catch(() => [])) || [];
+            const mattermostTargets: any[] = [];
+            for (const a of activeAnnouncements) {
+                if (Number(a.mattermost_enabled) !== 1) continue;
+                for (const t of stateRepo.announcementMattermostTargets(a)) {
+                    const cfg = (configs || []).find((c: any) => String(c.server_url || '').trim() === String(t.server_url || '').trim());
+                    mattermostTargets.push({
+                        id: `${a.id}:${t.channel_id}`,
+                        announcementId: a.id,
+                        announcementText: String(a.text || '').slice(0, 60),
+                        label: cfg?.label || t.server_url,
+                        channelId: t.channel_id,
+                    });
+                }
+            }
+            res.json({ announcements: activeAnnouncements, targets: { discord: discordTargets.filter((t: any) => t.guildName !== 'Error'), mattermost: mattermostTargets } });
         } catch (error: any) { res.status(500).json({ error: 'Failed to generate broadcast preview', details: error.message }); }
     });
 
@@ -1912,6 +1967,24 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (announcement.mattermost_enabled === undefined) announcement.mattermost_enabled = false;
             if (announcement.twitch_enabled === undefined) announcement.twitch_enabled = true;
             announcement.is_schedule = announcement.is_schedule === true || announcement.is_schedule === 1 || announcement.is_schedule === 'true' || announcement.is_schedule === '1' ? 1 : 0;
+            // Per-announcement Mattermost channels: the form posts a JSON array
+            // of { server_url, channel_id } picks (empty/null = no MM recipients).
+            if (announcement.mm_targets !== undefined) {
+                let parsed: any[] = [];
+                const raw = announcement.mm_targets;
+                if (typeof raw === 'string' && String(raw).trim()) {
+                    try { parsed = JSON.parse(raw); } catch {
+                        return res.status(400).json({ error: 'mm_targets must be a JSON array of { server_url, channel_id }' });
+                    }
+                } else if (Array.isArray(raw)) {
+                    parsed = raw;
+                }
+                announcement.mm_targets = JSON.stringify(
+                    (parsed || [])
+                        .map((t: any) => ({ server_url: String(t?.server_url || '').trim(), channel_id: String(t?.channel_id || '').trim() }))
+                        .filter((t: any) => t.server_url && t.channel_id),
+                );
+            }
             // Append at the end of the list so new rows don't collide at
             // order_index 0 (that collision is what broke the move buttons).
             if (announcement.order_index === undefined || announcement.order_index === null) {
@@ -2018,7 +2091,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             server_url,
             webhook_token: String(webhook_token || '').trim(),
             bot_token,
-            channel_id,
+            channel_id: String(channel_id || '').trim(),
             label,
         });
         res.json({ success: true });
@@ -2041,6 +2114,107 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         } catch (error: any) {
             Logger.error('Warden MM', `Mattermost test failed: ${error.message}`);
             res.status(500).json({ error: error.message || 'Mattermost test failed' });
+        }
+    });
+
+    // List every public/private team channel on a Mattermost server (powers
+    // the channel pickers across the panel). The bot token never leaves the
+    // server: prefer a stored config id; the add-config form may pass
+    // serverUrl + botToken in the POST body it is about to store.
+    router.post('/api/admin/mattermost/channels', async (req, res) => {
+        try {
+            const body = req.body || {};
+            let serverUrl = String(body.serverUrl || '').trim().replace(/\/+$/, '');
+            let botToken = String(body.botToken || '').trim();
+            if (body.serverId) {
+                const cfg = await stateRepo.getMattermostConfig(parseInt(String(body.serverId), 10));
+                if (!cfg) return res.status(404).json({ error: 'Mattermost config not found' });
+                serverUrl = String(cfg.server_url || '').trim().replace(/\/+$/, '');
+                botToken = String(cfg.bot_token || '').trim();
+            }
+            if (!/^https?:\/\//i.test(serverUrl)) return res.status(400).json({ error: 'A valid server URL is required (https://…).' });
+            if (!botToken) return res.status(400).json({ error: 'A bot token is required to list channels.' });
+
+            const headers = { 'Authorization': `Bearer ${botToken}`, 'Content-Type': 'application/json' };
+
+            const teams = await withRetry(
+                () => axios.get(`${serverUrl}/api/v4/teams`, { headers, timeout: 10000 }),
+                2,
+                1000,
+                (err: any, attempt: number) => Logger.info('MM Channels', `Teams retry ${attempt}: ${err.message}`),
+            ).then((r) => (r.data as any[]) || []).catch((err: any) => { throw mmChannelsError('Could not load teams', err); });
+
+            const channels: any[] = [];
+            for (const team of teams || []) {
+                const tid = String(team?.id || '');
+                const teamName = String(team?.display_name || team?.name || '') || 'Unknown team';
+                if (!tid) continue;
+                let page = 0;
+                for (;;) {
+                    const rows = await withRetry(
+                        () => axios.get(`${serverUrl}/api/v4/teams/${tid}/channels`, {
+                            headers,
+                            params: { page, per_page: 200 },
+                            timeout: 10000,
+                        }),
+                        2,
+                        1000,
+                        (err: any, attempt: number) => Logger.info('MM Channels', `Channels retry ${attempt}: ${err.message}`),
+                    ).then((r) => (r.data as any[]) || []).catch((err: any) => {
+                        throw mmChannelsError(`Could not load channels for ${teamName}`, err);
+                    });
+                    if (!rows.length) break;
+                    for (const ch of rows || []) {
+                        const type = String(ch?.type || 'O');
+                        if (type === 'D' || type === 'G') continue; // no DMs / group messages
+                        channels.push({
+                            id: String(ch?.id || ''),
+                            name: String(ch?.name || ''),
+                            display_name: String(ch?.display_name || ch?.name || ''),
+                            type,
+                            team_id: tid,
+                            team_name: teamName,
+                        });
+                    }
+                    if ((rows || []).length < 200) break;
+                    page += 1;
+                }
+            }
+            res.json({ ok: true, serverUrl, channels });
+        } catch (error: any) {
+            const status = Number(error?.status) >= 400 ? Number(error.status) : 502;
+            res.status(status).json({ error: error?.message || 'Failed to list channels' });
+        }
+    });
+
+    // Action-centric assignments ("which channel gets which message"). GET
+    // returns the rows for one action (or all); POST replaces them.
+    router.get('/api/admin/action-channels', async (req, res) => {
+        try {
+            const action = req.query.action ? String(req.query.action) : null;
+            const rows = ((await stateRepo.getActionChannels(action)) || []) as any[];
+            const configs = (await stateRepo.getMattermostConfigs().catch(() => [])) || [];
+            const named = rows.map((r: any) => {
+                const cfg = (configs || []).find((c: any) => String(c.server_url || '').trim() === String(r?.server_url || '').trim());
+                return { ...r, server_label: cfg?.label || r?.server_url || `server-${r?.id}` };
+            });
+            res.json({ rows: named, configs });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to load channel assignments', details: error.message });
+        }
+    });
+
+    router.post('/api/admin/action-channels', async (req, res) => {
+        try {
+            const { action, picks } = req.body || {};
+            const actionKey = String(action || '').trim();
+            if (!actionKey || (!['crew', 'signup', 'live', 'youtube'].includes(actionKey) && !/^announcement:\d+$/.test(actionKey))) {
+                return res.status(400).json({ error: 'Invalid action' });
+            }
+            await stateRepo.setActionChannels(actionKey, Array.isArray(picks) ? picks : []);
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save channel assignments', details: error.message });
         }
     });
 

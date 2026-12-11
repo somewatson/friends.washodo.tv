@@ -100,12 +100,25 @@ export async function prepTargets(deps: { stateRepo: any, mainApp?: any }, flag:
         }
         return { id: i.guild_id, name: name || i.guild_id, is_active: Boolean(i.is_active), enabled: Boolean(i[flagKey]) };
     }));
-    const mattermost = (mattermostRows || []).map((m: any) => ({
-        id: m.id,
-        name: m.label || m.server_url || `server-${m.id}`,
-        is_active: Boolean(m.is_active),
-        enabled: Boolean(m[flagKey]),
-    }));
+    // Mattermost: action-centric — the channels assigned to the matching
+    // action ('live' for go-live, 'youtube' for the digest), resolved against
+    // the server-identity configs for names / active state. Nothing fans out
+    // to every config.
+    const mmAction = flag === 'twitch' ? 'live' : flag === 'youtube' ? 'youtube' : '';
+    let mattermost: any[] = [];
+    if (mmAction) {
+        const actionRows = (await deps.stateRepo.getActionChannels?.(mmAction).catch(() => [])) || [];
+        mattermost = (actionRows || []).map((r: any) => {
+            const cfg = (mattermostRows || []).find((m: any) => String(m.server_url || '').trim() === String(r?.server_url || '').trim());
+            const name = cfg?.label || cfg?.server_url || r?.server_url || `channel-${r?.id}`;
+            return {
+                id: r?.channel_id,
+                name: `${name} (…${String(r?.channel_id || '').slice(-6)})`,
+                is_active: cfg ? Boolean(cfg.is_active) : false,
+                enabled: true,
+            };
+        });
+    }
 
     const receiving = (list: any[]) => list.filter((t: any) => t.is_active && t.enabled);
     const dr = receiving(discord).length;

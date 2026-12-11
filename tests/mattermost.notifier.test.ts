@@ -6,9 +6,10 @@ const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 const flushAsync = () => new Promise(resolve => setImmediate(resolve));
 
-function buildStateRepo(rows: any[]) {
+function buildStateRepo(rows: any[], actionRows?: any[]) {
     return {
         getMattermostConfigs: jest.fn().mockResolvedValue(rows),
+        getActionChannels: jest.fn().mockResolvedValue(actionRows || []),
     };
 }
 
@@ -18,23 +19,35 @@ describe('MattermostNotifier.broadcast', () => {
         mockedAxios.post.mockResolvedValue({ data: {} });
     });
 
-    it('only sends broadcasts to servers with broadcasts enabled', async () => {
+    it('only sends broadcasts to the explicitly chosen channels (no fan-out)', async () => {
         const stateRepo = buildStateRepo([
-            { id: 1, server_url: 'https://a.example', channel_id: 'on', bot_token: 'b1', webhook_token: 'w1', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 1, label: 'A' },
-            { id: 2, server_url: 'https://b.example', channel_id: 'off', bot_token: 'b2', webhook_token: 'w2', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 0, label: 'B' },
+            { id: 1, server_url: 'https://a.example', channel_id: 'on', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' },
+            { id: 2, server_url: 'https://b.example', channel_id: 'off', bot_token: 'b2', webhook_token: 'w2', is_active: 1, label: 'B' },
         ]);
         const notifier = new MattermostNotifier(stateRepo);
 
-        await notifier.broadcast('Scheduled announcement');
+        await notifier.broadcast('Scheduled announcement', [{ server_url: 'https://a.example', channel_id: 'on' }]);
 
         const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
         expect(posts).toHaveLength(1);
         expect(String(posts[0][0])).toContain('https://a.example');
     });
 
-    it('sends to no one when every server has broadcasts disabled', async () => {
+    it('sends to no one when no channels are selected for the announcement', async () => {
         const stateRepo = buildStateRepo([
-            { id: 1, server_url: 'https://c.example', channel_id: 'c1', bot_token: 'b1', webhook_token: 'w1', is_active: 1, notify_twitch: 1, notify_youtube: 1, notify_broadcasts: 0, label: 'C' },
+            { id: 1, server_url: 'https://c.example', channel_id: 'c1', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'C' },
+        ]);
+        const notifier = new MattermostNotifier(stateRepo);
+
+        await notifier.broadcast('Scheduled announcement', []);
+
+        const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
+        expect(posts).toHaveLength(0);
+    });
+
+    it('never fans out to every config when no targets are passed', async () => {
+        const stateRepo = buildStateRepo([
+            { id: 1, server_url: 'https://d.example', channel_id: 'd1', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'D' },
         ]);
         const notifier = new MattermostNotifier(stateRepo);
 
@@ -51,11 +64,14 @@ describe('MattermostNotifier.sendYoutubeDigest', () => {
         mockedAxios.post.mockResolvedValue({ data: {} });
     });
 
-    it('only sends the digest to servers with YouTube notifications enabled', async () => {
-        const stateRepo = buildStateRepo([
-            { id: 1, server_url: 'https://a.example', channel_id: 'on', bot_token: 'b1', webhook_token: 'w1', is_active: 1, notify_twitch: 1, notify_youtube: 1, notify_broadcasts: 1, label: 'A' },
-            { id: 2, server_url: 'https://b.example', channel_id: 'off', bot_token: 'b2', webhook_token: 'w2', is_active: 1, notify_twitch: 1, notify_youtube: 0, notify_broadcasts: 0, label: 'B' },
-        ]);
+    it('only sends the digest to the channels assigned to the youtube action', async () => {
+        const stateRepo = buildStateRepo(
+            [
+                { id: 1, server_url: 'https://a.example', channel_id: 'x', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' },
+                { id: 2, server_url: 'https://b.example', channel_id: 'y', bot_token: 'b2', webhook_token: 'w2', is_active: 1, label: 'B' },
+            ],
+            [{ action: 'youtube', server_url: 'https://a.example', channel_id: 'digest-1' }],
+        );
         const notifier = new MattermostNotifier(stateRepo);
 
         await notifier.sendYoutubeDigest([
@@ -65,6 +81,22 @@ describe('MattermostNotifier.sendYoutubeDigest', () => {
         const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
         expect(posts).toHaveLength(1);
         expect(String(posts[0][0])).toContain('https://a.example');
+        expect(posts[0][1]).toHaveProperty('channel_id', 'digest-1');
+    });
+
+    it('sends nothing when no channel is assigned to the youtube action', async () => {
+        const stateRepo = buildStateRepo(
+            [{ id: 1, server_url: 'https://a.example', channel_id: 'x', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' }],
+            [],
+        );
+        const notifier = new MattermostNotifier(stateRepo);
+
+        await notifier.sendYoutubeDigest([
+            { channel_id: 'UC1', channel_name: 'Chan', video_id: 'v1', title: 'One', url: 'https://www.youtube.com/watch?v=v1' },
+        ]);
+
+        const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
+        expect(posts).toHaveLength(0);
     });
 });
 

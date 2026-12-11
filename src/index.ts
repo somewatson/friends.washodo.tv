@@ -154,7 +154,9 @@ class WashodoWardApp {
     
             const notifications: Promise<any>[] = [];
             if (assembled.mattermost && ann.mattermost_enabled) {
-                notifications.push(mattermostNotifier.broadcast(assembled.mattermost));
+                // Per-announcement picks: broadcasts go ONLY to the channels
+                // explicitly chosen for this announcement (JSON on mm_targets).
+                notifications.push(mattermostNotifier.broadcast(assembled.mattermost, this.stateRepo.announcementMattermostTargets(ann)));
             }
             if (assembled.discord && ann.discord_enabled) {
                 notifications.push(discordNotifier.broadcast(assembled.discord));
@@ -572,6 +574,14 @@ class WashodoWardApp {
                 getTuning: () => loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS),
                 getSharedChatSessions: (ids) => twitchClient.getSharedChatSessions(ids),
                 askCrew: async (text) => {
+                    // Action-centric: the batch question posts to the 'crew'
+                    // action row (one channel), with the legacy tuning value as a
+                    // fallback — it is its own channel, never part of a fan-out.
+                    const crewRows = await stateRepo.getActionChannels?.('crew').catch(() => []) || [];
+                    if (crewRows.length) {
+                        const row = crewRows[0];
+                        return mattermostNotifier.postToChannelByServer(String(row?.server_url || ''), String(row?.channel_id || ''), text).catch(() => false);
+                    }
                     const t = await loadLiveAlertsTuning(stateRepo).catch(() => LIVE_ALERTS_DEFAULTS);
                     const channel = t.crewChannel || (await mattermostNotifier.getFirstActiveChannelId?.().catch(() => null) || '');
                     if (!channel) return false;

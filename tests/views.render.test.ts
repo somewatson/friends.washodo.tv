@@ -237,14 +237,14 @@ describe('EJS views render without error', () => {
             pageTitle: 'Mattermost Configs | Washodo Ward',
             configs: [{
                 id: 1, label: 'Ops', server_url: 'https://mm.example', channel_id: 'c1',
-                is_active: true, notify_twitch: true, notify_youtube: false, notify_broadcasts: true,
+                is_active: true, bot_token: 'bot', notify_twitch: true, notify_youtube: false, notify_broadcasts: true,
             }],
         });
-        expect(html).toContain('Mattermost Configs');
-        expect(html).toContain('Go Live');
-        expect(html).toContain('Broadcasts');
-        expect(html).toContain('/api/admin/mattermost/toggle-twitch');
-        expect(html).toContain('/api/admin/mattermost/toggle-broadcasts');
+        expect(html).toContain('Where messages go');
+        expect(html).toContain('Batch collab check');
+        expect(html).toContain('YouTube digest');
+        expect(html).toContain('/api/admin/mattermost/toggle');
+        expect(html).toContain('/api/admin/action-channels');
     });
 
     it('admin/chat-history.ejs', async () => {

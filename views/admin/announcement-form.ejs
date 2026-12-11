@@ -69,6 +69,29 @@
                         <div data-cron-preview style="margin-top:8px; font-size:0.85em; color:#6b7280;"></div>
                     </div>
 
+                    <div style="background:#f5f3ee; border:1px solid #e4e2dd; border-radius:10px; padding:14px; margin-top:14px;">
+                        <label style="font-weight:600; display:block; margin-bottom:4px;">📍 Mattermost channels</label>
+                        <p style="color:#6b7280; font-size:0.85rem; margin:0 0 10px; line-height:1.6;">
+                            This announcement goes <strong>only</strong> to the channels you add here — leave it empty to skip Mattermost entirely (the <em>Mattermost</em> checkbox above must still be on to post at all).
+                        </p>
+                        <input type="hidden" name="mm_targets" data-ann-mm value='<%- JSON.stringify(typeof mmTargets !== 'undefined' ? (mmTargets || []) : []) %>'>
+                        <div data-ann-mm-chips style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;"></div>
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <select data-ann-server style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color); min-width:220px;">
+                                <option value="">— server —</option>
+                                <% (typeof mmConfigs !== 'undefined' ? (mmConfigs || []) : []).forEach(function (m) { %>
+                                <option value="<%= m.id %>" data-url="<%= m.server_url %>"><%= m.label || m.server_url %> — <%= m.server_url %></option>
+                                <% }); %>
+                            </select>
+                            <button type="button" class="btn-primary" data-load-ann-channels style="padding:8px 14px;">Load channels</button>
+                            <select data-ann-channel style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color); min-width:240px;" disabled>
+                                <option value="">— pick a channel —</option>
+                            </select>
+                            <button type="button" class="btn-success" data-add-ann-mm style="padding:8px 14px;">Add channel</button>
+                            <span data-ann-picker-status style="font-size:0.85rem; font-weight:600;"></span>
+                        </div>
+                    </div>
+
                     <div class="modal-footer">
                         <a class="btn-danger" style="text-decoration:none; display:inline-flex; align-items:center; padding:10px 20px;" href="/warden/broadcasts">Cancel</a>
                         <button class="btn-primary" type="submit">Save Announcement</button>
@@ -77,5 +100,99 @@
             </div>
         </div>
     </div>
+
+    <script>
+    (function () {
+        var hidden = document.querySelector('[data-ann-mm]');
+        var configs = <%- JSON.stringify(typeof mmConfigs !== 'undefined' ? (mmConfigs || []) : []) %>;
+        function picks() { try { return JSON.parse(hidden.value || '[]'); } catch (_) { return []; } }
+        function setPicks(list) { hidden.value = JSON.stringify(list); renderChips(); }
+        function cleanErr(err) {
+            var msg = (err && err.message) || 'Request failed';
+            try { var parsed = JSON.parse(msg); if (parsed && parsed.error) msg = parsed.error; } catch (_) { /* plain text */ }
+            return msg;
+        }
+        function renderChips() {
+            var wrap = document.querySelector('[data-ann-mm-chips]');
+            if (!wrap) return;
+            wrap.innerHTML = '';
+            picks().forEach(function (p) {
+                var span = document.createElement('span');
+                span.className = 'status-pill';
+                span.style.setProperty('--pill-color', '#a970ff');
+                span.appendChild(document.createTextNode((p.server_label || p.server_url || '?') + ' · …' + String(p.channel_id).slice(-6) + '  '));
+                var rm = document.createElement('button');
+                rm.type = 'button';
+                rm.textContent = '\u00d7';
+                rm.setAttribute('aria-label', 'Remove');
+                rm.style.cssText = 'background:none;border:none;color:inherit;cursor:pointer;font-weight:700;margin-left:6px;';
+                rm.addEventListener('click', function () {
+                    setPicks(picks().filter(function (x) { return !(x.channel_id === p.channel_id && x.server_url === p.server_url); }));
+                });
+                span.appendChild(rm);
+                wrap.appendChild(span);
+            });
+        }
+        document.addEventListener('click', async function (e) {
+            var load = e.target.closest('[data-load-ann-channels]');
+            if (load) {
+                e.preventDefault();
+                var sel = document.querySelector('[data-ann-server]');
+                var chSel = document.querySelector('[data-ann-channel]');
+                var status = document.querySelector('[data-ann-picker-status]');
+                function st(t, isErr) { if (status) { status.textContent = t; status.style.color = isErr ? '#ba1a1a' : '#1e7e34'; } }
+                var id = Number(sel.value || 0);
+                if (!id) { st('Pick a server first', true); return; }
+                st('Loading channels…', false);
+                load.disabled = true;
+                try {
+                    var res = await api('/api/admin/mattermost/channels', 'POST', { serverId: id });
+                    var chans = (res && res.channels) || [];
+                    chSel.innerHTML = '';
+                    if (!chans.length) { st('No channels found — is the bot a member?', true); return; }
+                    var groups = {};
+                    chans.forEach(function (ch) { (groups[ch.team_name] = groups[ch.team_name] || []).push(ch); });
+                    Object.keys(groups).forEach(function (team) {
+                        var og = document.createElement('optgroup');
+                        og.label = team;
+                        groups[team].forEach(function (ch) {
+                            var o = document.createElement('option');
+                            o.value = ch.id;
+                            o.textContent = ch.display_name + ' (#' + ch.name + ')';
+                            og.appendChild(o);
+                        });
+                        chSel.appendChild(og);
+                    });
+                    chSel.disabled = false;
+                    st('Loaded — pick a channel, then Add.', false);
+                } catch (err) { st(cleanErr(err), true); }
+                finally { load.disabled = false; }
+                return;
+            }
+            var add = e.target.closest('[data-add-ann-mm]');
+            if (add) {
+                e.preventDefault();
+                var srvSel = document.querySelector('[data-ann-server]');
+                var srvOpt = srvSel.options[srvSel.selectedIndex];
+                var channelId = document.querySelector('[data-ann-channel]').value;
+                var status2 = document.querySelector('[data-ann-picker-status]');
+                function st2(t, isErr) { if (status2) { status2.textContent = t; status2.style.color = isErr ? '#ba1a1a' : '#1e7e34'; } }
+                if (!srvOpt || !srvOpt.getAttribute('data-url')) { st2('Pick a server first', true); return; }
+                if (!channelId) { st2('Load the server and pick a channel first', true); return; }
+                var list = picks();
+                if (list.some(function (x) { return x.channel_id === channelId; })) { st2('That channel is already added', true); return; }
+                var cfg = configs.find(function (c) { return Number(c.id) === Number(srvSel.value); });
+                list.push({
+                    server_url: srvOpt.getAttribute('data-url'),
+                    channel_id: channelId,
+                    server_label: cfg ? (cfg.label || cfg.server_url) : srvOpt.getAttribute('data-url'),
+                });
+                setPicks(list);
+                st2('Added — remember to Save the announcement.', false);
+            }
+        });
+        renderChips();
+    })();
+    </script>
 
     <%- include('partials/footer') %>

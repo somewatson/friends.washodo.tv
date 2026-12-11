@@ -71,6 +71,22 @@ export class StreamerStateRepository {
             )
         `);
 
+        // Action-centric Mattermost targeting ("which channel gets which message"):
+        // the new source of truth. Each row assigns one channel on one server
+        // (config identity) to one action — 'crew' (batch collab check),
+        // 'signup' (join CTA), 'live' (go-live alerts), 'youtube' (digest), or
+        // 'announcement:<id>' (a specific scheduled broadcast).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS action_channels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                server_url TEXT NOT NULL,
+                channel_id TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(action, server_url, channel_id)
+            )
+        `);
+
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS webhooks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -468,6 +484,70 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding is_schedule column to announcements...');
             this.db.exec('ALTER TABLE announcements ADD COLUMN is_schedule INTEGER DEFAULT 0');
         }
+        if (!annColumnNames.includes('mm_targets')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding mm_targets column to announcements...');
+            this.db.exec('ALTER TABLE announcements ADD COLUMN mm_targets TEXT');
+        }
+
+        // Action-centric Mattermost targeting migration (one-time backfill).
+        // The first boot with action_channels empty adopts the legacy target
+        // layout: every active config that opted into a message type becomes an
+        // explicit action row, and every announcement that used Mattermost keeps
+        // its current recipients as JSON on mm_targets — so nothing silently
+        // stops (or starts) receiving messages. Idempotent: only runs when the
+        // table is empty.
+        const acCount = this.db.prepare('SELECT COUNT(*) AS c FROM action_channels').get() as { c: number } | undefined;
+        if (!acCount || Number(acCount.c) === 0) {
+            const legacyConfigs = this.db.prepare('SELECT * FROM mattermost_configs').all() as any[];
+            if (legacyConfigs && legacyConfigs.length) {
+                Logger.info('StreamerStateRepository', `Migrating: seeding action_channels + announcement targets (${legacyConfigs.length} config(s))...`);
+                const ins = this.db.prepare('INSERT OR IGNORE INTO action_channels (action, server_url, channel_id) VALUES (?, ?, ?)');
+                const getSetting = (key: string): string => {
+                    try {
+                        const row = this.db!.prepare('SELECT value FROM bot_settings WHERE key = ?').get(key) as { value: string } | undefined;
+                        return row ? String(row.value || '') : '';
+                    } catch { return ''; }
+                };
+                const activeConfigs = legacyConfigs.filter((c: any) => c && String(c.server_url || '').trim() && String(c.channel_id || '').trim() && Number(c.is_active) !== 0);
+
+                // Go-live + YouTube digest: one row per opted-in config.
+                for (const c of activeConfigs) {
+                    if (Number(c.notify_twitch) === 1) ins.run('live', String(c.server_url).trim(), String(c.channel_id).trim());
+                    if (Number(c.notify_youtube) === 1) ins.run('youtube', String(c.server_url).trim(), String(c.channel_id).trim());
+                }
+
+                // Crew check + signup: carried a channel id in bot_settings.
+                const crewCh = getSetting('live_batch_crew_channel');
+                if (crewCh) {
+                    const owned = legacyConfigs.find((c: any) => String(c.channel_id || '') === crewCh) || activeConfigs[0];
+                    if (owned && String(owned.server_url || '').trim()) ins.run('crew', String(owned.server_url).trim(), crewCh);
+                }
+                const signupMode = getSetting('join_network_mode');
+                if (signupMode === 'bot') {
+                    const signupCh = getSetting('join_network_mm_channel');
+                    if (signupCh) {
+                        const wanted = getSetting('join_network_mm_server');
+                        const owned = legacyConfigs.find((c: any) => String(c.channel_id || '') === signupCh)
+                            || (wanted ? legacyConfigs.find((c: any) => String(c.server_url || '').trim() === wanted) : null)
+                            || activeConfigs[0];
+                        if (owned && String(owned.server_url || '').trim()) ins.run('signup', String(owned.server_url).trim(), signupCh);
+                    }
+                }
+
+                // Announcements: pre-select today's Mattermost recipients so a
+                // re-deploy never silently stops (or fan-outs) an announcement.
+                const anns = this.db.prepare('SELECT * FROM announcements').all() as any[];
+                for (const a of anns || []) {
+                    if (Number((a as any).mattermost_enabled) !== 1) continue;
+                    const recipients = activeConfigs
+                        .filter((c: any) => Number(c.notify_broadcasts) !== 0)
+                        .map((c: any) => ({ server_url: String(c.server_url).trim(), channel_id: String(c.channel_id).trim() }));
+                    if (!recipients.length) continue;
+                    this.db.prepare('UPDATE announcements SET mm_targets = ? WHERE id = ?')
+                        .run(JSON.stringify(recipients), Number((a as any).id));
+                }
+            }
+        }
 
         // Chat capture: bot's reply text, tagged when the runner answers a message.
         const chatColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as any[];
@@ -738,9 +818,12 @@ export class StreamerStateRepository {
 
     async addMattermostConfig(config: { server_url: string, webhook_token: string, bot_token: string, channel_id: string, label: string }) {
         if (!this.db) throw new Error('Database not initialized');
+        // channel_id is a server-identity leftover; the action-centric model
+        // attaches channels to actions instead. Always coerce to a string so an
+        // empty/missing channel never breaks the insert.
         this.db.prepare(
             'INSERT INTO mattermost_configs (server_url, webhook_token, bot_token, channel_id, label) VALUES (?, ?, ?, ?, ?)'
-        ).run(config.server_url, config.webhook_token, config.bot_token, config.channel_id, config.label);
+        ).run(String(config.server_url || ''), String(config.webhook_token || ''), String(config.bot_token || ''), String(config.channel_id || ''), String(config.label || ''));
     }
 
     async getDiscordIntegrations() {
@@ -827,6 +910,55 @@ export class StreamerStateRepository {
             .run(label, id);
     }
 
+    // ----- Action-centric Mattermost channels --------------------------------
+
+    async getActionChannels(action?: string | null): Promise<any[]> {
+        if (!this.db) return [];
+        if (action) return this.db.prepare('SELECT * FROM action_channels WHERE action = ? ORDER BY id').all(action) as any[];
+        return this.db.prepare('SELECT * FROM action_channels ORDER BY action, id').all() as any[];
+    }
+
+    /**
+     * Replace every channel pick for one action (single or multi). Atomic: a
+     * failed write rolls back, so an action can never be left half-assigned.
+     */
+    async setActionChannels(action: string, picks: Array<{ server_url: string, channel_id: string }>): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        const actionKey = String(action || '').trim();
+        if (!actionKey) return;
+        this.db.exec('BEGIN');
+        try {
+            this.db.prepare('DELETE FROM action_channels WHERE action = ?').run(actionKey);
+            const ins = this.db.prepare('INSERT OR IGNORE INTO action_channels (action, server_url, channel_id) VALUES (?, ?, ?)');
+            for (const p of picks || []) {
+                const srv = String(p?.server_url || '').trim();
+                const ch = String(p?.channel_id || '').trim();
+                if (srv && ch) ins.run(actionKey, srv, ch);
+            }
+            this.db.exec('COMMIT');
+        } catch (err) {
+            try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+            throw err;
+        }
+    }
+
+    async removeActionChannel(id: number): Promise<void> {
+        if (!this.db) return;
+        this.db.prepare('DELETE FROM action_channels WHERE id = ?').run(id);
+    }
+
+    /** Parse the JSON mm_targets column into [{ server_url, channel_id }]. */
+    announcementMattermostTargets(ann: any): Array<{ server_url: string, channel_id: string }> {
+        try {
+            const raw = ann?.mm_targets;
+            if (!raw) return [];
+            const arr = JSON.parse(String(raw));
+            return Array.isArray(arr)
+                ? arr.filter((t: any) => t && String(t.server_url || '').trim() && String(t.channel_id || '').trim())
+                : [];
+        } catch { return []; }
+    }
+
     async getWebhooks() {
         if (!this.db) throw new Error('Database not initialized');
         return this.db.prepare('SELECT * FROM webhooks').all() as any[];
@@ -862,20 +994,29 @@ export class StreamerStateRepository {
         return this.db.prepare('SELECT * FROM announcements ORDER BY order_index ASC').all() as any[];
     }
 
-    async saveAnnouncement(announcement: { id?: number, text: string, order_index: number, is_active: boolean, discord_enabled: boolean, mattermost_enabled: boolean, twitch_enabled: boolean, start_date: string | null, end_date: string | null, cron_schedule?: string | null, is_schedule?: number | boolean }) {
+    async saveAnnouncement(announcement: { id?: number, text: string, order_index: number, is_active: boolean, discord_enabled: boolean, mattermost_enabled: boolean, twitch_enabled: boolean, start_date: string | null, end_date: string | null, cron_schedule?: string | null, is_schedule?: number | boolean, mm_targets?: string | null }) {
         if (!this.db) throw new Error('Database not initialized');
         const isSchedule = announcement.is_schedule ? 1 : 0;
+        // undefined keeps the stored value; null explicitly clears the channels.
+        const mmTargets = announcement.mm_targets === undefined ? undefined : String(announcement.mm_targets || '');
         if (announcement.id) {
-            this.db.prepare(`
-                UPDATE announcements 
-                SET text = ?, order_index = ?, is_active = ?, discord_enabled = ?, mattermost_enabled = ?, twitch_enabled = ?, start_date = ?, end_date = ?, cron_schedule = ?, is_schedule = ?
-                WHERE id = ?
-            `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, announcement.id);
+            if (mmTargets === undefined) {
+                this.db.prepare(`
+                    UPDATE announcements 
+                    SET text = ?, order_index = ?, is_active = ?, discord_enabled = ?, mattermost_enabled = ?, twitch_enabled = ?, start_date = ?, end_date = ?, cron_schedule = ?, is_schedule = ?
+                    WHERE id = ?
+                `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, announcement.id);
+            } else {
+                this.db.prepare(`
+                    UPDATE announcements 
+                    SET text = ?, order_index = ?, is_active = ?, discord_enabled = ?, mattermost_enabled = ?, twitch_enabled = ?, start_date = ?, end_date = ?, cron_schedule = ?, is_schedule = ?, mm_targets = ?
+                    WHERE id = ?
+                `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, mmTargets || null, announcement.id);
+            }
         } else {
-            this.db.prepare(`
-                INSERT INTO announcements (text, order_index, is_active, discord_enabled, mattermost_enabled, twitch_enabled, start_date, end_date, cron_schedule, is_schedule) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule);
+            const cols = 'text, order_index, is_active, discord_enabled, mattermost_enabled, twitch_enabled, start_date, end_date, cron_schedule, is_schedule, mm_targets';
+            const q = '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
+            this.db.prepare(`INSERT INTO announcements (${cols}) VALUES (${q})`).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, mmTargets || null);
         }
     }
 

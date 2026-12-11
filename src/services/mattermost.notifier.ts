@@ -48,6 +48,62 @@ export class MattermostNotifier {
     }
   }
 
+  /**
+   * Channel picks for one action from the DB ('crew' | 'signup' | 'live' |
+   * 'youtube' | 'announcement:<id>'). The action-centric model — a config is a
+   * server identity, and actions own their channels — so nothing fans out to
+   * every config by default.
+   */
+  private async actionChannelRows(action: string): Promise<any[]> {
+    try {
+      return (await this.stateRepo?.getActionChannels?.(action)) || [];
+    } catch (err: any) {
+      Logger.debug('MattermostNotifier', `actionChannelRows(${action}) failed | Context: ${err?.message || err}`);
+      return [];
+    }
+  }
+
+  /** Turn action rows into postable { server, channelId } pairs (server resolved by url). */
+  private async resolveActionTargets(rows: any[]): Promise<Array<{ server: ServerConfig, channelId: string }>> {
+    await this.initializeServers();
+    const out: Array<{ server: ServerConfig, channelId: string }> = [];
+    for (const row of rows || []) {
+      const srv = String(row?.server_url || '').trim();
+      const channelId = String(row?.channel_id || '').trim();
+      if (!srv || !channelId) continue;
+      const server = this.servers.find(s => String(s.serverUrl).trim() === srv && s.isActive)
+        || this.servers.find(s => String(s.serverUrl).trim() === srv);
+      if (!server || !server.botToken) continue;
+      out.push({ server, channelId });
+    }
+    return out;
+  }
+
+  /** Post one message to one channel with its server's bot token. */
+  private async postRaw(server: ServerConfig, channelId: string, message: string): Promise<boolean> {
+    try {
+      await withRetry(
+        () => axios.post(`${String(server.serverUrl).replace(/\/$/, '')}/api/v4/posts`, {
+          channel_id: channelId,
+          message: String(message).slice(0, 4000),
+        }, {
+          headers: { 'Authorization': `Bearer ${server.botToken}` },
+          timeout: 10000, // 10s timeout
+        }),
+        3,
+        1000,
+        (err, attempt) => Logger.info('MattermostNotifier', `Retry ${attempt} for ${server.label || server.serverUrl}: ${err.message}`),
+      );
+      return true;
+    } catch (error: any) {
+      const logKey = `mm_post_${server.serverUrl}_${channelId}`;
+      if (LogThrottler.shouldLog(logKey)) {
+        Logger.error('MattermostNotifier', `Post to ${server.label || server.serverUrl} (${channelId}) failed:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
+      }
+      return false;
+    }
+  }
+
   async sendMattermostTest(message: string, config: any): Promise<void> {
     const serverUrl = String(config?.server_url || '').replace(/\/$/, '');
     if (!serverUrl || !config?.channel_id || !config?.bot_token) {
@@ -76,14 +132,17 @@ export class MattermostNotifier {
   }
 
     async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null): Promise<void> {
-      await this.initializeServers();
-      const activeCount = this.servers.filter(s => s.isActive).length;
-      Logger.info('MattermostNotifier', `notify called for ${streamer.user_name}. Servers found: ${this.servers.length} (${activeCount} active)`);
-      if (this.servers.length === 0) {
-        Logger.warn('MattermostNotifier', 'No servers configured in the database');
+      // Action-centric: TWITCH_LIVE posts to the 'live' channels, YOUTUBE_VIDEO
+      // to the 'youtube' channels. A config is a server identity — no fan-out
+      // to every config by default.
+      const action = eventType === 'YOUTUBE_VIDEO' ? 'youtube' : 'live';
+      const targets = await this.resolveActionTargets(await this.actionChannelRows(action));
+      if (!targets.length) {
+        Logger.info('MattermostNotifier', `notify skipped for ${streamer.user_name}: no channels assigned to action "${action}".`);
         return;
       }
-    
+      Logger.info('MattermostNotifier', `notify called for ${streamer.user_name} → ${targets.length} channel(s) on action "${action}".`);
+
     const statusText = isRecurring ? 'is STILL LIVE!' : 'is now LIVE!';
     const prefix = isRecurring ? '🔔 *Reminder:* ' : '';
     const envPrefix = getEnvPrefix();
@@ -92,33 +151,17 @@ export class MattermostNotifier {
       ? streamer.thumbnail_url.replace('{width}', '400').replace('{height}', '225') 
       : '';
     
-    // Process servers sequentially to avoid unbounded concurrency and DB pressure
-    for (const server of this.servers) {
-      if (!server.isActive) {
-        Logger.info('MattermostNotifier', `Skipping inactive server ${server.label || server.serverUrl} while notifying ${streamer.user_name}.`);
-        continue;
-      }
-
-      // Route based on event type
-      if (eventType === 'TWITCH_LIVE' && !server.notifyTwitch) {
-        Logger.info('MattermostNotifier', `Skipping Twitch notification for ${streamer.user_name} on ${server.label || server.serverUrl}: notifyTwitch is disabled.`);
-        continue;
-      }
-      if (eventType === 'YOUTUBE_VIDEO' && !server.notifyYoutube) {
-        Logger.info('MattermostNotifier', `Skipping YouTube notification for ${streamer.user_name} on ${server.label || server.serverUrl}: notifyYoutube is disabled.`);
-        continue;
-      }
-
+    for (const { server, channelId } of targets) {
       try {
         const cooldown = cooldownMinutesOverride ?? resolveCooldownMinutes(category, isRecurring);
     
         const shouldNotify = await this.stateRepo.shouldNotify(
           streamer.user_login, 
           'mattermost', 
-          server.channelId, 
+          channelId, 
           cooldown
         );
-        Logger.info('MattermostNotifier', `shouldNotify for ${streamer.user_login} on channel ${server.channelId}: ${shouldNotify}`);
+        Logger.info('MattermostNotifier', `shouldNotify for ${streamer.user_login} on channel ${channelId}: ${shouldNotify}`);
     
         if (!shouldNotify) {
           if (process.env.DEBUG === 'true') {
@@ -129,114 +172,82 @@ export class MattermostNotifier {
     
         const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}\n${thumbnail ? `![Stream Thumbnail](${thumbnail})\n` : ''}Title: ${streamer.title || 'No title provided'}\nLink: ${streamer.url || `https://twitch.tv/${streamer.user_login}`}${scheduleText ? `\n\n${scheduleText}` : ''}`;
     
-        await withRetry(
-          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
-            channel_id: server.channelId,
-            message: message,
-          }, {
-            headers: { 'Authorization': `Bearer ${server.botToken}` },
-            timeout: 10000 // 10s timeout
-          }),
-          3,
-          1000,
-          (err, attempt) => Logger.info('MattermostNotifier', `Retry ${attempt} for ${server.serverUrl} due to: ${err.message}`)
-        );
-        Logger.info('MattermostNotifier', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${server.channelId})`);
+        const ok = await this.postRaw(server, channelId, message);
+        if (!ok) continue;
+        Logger.info('MattermostNotifier', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${channelId})`);
     
-        await this.stateRepo.recordNotification(streamer.user_login, 'mattermost', server.channelId);
+        await this.stateRepo.recordNotification(streamer.user_login, 'mattermost', channelId);
         await this.stateRepo.bumpNotificationVolume('mattermost', 'message').catch(() => { /* non-critical */ });
       } catch (error: any) {
         const logKey = `mattermost_error_${server.serverUrl}`;
         if (LogThrottler.shouldLog(logKey)) {
           Logger.error('MattermostNotifier', `Persistent failure for ${server.serverUrl}:`, error.response?.data || error.message);
-          Logger.error('MattermostNotifier', `Failed to notify ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${server.channelId}): ${error.response?.data || error.message}`);
+          Logger.error('MattermostNotifier', `Failed to notify ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${channelId}): ${error.response?.data || error.message}`);
         }
       }
     }
   }
 
   /**
-   * One combined "just went live" roundup per server (the batching path).
-   * Records each streamer per channel so nobody gets both a batch + solo ping.
+   * One combined "just went live" roundup (the batching path) to every channel
+   * assigned to the 'live' action. Records each streamer per channel so nobody
+   * gets both a batch + solo ping.
    */
   async liveBatch(streamers: any[]): Promise<void> {
     if (!streamers?.length) return;
-    await this.initializeServers();
-    const active = this.servers.filter(s => s.isActive && s.notifyTwitch);
-    if (!active.length) return;
+    const targets = await this.resolveActionTargets(await this.actionChannelRows('live'));
+    if (!targets.length) {
+      Logger.info('MattermostNotifier', 'Live batch skipped: no channels assigned to action "live".');
+      return;
+    }
     const prefix = getEnvPrefix();
     const lines = [...new Set(streamers.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
     const message = `${prefix}🎉 ${starCount(streamers.length)} streamers just went live\n\n${lines.join('\n\n')}`.slice(0, 3800);
 
-    for (const server of active) {
-      try {
-        await withRetry(
-          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
-            channel_id: server.channelId,
-            message,
-          }, {
-            headers: { 'Authorization': `Bearer ${server.botToken}` },
-            timeout: 10000,
-          }),
-          3,
-          1000,
-          (err, attempt) => Logger.info('MattermostNotifier', `Live batch retry ${attempt} for ${server.serverUrl}: ${err.message}`),
-        );
-        for (const s of streamers) {
-          await this.stateRepo.recordNotification(s.user_login, 'mattermost', server.channelId);
-        }
-        await this.stateRepo.bumpNotificationVolume('mattermost', 'message').catch(() => { /* non-critical */ });
-        Logger.info('MattermostNotifier', `Live batch (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
-      } catch (error: any) {
-        Logger.error('MattermostNotifier', `Live batch failed for ${server.serverUrl}:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
+    for (const { server, channelId } of targets) {
+      const ok = await this.postRaw(server, channelId, message);
+      if (!ok) continue;
+      for (const s of streamers) {
+        await this.stateRepo.recordNotification(s.user_login, 'mattermost', channelId);
       }
+      await this.stateRepo.bumpNotificationVolume('mattermost', 'message').catch(() => { /* non-critical */ });
+      Logger.info('MattermostNotifier', `Live batch (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
     }
   }
 
   /**
-   * One grouped "still live" recap per server (the recurring path).
+   * One grouped "still live" recap per assigned 'live' channel (the recurring
+   * path).
    */
   async remindStillLive(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
     if (!streamers?.length) return;
-    await this.initializeServers();
-    const active = this.servers.filter(s => s.isActive && s.notifyTwitch);
-    if (!active.length) return;
+    const targets = await this.resolveActionTargets(await this.actionChannelRows('live'));
+    if (!targets.length) {
+      Logger.info('MattermostNotifier', 'Still-live recap skipped: no channels assigned to action "live".');
+      return;
+    }
     const prefix = getEnvPrefix();
 
-    for (const server of active) {
+    for (const { server, channelId } of targets) {
       const due: any[] = [];
       for (const s of streamers) {
         try {
           // 24/7 streams obey alwaysOnMinutes (default once per 24h);
           // everyone else uses the recurring interval.
           const cooldown = resolveCooldownMinutes(s.category, true, tuning);
-          if (await this.stateRepo.shouldNotify(s.user_login, 'mattermost', server.channelId, cooldown)) due.push(s);
+          if (await this.stateRepo.shouldNotify(s.user_login, 'mattermost', channelId, cooldown)) due.push(s);
         } catch { /* keep going */ }
       }
       if (!due.length) continue;
       const lines = [...new Set(due.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
       const message = `${prefix}🔔 Still live ${starCount(due.length)}\n\n${lines.join('\n\n')}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800);
-      try {
-        await withRetry(
-          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
-            channel_id: server.channelId,
-            message,
-          }, {
-            headers: { 'Authorization': `Bearer ${server.botToken}` },
-            timeout: 10000,
-          }),
-          3,
-          1000,
-          (err, attempt) => Logger.info('MattermostNotifier', `Reminder retry ${attempt} for ${server.serverUrl}: ${err.message}`),
-        );
-        for (const s of due) {
-          await this.stateRepo.recordNotification(s.user_login, 'mattermost', server.channelId);
-        }
-        await this.stateRepo.bumpNotificationVolume('mattermost', 'reminder');
-        Logger.info('MattermostNotifier', `Groupped reminder (${due.length}) sent to ${server.label || server.serverUrl}.`);
-      } catch (error: any) {
-        Logger.error('MattermostNotifier', `Reminder failed for ${server.serverUrl}:`, error.name === 'AxiosError' ? error.response?.data || error.message : error);
+      const ok = await this.postRaw(server, channelId, message);
+      if (!ok) continue;
+      for (const s of due) {
+        await this.stateRepo.recordNotification(s.user_login, 'mattermost', channelId);
       }
+      await this.stateRepo.bumpNotificationVolume('mattermost', 'reminder');
+      Logger.info('MattermostNotifier', `Groupped reminder (${due.length}) sent to ${server.label || server.serverUrl}.`);
     }
   }
 
@@ -279,40 +290,51 @@ export class MattermostNotifier {
     return server ? server.channelId : null;
   }
 
-  async broadcast(text: string): Promise<void> {
-    // Ensure servers are up-to-date from the database before broadcasting
-    await this.initializeServers();    if (this.servers.length === 0) {
-      Logger.warn('MattermostNotifier', 'No servers configured for broadcast');
-      return;
+  /**
+   * Post one message to a specific server + channel (the crew-check path).
+   * Resolves the bot token by server url — the action-centric equivalent of
+   * postToChannel, used by the 'crew' action row.
+   */
+  async postToChannelByServer(serverUrl: string, channelId: string, message: string): Promise<boolean> {
+    await this.initializeServers();
+    const srv = String(serverUrl || '').trim();
+    const server = this.servers.find(s => String(s.serverUrl).trim() === srv && s.isActive)
+      || this.servers.find(s => String(s.serverUrl).trim() === srv);
+    if (!server || !server.botToken) {
+      Logger.warn('MattermostNotifier', `postToChannelByServer: no bot config for server ${srv}.`);
+      return false;
     }
-    
-    // Filter active servers first to ensure we are iterating through only enabled ones
-    const activeServers = this.servers.filter(s => s.isActive && s.notifyBroadcasts !== false);
-    if (activeServers.length === 0) {
-      Logger.warn('MattermostNotifier', 'No active servers with broadcasts enabled; skipping broadcast');
-      return;
-    }
-    
+    return this.postRaw(server, String(channelId || ''), message);
+  }
+
+  /**
+   * Post a community announcement. When `targets` is given ({server_url,
+   * channel_id} pairs — the per-announcement picks), the message goes ONLY to
+   * those channels; an empty list sends nowhere. Nothing fans out to every
+   * config by default.
+   */
+  async broadcast(text: string, targets?: Array<{ server_url: string, channel_id: string }>): Promise<void> {
     const envPrefix = getEnvPrefix();
     const message = `${envPrefix}📢 **Community Announcement**\n\n${text}`;
-    
-    for (const server of activeServers) {
-      try {
-        await withRetry(
-          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
-            channel_id: server.channelId,
-            message: message,
-          }, {
-            headers: { 'Authorization': `Bearer ${server.botToken}` },
-            timeout: 10000
-          }),
-          3,
-          1000,
-          (err, attempt) => Logger.info('MattermostNotifier', `Broadcast retry ${attempt} for ${server.serverUrl}: ${err.message}`)
-        );
-      } catch (error: any) {
-        Logger.error('MattermostNotifier', `Broadcast failed for ${server.serverUrl}:`, error);
+    await this.initializeServers();
+
+    const picks = (targets || [])
+      .filter((t: any) => t && String(t?.server_url || '').trim() && String(t?.channel_id || '').trim())
+      .map((t: any) => ({ serverUrl: String(t.server_url).trim(), channelId: String(t.channel_id).trim() }));
+
+    if (!picks.length) {
+      Logger.info('MattermostNotifier', 'Broadcast skipped: no Mattermost channels selected for this announcement.');
+      return;
+    }
+
+    for (const t of picks) {
+      const server = this.servers.find(s => String(s.serverUrl).trim() === t.serverUrl && s.isActive)
+        || this.servers.find(s => String(s.serverUrl).trim() === t.serverUrl);
+      if (!server || !server.botToken) {
+        Logger.warn('MattermostNotifier', `Broadcast target ${t.serverUrl} has no bot config; skipping.`);
+        continue;
       }
+      await this.postRaw(server, t.channelId, message);
     }
   }
 
@@ -325,11 +347,9 @@ export class MattermostNotifier {
    */
   async sendYoutubeDigest(items: any[]): Promise<void> {
     if (!items || !items.length) return;
-    await this.initializeServers();
-
-    const targets = this.servers.filter(s => s.isActive && s.notifyYoutube);
+    const targets = await this.resolveActionTargets(await this.actionChannelRows('youtube'));
     if (!targets.length) {
-      Logger.info('MattermostNotifier', 'No Mattermost servers with YouTube notifications enabled; skipping digest.');
+      Logger.info('MattermostNotifier', 'No channels assigned to the "youtube" action; skipping digest.');
       return;
     }
 
@@ -338,24 +358,9 @@ export class MattermostNotifier {
     const envPrefix = getEnvPrefix();
     const message = `${envPrefix}📅 **YouTube Digest**\n${lines.join('\n')}`.slice(0, 4000);
 
-    for (const server of targets) {
-      try {
-        await withRetry(
-          () => axios.post(`${server.serverUrl}/api/v4/posts`, {
-            channel_id: server.channelId,
-            message: message,
-          }, {
-            headers: { 'Authorization': `Bearer ${server.botToken}` },
-            timeout: 10000
-          }),
-          3,
-          1000,
-          (err, attempt) => Logger.info('MattermostNotifier', `Digest retry ${attempt} for ${server.serverUrl}: ${err.message}`)
-        );
-        Logger.info('MattermostNotifier', `Sent YouTube digest (${items.length} channels) to ${server.label || server.serverUrl}`);
-      } catch (error: any) {
-        Logger.error('MattermostNotifier', `Digest failed for ${server.serverUrl}:`, error.response?.data || error.message);
-      }
+    for (const { server, channelId } of targets) {
+      const ok = await this.postRaw(server, channelId, message);
+      if (ok) Logger.info('MattermostNotifier', `Sent YouTube digest (${items.length} channels) to ${server.label || server.serverUrl}`);
     }
   }
 
