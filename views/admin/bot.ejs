@@ -159,7 +159,7 @@
                         <span style="font-size:0.85em; color:#6b7280;">At most one chat-back per channel per this many seconds.</span>
                     </div>
 
-                    <div class="input-wrapper" style="grid-column:1/-1;">
+                    <div class="input-wrapper" style="grid-column:1/-1;" id="hey-gif-setting">
                         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap">
                             <span class="toggle-label" style="font-weight:600;">Hey GIF</span>
                             <label class="switch">
@@ -167,6 +167,19 @@
                                 <span class="slider"></span>
                             </label>
                             <span style="font-size:0.85em; color:#6b7280;">Attach the community <code>hey-hey-heyyy.gif</code> to greeting replies on Discord &amp; Mattermost (Twitch chat stays text-only).</span>
+                        </div>
+                        <div class="hey-gif-preview">
+                            <div class="hey-gif-mock">
+                                <div class="hey-gif-bubble hey-gif-bubble-user">hey 👋</div>
+                                <div class="hey-gif-bubble hey-gif-bubble-bot">
+                                    Heyy hey! 👋
+                                    <img src="/images/hey-hey-heyyy.gif" alt="hey heyyy heyyy gif" loading="lazy" class="hey-gif-img">
+                                </div>
+                            </div>
+                            <div class="hey-gif-caption">
+                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">Preview off</span> The heyyy GIF joins greeting replies on Discord &amp; Mattermost when this toggle is on. Twitch chat-back always stays text-only. Takes effect after <strong>Save</strong>.</span>
+                                <span class="hey-gif-state-on"><span class="status-pill" style="--pill-color:#16a34a;">Preview on</span> This is what a <code>hey</code> chat-back looks like — the reply plus the heyyy GIF. Takes effect after <strong>Save</strong>.</span>
+                            </div>
                         </div>
                     </div>
 
@@ -264,7 +277,7 @@
                             </tr>
                             <tr>
                                 <td><code>hello</code> / <code>hey</code> / <code>good morning</code> — short greeting</td>
-                                <td>Chats back (<em>if</em> chat-back is on and the scope allows it). The greeting is then saved to the interaction log under <code>greeting</code>.</td>
+                                <td>Chats back (<em>if</em> chat-back is on and the scope allows it) — and when the <strong>Hey GIF</strong> toggle is on, greeting replies on Discord &amp; Mattermost also attach the <code>hey-hey-heyyy.gif</code>. The greeting is then saved to the interaction log under <code>greeting</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>thanks</code>, <code>bye</code>, <code>how are you</code> — pleasantries</td>

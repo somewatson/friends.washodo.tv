@@ -1399,3 +1399,81 @@ a.btn-icon {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+/* --- Hey GIF preview on /warden/bot (bot.ejs) --- */
+.hey-gif-preview {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: var(--surface-subtle, #f0eee9);
+    border: 1px solid var(--border-color, #e4e2dd);
+    opacity: 0.4;
+    filter: grayscale(1);
+    transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+/* Brighten the moment the toggle is flipped (even before Save). */
+#hey-gif-setting:has(input[name="gifOnGreetings"]:checked) .hey-gif-preview {
+    opacity: 1;
+    filter: none;
+}
+
+.hey-gif-mock {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.hey-gif-bubble {
+    align-self: flex-start;
+    max-width: 260px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border-bottom-left-radius: 4px;
+    font-size: 0.85rem;
+    line-height: 1.45;
+}
+
+.hey-gif-bubble-user {
+    background: #e4e2dd;
+    color: #374151;
+}
+
+.hey-gif-bubble-bot {
+    background: rgb(169 112 255 / 14%);
+    border: 1px solid rgb(169 112 255 / 30%);
+    color: var(--text-color, #1b1c19);
+}
+
+.hey-gif-img {
+    display: block;
+    max-width: 180px;
+    width: 100%;
+    margin-top: 8px;
+    border-radius: 8px;
+}
+
+.hey-gif-caption {
+    flex: 1 1 220px;
+    min-width: 0;
+    font-size: 0.82em;
+    color: #6b7280;
+    line-height: 1.6;
+}
+
+#hey-gif-setting .hey-gif-state-on {
+    display: none;
+}
+
+#hey-gif-setting:has(input[name="gifOnGreetings"]:checked) .hey-gif-state-off {
+    display: none;
+}
+
+#hey-gif-setting:has(input[name="gifOnGreetings"]:checked) .hey-gif-state-on {
+    display: inline;
+}
