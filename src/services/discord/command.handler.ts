@@ -1,7 +1,7 @@
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
-import { Smalltalk, loadChatConfig } from '../../utils/smalltalk';
+import { Smalltalk, loadChatConfig, isGreetingReply, greetingGifUrl } from '../../utils/smalltalk';
 import { respondToCommand } from '../command.responder';
 import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
 import { hasDiscordManagePerms, isDiscordSetupOwner, parseDiscordOwnerIds, SETUP_OWNERS_SETTING_KEY } from '../../utils/discordSetup';
@@ -45,7 +45,13 @@ export class DiscordCommandHandler {
                     if (chatConfig.enabled && chatConfig.scope === 'any' && !mentionsOther) {
                         const chat = this.smalltalk.maybeReply(text, channelKey);
                         if (chat) {
-                            await message.reply(chat);
+                            // Attach the community hey-GIF to greeting replies
+                            // when toggled on in /warden/bot (Discord renders the
+                            // markdown image inline). Commands/pleasantries skip it.
+                            const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
+                                ? `${chat}\n![heyyy...](${greetingGifUrl()})`
+                                : chat;
+                            await message.reply(reply);
                             await this.stateRepo.saveDiscordLog({
                                 username: message.author.tag,
                                 guild_name: message.guild?.name || 'DM',
@@ -117,7 +123,13 @@ export class DiscordCommandHandler {
                         const chatConfig = await loadChatConfig(this.stateRepo);
                         this.smalltalk.configure(chatConfig);
                         const chat = this.smalltalk.maybeReply(text, message.guild?.id || 'DM');
-                        if (chatConfig.enabled && chat) { await message.reply(chat); return; }
+                        if (chatConfig.enabled && chat) {
+                            const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
+                                ? `${chat}\n![heyyy...](${greetingGifUrl()})`
+                                : chat;
+                            await message.reply(reply);
+                            return;
+                        }
                     } catch { /* fall through to the hint */ }
                     Logger.info('DiscordCommandHandler', 'Bot mentioned but no command found.');
                     await message.reply(`I heard you mention me, but I don't recognize a command. Try \`!help\`.`);

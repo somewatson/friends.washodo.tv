@@ -5,7 +5,7 @@ import { Logger } from '../services/logger.service';
 import { UmamiAnalytics } from '../services/umami.service';
 import dotenv from 'dotenv';
 import axios from 'axios';
-import { Smalltalk, loadChatConfig } from '../utils/smalltalk';
+import { Smalltalk, loadChatConfig, isGreetingReply, greetingGifUrl } from '../utils/smalltalk';
 import { COMMAND_KEYWORDS, isCommandAllowed, respondToCommand } from './command.responder';
 
 dotenv.config();
@@ -146,7 +146,12 @@ export class InteractiveReceiver {
       if (chatConfig.enabled && chatConfig.scope === 'any') {
         const chat = this.smalltalk.maybeReply(trimmedText, channelId);
         if (chat) {
-          await this.sendResponse(channelId, chat, serverConfig, rootId, false);
+          // Attach the community hey-GIF to greeting replies when toggled on
+          // in /warden/bot (Mattermost renders the markdown image inline).
+          const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
+            ? `${chat}\n\n![heyyy...](${greetingGifUrl()})`
+            : chat;
+          await this.sendResponse(channelId, reply, serverConfig, rootId, false);
           return 'chat';
         }
       }

@@ -953,13 +953,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Save the chat-rule settings from /warden/bot.
     router.post('/api/admin/bot/settings', async (req, res) => {
         try {
-            const { enabled, scope, pleasantries, cooldown } = req.body || {};
+            const { enabled, scope, pleasantries, cooldown, gifOnGreetings } = req.body || {};
             const settingsScope = scope === 'mentioned' ? 'mentioned' : 'any';
             const cooldownSeconds = Math.min(1800, Math.max(5, Math.round(Number(cooldown) || 60)));
             await stateRepo.setBotSetting('smalltalk_enabled', enabled ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_scope', settingsScope);
             await stateRepo.setBotSetting('smalltalk_pleasantries', pleasantries ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_cooldown', String(cooldownSeconds));
+            await stateRepo.setBotSetting('smalltalk_gif', gifOnGreetings ? '1' : '0');
             resetChatConfigCache();
             res.json({ success: true });
         } catch (error: any) {

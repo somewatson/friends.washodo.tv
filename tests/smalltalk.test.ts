@@ -1,4 +1,4 @@
-import { Smalltalk, smalltalkReply } from '../src/utils/smalltalk';
+import { Smalltalk, smalltalkReply, isGreetingReply } from '../src/utils/smalltalk';
 
 describe('smalltalkReply (pure rule matcher)', () => {
     it('greets hello/hi/hey', () => {
@@ -27,6 +27,17 @@ describe('smalltalkReply (pure rule matcher)', () => {
     it('ignores unrelated text', () => {
         expect(smalltalkReply('the stream starts soon')).toBeNull();
         expect(smalltalkReply('lol')).toBeNull();
+    });
+});
+
+describe('greeting GIF helpers', () => {
+    it('flags only replies from the greeting pool', () => {
+        expect(isGreetingReply(smalltalkReply('hey'))).toBe(true);
+        expect(isGreetingReply(smalltalkReply('hello there'))).toBe(true);
+        expect(isGreetingReply(smalltalkReply('thanks'))).toBe(false);
+        expect(isGreetingReply(smalltalkReply('bye'))).toBe(false);
+        expect(isGreetingReply(null)).toBe(false);
+        expect(isGreetingReply('not a known reply')).toBe(false);
     });
 });
 
