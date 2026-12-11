@@ -55,7 +55,11 @@
                                         <span class="status-pill" style="--pill-color: <%= a.is_active ? '#16a34a' : '#6b7280' %>"><%= a.is_active ? 'Active' : 'Inactive' %></span>
                                         <% if (a.is_schedule) { %><span class="status-pill" style="--pill-color:#a970ff;">📅 scheduled</span><% } %>
                                         <% if (a.cron_schedule) { %><span class="status-pill" style="--pill-color: #b60076;"><%= a.cron_schedule %></span><% } %>
-                                        <% if (a.cron_explain) { %><span class="status-pill" style="--pill-color:#6b7280;" title="<%= a.cron_explain %>"><%= a.cron_explain %></span><% } %>
+                                        <% if (a.cron_utc) { %>
+                                            <span class="status-pill" style="--pill-color:#6b7280;" title="<%= a.cron_explain || '' %>">At <span data-cron-local="<%= a.cron_utc %>">…</span></span>
+                                        <% } else if (a.cron_explain) { %>
+                                            <span class="status-pill" style="--pill-color:#6b7280;" title="<%= a.cron_explain %>"><%= a.cron_explain %></span>
+                                        <% } %>
                                         <% if (a.start_date_only || a.end_date_only) { %>
                                             <span class="status-pill" style="--pill-color:#38bdf8;">🕒 <%= a.start_date_only || '…' %> → <%= a.end_date_only || '…' %></span>
                                             <span class="status-pill" style="--pill-color:<%= a.in_window ? '#16a34a' : '#9ca3af' %>;"><%= a.in_window ? 'in window now' : 'outside window' %></span>
@@ -119,6 +123,19 @@
                 var tz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'local';
                 el.textContent = new Date(iso).toLocaleString() + ' (' + tz + ')';
             } catch (e) { el.textContent = '—'; }
+        });
+
+        // "At …" schedule pill: the attribute carries "HH:MM" in UTC; show it as
+        // "9:38 AM local (17:38 UTC)" so the admin never reads a bare UTC clock.
+        document.querySelectorAll('[data-cron-local]').forEach(function (el) {
+            var hhmm = el.getAttribute('data-cron-local');
+            var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})$/);
+            if (!m) return;
+            var d = new Date();
+            d.setUTCHours(Number(m[1]), Number(m[2]), 0, 0);
+            var h = d.getHours();
+            var period = h >= 12 ? 'PM' : 'AM';
+            el.textContent = ((h % 12) || 12) + ':' + m[2] + ' ' + period + ' local (' + hhmm + ' UTC)';
         });
     });
     </script>

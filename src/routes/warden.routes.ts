@@ -458,6 +458,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (a.cron_schedule) {
                 try { cronExplain = cronToString(a.cron_schedule); } catch { cronExplain = null; }
             }
+            // "M H * * *" (minute, hour, rest-daily) → "HH:MM" in UTC. The list
+            // pill shows both zones: "At 9:38 AM local (17:38 UTC)"; more complex
+            // crons fall back to the plain cronstrue explanation.
+            const cronUtc = (() => {
+                const m = String(a.cron_schedule || '').trim().match(/^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/);
+                if (!m) return null;
+                return `${String(m[2]).padStart(2, '0')}:${String(m[1]).padStart(2, '0')}`;
+            })();
             // Date-window check: an announcement only counts as schedulable
             // when today is inside its start→end range (when either is set).
             let inWindow = true;
@@ -473,6 +481,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 twitch_enabled: Boolean(a.twitch_enabled),
                 cron_schedule: a.cron_schedule || null,
                 cron_explain: cronExplain,
+                cron_utc: cronUtc,
                 start_date: a.start_date || null,
                 end_date: a.end_date || null,
                 start_date_only: a.start_date ? String(a.start_date).slice(0, 10) : null,
