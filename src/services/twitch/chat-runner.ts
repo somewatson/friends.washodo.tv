@@ -17,9 +17,9 @@ import { isCommandAllowed, respondToCommand } from '../command.responder';
  *   - CHATS ONLY WHERE THE BOT IS MODDED: chat-back, /send and /broadcast all
  *     require the bot to be a moderator in that channel (per our standard, the
  *     crew asks streamers to /mod the bot outside the app — no in-chat ask);
- *   - tracks per-channel mod status (from tmi USERSTATE on join, plus live
- *     /mods queries via POST /mod-check) and persists it so the admin panel
- *     can show a "awaiting /mod" ping list;
+ *   - tracks per-channel mod status from tmi USERSTATE on join (POST /mod-check
+ *     force-rejoins rooms to re-learn it on demand) and persists it so the
+ *     admin panel can show a "awaiting /mod" ping list;
  *   - exposes an internal HTTP API (/send, /broadcast, /reload, /mod-check, /status).
  *
  * Stays alive across main-app restarts. Anonymous until a chatbot is connected
@@ -55,13 +55,6 @@ let lastMessageAt: number | null = null;
 const startedAt = Date.now();
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/** Reject a promise if it doesn't settle in time (tmi /mods can hang). */
-const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
-    Promise.race([p, new Promise<never>((_, reject) => {
-        const timer: any = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
-        timer.unref?.();
-    })]);
 
 /** Does the message address the bot by @login or @user-id? */
 function mentionsBot(text: string, login: string, userId: string | null): boolean {
@@ -365,51 +358,57 @@ app.post('/reload', async (_req, res) => {
  * so a streamer who `/mod`ed the bot AFTER it joined their room moves from
  * "awaiting /mod" to "modded" without a reconnect or toggle dance.
  */
+/**
+ * Re-qualify each joined channel by forcing a fresh USERSTATE: part + rejoin,
+ * then read Twitch's per-account statement (trackUserState persists it). This
+ * is the reliable signal — tmi's `client.mods()` route (/mods) gets replied to
+ * with usage_mods in shared-chat rooms and never yields the list.
+ */
 app.post('/mod-check', async (_req, res) => {
     try {
         if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected' });
-        await refreshJoinedChannels(); // /mods only answers inside a joined room
+        await refreshJoinedChannels(); // keep the chat_bot participation map current
         const me = identity?.login ? String(identity.login).toLowerCase() : '';
         const checked: string[] = [];
         const modded: string[] = [];
         const awaitingMod: string[] = [];
         for (const [room, enabled] of Array.from(chatEnabled.entries())) {
             if (!enabled) continue;
-            // Without an identity there's no stable username to check — the
-            // anonymous nick is never on any streamer's mod list.
-            if (!me || !joinedChannels.has(room)) {
+            // Without an identity there's no stable account to check — the
+            // anonymous nick is never a modded bot.
+            if (!me) {
                 modStates.set(room, false);
                 awaitingMod.push(room);
                 stateRepo.updateChatModStatus(room, false).catch(() => { /* non-critical */ });
                 continue;
             }
             checked.push(room);
-            let mods: string[] = [];
-            let definitive = true;
             try {
-                mods = await withTimeout(Promise.resolve((client as any).mods(room)), 8000);
-            } catch (error: any) {
-                definitive = false;
-                Logger.warn('ChatRunner', `mods() failed/timed out for #${room} | Context: ${error?.message}`);
-            }
-            const mod = definitive && Array.isArray(mods) && mods.some((u: any) => String(u).toLowerCase() === me);
-            modStates.set(room, mod);
-            (mod ? modded : awaitingMod).push(room);
-            if (mod) {
-                Logger.info('ChatRunner', `#${room}: @${me} confirmed modded.`);
-                stateRepo.updateChatModStatus(room, true).catch(() => { /* non-critical */ });
-            } else if (definitive) {
-                if (mods.length > 0) {
-                    // The room HAS mods — the bot just isn't one of them. That
-                    // usually means the streamer /mod'd a different account.
-                    Logger.warn('ChatRunner', `#${room} has ${mods.length} moderator(s) [${mods.slice(0, 20).join(', ')}] but @${me} is not among them — the streamer should run '/mod ${me}'`);
+                if (joinedChannels.has(room)) {
+                    try { await client.part(room); } catch { /* best-effort */ }
+                    joinedChannels.delete(room);
                 }
-                stateRepo.updateChatModStatus(room, false).catch(() => { /* non-critical */ });
+                modStates.delete(room); // don't let a stale value impersonate a fresh answer
+                await client.join(room);
+                joinedChannels.add(room);
+            } catch (error: any) {
+                Logger.warn('ChatRunner', `Re-join failed for #${room} | Context: ${error?.message || error}`);
+                awaitingMod.push(room);
+                continue;
             }
-            // timeout/error → no definitive answer → leave the stored value alone
-            await sleep(500); // /mods is a chat command — gentle pacing
+            await sleep(700); // let the join USERSTATE land (trackUserState persists it)
+            if (!modStates.has(room)) {
+                Logger.warn('ChatRunner', `#${room}: no fresh USERSTATE after rejoin — leaving previous value.`);
+                awaitingMod.push(room);
+                continue;
+            }
+            const mod = modStates.get(room) === true;
+            await stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
+            (mod ? modded : awaitingMod).push(room);
+            Logger.info('ChatRunner', `#${room}: rejoin USERSTATE says @${me} mod=${mod}.`);
+            await sleep(300);
         }
-        Logger.info('ChatRunner', `Mod re-check: login=${me || '(anonymous)'}, ${checked.length} queried → ${modded.length} modded, ${awaitingMod.length} awaiting.`);
+        Logger.info('ChatRunner', `Mod re-check (rejoin): login=${me || '(anonymous)'}, ${checked.length} queried → ${modded.length} modded, ${awaitingMod.length} awaiting.`);
         res.json({ success: true, authenticated: Boolean(me), login: me || null, checked, modded, awaitingMod });
     } catch (error: any) {
         res.status(500).json({ error: error?.message || String(error) });
