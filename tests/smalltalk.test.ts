@@ -1,4 +1,7 @@
-import { Smalltalk, smalltalkReply, isGreetingReply } from '../src/utils/smalltalk';
+import {
+    Smalltalk, smalltalkReply, isGreetingReply, classifyReply,
+    gifAllowed, gifUrlFor, loadChatConfig, resetChatConfigCache, DEFAULT_CHAT_CONFIG,
+} from '../src/utils/smalltalk';
 
 describe('smalltalkReply (pure rule matcher)', () => {
     it('greets hello/hi/hey', () => {
@@ -38,6 +41,66 @@ describe('greeting GIF helpers', () => {
         expect(isGreetingReply(smalltalkReply('bye'))).toBe(false);
         expect(isGreetingReply(null)).toBe(false);
         expect(isGreetingReply('not a known reply')).toBe(false);
+    });
+});
+
+describe('per-type reply GIF helpers', () => {
+    it('classifies replies into their reply pool', () => {
+        expect(classifyReply(smalltalkReply('hey'))).toBe('greeting');
+        expect(classifyReply(smalltalkReply('thanks'))).toBe('thanks');
+        expect(classifyReply(smalltalkReply('bye'))).toBe('bye');
+        expect(classifyReply(smalltalkReply('how are you'))).toBe('wellbeing');
+        expect(classifyReply(null)).toBeNull();
+        expect(classifyReply('not a known reply')).toBeNull();
+    });
+
+    it('allows GIFs per mode', () => {
+        const off = { ...DEFAULT_CHAT_CONFIG, gifMode: 'off' as const };
+        const greetings = { ...DEFAULT_CHAT_CONFIG, gifMode: 'greetings' as const };
+        const all = { ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const };
+        expect(gifAllowed(off, 'greeting')).toBe(false);
+        expect(gifAllowed(greetings, 'greeting')).toBe(true);
+        expect(gifAllowed(greetings, 'thanks')).toBe(false);
+        expect(gifAllowed(all, 'greeting')).toBe(true);
+        expect(gifAllowed(all, 'thanks')).toBe(true);
+        expect(gifAllowed(all, 'bye')).toBe(true);
+        expect(gifAllowed(all, 'wellbeing')).toBe(true);
+    });
+
+    it('resolves a URL only when the mode allows and a path exists', () => {
+        const prev = process.env.BASE_URL;
+        process.env.BASE_URL = 'https://ward.test';
+        try {
+            const full = {
+                ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const,
+                gifs: { ...DEFAULT_CHAT_CONFIG.gifs, thanks: '/images/thanks-x.gif' },
+            };
+            expect(gifUrlFor(full, 'thanks')).toBe('https://ward.test/images/thanks-x.gif');
+            expect(gifUrlFor(full, 'bye')).toBeNull(); // no uploaded path yet
+            const greetings = { ...DEFAULT_CHAT_CONFIG, gifMode: 'greetings' as const };
+            expect(gifUrlFor(greetings, 'greeting')).toBe('https://ward.test/images/hey-hey-heyyy.gif');
+            expect(gifUrlFor(greetings, 'thanks')).toBeNull(); // mode excludes it
+            const off = { ...DEFAULT_CHAT_CONFIG, gifMode: 'off' as const };
+            expect(gifUrlFor(off, 'greeting')).toBeNull();
+        } finally {
+            process.env.BASE_URL = prev;
+        }
+    });
+
+    it('migrates the legacy single toggle to greetings-only mode', async () => {
+        resetChatConfigCache();
+        const repo = { getBotSetting: async (key: string) => key === 'smalltalk_gif' ? { value: '1' } : null };
+        const cfg = await loadChatConfig(repo as any);
+        expect(cfg.gifMode).toBe('greetings');
+        expect(cfg.gifs.greeting).toBe('/images/hey-hey-heyyy.gif');
+    });
+
+    it('defaults to text-only when nothing is configured', async () => {
+        resetChatConfigCache();
+        const repo = { getBotSetting: async () => null };
+        const cfg = await loadChatConfig(repo as any);
+        expect(cfg.gifMode).toBe('off');
+        expect(cfg.gifs.thanks).toBeNull();
     });
 });
 

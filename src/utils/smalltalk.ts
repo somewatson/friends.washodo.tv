@@ -34,14 +34,58 @@ const pick = (pool: string[]): string => pool[Math.floor(Math.random() * pool.le
 
 /** Where the greeting GIF is served from (below the public-static root). */
 export const GREETING_GIF_PATH = '/images/hey-hey-heyyy.gif';
-/** Absolute URL of the greeting GIF for Discord/Mattermost chat-back. */
-export function greetingGifUrl(): string {
-    return (process.env.BASE_URL || 'https://friends.washodo.tv') + GREETING_GIF_PATH;
+
+/** Reply-pool keys used to pick the matching reaction GIF. */
+export type GifType = 'greeting' | 'thanks' | 'bye' | 'wellbeing';
+/** Which reply types may carry a reaction GIF (Discord/Mattermost only). */
+export type GifMode = 'off' | 'greetings' | 'all';
+
+export const GIF_TYPES: GifType[] = ['greeting', 'thanks', 'bye', 'wellbeing'];
+export const GIF_TYPE_LABELS: Record<GifType, string> = {
+    greeting: 'Greeting',
+    thanks: 'Thanks',
+    bye: 'Bye',
+    wellbeing: 'Wellbeing',
+};
+
+/** Out-of-the-box GIF paths (greeting ships with the heyyy gif; others upload from /warden/bot). */
+export const DEFAULT_GIFS: Record<GifType, string | null> = {
+    greeting: GREETING_GIF_PATH,
+    thanks: null,
+    bye: null,
+    wellbeing: null,
+};
+
+/** Which reply pool a chat-back reply came from (used to pick the matching GIF). */
+export function classifyReply(reply: string | null | undefined): GifType | null {
+    if (!reply) return null;
+    if (GREETING_REPLIES.includes(reply)) return 'greeting';
+    if (THANKS_REPLIES.includes(reply)) return 'thanks';
+    if (BYE_REPLIES.includes(reply)) return 'bye';
+    if (WELLBEING_REPLIES.includes(reply)) return 'wellbeing';
+    return null;
 }
 
-/** True when `reply` came from the greeting pool (used to attach the GIF only to greetings). */
+/** True when `reply` came from the greeting pool (kept for tests/back-compat). */
 export function isGreetingReply(reply: string | null | undefined): boolean {
-    return Boolean(reply && GREETING_REPLIES.includes(reply));
+    return classifyReply(reply) === 'greeting';
+}
+
+/** Is this reply type currently allowed to carry a GIF (per the admin mode)? */
+export function gifAllowed(cfg: ChatConfig, type: GifType): boolean {
+    return cfg.gifMode === 'all' || (cfg.gifMode === 'greetings' && type === 'greeting');
+}
+
+/** Serving path for a reply type from the stored config, or null (missing/removed). */
+export function gifPathFor(cfg: ChatConfig, type: GifType): string | null {
+    return cfg.gifs[type] || null;
+}
+
+/** Absolute GIF URL for a reply type, or null when disabled or not set. */
+export function gifUrlFor(cfg: ChatConfig, type: GifType): string | null {
+    if (!gifAllowed(cfg, type)) return null;
+    const p = gifPathFor(cfg, type);
+    return p ? (process.env.BASE_URL || 'https://friends.washodo.tv') + p : null;
 }
 
 /** Normalized lowercase text with punctuation + mention tokens removed. */
@@ -86,18 +130,36 @@ export interface ChatConfig {
     scope: 'any' | 'mentioned';
     pleasantries: boolean;
     cooldownSeconds: number;
-    /** Attach the greeting GIF to greeting replies (Discord/Mattermost only). */
-    gifOnGreetings: boolean;
+    /** Which reply types may carry a reaction GIF (Discord/Mattermost only). */
+    gifMode: GifMode;
+    /** Serving paths per reply type ('0' in the DB = removed → null here). */
+    gifs: Record<GifType, string | null>;
 }
 
-export const DEFAULT_CHAT_CONFIG: ChatConfig = { enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60, gifOnGreetings: false };
+function freshDefaultConfig(): ChatConfig {
+    return {
+        enabled: true,
+        scope: 'any',
+        pleasantries: true,
+        cooldownSeconds: 60,
+        gifMode: 'off',
+        gifs: { ...DEFAULT_GIFS },
+    };
+}
+
+export const DEFAULT_CHAT_CONFIG: ChatConfig = freshDefaultConfig();
 
 const SETTINGS_KEYS = {
     enabled: 'smalltalk_enabled',
     scope: 'smalltalk_scope',
     pleasantries: 'smalltalk_pleasantries',
     cooldown: 'smalltalk_cooldown',
-    gif: 'smalltalk_gif',
+    gifMode: 'smalltalk_gif_mode',
+    gifLegacy: 'smalltalk_gif',
+    gifGreeting: 'smalltalk_gif_greeting',
+    gifThanks: 'smalltalk_gif_thanks',
+    gifBye: 'smalltalk_gif_bye',
+    gifWellbeing: 'smalltalk_gif_wellbeing',
 };
 
 let configCache: { at: number, cfg: ChatConfig } | null = null;
@@ -111,25 +173,44 @@ export function resetChatConfigCache(): void {
 /** Load chat settings from the repository, cached for a few seconds. */
 export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
     if (configCache && Date.now() - configCache.at < CONFIG_CACHE_TTL_MS) return configCache.cfg;
-    let cfg: ChatConfig = { ...DEFAULT_CHAT_CONFIG };
+    const cfg = freshDefaultConfig();
     try {
         if (stateRepo?.getBotSetting) {
-            const [enabled, scope, pleasantries, cooldown, gif] = await Promise.all([
+            const [enabled, scope, pleasantries, cooldown, gifMode, gifLegacy, gifGreeting, gifThanks, gifBye, gifWellbeing] = await Promise.all([
                 stateRepo.getBotSetting(SETTINGS_KEYS.enabled),
                 stateRepo.getBotSetting(SETTINGS_KEYS.scope),
                 stateRepo.getBotSetting(SETTINGS_KEYS.pleasantries),
                 stateRepo.getBotSetting(SETTINGS_KEYS.cooldown),
-                stateRepo.getBotSetting(SETTINGS_KEYS.gif),
+                stateRepo.getBotSetting(SETTINGS_KEYS.gifMode),
+                stateRepo.getBotSetting(SETTINGS_KEYS.gifLegacy),
+                stateRepo.getBotSetting(SETTINGS_KEYS.gifGreeting),
+                stateRepo.getBotSetting(SETTINGS_KEYS.gifThanks),
+                stateRepo.getBotSetting(SETTINGS_KEYS.gifBye),
+                stateRepo.getBotSetting(SETTINGS_KEYS.gifWellbeing),
             ]);
             const n = (v: string | null | undefined, def: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : def; };
             const num = (v: string | null | undefined) => v === '1';
-            cfg = {
-                enabled: enabled ? num(enabled.value) : DEFAULT_CHAT_CONFIG.enabled,
-                scope: scope?.value === 'mentioned' ? 'mentioned' : 'any',
-                pleasantries: pleasantries ? num(pleasantries.value) : DEFAULT_CHAT_CONFIG.pleasantries,
-                cooldownSeconds: n(cooldown?.value, DEFAULT_CHAT_CONFIG.cooldownSeconds),
-                gifOnGreetings: gif ? num(gif.value) : DEFAULT_CHAT_CONFIG.gifOnGreetings,
-            };
+            // '0' (or empty) means the admin removed the GIF for that type.
+            const gif = (v: string | null | undefined): string | null => (v && v !== '0' ? v : null);
+            // Explicit mode wins; otherwise back-compat with the old single
+            // GIF toggle (smalltalk_gif=1 used to mean greetings-only).
+            let mode: GifMode = 'off';
+            if (gifMode?.value === 'greetings' || gifMode?.value === 'all') {
+                mode = gifMode.value;
+            } else if (!gifMode?.value && gifLegacy?.value === '1') {
+                mode = 'greetings';
+            }
+            cfg.enabled = enabled ? num(enabled.value) : cfg.enabled;
+            cfg.scope = scope?.value === 'mentioned' ? 'mentioned' : 'any';
+            cfg.pleasantries = pleasantries ? num(pleasantries.value) : cfg.pleasantries;
+            cfg.cooldownSeconds = n(cooldown?.value, cfg.cooldownSeconds);
+            cfg.gifMode = mode;
+            // Greeting ships with the heyyy gif by default; thanks/bye/wellbeing
+            // need an upload. A stored '0'/blank row means "removed" → text-only.
+            cfg.gifs.greeting = gif(gifGreeting?.value) ?? (gifGreeting ? null : cfg.gifs.greeting);
+            cfg.gifs.thanks = gif(gifThanks?.value) ?? null;
+            cfg.gifs.bye = gif(gifBye?.value) ?? null;
+            cfg.gifs.wellbeing = gif(gifWellbeing?.value) ?? null;
         }
     } catch { /* defaults */ }
     configCache = { at: Date.now(), cfg };

@@ -1416,10 +1416,57 @@ a.btn-icon {
     transition: opacity 0.2s ease, filter 0.2s ease;
 }
 
-/* Brighten the moment the toggle is flipped (even before Save). */
-#hey-gif-setting:has(input[name="gifOnGreetings"]:checked) .hey-gif-preview {
+/* Brighten the moment the mode leaves "off" (even before Save). */
+#hey-gif-setting:has(select[name="gifMode"] option:checked:not([value="off"])) .hey-gif-preview {
     opacity: 1;
     filter: none;
+}
+
+.gif-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--surface-subtle, #f0eee9);
+    border: 1px solid var(--border-color, #e4e2dd);
+}
+
+.gif-slot-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.gif-slot-thumb {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 72px;
+    max-height: 130px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: #fff;
+    border: 1px solid var(--border-color, #e4e2dd);
+}
+
+.gif-slot-thumb img {
+    max-width: 100%;
+    max-height: 130px;
+    object-fit: contain;
+}
+
+.gif-slot-empty {
+    font-size: 0.78rem;
+    color: #9ca3af;
+}
+
+.gif-slot-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: stretch;
 }
 
 .hey-gif-mock {
@@ -1470,10 +1517,10 @@ a.btn-icon {
     display: none;
 }
 
-#hey-gif-setting:has(input[name="gifOnGreetings"]:checked) .hey-gif-state-off {
+#hey-gif-setting:has(select[name="gifMode"] option:checked:not([value="off"])) .hey-gif-state-off {
     display: none;
 }
 
-#hey-gif-setting:has(input[name="gifOnGreetings"]:checked) .hey-gif-state-on {
+#hey-gif-setting:has(select[name="gifMode"] option:checked:not([value="off"])) .hey-gif-state-on {
     display: inline;
 }

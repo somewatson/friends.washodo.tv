@@ -3,6 +3,7 @@ import cronParser from 'cron-parser';
 import fs from 'fs';
 import path from 'path';
 import axios from 'axios';
+import multer from 'multer';
 import { Logger } from '../services/logger.service';
 import { prepStreamers, prepDiscord, prepStreamer, analyticsReport, buildTrendSvg, prepDashboardStats, prepTargets } from '../services/warden-data';
 import { AnnouncementAssembler } from '../services/announcement.assembler';
@@ -12,7 +13,7 @@ import { extractMentions } from '../utils/feedText';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from '../services/umami.service';
 import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { createUmamiRouter } from './umami.routes';
-import { loadChatConfig, resetChatConfigCache } from '../utils/smalltalk';
+import { loadChatConfig, resetChatConfigCache, GIF_TYPES, GifType } from '../utils/smalltalk';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service';
@@ -958,18 +959,100 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Save the chat-rule settings from /warden/bot.
     router.post('/api/admin/bot/settings', async (req, res) => {
         try {
-            const { enabled, scope, pleasantries, cooldown, gifOnGreetings } = req.body || {};
+            const { enabled, scope, pleasantries, cooldown, gifMode } = req.body || {};
             const settingsScope = scope === 'mentioned' ? 'mentioned' : 'any';
             const cooldownSeconds = Math.min(1800, Math.max(5, Math.round(Number(cooldown) || 60)));
+            const mode = gifMode === 'greetings' || gifMode === 'all' ? gifMode : 'off';
             await stateRepo.setBotSetting('smalltalk_enabled', enabled ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_scope', settingsScope);
             await stateRepo.setBotSetting('smalltalk_pleasantries', pleasantries ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_cooldown', String(cooldownSeconds));
-            await stateRepo.setBotSetting('smalltalk_gif', gifOnGreetings ? '1' : '0');
+            await stateRepo.setBotSetting('smalltalk_gif_mode', mode);
+            await stateRepo.setBotSetting('smalltalk_gif', mode === 'off' ? '0' : '1'); // legacy mirror
             resetChatConfigCache();
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save chat settings', details: error.message });
+        }
+    });
+
+    // --- Reaction-GIF uploads (per reply type, saved under public/images) ---
+
+    const GIF_DIR = path.join(process.cwd(), 'public', 'images', 'chat-gifs');
+    fs.mkdirSync(GIF_DIR, { recursive: true });
+
+    const gifUpload = multer({
+        storage: multer.diskStorage({
+            destination: (_req, _file, cb) => cb(null, GIF_DIR),
+            // Unique name per upload so Discord/browser caches can't serve a
+            // stale frame after a re-upload of the same type.
+            filename: (req, _file, cb) => {
+                const type = (GIF_TYPES as string[]).includes(String((req as any).body?.type || ''))
+                    ? String((req as any).body.type)
+                    : 'greeting';
+                cb(null, `${type}-${Date.now()}.gif`);
+            },
+        }),
+        limits: { fileSize: 5 * 1024 * 1024 },
+        fileFilter: (_req, file, cb) => {
+            if (file.mimetype !== 'image/gif' || !/\.gif$/i.test(file.originalname)) {
+                return cb(new Error('Only GIF files (image/gif) are accepted'));
+            }
+            cb(null, true);
+        },
+    });
+
+    // Upload (or replace) the reaction GIF for a reply type.
+    const gifUploadMw = gifUpload.single('gif');
+    router.post('/api/admin/bot/gif-upload', (req, res) => {
+        gifUploadMw(req, res, (err: unknown) => {
+            if (err) {
+                const msg = err instanceof multer.MulterError
+                    ? `Upload failed: ${err.message}`
+                    : (err as Error)?.message || 'Upload rejected';
+                return res.status(400).json({ error: msg });
+            }
+            (async () => {
+                const file = (req as any).file;
+                const type = String(req.body?.type || '') as GifType;
+                if (!(GIF_TYPES as string[]).includes(type)) {
+                    return res.status(400).json({ error: `Unknown reply type '${type}'` });
+                }
+                if (!file) return res.status(400).json({ error: 'No file uploaded' });
+                // Magic-byte check: the browser may claim image/gif, but the
+                // bytes must agree before we serve it to chat.
+                const head = fs.readFileSync(file.path).subarray(0, 6).toString('latin1');
+                if (head !== 'GIF87a' && head !== 'GIF89a') {
+                    fs.unlink(file.path, () => { /* best-effort cleanup */ });
+                    return res.status(400).json({ error: 'The uploaded file is not a valid GIF' });
+                }
+                const url = `/images/chat-gifs/${path.basename(file.filename)}`;
+                await stateRepo.setBotSetting(`smalltalk_gif_${type}`, url);
+                resetChatConfigCache();
+                Logger.info('Warden Bot', `Uploaded reaction GIF for ${type} | Context: ${url}`);
+                res.json({ success: true, type, url });
+            })().catch((error: any) => res.status(500).json({ error: 'Failed to upload GIF', details: error.message }));
+        });
+    });
+
+    // Remove the reaction GIF for a reply type (replies fall back to text-only).
+    router.post('/api/admin/bot/gif-remove', async (req, res) => {
+        try {
+            const type = String(req.body?.type || '') as GifType;
+            if (!(GIF_TYPES as string[]).includes(type)) {
+                return res.status(400).json({ error: `Unknown reply type '${type}'` });
+            }
+            const known = await stateRepo.getBotSetting(`smalltalk_gif_${type}`);
+            await stateRepo.setBotSetting(`smalltalk_gif_${type}`, '0');
+            if (known?.value && String(known.value).startsWith('/images/chat-gifs/')) {
+                const file = path.join(process.cwd(), 'public', String(known.value).replace(/^\//, ''));
+                fs.unlink(file, () => { /* best-effort cleanup */ });
+            }
+            resetChatConfigCache();
+            Logger.info('Warden Bot', `Removed reaction GIF for ${type}`);
+            res.json({ success: true, type });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to remove GIF', details: error.message });
         }
     });
 

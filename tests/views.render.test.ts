@@ -267,7 +267,11 @@ describe('EJS views render without error', () => {
             env: 'development',
             active: 'bot',
             pageTitle: 'Chat Rules | Washodo Ward',
-            settings: { enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60 },
+            settings: {
+                enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60,
+                gifMode: 'off',
+                gifs: { greeting: '/images/hey-hey-heyyy.gif', thanks: null, bye: null, wellbeing: null },
+            },
         });
         expect(html).toContain('data-route="warden-bot"');
         expect(html).toContain('Chat Rules');

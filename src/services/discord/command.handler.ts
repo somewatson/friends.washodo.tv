@@ -2,7 +2,7 @@ import { EmbedBuilder } from 'discord.js';
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
-import { Smalltalk, loadChatConfig, isGreetingReply, greetingGifUrl } from '../../utils/smalltalk';
+import { Smalltalk, loadChatConfig, classifyReply, gifUrlFor } from '../../utils/smalltalk';
 import { respondToCommand } from '../command.responder';
 import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
 import { hasDiscordManagePerms, isDiscordSetupOwner, parseDiscordOwnerIds, SETUP_OWNERS_SETTING_KEY } from '../../utils/discordSetup';
@@ -46,16 +46,17 @@ export class DiscordCommandHandler {
                     if (chatConfig.enabled && chatConfig.scope === 'any' && !mentionsOther) {
                         const chat = this.smalltalk.maybeReply(text, channelKey);
                         if (chat) {
-                            // Attach the community hey-GIF to greeting replies
-                            // when toggled on in /warden/bot. Discord has no
-                            // markdown-image support, so the GIF rides in the
-                            // embed's image field — it renders as the image,
-                            // with no visible URL/link text in the reply.
-                            // Commands and pleasantries skip it entirely.
-                            if (chatConfig.gifOnGreetings && isGreetingReply(chat)) {
+                            // Attach the matching reaction GIF (per /warden/bot
+                            // uploads + mode). Discord has no markdown-image
+                            // support, so the GIF rides in the embed's image
+                            // field — it renders as the image with no visible
+                            // URL text. Commands skip it entirely.
+                            const replyType = classifyReply(chat);
+                            const gifUrl = replyType ? gifUrlFor(chatConfig, replyType) : null;
+                            if (gifUrl) {
                                 const gifEmbed = new EmbedBuilder()
                                     .setColor(0xa970ff)
-                                    .setImage(greetingGifUrl());
+                                    .setImage(gifUrl);
                                 await message.reply({ content: chat, embeds: [gifEmbed] });
                             } else {
                                 await message.reply(chat);
@@ -133,10 +134,12 @@ export class DiscordCommandHandler {
                         const chat = this.smalltalk.maybeReply(text, message.guild?.id || 'DM');
                         if (chatConfig.enabled && chat) {
                             // Embed image (no markdown-image support on Discord).
-                            if (chatConfig.gifOnGreetings && isGreetingReply(chat)) {
+                            const replyType = classifyReply(chat);
+                            const gifUrl = replyType ? gifUrlFor(chatConfig, replyType) : null;
+                            if (gifUrl) {
                                 const gifEmbed = new EmbedBuilder()
                                     .setColor(0xa970ff)
-                                    .setImage(greetingGifUrl());
+                                    .setImage(gifUrl);
                                 await message.reply({ content: chat, embeds: [gifEmbed] });
                             } else {
                                 await message.reply(chat);

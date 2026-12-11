@@ -160,25 +160,56 @@
                     </div>
 
                     <div class="input-wrapper" style="grid-column:1/-1;" id="hey-gif-setting">
-                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap">
-                            <span class="toggle-label" style="font-weight:600;">Hey GIF</span>
-                            <label class="switch">
-                                <input type="checkbox" name="gifOnGreetings" <%= settings.gifOnGreetings ? 'checked' : '' %>>
-                                <span class="slider"></span>
-                            </label>
-                            <span style="font-size:0.85em; color:#6b7280;">Attach the community <code>hey-hey-heyyy.gif</code> to greeting replies on Discord &amp; Mattermost (Twitch chat stays text-only).</span>
+                        <div style="display:grid; grid-template-columns:minmax(140px, auto) 1fr; gap:4px 16px; align-items:center;">
+                            <label for="bot-gif-mode" style="font-weight:600;">Reply GIFs</label>
+                            <div>
+                                <select id="bot-gif-mode" name="gifMode" style="width:100%; max-width:340px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                                    <option value="off" <%= settings.gifMode === 'off' ? 'selected' : '' %>>Off — text only</option>
+                                    <option value="greetings" <%= settings.gifMode === 'greetings' ? 'selected' : '' %>>Greetings only</option>
+                                    <option value="all" <%= settings.gifMode === 'all' ? 'selected' : '' %>>All reply types</option>
+                                </select>
+                                <p style="font-size:0.85em; color:#6b7280; margin:6px 0 0; line-height:1.5;">Attach reaction GIFs to chat-back on Discord &amp; Mattermost — Twitch chat stays text-only. Each reply type uses its own GIF, uploaded below.</p>
+                            </div>
                         </div>
+
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; margin-top:14px;">
+                            <% [
+                                ['greeting', 'Greeting', settings.gifs.greeting || '/images/hey-hey-heyyy.gif', 'hello / hey / yo'],
+                                ['thanks',   'Thanks',   settings.gifs.thanks,   'thanks / ty / appreciate it'],
+                                ['bye',      'Bye',      settings.gifs.bye,      'bye / cya / goodnight'],
+                                ['wellbeing','Wellbeing', settings.gifs.wellbeing, 'how are you / hbu'],
+                            ].forEach(function (slot) {
+                                var type = slot[0], label = slot[1], src = slot[2], hint = slot[3];
+                            %>
+                            <div class="gif-slot">
+                                <div class="gif-slot-head">
+                                    <strong style="font-size:0.9rem;"><%= label %></strong>
+                                    <span style="font-size:0.78em; color:#6b7280;"><%= hint %></span>
+                                </div>
+                                <div class="gif-slot-thumb"><% if (src) { %><img src="<%= src %>" alt="<%= label %> gif" loading="lazy"><% } else { %><span class="gif-slot-empty">no GIF yet</span><% } %></div>
+                                <form method="post" enctype="multipart/form-data" action="/api/admin/bot/gif-upload" class="gif-slot-form" data-upload-form>
+                                    <input type="hidden" name="type" value="<%= type %>">
+                                    <input type="file" name="gif" accept=".gif,image/gif" data-upload style="max-width:100%; font-size:0.8rem;">
+                                    <button class="btn-primary" type="submit" style="padding:6px 12px; font-size:0.85rem;">Upload</button>
+                                </form>
+                                <% if (src) { %>
+                                <button class="btn-danger" type="button" data-action="post" data-url="/api/admin/bot/gif-remove" data-params='{"type":"<%= type %>"}' data-confirm="Remove the <%= label.toLowerCase() %> GIF? Chat-back for this reply type falls back to text-only." data-redirect="/warden/bot" style="padding:6px 12px; font-size:0.85rem;">Remove</button>
+                                <% } %>
+                            </div>
+                            <% }); %>
+                        </div>
+
                         <div class="hey-gif-preview">
                             <div class="hey-gif-mock">
                                 <div class="hey-gif-bubble hey-gif-bubble-user">hey 👋</div>
                                 <div class="hey-gif-bubble hey-gif-bubble-bot">
                                     Heyy hey! 👋
-                                    <img src="/images/hey-hey-heyyy.gif" alt="hey heyyy heyyy gif" loading="lazy" class="hey-gif-img">
+                                    <img src="<%= settings.gifs.greeting || '/images/hey-hey-heyyy.gif' %>" alt="greeting reply gif" loading="lazy" class="hey-gif-img">
                                 </div>
                             </div>
                             <div class="hey-gif-caption">
-                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">Preview off</span> The heyyy GIF joins greeting replies on Discord &amp; Mattermost when this toggle is on. Twitch chat-back always stays text-only. Takes effect after <strong>Save</strong>.</span>
-                                <span class="hey-gif-state-on"><span class="status-pill" style="--pill-color:#16a34a;">Preview on</span> This is what a <code>hey</code> chat-back looks like — the reply plus the heyyy GIF. Takes effect after <strong>Save</strong>.</span>
+                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">GIFs off</span> Greeting replies are text-only right now. Pick <strong>Greetings only</strong> or <strong>All reply types</strong> above to attach the reaction GIFs — each reply type uses its own upload. Takes effect after <strong>Save</strong>.</span>
+                                <span class="hey-gif-state-on"><span class="status-pill" style="--pill-color:#16a34a;">GIFs on</span> This is what a <code>hey</code> chat-back looks like — the reply plus its reaction GIF. Uploads go live as soon as they finish; the mode dropdown takes effect after <strong>Save</strong>.</span>
                             </div>
                         </div>
                     </div>
@@ -277,7 +308,7 @@
                             </tr>
                             <tr>
                                 <td><code>hello</code> / <code>hey</code> / <code>good morning</code> — short greeting</td>
-                                <td>Chats back (<em>if</em> chat-back is on and the scope allows it) — and when the <strong>Hey GIF</strong> toggle is on, greeting replies on Discord &amp; Mattermost also attach the <code>hey-hey-heyyy.gif</code>. The greeting is then saved to the interaction log under <code>greeting</code>.</td>
+                                <td>Chats back (<em>if</em> chat-back is on and the scope allows it) — and when <strong>Reply GIFs</strong> is set to <em>Greetings only</em> or <em>All reply types</em>, Discord &amp; Mattermost replies also attach the matching reaction GIF (uploaded above). The greeting is then saved to the interaction log under <code>greeting</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>thanks</code>, <code>bye</code>, <code>how are you</code> — pleasantries</td>
@@ -302,6 +333,28 @@
             </div>
         </div>
     </div>
+
+    <script>
+    // Auto-upload reaction GIFs the moment a file is picked (no Save needed).
+    document.addEventListener('change', function (e) {
+        const input = e.target.closest('input[type=file][data-upload]');
+        if (!input || !input.files || !input.files.length) return;
+        const form = input.closest('form[data-upload-form]');
+        if (!form) return;
+        const btn = form.querySelector('button[type=submit]');
+        if (btn) btn.disabled = true;
+        fetch(form.getAttribute('action'), { method: 'POST', body: new FormData(form), credentials: 'same-origin' })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok) throw new Error(r.d && r.d.error ? r.d.error : 'Upload failed');
+                window.location.reload();
+            })
+            .catch(function (err) {
+                if (btn) btn.disabled = false;
+                window.notify ? window.notify(err.message, 'error') : window.alert(err.message);
+            });
+    });
+    </script>
 
     <%- include('partials/footer') %>
 </body>
