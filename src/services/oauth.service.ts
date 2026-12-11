@@ -359,13 +359,13 @@ export class OAuthService implements OAuthGateway {
         try {
             const { status, data } = await this.probeTokenEndpoint(provider);
             const error = String(data?.error || data?.message || '').toLowerCase();
-            if (status === 401 || error.includes('invalid_client')) {
+            if (status === 401 || error.includes('invalid_client') || error.includes('invalid client secret') || error.includes('invalid client id')) {
                 checks.push({ name: 'Provider accepts credentials', ok: false, detail: 'the provider rejected the client id/secret (invalid_client)' });
                 ok = false;
             } else if (error.includes('redirect_uri_mismatch')) {
                 checks.push({ name: 'Provider accepts credentials', ok: false, detail: `credentials OK, but the callback isn't registered in the provider console: ${redirectUri}` });
                 ok = false;
-            } else if (error.includes('invalid_grant') || error.includes('invalid code')) {
+            } else if (error.includes('invalid_grant') || error.includes('invalid code') || error.includes('invalid authorization')) {
                 checks.push({ name: 'Provider accepts credentials', ok: true, detail: 'provider accepted the client — the deliberately-invalid test code was refused (invalid_grant), as expected' });
             } else {
                 checks.push({ name: 'Provider accepts credentials', ok: false, detail: `unexpected response: HTTP ${status} ${JSON.stringify(data || {}).slice(0, 160)}` });

@@ -167,6 +167,18 @@ describe('selfTest (admin tester)', () => {
         expect((await service.selfTest('twitch')).ok).toBe(true);
     });
 
+    it('passes for Twitch\'s real phrasing (HTTP 400 "Invalid authorization code")', async () => {
+        postSpy.mockResolvedValueOnce({ status: 400, data: { status: 400, message: 'Invalid authorization code' } });
+        expect((await service.selfTest('twitch')).ok).toBe(true);
+    });
+
+    it('fails when Twitch rejects the client secret (HTTP 400 "Invalid client secret")', async () => {
+        postSpy.mockResolvedValueOnce({ status: 400, data: { status: 400, message: 'Invalid client secret' } });
+        const result = await service.selfTest('twitch');
+        expect(result.ok).toBe(false);
+        expect(result.checks[1].ok).toBe(false);
+    });
+
     it('fails when the provider rejects the credentials (invalid_client)', async () => {
         postSpy.mockResolvedValueOnce({ status: 401, data: { error: 'invalid_client' } });
         const result = await service.selfTest('discord');
