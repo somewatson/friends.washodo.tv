@@ -116,7 +116,10 @@
                 <% if (moddedList.length) { %>
                     <div style="display:flex; flex-wrap:wrap; gap:8px;">
                         <% moddedList.forEach(function (m) { %>
-                            <span class="status-pill" style="--pill-color:#16a34a;">@<%= m.username %> ✓<% if (m.modCheckedAt) { %> · <%= m.modCheckedAt %><% } %></span>
+                            <span style="display:inline-flex; align-items:center; gap:6px;">
+                                <span class="status-pill" style="--pill-color:#16a34a;">@<%= m.username %> ✓<% if (m.modCheckedAt) { %> · <%= m.modCheckedAt %><% } %></span>
+                                <% if (m.is247) { %><span class="status-pill" style="--pill-color:#0d9488;">24/7</span><% } %>
+                            </span>
                         <% }) %>
                     </div>
                 <% } else { %>
@@ -127,7 +130,10 @@
                 <% if (awaitingModList.length) { %>
                     <div style="display:flex; flex-wrap:wrap; gap:8px;">
                         <% awaitingModList.forEach(function (a) { %>
-                            <span class="status-pill" style="--pill-color:#b60076;">@<%= a.username %></span>
+                            <span style="display:inline-flex; align-items:center; gap:6px;">
+                                <span class="status-pill" style="--pill-color:#b60076;">@<%= a.username %></span>
+                                <% if (a.is247) { %><span class="status-pill" style="--pill-color:#0d9488;">24/7</span><% } %>
+                            </span>
                         <% }) %>
                     </div>
                 <% } else { %>
@@ -238,6 +244,41 @@
                             </div>
                         </div>
                     </div>
+            </div>
+
+            <div class="card">
+                <%
+                    // Defensive default: partial renders (render tests) may omit locals.
+                    var welcomeCfg = (typeof welcomeSettings !== 'undefined' && welcomeSettings)
+                        ? welcomeSettings
+                        : { enabled: true, message: 'Welcome {name}! 👋 This is a 24/7 VOD channel — replays running around the clock. Stop by friends.washodo.tv and say hi! 🤖' };
+                %>
+                <h3 style="margin:0 0 4px;">🎉 24/7 first-timer welcome</h3>
+                <p style="color:#6b7280; margin:0 0 16px; line-height:1.6;">When someone who has <strong>never spoken before</strong> says anything in a <strong>24/7 VOD streamer&rsquo;s</strong> chat (category <code>247</code>) where the bot is modded, washodobot greets them <strong>once</strong> and points them at friends.washodo.tv. On that first message the welcome replaces the generic chat-back — commands are still answered.</p>
+
+                <form class="form-group" action="/api/admin/bot/welcome-settings" method="post" data-form="record" data-redirect="/warden/bot">
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">24/7 first-timer welcome</span>
+                            <label class="switch">
+                                <input type="checkbox" name="welcomeEnabled" <%= welcomeCfg.enabled ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">When on, first-timers in eligible 24/7 chats get the message below.</span>
+                        </div>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label for="welcome-message" style="font-weight:600;">Welcome message</label>
+                        <textarea id="welcome-message" name="welcomeMessage" rows="3" style="width:100%; resize:vertical;" maxlength="500"><%= welcomeCfg.message %></textarea>
+                        <span style="font-size:0.85em; color:#6b7280; line-height:1.5;"><code>{name}</code> is replaced with the viewer&rsquo;s display name. Twitch is plain text (no Markdown or line breaks) and messages are capped at 500 characters. Submitting an empty box restores the default.</span>
+                    </div>
+
+                    <div style="grid-column:1/-1; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <button class="btn-primary" type="submit">Save 24/7 Welcome</button>
+                        <a class="btn-primary" href="/warden/twitch-logs?kind=welcome" style="text-decoration:none;">View 24/7 welcome logs</a>
+                    </div>
+                </form>
             </div>
 
             <div class="card">

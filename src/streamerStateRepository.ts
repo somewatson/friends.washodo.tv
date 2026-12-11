@@ -182,6 +182,19 @@ export class StreamerStateRepository {
         `);
         try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_messages_channel ON chat_messages (channel, rowid)'); } catch { /* index best-effort */ }
 
+        // 24/7 first-timer welcomes — permanent record so a viewer is welcomed
+        // ONCE per channel (survives the 30-day chat_messages prune). Rows are
+        // tiny (one per welcomed viewer per 24/7 channel); no prune needed.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS twitch_welcomed_users (
+                channel TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                username TEXT,
+                welcomed_at TEXT,
+                PRIMARY KEY (channel, user_id)
+            )
+        `);
+
         // Bot-directed Twitch chat interactions (commands, mentions, chat-back,
         // cooldown skips) — who talked TO the bot and what it replied. Much
         // rarer than raw chat, so this is kept longer (180-day prune in the
@@ -1129,13 +1142,50 @@ export class StreamerStateRepository {
         this.db.prepare('UPDATE chat_messages SET bot_reply = ? WHERE msg_id = ?').run(reply || null, msgId);
     }
 
-    /** Record a bot-directed Twitch interaction (command / mention / chat-back). */
+    /**
+     * How many times this user has previously spoken in this channel (excluding
+     * the just-captured message, via `excludeMsgId`). 0 → first-time chatter.
+     * Compare BEFORE inserting a row you don't want to count.
+     */
+    async countUserChatMessages(channel: string, userId: string, excludeMsgId?: string | null): Promise<number> {
+        if (!this.db) return 0;
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch || !userId) return 999; // no channel/user → treat as "not first time"
+        let sql = 'SELECT COUNT(*) AS c FROM chat_messages WHERE channel = ? AND user_id = ?';
+        const params: string[] = [ch, String(userId)];
+        if (excludeMsgId) { sql += ' AND msg_id != ?'; params.push(String(excludeMsgId)); }
+        const row = this.db.prepare(sql).get(...params) as { c: number } | undefined;
+        return Number(row?.c || 0);
+    }
+
+    /** Has this viewer already been welcomed in this channel (24/7 welcome)? */
+    async isTwitchUserWelcomed(channel: string, userId: string): Promise<boolean> {
+        if (!this.db) return false;
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch || !userId) return false;
+        const row = this.db.prepare('SELECT 1 FROM twitch_welcomed_users WHERE channel = ? AND user_id = ?')
+            .get(ch, String(userId)) as { 1: number } | undefined;
+        return Boolean(row);
+    }
+
+    /** Record that a viewer was welcomed in this channel (idempotent). */
+    async markTwitchUserWelcomed(channel: string, userId: string, username?: string | null): Promise<void> {
+        if (!this.db) return;
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch || !userId) return;
+        this.db.prepare(`
+            INSERT OR IGNORE INTO twitch_welcomed_users (channel, user_id, username, welcomed_at)
+            VALUES (?, ?, ?, ?)
+        `).run(ch, String(userId), username ?? null, new Date().toISOString());
+    }
+
+    /** Record a bot-directed Twitch interaction (command / mention / chat-back / 24/7 welcome). */
     async logTwitchBotInteraction(e: {
         channel: string;
         user_id?: string | null;
         username?: string | null;
         display_name?: string | null;
-        kind: 'command' | 'mention' | 'chatback' | 'cooldown_skipped';
+        kind: 'command' | 'mention' | 'chatback' | 'cooldown_skipped' | 'welcome';
         message?: string | null;
         bot_reply?: string | null;
         command?: string | null;

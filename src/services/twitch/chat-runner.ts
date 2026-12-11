@@ -10,6 +10,7 @@ import { TwitchChatbotService } from '../twitch-chatbot.service';
 import { Smalltalk, loadChatConfig, smalltalkReply } from '../../utils/smalltalk';
 import { isCommandAllowed, respondToCommand } from '../command.responder';
 import { stripBotMention, twitchPlainText } from '../../utils/twitchChat';
+import { loadWelcome247Config, buildWelcomeMessage } from '../../utils/twitchWelcome';
 import { UmamiAnalytics } from '../umami.service';
 
 /**
@@ -54,6 +55,11 @@ let joinedChannels = new Set<string>();
 const modStates = new Map<string, boolean>();
 /** Per-channel: is this streamer's chat opted into bot participation? (chat_bot) */
 const chatEnabled = new Map<string, boolean>();
+/** Per-channel: is this a 24/7 VOD streamer (category '247')? Eligible for first-timer welcomes. */
+const welcome247Channels = new Set<string>();
+/** Per-channel: when the last 24/7 welcome was sent (pacing, ~2-3s apart). */
+const lastWelcomeAt = new Map<string, number>();
+const WELCOME_PACING_MS = 2500;
 let lastMessageAt: number | null = null;
 const startedAt = Date.now();
 
@@ -77,12 +83,14 @@ async function refreshJoinedChannels(): Promise<void> {
         const streamers = await stateRepo.getStreamers();
         const channels: string[] = [];
         chatEnabled.clear();
+        welcome247Channels.clear();
         for (const s of streamers || []) {
             if (!s || String(s.platform || 'twitch') === 'youtube') continue;
             const ch = String(s.username || '').toLowerCase().replace(/^#/, '').trim();
             if (!ch) continue;
             channels.push(ch);
             chatEnabled.set(ch, Number(s.chat_bot) !== 0);
+            if (String(s.category || '').toLowerCase() === '247') welcome247Channels.add(ch);
         }
         const desired = new Set(channels);
         // Part channels that are no longer tracked.
@@ -121,7 +129,7 @@ function canChatIn(channel: string): boolean {
  * interaction log + count in Umami. Never blocks or retries chat delivery —
  * logging is a side effect, exactly like the Discord command handler.
  */
-function logInteraction(channel: string, tags: any, kind: 'command' | 'mention' | 'chatback' | 'cooldown_skipped', message: string, reply: string | null, command?: string | null): void {
+function logInteraction(channel: string, tags: any, kind: 'command' | 'mention' | 'chatback' | 'cooldown_skipped' | 'welcome', message: string, reply: string | null, command?: string | null): void {
     const entry = {
         channel,
         user_id: tags?.['user-id'] != null ? String(tags['user-id']) : null,
@@ -188,6 +196,40 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
 
     // ---- chat-back (modded + opted-in + source room only) -------------------
     if (!client || !connected || !isSource || !canChatIn(room)) return;
+
+    // ---- 24/7 first-timer welcome (24/7 channel + modded + source room) ----
+    // A viewer with NO prior captured message in this channel — and no prior
+    // welcome on record — is welcomed exactly once (permanent table survives
+    // the 30-day chat prune). On that very first message the welcome REPLACES
+    // smalltalk chat-back below; commands still run. Paced ~2.5s per channel.
+    let welcomed247 = false;
+    if (welcome247Channels.has(room)) {
+        try {
+            const welcomeCfg = await loadWelcome247Config(stateRepo);
+            const userId = tags?.['user-id'] != null ? String(tags['user-id']) : null;
+            let skipReason: string | null = null;
+            if (!welcomeCfg.enabled) skipReason = 'feature-disabled';
+            else if (!userId) skipReason = 'no-user-id';
+            else if (await stateRepo.isTwitchUserWelcomed(room, userId)) skipReason = 'already-welcomed';
+            else if ((await stateRepo.countUserChatMessages(room, userId, msgId)) > 0) skipReason = 'returning-chatter';
+            if (skipReason) {
+                Logger.debug('ChatRunner', `24/7 welcome skipped in #${room} | Context: { reason: ${skipReason}, user: ${String(userId || '')} }`);
+            } else if (Date.now() - (lastWelcomeAt.get(room) || 0) < WELCOME_PACING_MS) {
+                Logger.debug('ChatRunner', `24/7 welcome pacing-skipped in #${room} | Context: { user: ${String(userId || '')} }`);
+            } else {
+                const welcomeText = buildWelcomeMessage(welcomeCfg.message, tags?.['display-name'] || tags?.username);
+                await client.say(room, welcomeText);
+                lastWelcomeAt.set(room, Date.now());
+                tagChatReply(msgId, welcomeText);
+                logInteraction(room, tags, 'welcome', message, welcomeText);
+                await stateRepo.markTwitchUserWelcomed(room, userId || '', tags?.username != null ? String(tags.username) : null);
+                welcomed247 = true;
+            }
+        } catch (error: any) {
+            Logger.debug('ChatRunner', `24/7 welcome evaluation failed in #${room} | Context: ${error?.message}`);
+        }
+    }
+
     try {
         const cfg = await loadChatConfig(stateRepo);
         smalltalk.configure(cfg);
@@ -226,6 +268,9 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
             }
             return; // commands answered above; chat-back never fires for them
         }
+        // A 24/7 first-timer was just welcomed — that was the reply to this
+        // message; don't stack a generic chat-back on top.
+        if (welcomed247) return;
         if (cfg.scope === 'mentioned' && !mentioned) return;
         const pure = smalltalkReply(text, cfg.pleasantries);
         const reply = smalltalk.maybeReply(text, room);

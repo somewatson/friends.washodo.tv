@@ -11,7 +11,7 @@
         <div class="container">
             <div class="page-header">
                 <h2>Twitch Bot Interactions</h2>
-                <p>Who talked to <strong>washodobot</strong> — commands, mentions, and chat-back — and what it replied. Kept for 180 days.</p>
+                <p>Who talked to <strong>washodobot</strong> — commands, mentions, chat-back, and 24/7 first-timer welcomes — and what it replied. Kept for 180 days. Filter to <strong>welcome</strong> to review every first-time viewer greeted in a 24/7 VOD channel.</p>
             </div>
 
             <div class="card">
@@ -21,8 +21,8 @@
                         <input type="text" name="channel" placeholder="Channel (with or without #)" value="<%= channel || '' %>" style="max-width:190px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" autocomplete="off">
                         <select name="kind" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                             <option value="">All kinds</option>
-                            <% ['command', 'mention', 'chatback', 'cooldown_skipped'].forEach(function (k) { %>
-                                <option value="<%= k %>" <%= kind === k ? 'selected' : '' %>><%= k %></option>
+                            <% ['command', 'mention', 'chatback', 'cooldown_skipped', 'welcome'].forEach(function (k) { %>
+                                <option value="<%= k %>" <%= kind === k ? 'selected' : '' %>><%= k === 'welcome' ? 'welcome (24/7 first-timer)' : k %></option>
                             <% }) %>
                         </select>
                         <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
@@ -37,6 +37,7 @@
                         <% logs.forEach(function (l) { %>
                             <%
                                 var kindColor = l.kind === 'command' ? '#a970ff'
+                                    : l.kind === 'welcome' ? '#0d9488'
                                     : l.kind === 'chatback' ? '#16a34a'
                                     : l.kind === 'cooldown_skipped' ? '#b45309'
                                     : '#38bdf8';
