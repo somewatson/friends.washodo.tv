@@ -95,13 +95,15 @@ export async function respondToCommand(platform: CommandPlatform, command: strin
             return buildStatusMessage(stateRepo, twitch);
 
         case 'schedule': {
-            // The static BOT_SCHEDULE_TEXT env var was superseded by the
-            // Broadcasts system — !schedule now shows the currently-active
-            // announcements for this platform (assembled the same way go-live
-            // broadcasts are). Falls back cleanly when none are active.
+            // Broadcasts are stored per-announcement, but !schedule should show
+            // ONE curated schedule. If an announcement is designated as the
+            // schedule (is_schedule), it wins; otherwise fall back to the
+            // active set so nothing disappears until a schedule is designated.
             const announcements = (await stateRepo?.getAnnouncements?.().catch(() => []) || []) as any[];
-            const assembled = announcements.length
-                ? await AnnouncementAssembler.assemble(announcements, 0)
+            const designated = (announcements.find((a: any) => Number(a.is_schedule) === 1) || null) as any;
+            const selected = designated ? [designated] : announcements;
+            const assembled = selected.length
+                ? await AnnouncementAssembler.assemble(selected, 0)
                 : null;
             const schedule = assembled?.[platform]?.trim();
             if (!schedule) return '📅 **Current Schedule**\nNo schedule configured.';

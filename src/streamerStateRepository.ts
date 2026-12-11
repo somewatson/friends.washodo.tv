@@ -121,7 +121,8 @@ export class StreamerStateRepository {
                 twitch_enabled INTEGER DEFAULT 0,
                 start_date TEXT,
                 end_date TEXT,
-                cron_schedule TEXT
+                cron_schedule TEXT,
+                is_schedule INTEGER DEFAULT 0
             )
         `);
 
@@ -440,6 +441,10 @@ export class StreamerStateRepository {
         if (!annColumnNames.includes('last_sent_summary')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding last_sent_summary column to announcements...');
             this.db.exec('ALTER TABLE announcements ADD COLUMN last_sent_summary TEXT');
+        }
+        if (!annColumnNames.includes('is_schedule')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding is_schedule column to announcements...');
+            this.db.exec('ALTER TABLE announcements ADD COLUMN is_schedule INTEGER DEFAULT 0');
         }
 
         // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.
@@ -828,19 +833,20 @@ export class StreamerStateRepository {
         return this.db.prepare('SELECT * FROM announcements ORDER BY order_index ASC').all() as any[];
     }
 
-    async saveAnnouncement(announcement: { id?: number, text: string, order_index: number, is_active: boolean, discord_enabled: boolean, mattermost_enabled: boolean, twitch_enabled: boolean, start_date: string | null, end_date: string | null, cron_schedule?: string | null }) {
+    async saveAnnouncement(announcement: { id?: number, text: string, order_index: number, is_active: boolean, discord_enabled: boolean, mattermost_enabled: boolean, twitch_enabled: boolean, start_date: string | null, end_date: string | null, cron_schedule?: string | null, is_schedule?: number | boolean }) {
         if (!this.db) throw new Error('Database not initialized');
+        const isSchedule = announcement.is_schedule ? 1 : 0;
         if (announcement.id) {
             this.db.prepare(`
                 UPDATE announcements 
-                SET text = ?, order_index = ?, is_active = ?, discord_enabled = ?, mattermost_enabled = ?, twitch_enabled = ?, start_date = ?, end_date = ?, cron_schedule = ?
+                SET text = ?, order_index = ?, is_active = ?, discord_enabled = ?, mattermost_enabled = ?, twitch_enabled = ?, start_date = ?, end_date = ?, cron_schedule = ?, is_schedule = ?
                 WHERE id = ?
-            `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, announcement.id);
+            `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule, announcement.id);
         } else {
             this.db.prepare(`
-                INSERT INTO announcements (text, order_index, is_active, discord_enabled, mattermost_enabled, twitch_enabled, start_date, end_date, cron_schedule) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null);
+                INSERT INTO announcements (text, order_index, is_active, discord_enabled, mattermost_enabled, twitch_enabled, start_date, end_date, cron_schedule, is_schedule) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(announcement.text, announcement.order_index, announcement.is_active ? 1 : 0, announcement.discord_enabled ? 1 : 0, announcement.mattermost_enabled ? 1 : 0, announcement.twitch_enabled ? 1 : 0, announcement.start_date ?? null, announcement.end_date ?? null, announcement.cron_schedule ?? null, isSchedule);
         }
     }
 

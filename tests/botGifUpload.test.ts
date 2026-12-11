@@ -72,14 +72,36 @@ describe('POST /api/admin/bot/gif-upload', () => {
         expect(res.body.success).toBe(true);
         expect(res.body.type).toBe('thanks');
         expect(res.body.url).toMatch(/^\/images\/chat-gifs\/thanks-\d+\.gif$/);
+        expect(res.body.gifs).toEqual([res.body.url]);
         const stored = await stateRepo.getBotSetting('smalltalk_gif_thanks');
-        expect(stored?.value).toBe(res.body.url);
+        expect(JSON.parse(String(stored?.value))).toEqual([res.body.url]);
         // The file lives in the writable data dir and is served by the route.
         const name = String(res.body.url).split('/').pop();
         expect(fs.existsSync(path.join(GIF_DIR, name))).toBe(true);
         const served = await request(app).get(String(res.body.url));
         expect(served.status).toBe(200);
         expect(String(served.headers['content-type'] || '')).toMatch(/image\/gif/);
+    });
+
+    it('appends additional uploads to the type list', async () => {
+        const stateRepo = new StreamerStateRepository();
+        await stateRepo.init();
+        await stateRepo.setBotSetting('smalltalk_gif_thanks', '0'); // clean slate (tests share the tmp DB)
+        const app = buildApp(stateRepo);
+        const first = await request(app)
+            .post('/api/admin/bot/gif-upload')
+            .set('Cookie', ['warden_auth=true'])
+            .field('type', 'thanks')
+            .attach('gif', VALID_GIF, { filename: 'thanks.gif', contentType: 'image/gif' });
+        await new Promise((r) => setTimeout(r, 2)); // distinct timestamps → distinct filenames
+        const second = await request(app)
+            .post('/api/admin/bot/gif-upload')
+            .set('Cookie', ['warden_auth=true'])
+            .field('type', 'thanks')
+            .attach('gif', VALID_GIF, { filename: 'thanks2.gif', contentType: 'image/gif' });
+        expect(second.body.gifs).toHaveLength(2);
+        const stored = await stateRepo.getBotSetting('smalltalk_gif_thanks');
+        expect(JSON.parse(String(stored?.value))).toEqual(expect.arrayContaining([first.body.url, second.body.url]));
     });
 
     it('rejects a file whose bytes are not a GIF', async () => {
@@ -121,17 +143,31 @@ describe('POST /api/admin/bot/gif-upload', () => {
 });
 
 describe('POST /api/admin/bot/gif-remove', () => {
-    it('clears the stored path and returns success', async () => {
+    it('removes one GIF from a list and keeps the rest', async () => {
         const stateRepo = new StreamerStateRepository();
         await stateRepo.init();
-        await stateRepo.setBotSetting('smalltalk_gif_bye', '/images/chat-gifs/bye-123.gif');
+        await stateRepo.setBotSetting('smalltalk_gif_bye', JSON.stringify(['/images/chat-gifs/bye-1.gif', '/images/chat-gifs/bye-2.gif']));
         const app = buildApp(stateRepo);
         const res = await request(app)
             .post('/api/admin/bot/gif-remove')
             .set('Cookie', ['warden_auth=true'])
-            .send({ type: 'bye' });
+            .send({ type: 'bye', url: '/images/chat-gifs/bye-1.gif' });
         expect(res.status).toBe(200);
         expect(res.body.success).toBe(true);
+        const stored = await stateRepo.getBotSetting('smalltalk_gif_bye');
+        expect(JSON.parse(String(stored?.value))).toEqual(['/images/chat-gifs/bye-2.gif']);
+    });
+
+    it('clears the setting when the last GIF is removed', async () => {
+        const stateRepo = new StreamerStateRepository();
+        await stateRepo.init();
+        await stateRepo.setBotSetting('smalltalk_gif_bye', '/images/chat-gifs/bye-9.gif');
+        const app = buildApp(stateRepo);
+        const res = await request(app)
+            .post('/api/admin/bot/gif-remove')
+            .set('Cookie', ['warden_auth=true'])
+            .send({ type: 'bye', url: '/images/chat-gifs/bye-9.gif' });
+        expect(res.status).toBe(200);
         const stored = await stateRepo.getBotSetting('smalltalk_gif_bye');
         expect(stored?.value).toBe('0');
     });

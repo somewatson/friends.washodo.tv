@@ -48,6 +48,7 @@
                                 <div style="flex:1;">
                                     <div style="display:flex; gap:8px; align-items:center;">
                                         <span class="status-pill" style="--pill-color: <%= a.is_active ? '#16a34a' : '#6b7280' %>"><%= a.is_active ? 'Active' : 'Inactive' %></span>
+                                        <% if (Number(a.is_schedule) === 1) { %><span class="status-pill" style="--pill-color:#a970ff;">📅 schedule</span><% } %>
                                         <% if (a.cron_schedule) { %><span class="status-pill" style="--pill-color: #b60076;"><%= a.cron_schedule %></span><% } %>
                                     </div>
                                     <div style="margin:10px 0; white-space:pre-wrap; font-size:0.95rem;"><%= a.text %></div>

@@ -3,7 +3,12 @@ import { twitchPlainText, stripBotMention } from '../src/utils/twitchChat';
 describe('twitchPlainText (strip Markdown for Twitch chat)', () => {
     it('removes bold and code markers, keeping the words', () => {
         expect(twitchPlainText('**Bot Help Menu**')).toBe('Bot Help Menu');
-        expect(twitchPlainText('🔴 **Currently Live**\n- `!live`: Who is live')).toBe('🔴 Currently Live\n- !live: Who is live');
+        expect(twitchPlainText('🔴 **Currently Live**\n- `!live`: Who is live')).toBe('🔴 Currently Live · - !live: Who is live');
+    });
+
+    it('collapses multi-line replies so Twitch doesn\'t mash them', () => {
+        expect(twitchPlainText('**Bot Help Menu**\n- `!status`: Bot health\n- `!help`: Show menu')).toBe('Bot Help Menu · - !status: Bot health · - !help: Show menu');
+        expect(twitchPlainText('Line 1\n\nLine 3')).toBe('Line 1 · Line 3');
     });
 
     it('leaves plain/emoji text alone and returns empty for nothing', () => {

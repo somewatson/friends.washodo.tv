@@ -74,6 +74,30 @@ describe('command responder — replies', () => {
         expect(mmReply).not.toContain('Friday collab');
     });
 
+    it('!schedule shows only the designated schedule announcement', async () => {
+        const stateRepo = {
+            getAnnouncements: jest.fn().mockResolvedValue([
+                { text: 'The real schedule', is_active: 1, discord_enabled: 1, mattermost_enabled: 0, twitch_enabled: 1, start_date: null, end_date: null, is_schedule: 0 },
+                { text: 'Designated schedule line', is_active: 1, discord_enabled: 1, mattermost_enabled: 0, twitch_enabled: 1, start_date: null, end_date: null, is_schedule: 1 },
+            ]),
+        };
+        const reply = await respondToCommand('discord', 'schedule', [], { stateRepo, twitch: {} });
+        expect(reply).toContain('Designated schedule line');
+        expect(reply).not.toContain('The real schedule');
+    });
+
+    it('!schedule falls back to all active when none is designated', async () => {
+        const stateRepo = {
+            getAnnouncements: jest.fn().mockResolvedValue([
+                { text: 'One', is_active: 1, discord_enabled: 1, mattermost_enabled: 0, twitch_enabled: 0, start_date: null, end_date: null, is_schedule: 0 },
+                { text: 'Two', is_active: 1, discord_enabled: 1, mattermost_enabled: 0, twitch_enabled: 0, start_date: null, end_date: null, is_schedule: 0 },
+            ]),
+        };
+        const reply = await respondToCommand('discord', 'schedule', [], { stateRepo, twitch: {} });
+        expect(reply).toContain('One');
+        expect(reply).toContain('Two');
+    });
+
     it('!schedule falls back when no announcements are active', async () => {
         const stateRepo = { getAnnouncements: jest.fn().mockResolvedValue([]) };
         const reply = await respondToCommand('discord', 'schedule', [], { stateRepo, twitch: {} });

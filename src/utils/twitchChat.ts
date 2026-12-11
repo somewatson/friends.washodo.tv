@@ -5,11 +5,16 @@
  * mentions trigger the same commands and chat-back as bare text.
  */
 
-/** Strip Markdown the other platforms render (* * bold and `code`). */
+/** Strip Markdown the other platforms render (* * bold, `code`), and join
+ *  lines — Twitch renders raw newlines as nothing, so a multi-line reply
+ *  would mash together. Lines collapse to a " · " separator. */
 export function twitchPlainText(text: string | null | undefined): string {
     return String(text || '')
         .replace(/\*\*/g, '')
-        .replace(/`/g, '');
+        .replace(/`/g, '')
+        .replace(/\r?\n+/g, ' · ')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

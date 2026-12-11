@@ -1079,30 +1079,62 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                     return res.status(400).json({ error: 'The uploaded file is not a valid GIF' });
                 }
                 const url = `/images/chat-gifs/${path.basename(file.filename)}`;
-                await stateRepo.setBotSetting(`smalltalk_gif_${type}`, url);
+                // Append to this type's GIF list (several can coexist — the bot
+                // picks one at random per reply).
+                const currentRaw = (await stateRepo.getBotSetting(`smalltalk_gif_${type}`))?.value;
+                let list: string[] = [];
+                const raw = currentRaw ? String(currentRaw) : '';
+                if (raw && raw !== '0') {
+                    if (raw.trim().startsWith('[')) {
+                        try {
+                            const arr = JSON.parse(raw);
+                            if (Array.isArray(arr)) list = arr.filter((x) => typeof x === 'string' && x);
+                        } catch { list = [raw]; }
+                    } else {
+                        list = [raw];
+                    }
+                }
+                if (!list.includes(url)) list.push(url);
+                await stateRepo.setBotSetting(`smalltalk_gif_${type}`, JSON.stringify(list));
                 resetChatConfigCache();
-                Logger.info('Warden Bot', `Uploaded reaction GIF for ${type} | Context: ${url}`);
-                res.json({ success: true, type, url });
+                Logger.info('Warden Bot', `Uploaded reaction GIF for ${type} | Context: ${url} (${list.length} total)`);
+                res.json({ success: true, type, url, gifs: list });
             })().catch((error: any) => res.status(500).json({ error: 'Failed to upload GIF', details: error.message }));
         });
     });
 
-    // Remove the reaction GIF for a reply type (replies fall back to text-only).
+    // Remove ONE reaction GIF from a reply type's list (replies keep the rest,
+    // or fall back to text-only when the last one goes).
     router.post('/api/admin/bot/gif-remove', async (req, res) => {
         try {
             const type = String(req.body?.type || '') as GifType;
             if (!(GIF_TYPES as string[]).includes(type)) {
                 return res.status(400).json({ error: `Unknown reply type '${type}'` });
             }
-            const known = await stateRepo.getBotSetting(`smalltalk_gif_${type}`);
-            await stateRepo.setBotSetting(`smalltalk_gif_${type}`, '0');
-            if (known?.value && String(known.value).startsWith('/images/chat-gifs/')) {
-                const name = path.basename(String(known.value));
+            const target = String(req.body?.url || '');
+            const stored = await stateRepo.getBotSetting(`smalltalk_gif_${type}`);
+            const raw = stored?.value ? String(stored.value) : '';
+            let list: string[] = [];
+            if (raw && raw !== '0') {
+                if (raw.trim().startsWith('[')) {
+                    try {
+                        const arr = JSON.parse(raw);
+                        if (Array.isArray(arr)) list = arr.filter((x) => typeof x === 'string' && x);
+                    } catch { list = [raw]; }
+                } else {
+                    list = [raw];
+                }
+            }
+            const removed = target && list.includes(target);
+            list = list.filter((p) => p !== target);
+            await stateRepo.setBotSetting(`smalltalk_gif_${type}`, list.length ? JSON.stringify(list) : '0');
+            if (removed && target.startsWith('/images/chat-gifs/')) {
+                const name = path.basename(target);
                 fs.unlink(path.join(GIF_DIR, name), () => { /* best-effort cleanup */ });
             }
             resetChatConfigCache();
-            Logger.info('Warden Bot', `Removed reaction GIF for ${type}`);
-            res.json({ success: true, type });
+            Logger.info('Warden Bot', `Removed reaction GIF for ${type} | Context: ${target || '(list cleared)'}`);
+            res.json({ success: true, type, url: target, gifs: list });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to remove GIF', details: error.message });
         }
@@ -1810,6 +1842,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (announcement.discord_enabled === undefined) announcement.discord_enabled = false;
             if (announcement.mattermost_enabled === undefined) announcement.mattermost_enabled = false;
             if (announcement.twitch_enabled === undefined) announcement.twitch_enabled = true;
+            announcement.is_schedule = announcement.is_schedule === true || announcement.is_schedule === 1 || announcement.is_schedule === 'true' || announcement.is_schedule === '1' ? 1 : 0;
             // Append at the end of the list so new rows don't collide at
             // order_index 0 (that collision is what broke the move buttons).
             if (announcement.order_index === undefined || announcement.order_index === null) {

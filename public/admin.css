@@ -1439,22 +1439,48 @@ a.btn-icon {
     gap: 8px;
 }
 
-.gif-slot-thumb {
+.gif-slot-thumbs {
     display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 56px;
     align-items: center;
-    justify-content: center;
-    min-height: 72px;
-    max-height: 130px;
-    overflow: hidden;
-    border-radius: 8px;
-    background: #fff;
-    border: 1px solid var(--border-color, #e4e2dd);
 }
 
-.gif-slot-thumb img {
-    max-width: 100%;
-    max-height: 130px;
+.gif-thumb {
+    position: relative;
+    display: inline-flex;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border-color, #e4e2dd);
+    background: #fff;
+}
+
+.gif-thumb img {
+    display: block;
+    max-width: 120px;
+    max-height: 84px;
     object-fit: contain;
+}
+
+.gif-thumb-x {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 20px;
+    height: 20px;
+    line-height: 1;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 65%);
+    color: #fff;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+
+.gif-thumb-x:hover {
+    background: #dc2626;
 }
 
 .gif-slot-empty {

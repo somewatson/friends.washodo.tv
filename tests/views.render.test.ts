@@ -270,7 +270,7 @@ describe('EJS views render without error', () => {
             settings: {
                 enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60,
                 gifMode: 'off',
-                gifs: { greeting: '/images/hey-hey-heyyy.gif', thanks: null, bye: null, wellbeing: null },
+                gifs: { greeting: ['/images/hey-hey-heyyy.gif'], thanks: [], bye: [], wellbeing: [] },
             },
         });
         expect(html).toContain('data-route="warden-bot"');

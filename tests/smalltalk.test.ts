@@ -73,7 +73,7 @@ describe('per-type reply GIF helpers', () => {
         try {
             const full = {
                 ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const,
-                gifs: { ...DEFAULT_CHAT_CONFIG.gifs, thanks: '/images/thanks-x.gif' },
+                gifs: { ...DEFAULT_CHAT_CONFIG.gifs, thanks: ['/images/thanks-x.gif'] },
             };
             expect(gifUrlFor(full, 'thanks')).toBe('https://ward.test/images/thanks-x.gif');
             expect(gifUrlFor(full, 'bye')).toBeNull(); // no uploaded path yet
@@ -87,12 +87,31 @@ describe('per-type reply GIF helpers', () => {
         }
     });
 
+    it('picks one of several uploaded GIFs at random', () => {
+        const prev = process.env.BASE_URL;
+        process.env.BASE_URL = 'https://ward.test';
+        const rand = jest.spyOn(Math, 'random');
+        try {
+            const full = {
+                ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const,
+                gifs: { ...DEFAULT_CHAT_CONFIG.gifs, thanks: ['/images/a.gif', '/images/b.gif'] },
+            };
+            rand.mockReturnValue(0);
+            expect(gifUrlFor(full, 'thanks')).toBe('https://ward.test/images/a.gif');
+            rand.mockReturnValue(0.99);
+            expect(gifUrlFor(full, 'thanks')).toBe('https://ward.test/images/b.gif');
+        } finally {
+            rand.mockRestore();
+            process.env.BASE_URL = prev;
+        }
+    });
+
     it('migrates the legacy single toggle to greetings-only mode', async () => {
         resetChatConfigCache();
         const repo = { getBotSetting: async (key: string) => key === 'smalltalk_gif' ? { value: '1' } : null };
         const cfg = await loadChatConfig(repo as any);
         expect(cfg.gifMode).toBe('greetings');
-        expect(cfg.gifs.greeting).toBe('/images/hey-hey-heyyy.gif');
+        expect(cfg.gifs.greeting).toEqual(['/images/hey-hey-heyyy.gif']);
     });
 
     it('defaults to text-only when nothing is configured', async () => {
@@ -100,7 +119,23 @@ describe('per-type reply GIF helpers', () => {
         const repo = { getBotSetting: async () => null };
         const cfg = await loadChatConfig(repo as any);
         expect(cfg.gifMode).toBe('off');
-        expect(cfg.gifs.thanks).toBeNull();
+        expect(cfg.gifs.thanks).toEqual([]);
+    });
+
+    it('loads per-type GIF lists (JSON arrays + legacy single paths)', async () => {
+        resetChatConfigCache();
+        const repo = {
+            getBotSetting: async (key: string) => {
+                if (key === 'smalltalk_gif_thanks') return { value: JSON.stringify(['/images/chat-gifs/thanks-1.gif', '/images/chat-gifs/thanks-2.gif']) };
+                if (key === 'smalltalk_gif_bye') return { value: '/images/chat-gifs/bye-1.gif' };
+                if (key === 'smalltalk_gif_wellbeing') return { value: '0' };
+                return null;
+            },
+        };
+        const cfg = await loadChatConfig(repo as any);
+        expect(cfg.gifs.thanks).toEqual(['/images/chat-gifs/thanks-1.gif', '/images/chat-gifs/thanks-2.gif']);
+        expect(cfg.gifs.bye).toEqual(['/images/chat-gifs/bye-1.gif']);
+        expect(cfg.gifs.wellbeing).toEqual([]);
     });
 });
 

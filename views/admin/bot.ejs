@@ -168,33 +168,38 @@
                                     <option value="greetings" <%= settings.gifMode === 'greetings' ? 'selected' : '' %>>Greetings only</option>
                                     <option value="all" <%= settings.gifMode === 'all' ? 'selected' : '' %>>All reply types</option>
                                 </select>
-                                <p style="font-size:0.85em; color:#6b7280; margin:6px 0 0; line-height:1.5;">Attach reaction GIFs to chat-back on Discord &amp; Mattermost — Twitch chat stays text-only. Each reply type uses its own GIF, uploaded below.</p>
+                                <p style="font-size:0.85em; color:#6b7280; margin:6px 0 0; line-height:1.5;">Attach reaction GIFs to chat-back on Discord &amp; Mattermost — Twitch chat stays text-only. Each reply type can hold <strong>several GIFs</strong>: the bot picks one at random per reply. Uploads go live immediately; the mode takes effect after <strong>Save</strong>.</p>
                             </div>
                         </div>
 
-                        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; margin-top:14px;">
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin-top:14px;">
                             <% [
-                                ['greeting', 'Greeting', settings.gifs.greeting || '/images/hey-hey-heyyy.gif', 'hello / hey / yo'],
-                                ['thanks',   'Thanks',   settings.gifs.thanks,   'thanks / ty / appreciate it'],
-                                ['bye',      'Bye',      settings.gifs.bye,      'bye / cya / goodnight'],
-                                ['wellbeing','Wellbeing', settings.gifs.wellbeing, 'how are you / hbu'],
+                                { type: 'greeting', label: 'Greeting', gifs: settings.gifs.greeting || ['/images/hey-hey-heyyy.gif'], hints: 'hello / hey / yo', search: 'wave, anime wave, cat wave' },
+                                { type: 'thanks', label: 'Thanks', gifs: settings.gifs.thanks || [], hints: 'thanks / ty / appreciate it', search: 'kirby thank you, anime bow, wholesome' },
+                                { type: 'bye', label: 'Bye', gifs: settings.gifs.bye || [], hints: 'bye / cya / goodnight', search: 'salute, waving goodbye, peace out' },
+                                { type: 'wellbeing', label: 'Wellbeing', gifs: settings.gifs.wellbeing || [], hints: 'how are you / hbu', search: 'headpat, hang in there, coffee cheers' },
                             ].forEach(function (slot) {
-                                var type = slot[0], label = slot[1], src = slot[2], hint = slot[3];
+                                var type = slot.type, label = slot.label, gifs = slot.gifs || [], hint = slot.hints, search = slot.search;
                             %>
                             <div class="gif-slot">
                                 <div class="gif-slot-head">
                                     <strong style="font-size:0.9rem;"><%= label %></strong>
                                     <span style="font-size:0.78em; color:#6b7280;"><%= hint %></span>
                                 </div>
-                                <div class="gif-slot-thumb"><% if (src) { %><img src="<%= src %>" alt="<%= label %> gif" loading="lazy"><% } else { %><span class="gif-slot-empty">no GIF yet</span><% } %></div>
+                                <div class="gif-slot-thumbs"><% if (gifs.length) { gifs.forEach(function (src) { %>
+                                    <div class="gif-thumb">
+                                        <img src="<%= src %>" alt="<%= label %> gif" loading="lazy">
+                                        <button type="button" class="gif-thumb-x" data-action="post" data-url="/api/admin/bot/gif-remove" data-params='<%- JSON.stringify({ type: type, url: src }) %>' data-confirm="Remove this GIF from <%= label.toLowerCase() %> replies?" data-redirect="/warden/bot" title="Remove">✕</button>
+                                    </div>
+                                <% }); } else { %>
+                                    <span class="gif-slot-empty">no GIFs yet</span>
+                                <% } %></div>
+                                <div style="font-size:0.76em; color:#6b7280; line-height:1.5;">Search on Giphy or Tenor, e.g.: <em><%= search %></em> — keep files small (Giphy “downsized”, Tenor “tiny”).</div>
                                 <form method="post" enctype="multipart/form-data" action="/api/admin/bot/gif-upload" class="gif-slot-form" data-upload-form>
                                     <input type="hidden" name="type" value="<%= type %>">
                                     <input type="file" name="gif" accept=".gif,image/gif" data-upload style="max-width:100%; font-size:0.8rem;">
-                                    <button class="btn-primary" type="submit" style="padding:6px 12px; font-size:0.85rem;">Upload</button>
+                                    <button class="btn-primary" type="submit" style="padding:6px 12px; font-size:0.85rem;">Add GIF</button>
                                 </form>
-                                <% if (src) { %>
-                                <button class="btn-danger" type="button" data-action="post" data-url="/api/admin/bot/gif-remove" data-params='{"type":"<%= type %>"}' data-confirm="Remove the <%= label.toLowerCase() %> GIF? Chat-back for this reply type falls back to text-only." data-redirect="/warden/bot" style="padding:6px 12px; font-size:0.85rem;">Remove</button>
-                                <% } %>
                             </div>
                             <% }); %>
                         </div>
@@ -204,14 +209,15 @@
                                 <div class="hey-gif-bubble hey-gif-bubble-user">hey 👋</div>
                                 <div class="hey-gif-bubble hey-gif-bubble-bot">
                                     Heyy hey! 👋
-                                    <img src="<%= settings.gifs.greeting || '/images/hey-hey-heyyy.gif' %>" alt="greeting reply gif" loading="lazy" class="hey-gif-img">
+                                    <img src="<%= (settings.gifs.greeting && settings.gifs.greeting[0]) || '/images/hey-hey-heyyy.gif' %>" alt="greeting reply gif" loading="lazy" class="hey-gif-img">
                                 </div>
                             </div>
                             <div class="hey-gif-caption">
-                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">GIFs off</span> Greeting replies are text-only right now. Pick <strong>Greetings only</strong> or <strong>All reply types</strong> above to attach the reaction GIFs — each reply type uses its own upload. Takes effect after <strong>Save</strong>.</span>
-                                <span class="hey-gif-state-on"><span class="status-pill" style="--pill-color:#16a34a;">GIFs on</span> This is what a <code>hey</code> chat-back looks like — the reply plus its reaction GIF. Uploads go live as soon as they finish; the mode dropdown takes effect after <strong>Save</strong>.</span>
+                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">GIFs off</span> Reply GIFs are off right now — everything is text-only. Pick <strong>Greetings only</strong> or <strong>All reply types</strong> above; uploads take effect after <strong>Save</strong>.</span>
+                                <span class="hey-gif-state-on"><span class="status-pill" style="--pill-color:#16a34a;">GIFs on</span> This is what a <code>hey</code> chat-back looks like — the reply plus one of its reaction GIFs (picked at random when several are uploaded).</span>
                             </div>
                         </div>
+                    </div>
                     </div>
 
                     <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save Chat Rules</button>
@@ -299,10 +305,13 @@
     // Auto-upload reaction GIFs the moment a file is picked (no Save needed).
     document.addEventListener('change', function (e) {
         const input = e.target.closest('input[type=file][data-upload]');
-        if (!input || !input.files || !input.files.length) return;
+        if (!input) return;
         const form = input.closest('form[data-upload-form]');
         if (!form) return;
         const btn = form.querySelector('button[type=submit]');
+        // Keep the fallback Upload button honest: nothing to send yet.
+        if (btn) btn.disabled = !input.files || !input.files.length;
+        if (!input.files || !input.files.length) return;
         if (btn) btn.disabled = true;
         fetch(form.getAttribute('action'), { method: 'POST', body: new FormData(form), credentials: 'same-origin' })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
@@ -314,6 +323,26 @@
                 if (btn) btn.disabled = false;
                 window.notify ? window.notify(err.message, 'error') : window.alert(err.message);
             });
+    });
+
+    // A manual click on "Add GIF" with no file picked must not hit the server
+    // (it would 400 with "No file uploaded") — block and hint instead.
+    document.addEventListener('submit', function (e) {
+        const form = e.target.closest('form[data-upload-form]');
+        if (!form) return;
+        const input = form.querySelector('input[type=file][data-upload]');
+        if (input && input.files && input.files.length) return;
+        e.preventDefault();
+        window.notify ? window.notify('Choose a GIF file first (upload starts automatically)', 'error') : window.alert('Choose a GIF file first');
+    });
+
+    // Disable every fallback Upload button until its type has a file selected.
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('form[data-upload-form]').forEach(function (form) {
+            const btn = form.querySelector('button[type=submit]');
+            const input = form.querySelector('input[type=file][data-upload]');
+            if (btn && input) btn.disabled = true;
+        });
     });
     </script>
 

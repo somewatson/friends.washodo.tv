@@ -49,11 +49,11 @@ export const GIF_TYPE_LABELS: Record<GifType, string> = {
 };
 
 /** Out-of-the-box GIF paths (greeting ships with the heyyy gif; others upload from /warden/bot). */
-export const DEFAULT_GIFS: Record<GifType, string | null> = {
-    greeting: GREETING_GIF_PATH,
-    thanks: null,
-    bye: null,
-    wellbeing: null,
+export const DEFAULT_GIFS: Record<GifType, string[]> = {
+    greeting: [GREETING_GIF_PATH],
+    thanks: [],
+    bye: [],
+    wellbeing: [],
 };
 
 /** Which reply pool a chat-back reply came from (used to pick the matching GIF). */
@@ -76,15 +76,17 @@ export function gifAllowed(cfg: ChatConfig, type: GifType): boolean {
     return cfg.gifMode === 'all' || (cfg.gifMode === 'greetings' && type === 'greeting');
 }
 
-/** Serving path for a reply type from the stored config, or null (missing/removed). */
-export function gifPathFor(cfg: ChatConfig, type: GifType): string | null {
-    return cfg.gifs[type] || null;
+/** All serving paths for a reply type from the stored config (may be empty). */
+export function gifPathFor(cfg: ChatConfig, type: GifType): string[] {
+    return (cfg.gifs[type] || []).filter(Boolean);
 }
 
-/** Absolute GIF URL for a reply type, or null when disabled or not set. */
+/** Absolute GIF URL for a reply type — random pick when several are uploaded. */
 export function gifUrlFor(cfg: ChatConfig, type: GifType): string | null {
     if (!gifAllowed(cfg, type)) return null;
-    const p = gifPathFor(cfg, type);
+    const paths = gifPathFor(cfg, type);
+    if (!paths.length) return null;
+    const p = paths[Math.floor(Math.random() * paths.length)];
     return p ? (process.env.BASE_URL || 'https://friends.washodo.tv') + p : null;
 }
 
@@ -132,8 +134,8 @@ export interface ChatConfig {
     cooldownSeconds: number;
     /** Which reply types may carry a reaction GIF (Discord/Mattermost only). */
     gifMode: GifMode;
-    /** Serving paths per reply type ('0' in the DB = removed → null here). */
-    gifs: Record<GifType, string | null>;
+    /** Serving paths per reply type; several can be uploaded and one is picked per reply. */
+    gifs: Record<GifType, string[]>;
 }
 
 function freshDefaultConfig(): ChatConfig {
@@ -143,7 +145,12 @@ function freshDefaultConfig(): ChatConfig {
         pleasantries: true,
         cooldownSeconds: 60,
         gifMode: 'off',
-        gifs: { ...DEFAULT_GIFS },
+        gifs: {
+            greeting: [...DEFAULT_GIFS.greeting],
+            thanks: [...DEFAULT_GIFS.thanks],
+            bye: [...DEFAULT_GIFS.bye],
+            wellbeing: [...DEFAULT_GIFS.wellbeing],
+        },
     };
 }
 
@@ -190,8 +197,20 @@ export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
             ]);
             const n = (v: string | null | undefined, def: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : def; };
             const num = (v: string | null | undefined) => v === '1';
-            // '0' (or empty) means the admin removed the GIF for that type.
-            const gif = (v: string | null | undefined): string | null => (v && v !== '0' ? v : null);
+            // Per-type GIF lists: a JSON array, a legacy single path, '0'/blank
+            // (removed) or nothing → empty list.
+            const parseGifs = (v: string | null | undefined): string[] => {
+                if (!v) return [];
+                const raw = String(v).trim();
+                if (raw === '0' || raw === '') return [];
+                if (raw.startsWith('[')) {
+                    try {
+                        const arr = JSON.parse(raw);
+                        if (Array.isArray(arr)) return arr.filter((x) => typeof x === 'string' && x);
+                    } catch { /* fall back to treating it as one path */ }
+                }
+                return [raw];
+            };
             // Explicit mode wins; otherwise back-compat with the old single
             // GIF toggle (smalltalk_gif=1 used to mean greetings-only).
             let mode: GifMode = 'off';
@@ -205,12 +224,13 @@ export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
             cfg.pleasantries = pleasantries ? num(pleasantries.value) : cfg.pleasantries;
             cfg.cooldownSeconds = n(cooldown?.value, cfg.cooldownSeconds);
             cfg.gifMode = mode;
-            // Greeting ships with the heyyy gif by default; thanks/bye/wellbeing
-            // need an upload. A stored '0'/blank row means "removed" → text-only.
-            cfg.gifs.greeting = gif(gifGreeting?.value) ?? (gifGreeting ? null : cfg.gifs.greeting);
-            cfg.gifs.thanks = gif(gifThanks?.value) ?? null;
-            cfg.gifs.bye = gif(gifBye?.value) ?? null;
-            cfg.gifs.wellbeing = gif(gifWellbeing?.value) ?? null;
+            // Greeting ships with the heyyy gif by default; an explicit
+            // '0'/blank row means "removed" → no gif for greetings.
+            const greeting = parseGifs(gifGreeting?.value);
+            cfg.gifs.greeting = greeting.length ? greeting : (gifGreeting ? [] : [...DEFAULT_GIFS.greeting]);
+            cfg.gifs.thanks = parseGifs(gifThanks?.value);
+            cfg.gifs.bye = parseGifs(gifBye?.value);
+            cfg.gifs.wellbeing = parseGifs(gifWellbeing?.value);
         }
     } catch { /* defaults */ }
     configCache = { at: Date.now(), cfg };
