@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import cronParser from 'cron-parser';
+import { toString as cronToString } from 'cronstrue';
 import fs from 'fs';
 import path from 'path';
 import axios from 'axios';
@@ -405,8 +406,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const todayISO = new Date().toISOString().slice(0, 10);
         const hydrated = (announcements || []).map((a: any) => {
             let nextRun: string | null = null;
+            let nextRunIso: string | null = null;
             if (a.cron_schedule) {
-                try { nextRun = cronParser.parse(a.cron_schedule).next().toString(); } catch { nextRun = null; }
+                try {
+                    // cron-parser returns its own CronDate (a Date subclass with
+                    // narrower typing) — treat it opaquely and stringify.
+                    const nd: any = cronParser.parse(a.cron_schedule).next();
+                    nextRun = nd.toString();
+                    nextRunIso = nd.toISOString();
+                } catch { nextRun = null; nextRunIso = null; }
+            }
+            let cronExplain: string | null = null;
+            if (a.cron_schedule) {
+                try { cronExplain = cronToString(a.cron_schedule); } catch { cronExplain = null; }
             }
             // Date-window check: an announcement only counts as schedulable
             // when today is inside its start→end range (when either is set).
@@ -422,6 +434,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 mattermost_enabled: Boolean(a.mattermost_enabled),
                 twitch_enabled: Boolean(a.twitch_enabled),
                 cron_schedule: a.cron_schedule || null,
+                cron_explain: cronExplain,
                 start_date: a.start_date || null,
                 end_date: a.end_date || null,
                 start_date_only: a.start_date ? String(a.start_date).slice(0, 10) : null,
@@ -429,6 +442,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 in_window: inWindow,
                 order_index: a.order_index || 0,
                 next_run: nextRun,
+                next_run_iso: nextRunIso,
                 last_sent_at: a.last_sent_at || null,
                 last_sent_summary: a.last_sent_summary || null,
             };
@@ -1943,7 +1957,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/api/admin/cron-next', async (req, res) => {
         const { schedule } = req.query;
         if (!schedule) return res.status(400).json({ error: 'Schedule is required' });
-        try { res.json({ next: cronParser.parse(String(schedule)).next().toISOString() }); }
+        try {
+            const cron = String(schedule);
+            const next = cronParser.parse(cron).next();
+            let explain: string | null = null;
+            try { explain = cronToString(cron); } catch { explain = null; }
+            res.json({ next: next.toISOString(), explain });
+        }
         catch (e: any) { res.status(400).json({ error: e.message }); }
     });
 

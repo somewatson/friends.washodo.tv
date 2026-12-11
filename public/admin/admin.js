@@ -266,9 +266,6 @@ async function renderCronPreview(cron, els) {
     const el = els.preview || document.getElementById('digest-cron-preview');
     const nextEl = els.nextRun || document.getElementById('digest-next-run');
     const caption = els.caption || document.getElementById('digest-utc-caption');
-    const advanced = els.advanced || document.getElementById('digest-cron-advanced');
-
-    if (advanced && advanced.value !== cron) advanced.value = cron;
 
     if (caption) {
         const t = cronToLocalTime(cron);
@@ -285,8 +282,9 @@ async function renderCronPreview(cron, els) {
             const r = await api('/api/admin/cron-next?schedule=' + encodeURIComponent(cron), 'GET');
             const next = new Date(r.next);
             const label = `${utcStamp(next)} · ${localStamp(next)} (${tzLabel()})`;
-            if (el) { el.textContent = '✅ ' + label; el.style.color = '#16a34a'; }
-            if (nextEl) nextEl.textContent = 'Next run: ' + label;
+            const explain = r && r.explain ? ` — "${r.explain}"` : '';
+            if (el) { el.textContent = '✅ ' + label + explain; el.style.color = '#16a34a'; }
+            if (nextEl) nextEl.textContent = 'Next run: ' + label + explain;
         } catch (err) {
             if (el) { el.textContent = '⚠ Invalid cron: ' + err.message; el.style.color = '#dc2626'; }
             if (nextEl) nextEl.textContent = 'Invalid cron — save will be rejected';
@@ -302,6 +300,7 @@ function initDigestTimezone() {
 
     const sync = (cron) => {
         cronInput.value = cron;
+        if (advanced) advanced.value = cron;
         const t = cronToLocalTime(cron);
         if (timeInput && t) timeInput.value = t;
         renderCronPreview(cron);
@@ -318,6 +317,8 @@ function initDigestTimezone() {
         });
     }
     if (advanced) {
+        // Typing in the advanced field must never rewrite its own value — that
+        // ate spaces and jumped the cursor on every keystroke.
         advanced.addEventListener('input', () => {
             const cron = advanced.value.trim();
             cronInput.value = cron;
@@ -396,9 +397,11 @@ function initAnnouncementTimezone() {
     });
 
     if (advanced) {
+        // advanced IS the stored cron field here — never rewrite its own value
+        // while typing (that ate spaces / jumped the cursor); the server gets
+        // it verbatim on save and the preview validates it live.
         advanced.addEventListener('input', () => {
             const cron = advanced.value.trim();
-            cronInput.value = cron;
             const t = cronToLocalTime(cron);
             if (t) timeInput.value = t;
             renderCronPreview(cron, els);

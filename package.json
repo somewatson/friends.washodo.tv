@@ -37,6 +37,7 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "cron-parser": "^5.10.4",
+    "cronstrue": "^3.67.0",
     "discord.js": "^14.28.1",
     "dotenv": "^18.0.5",
     "ejs": "^7.0.2",

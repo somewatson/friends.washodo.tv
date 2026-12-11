@@ -50,6 +50,7 @@
                                         <span class="status-pill" style="--pill-color: <%= a.is_active ? '#16a34a' : '#6b7280' %>"><%= a.is_active ? 'Active' : 'Inactive' %></span>
                                         <% if (a.is_schedule) { %><span class="status-pill" style="--pill-color:#a970ff;">📅 scheduled</span><% } %>
                                         <% if (a.cron_schedule) { %><span class="status-pill" style="--pill-color: #b60076;"><%= a.cron_schedule %></span><% } %>
+                                        <% if (a.cron_explain) { %><span class="status-pill" style="--pill-color:#6b7280;" title="<%= a.cron_explain %>"><%= a.cron_explain %></span><% } %>
                                         <% if (a.start_date_only || a.end_date_only) { %>
                                             <span class="status-pill" style="--pill-color:#38bdf8;">🕒 <%= a.start_date_only || '…' %> → <%= a.end_date_only || '…' %></span>
                                             <span class="status-pill" style="--pill-color:<%= a.in_window ? '#16a34a' : '#9ca3af' %>;"><%= a.in_window ? 'in window now' : 'outside window' %></span>
@@ -57,7 +58,7 @@
                                     </div>
                                     <div style="margin:0 0 10px; white-space:pre-wrap; font-size:0.95rem;"><%= a.text %></div>
                                     <div style="font-size:0.8em; color:#6b7280; line-height:1.7;">
-                                        <div>Next run: <%= a.next_run ? new Date(a.next_run).toLocaleString() : (a.start_date_only || a.end_date_only ? 'date-windowed — no cron repeat' : 'not scheduled') %></div>
+                                        <div>Next run: <% if (a.next_run_iso) { %><b><%= new Date(a.next_run_iso).toUTCString().replace('GMT', 'UTC') %></b> UTC · <span data-next-run-local="<%= a.next_run_iso %>">…</span><% } else { %><%= (a.start_date_only || a.end_date_only) ? 'date-windowed — no cron repeat' : 'not scheduled' %><% } %></div>
                                         <% if (a.last_sent_at) { %>
                                             <div>Last sent: <%= a.last_sent_at %><% if (a.last_sent_summary) { %> — <%= a.last_sent_summary %><% } %></div>
                                         <% } else { %>
@@ -99,5 +100,19 @@
             <% } %>
         </div>
     </div>
+
+    <script>
+    // Fill each row's "local" next-run time client-side: the UTC stamp is
+    // server-rendered above, this shows the admin's own timezone.
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('[data-next-run-local]').forEach(function (el) {
+            var iso = el.getAttribute('data-next-run-local');
+            try {
+                var tz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'local';
+                el.textContent = new Date(iso).toLocaleString() + ' (' + tz + ')';
+            } catch (e) { el.textContent = '—'; }
+        });
+    });
+    </script>
 
     <%- include('partials/footer') %>
