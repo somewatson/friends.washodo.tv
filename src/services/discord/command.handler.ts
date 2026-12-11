@@ -46,10 +46,12 @@ export class DiscordCommandHandler {
                         const chat = this.smalltalk.maybeReply(text, channelKey);
                         if (chat) {
                             // Attach the community hey-GIF to greeting replies
-                            // when toggled on in /warden/bot (Discord renders the
-                            // markdown image inline). Commands/pleasantries skip it.
+                            // when toggled on in /warden/bot. Discord doesn't
+                            // render markdown images, so we send the bare .gif
+                            // URL and let Discord auto-embed it as the animated
+                            // image. Commands/pleasantries skip it.
                             const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
-                                ? `${chat}\n![heyyy...](${greetingGifUrl()})`
+                                ? `${chat}\n${greetingGifUrl()}`
                                 : chat;
                             await message.reply(reply);
                             await this.stateRepo.saveDiscordLog({
@@ -124,8 +126,9 @@ export class DiscordCommandHandler {
                         this.smalltalk.configure(chatConfig);
                         const chat = this.smalltalk.maybeReply(text, message.guild?.id || 'DM');
                         if (chatConfig.enabled && chat) {
+                            // Bare .gif URL so Discord embeds it as the image.
                             const reply = chatConfig.gifOnGreetings && isGreetingReply(chat)
-                                ? `${chat}\n![heyyy...](${greetingGifUrl()})`
+                                ? `${chat}\n${greetingGifUrl()}`
                                 : chat;
                             await message.reply(reply);
                             return;
