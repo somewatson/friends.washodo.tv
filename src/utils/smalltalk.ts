@@ -37,8 +37,6 @@ export const GREETING_GIF_PATH = '/images/hey-hey-heyyy.gif';
 
 /** Reply-pool keys used to pick the matching reaction GIF. */
 export type GifType = 'greeting' | 'thanks' | 'bye' | 'wellbeing';
-/** Which reply types may carry a reaction GIF (Discord/Mattermost only). */
-export type GifMode = 'off' | 'greetings' | 'all';
 
 export const GIF_TYPES: GifType[] = ['greeting', 'thanks', 'bye', 'wellbeing'];
 export const GIF_TYPE_LABELS: Record<GifType, string> = {
@@ -71,9 +69,9 @@ export function isGreetingReply(reply: string | null | undefined): boolean {
     return classifyReply(reply) === 'greeting';
 }
 
-/** Is this reply type currently allowed to carry a GIF (per the admin mode)? */
-export function gifAllowed(cfg: ChatConfig, type: GifType): boolean {
-    return cfg.gifMode === 'all' || (cfg.gifMode === 'greetings' && type === 'greeting');
+/** Is the reaction-GIF feature enabled at all (either platform can send them)? */
+export function gifAllowed(cfg: ChatConfig): boolean {
+    return cfg.gifOn;
 }
 
 /** All serving paths for a reply type from the stored config (may be empty). */
@@ -83,7 +81,7 @@ export function gifPathFor(cfg: ChatConfig, type: GifType): string[] {
 
 /** Absolute GIF URL for a reply type — random pick when several are uploaded. */
 export function gifUrlFor(cfg: ChatConfig, type: GifType): string | null {
-    if (!gifAllowed(cfg, type)) return null;
+    if (!gifAllowed(cfg)) return null;
     const paths = gifPathFor(cfg, type);
     if (!paths.length) return null;
     const p = paths[Math.floor(Math.random() * paths.length)];
@@ -133,7 +131,7 @@ export interface ChatConfig {
     pleasantries: boolean;
     cooldownSeconds: number;
     /** Which reply types may carry a reaction GIF (Discord/Mattermost only). */
-    gifMode: GifMode;
+    gifOn: boolean;
     /** Serving paths per reply type; several can be uploaded and one is picked per reply. */
     gifs: Record<GifType, string[]>;
 }
@@ -144,7 +142,7 @@ function freshDefaultConfig(): ChatConfig {
         scope: 'any',
         pleasantries: true,
         cooldownSeconds: 60,
-        gifMode: 'off',
+        gifOn: false,
         gifs: {
             greeting: [...DEFAULT_GIFS.greeting],
             thanks: [...DEFAULT_GIFS.thanks],
@@ -211,19 +209,18 @@ export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
                 }
                 return [raw];
             };
-            // Explicit mode wins; otherwise back-compat with the old single
-            // GIF toggle (smalltalk_gif=1 used to mean greetings-only).
-            let mode: GifMode = 'off';
-            if (gifMode?.value === 'greetings' || gifMode?.value === 'all') {
-                mode = gifMode.value;
-            } else if (!gifMode?.value && gifLegacy?.value === '1') {
-                mode = 'greetings';
+            // Explicit on/off wins; back-compat: any enabled mode (all /
+            // greetings) or the legacy single toggle counts as on.
+            let gifOn = false;
+            const modeRaw = gifMode?.value;
+            if (modeRaw === 'on' || modeRaw === 'all' || modeRaw === 'greetings' || gifLegacy?.value === '1') {
+                gifOn = true;
             }
             cfg.enabled = enabled ? num(enabled.value) : cfg.enabled;
             cfg.scope = scope?.value === 'mentioned' ? 'mentioned' : 'any';
             cfg.pleasantries = pleasantries ? num(pleasantries.value) : cfg.pleasantries;
             cfg.cooldownSeconds = n(cooldown?.value, cfg.cooldownSeconds);
-            cfg.gifMode = mode;
+            cfg.gifOn = gifOn;
             // Greeting ships with the heyyy gif by default; an explicit
             // '0'/blank row means "removed" → no gif for greetings.
             const greeting = parseGifs(gifGreeting?.value);

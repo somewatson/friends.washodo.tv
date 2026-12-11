@@ -54,33 +54,23 @@ describe('per-type reply GIF helpers', () => {
         expect(classifyReply('not a known reply')).toBeNull();
     });
 
-    it('allows GIFs per mode', () => {
-        const off = { ...DEFAULT_CHAT_CONFIG, gifMode: 'off' as const };
-        const greetings = { ...DEFAULT_CHAT_CONFIG, gifMode: 'greetings' as const };
-        const all = { ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const };
-        expect(gifAllowed(off, 'greeting')).toBe(false);
-        expect(gifAllowed(greetings, 'greeting')).toBe(true);
-        expect(gifAllowed(greetings, 'thanks')).toBe(false);
-        expect(gifAllowed(all, 'greeting')).toBe(true);
-        expect(gifAllowed(all, 'thanks')).toBe(true);
-        expect(gifAllowed(all, 'bye')).toBe(true);
-        expect(gifAllowed(all, 'wellbeing')).toBe(true);
+    it('allows GIFs when enabled', () => {
+        expect(gifAllowed({ ...DEFAULT_CHAT_CONFIG, gifOn: false })).toBe(false);
+        expect(gifAllowed({ ...DEFAULT_CHAT_CONFIG, gifOn: true })).toBe(true);
     });
 
-    it('resolves a URL only when the mode allows and a path exists', () => {
+    it('resolves a URL only when enabled and a path exists', () => {
         const prev = process.env.BASE_URL;
         process.env.BASE_URL = 'https://ward.test';
         try {
             const full = {
-                ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const,
+                ...DEFAULT_CHAT_CONFIG, gifOn: true,
                 gifs: { ...DEFAULT_CHAT_CONFIG.gifs, thanks: ['/images/thanks-x.gif'] },
             };
             expect(gifUrlFor(full, 'thanks')).toBe('https://ward.test/images/thanks-x.gif');
             expect(gifUrlFor(full, 'bye')).toBeNull(); // no uploaded path yet
-            const greetings = { ...DEFAULT_CHAT_CONFIG, gifMode: 'greetings' as const };
-            expect(gifUrlFor(greetings, 'greeting')).toBe('https://ward.test/images/hey-hey-heyyy.gif');
-            expect(gifUrlFor(greetings, 'thanks')).toBeNull(); // mode excludes it
-            const off = { ...DEFAULT_CHAT_CONFIG, gifMode: 'off' as const };
+            expect(gifUrlFor(full, 'greeting')).toBe('https://ward.test/images/hey-hey-heyyy.gif');
+            const off = { ...DEFAULT_CHAT_CONFIG, gifOn: false };
             expect(gifUrlFor(off, 'greeting')).toBeNull();
         } finally {
             process.env.BASE_URL = prev;
@@ -93,7 +83,7 @@ describe('per-type reply GIF helpers', () => {
         const rand = jest.spyOn(Math, 'random');
         try {
             const full = {
-                ...DEFAULT_CHAT_CONFIG, gifMode: 'all' as const,
+                ...DEFAULT_CHAT_CONFIG, gifOn: true,
                 gifs: { ...DEFAULT_CHAT_CONFIG.gifs, thanks: ['/images/a.gif', '/images/b.gif'] },
             };
             rand.mockReturnValue(0);
@@ -106,11 +96,11 @@ describe('per-type reply GIF helpers', () => {
         }
     });
 
-    it('migrates the legacy single toggle to greetings-only mode', async () => {
+    it('migrates the legacy single toggle to GIFs-on', async () => {
         resetChatConfigCache();
         const repo = { getBotSetting: async (key: string) => key === 'smalltalk_gif' ? { value: '1' } : null };
         const cfg = await loadChatConfig(repo as any);
-        expect(cfg.gifMode).toBe('greetings');
+        expect(cfg.gifOn).toBe(true);
         expect(cfg.gifs.greeting).toEqual(['/images/hey-hey-heyyy.gif']);
     });
 
@@ -118,7 +108,7 @@ describe('per-type reply GIF helpers', () => {
         resetChatConfigCache();
         const repo = { getBotSetting: async () => null };
         const cfg = await loadChatConfig(repo as any);
-        expect(cfg.gifMode).toBe('off');
+        expect(cfg.gifOn).toBe(false);
         expect(cfg.gifs.thanks).toEqual([]);
     });
 

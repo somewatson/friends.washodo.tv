@@ -985,16 +985,15 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Save the chat-rule settings from /warden/bot.
     router.post('/api/admin/bot/settings', async (req, res) => {
         try {
-            const { enabled, scope, pleasantries, cooldown, gifMode } = req.body || {};
+            const { enabled, scope, pleasantries, cooldown, gifOn } = req.body || {};
             const settingsScope = scope === 'mentioned' ? 'mentioned' : 'any';
             const cooldownSeconds = Math.min(1800, Math.max(5, Math.round(Number(cooldown) || 60)));
-            const mode = gifMode === 'greetings' || gifMode === 'all' ? gifMode : 'off';
             await stateRepo.setBotSetting('smalltalk_enabled', enabled ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_scope', settingsScope);
             await stateRepo.setBotSetting('smalltalk_pleasantries', pleasantries ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_cooldown', String(cooldownSeconds));
-            await stateRepo.setBotSetting('smalltalk_gif_mode', mode);
-            await stateRepo.setBotSetting('smalltalk_gif', mode === 'off' ? '0' : '1'); // legacy mirror
+            await stateRepo.setBotSetting('smalltalk_gif_mode', gifOn ? 'on' : 'off');
+            await stateRepo.setBotSetting('smalltalk_gif', gifOn ? '1' : '0'); // legacy mirror
             resetChatConfigCache();
             res.json({ success: true });
         } catch (error: any) {

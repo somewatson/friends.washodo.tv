@@ -1416,8 +1416,8 @@ a.btn-icon {
     transition: opacity 0.2s ease, filter 0.2s ease;
 }
 
-/* Brighten the moment the mode leaves "off" (even before Save). */
-#hey-gif-setting:has(select[name="gifMode"] option:checked:not([value="off"])) .hey-gif-preview {
+/* Brighten the moment the toggle leaves "off" (even before Save). */
+#hey-gif-setting:has(input[name="gifOn"]:checked) .hey-gif-preview {
     opacity: 1;
     filter: none;
 }
@@ -1543,10 +1543,10 @@ a.btn-icon {
     display: none;
 }
 
-#hey-gif-setting:has(select[name="gifMode"] option:checked:not([value="off"])) .hey-gif-state-off {
+#hey-gif-setting:has(input[name="gifOn"]:checked) .hey-gif-state-off {
     display: none;
 }
 
-#hey-gif-setting:has(select[name="gifMode"] option:checked:not([value="off"])) .hey-gif-state-on {
+#hey-gif-setting:has(input[name="gifOn"]:checked) .hey-gif-state-on {
     display: inline;
 }

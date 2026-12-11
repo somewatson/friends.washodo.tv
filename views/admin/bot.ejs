@@ -122,6 +122,7 @@
                 <h3 style="margin:0 0 4px;">⚙️ Chat-back settings</h3>
                 <p style="color:#6b7280; margin:0 0 16px;">Controls the friendly replies the bot gives to greetings. Commands and mentions always take priority — these settings only govern chat-back.</p>
 
+<div id="hey-gif-setting">
                 <form class="form-group" action="/api/admin/bot/settings" method="post" data-form="record" data-redirect="/warden/bot">
                     <div class="input-wrapper" style="grid-column:1/-1;">
                         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
@@ -159,18 +160,20 @@
                         <span style="font-size:0.85em; color:#6b7280;">At most one chat-back per channel per this many seconds.</span>
                     </div>
 
-                    <div class="input-wrapper" style="grid-column:1/-1;" id="hey-gif-setting">
-                        <div style="display:grid; grid-template-columns:minmax(140px, auto) 1fr; gap:4px 16px; align-items:center;">
-                            <label for="bot-gif-mode" style="font-weight:600;">Reply GIFs</label>
-                            <div>
-                                <select id="bot-gif-mode" name="gifMode" style="width:100%; max-width:340px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
-                                    <option value="off" <%= settings.gifMode === 'off' ? 'selected' : '' %>>Off — text only</option>
-                                    <option value="greetings" <%= settings.gifMode === 'greetings' ? 'selected' : '' %>>Greetings only</option>
-                                    <option value="all" <%= settings.gifMode === 'all' ? 'selected' : '' %>>All reply types</option>
-                                </select>
-                                <p style="font-size:0.85em; color:#6b7280; margin:6px 0 0; line-height:1.5;">Attach reaction GIFs to chat-back on Discord &amp; Mattermost — Twitch chat stays text-only. Each reply type can hold <strong>several GIFs</strong>: the bot picks one at random per reply. Uploads go live immediately; the mode takes effect after <strong>Save</strong>.</p>
-                            </div>
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Reply GIFs</span>
+                            <label class="switch">
+                                <input type="checkbox" name="gifOn" <%= settings.gifOn ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">Attach reaction GIFs to chat-back on Discord &amp; Mattermost — Twitch chat stays text-only. When on, every reply type uses its GIFs below (picked at random when several are uploaded). Takes effect after <strong>Save</strong>.</span>
                         </div>
+                    </div>
+
+                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save Chat Rules</button>
+                </form>
+                <p style="font-size:0.85em; color:#6b7280; margin:16px 0 0; line-height:1.5;">Reaction GIFs live here — each reply type can hold <strong>several</strong>, and the bot picks one at random per reply. Uploads go live immediately (no Save needed); the on/off switch above takes effect on Save.</p>
 
                         <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin-top:14px;">
                             <% [
@@ -213,15 +216,11 @@
                                 </div>
                             </div>
                             <div class="hey-gif-caption">
-                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">GIFs off</span> Reply GIFs are off right now — everything is text-only. Pick <strong>Greetings only</strong> or <strong>All reply types</strong> above; uploads take effect after <strong>Save</strong>.</span>
+                                <span class="hey-gif-state-off"><span class="status-pill" style="--pill-color:#6b7280;">GIFs off</span> Reply GIFs are off right now — everything is text-only. Flip <strong>Reply GIFs</strong> on above and save.</span>
                                 <span class="hey-gif-state-on"><span class="status-pill" style="--pill-color:#16a34a;">GIFs on</span> This is what a <code>hey</code> chat-back looks like — the reply plus one of its reaction GIFs (picked at random when several are uploaded).</span>
                             </div>
                         </div>
                     </div>
-                    </div>
-
-                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save Chat Rules</button>
-                </form>
             </div>
 
             <div class="card">

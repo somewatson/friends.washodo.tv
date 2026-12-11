@@ -269,7 +269,7 @@ describe('EJS views render without error', () => {
             pageTitle: 'Chat Rules | Washodo Ward',
             settings: {
                 enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60,
-                gifMode: 'off',
+                gifOn: false,
                 gifs: { greeting: ['/images/hey-hey-heyyy.gif'], thanks: [], bye: [], wellbeing: [] },
             },
         });
