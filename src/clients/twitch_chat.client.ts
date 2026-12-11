@@ -67,5 +67,25 @@ export class TwitchChatClient {
         }
     }
 
+    /**
+     * Ask the runner to re-query each channel's moderator list (tmi `/mods`)
+     * and persist fresh statuses — fixes stale "awaiting /mod" after a
+     * streamer mods the bot post-join. Never throws.
+     */
+    async recheckMods(): Promise<{ success: boolean, checked: string[], modded: string[], awaitingMod: string[], [k: string]: any }> {
+        try {
+            const data = await this.post('/mod-check', {});
+            return {
+                success: data.success !== false,
+                checked: Array.isArray(data.checked) ? data.checked : [],
+                modded: Array.isArray(data.modded) ? data.modded : [],
+                awaitingMod: Array.isArray(data.awaitingMod) ? data.awaitingMod : [],
+            };
+        } catch (error: any) {
+            Logger.warn('TwitchChatClient', `Chat runner mod re-check failed | Context: ${error?.message}`);
+            return { success: false, checked: [], modded: [], awaitingMod: [], error: error?.message || 'Mod re-check failed' };
+        }
+    }
+
     async stop(): Promise<void> { /* runner owns the connection; nothing to tear down here */ }
 }

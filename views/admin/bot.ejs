@@ -86,6 +86,11 @@
                     <div>Awaiting /mod: <strong><%= awaitingModList.length %></strong></div>
                 </div>
 
+                <div style="margin-bottom:14px;">
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/twitch-chatbot/mod-check" data-redirect="/warden/bot" style="padding:8px 16px;">Re-check mod status</button>
+                    <span style="font-size:0.85em; color:#6b7280; margin-left:10px;">Queries Twitch for who actually has the bot modded right now and refreshes the lists below (handy after a streamer <code>/mod</code>s the bot post-join).</span>
+                </div>
+
                 <div style="padding:14px 16px; border-radius:8px; background:rgb(182 0 118 / 6%); border:1px solid rgb(182 0 118 / 25%); line-height:1.6; font-size:0.95rem; color:var(--text-color);">
                     <strong>How chatting works:</strong> the bot <em>only sends messages in channels where it has the Moderator role</em> (and the per-streamer "Bot chats here" toggle on <a href="/warden/streamers">/warden/streamers</a> is on). Ask each streamer to run <code>/mod <%= chatbotInfo.login || 'washodobot' %></code> in their chat — the bot never posts an ask in chat. Channels that haven't modded the bot are <strong>skipped</strong> (not failed) by broadcasts and listed below so you know who to ping.
                 </div>

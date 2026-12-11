@@ -17,9 +17,10 @@ import { isCommandAllowed, respondToCommand } from '../command.responder';
  *   - CHATS ONLY WHERE THE BOT IS MODDED: chat-back, /send and /broadcast all
  *     require the bot to be a moderator in that channel (per our standard, the
  *     crew asks streamers to /mod the bot outside the app — no in-chat ask);
- *   - tracks per-channel mod status from tmi USERSTATE and persists it so the
- *     admin panel can show a "awaiting /mod" ping list;
- *   - exposes an internal HTTP API (/send, /broadcast, /reload, /status).
+ *   - tracks per-channel mod status (from tmi USERSTATE on join, plus live
+ *     /mods queries via POST /mod-check) and persists it so the admin panel
+ *     can show a "awaiting /mod" ping list;
+ *   - exposes an internal HTTP API (/send, /broadcast, /reload, /mod-check, /status).
  *
  * Stays alive across main-app restarts. Anonymous until a chatbot is connected
  * (reading/capturing works anonymously; sending needs the chatbot tokens).
@@ -54,6 +55,13 @@ let lastMessageAt: number | null = null;
 const startedAt = Date.now();
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Reject a promise if it doesn't settle in time (tmi /mods can hang). */
+const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+    Promise.race([p, new Promise<never>((_, reject) => {
+        const timer: any = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
+        timer.unref?.();
+    })]);
 
 /** Does the message address the bot by @login or @user-id? */
 function mentionsBot(text: string, login: string, userId: string | null): boolean {
@@ -346,6 +354,51 @@ app.post('/reload', async (_req, res) => {
     try {
         await reconnect();
         res.json({ success: true, authenticated: Boolean(identity), channelCount: joinedChannels.size });
+    } catch (error: any) {
+        res.status(500).json({ error: error?.message || String(error) });
+    }
+});
+
+/**
+ * Re-query the moderator list per joined channel (tmi `/mods`) and persist
+ * fresh statuses. Unlike join-time USERSTATE, this reflects reality right now —
+ * so a streamer who `/mod`ed the bot AFTER it joined their room moves from
+ * "awaiting /mod" to "modded" without a reconnect or toggle dance.
+ */
+app.post('/mod-check', async (_req, res) => {
+    try {
+        if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected' });
+        await refreshJoinedChannels(); // /mods only answers inside a joined room
+        const me = identity?.login ? String(identity.login).toLowerCase() : '';
+        const checked: string[] = [];
+        const modded: string[] = [];
+        const awaitingMod: string[] = [];
+        for (const [room, enabled] of Array.from(chatEnabled.entries())) {
+            if (!enabled) continue;
+            // Without an identity there's no stable username to check — the
+            // anonymous nick is never on any streamer's mod list.
+            if (!me || !joinedChannels.has(room)) {
+                modStates.set(room, false);
+                awaitingMod.push(room);
+                stateRepo.updateChatModStatus(room, false).catch(() => { /* non-critical */ });
+                continue;
+            }
+            checked.push(room);
+            try {
+                const mods = await withTimeout((client as any).mods(room), 10000);
+                const mod = Array.isArray(mods) && mods.some((u: any) => String(u).toLowerCase() === me);
+                modStates.set(room, mod);
+                stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
+                (mod ? modded : awaitingMod).push(room);
+            } catch (error: any) {
+                Logger.debug('ChatRunner', `mods() failed for #${room} | Context: ${error?.message}`);
+                modStates.set(room, false);
+                awaitingMod.push(room);
+            }
+            await sleep(500); // /mods is a chat command — gentle pacing
+        }
+        Logger.info('ChatRunner', `Mod re-check: ${checked.length} queried → ${modded.length} modded, ${awaitingMod.length} awaiting.`);
+        res.json({ success: true, authenticated: Boolean(me), checked, modded, awaitingMod });
     } catch (error: any) {
         res.status(500).json({ error: error?.message || String(error) });
     }

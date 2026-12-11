@@ -654,6 +654,15 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     }));
 
+    // Re-query the runner's per-channel moderator lists and persist fresh
+    // statuses (fixes stale "awaiting /mod" after a streamer mods the bot
+    // post-join — no toggle dance or runner restart needed).
+    router.post('/api/admin/twitch-chatbot/mod-check', requireAuth(async (_req, res) => {
+        const result = await mainApp?.twitchChatClient?.recheckMods?.();
+        if (!result) return res.status(502).json({ error: 'Chat runner unavailable' });
+        res.json(result);
+    }));
+
     // Homepage "build your own network" join CTA: email sign-up config +
     // collected submissions (the public status page reads the same settings).
     router.get('/warden/join', requireAuth(async (req, res) => {
