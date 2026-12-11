@@ -826,8 +826,15 @@ export class StreamerStateRepository {
 
     async updateAnnouncementOrder(updates: {id: number, orderIndex: number}[]) {
         if (!this.db) throw new Error('Database not initialized');
-        for (const update of updates) {
-            this.db.prepare('UPDATE announcements SET order_index = ? WHERE id = ?').run(update.orderIndex, update.id);
+        this.db.exec('BEGIN');
+        try {
+            for (const update of updates) {
+                this.db.prepare('UPDATE announcements SET order_index = ? WHERE id = ?').run(update.orderIndex, update.id);
+            }
+            this.db.exec('COMMIT');
+        } catch (err) {
+            try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+            throw err;
         }
     }
 

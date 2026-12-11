@@ -1656,6 +1656,12 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (announcement.discord_enabled === undefined) announcement.discord_enabled = false;
             if (announcement.mattermost_enabled === undefined) announcement.mattermost_enabled = false;
             if (announcement.twitch_enabled === undefined) announcement.twitch_enabled = true;
+            // Append at the end of the list so new rows don't collide at
+            // order_index 0 (that collision is what broke the move buttons).
+            if (announcement.order_index === undefined || announcement.order_index === null) {
+                const existing = await stateRepo.getAnnouncements();
+                announcement.order_index = (existing || []).length;
+            }
             await stateRepo.saveAnnouncement(announcement);
             if (mainApp && typeof mainApp.scheduleBroadcasts === 'function') {
                 await mainApp.scheduleBroadcasts(mainApp.mattermostNotifier, mainApp.discordNotifier, mainApp.twitchChatClient);
@@ -1687,13 +1693,18 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             const { id, direction } = req.body;
             const list = await stateRepo.getAnnouncements();
-            const idx = (list || []).findIndex((a: any) => a.id === Number(id));
+            const idx = (list || []).findIndex((a: any) => Number(a.id) === Number(id));
             const to = direction === 'up' ? idx - 1 : idx + 1;
             if (idx < 0 || to < 0 || to >= (list || []).length) return res.json({ success: true });
-            await stateRepo.updateAnnouncementOrder([
-                { id: list[idx].id, orderIndex: list[to].order_index },
-                { id: list[to].id, orderIndex: list[idx].order_index },
-            ]);
+            // Re-number every row from the new array position instead of
+            // swapping two order_index values: legacy/created-via-form rows can
+            // share the same order_index (the create form never sends one), so
+            // a value swap is a silent no-op. Writing a unique 0..n-1 index
+            // keeps the list stable and self-heals any duplicates.
+            const next = [...(list as any[])];
+            const [moved] = next.splice(idx, 1);
+            next.splice(to, 0, moved);
+            await stateRepo.updateAnnouncementOrder(next.map((a: any, i: number) => ({ id: a.id, orderIndex: i })));
             res.json({ success: true });
         } catch (error: any) { res.status(500).json({ error: 'Failed to move announcement', details: error.message }); }
     });
