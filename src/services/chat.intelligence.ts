@@ -49,11 +49,11 @@ const CLIP_CHAT_WINDOW_MS = 10 * 60 * 1000;
 const CLIP_CHAT_LINES = 10;
 /** Chat-message count that marks a "spike" (triggers frame sampling). */
 const CLIP_SPIKE_MIN = 10;
-/** Output budget for the caption job — caption + description + tags + JSON
- *  overhead need real room. The old 96 depressed the earliest caption-only
- *  era and was never raised when description joined; 1024 is generous without
- *  being unbounded (llama.cpp output is the slow part, but captions are rare). */
-const CLIP_CAPTION_MAX_TOKENS = 1024;
+/** Output budget for the caption job — effectively unbounded for the payload;
+ *  self-hosted, so the cap only guards against runaway generation (JSON-schema
+ *  output stops at the closing brace, so normal responses finish in seconds).
+ *  8192 tokens ≈ a few minutes as an absolute worst case on llama.cpp. */
+const CLIP_CAPTION_MAX_TOKENS = 8192;
 /** Throttle for the moderation channel alert (per run, min gap). */
 const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
