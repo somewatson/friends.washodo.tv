@@ -521,6 +521,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 // a blank box still becomes 'LLM_API_KEY' so the key is actually
                 // sent (a gateway that sees no header rejects with 401).
                 api_key_env: (b.api_key_env ? String(b.api_key_env).trim() : null) ?? (name === 'primary' ? 'LLM_API_KEY' : null),
+                engine: b.engine ? String(b.engine) : null,
                 max_concurrency: Number(b.max_concurrency),
                 context_tokens: Number(b.context_tokens),
                 max_output_tokens: Number(b.max_output_tokens),

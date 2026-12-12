@@ -52,12 +52,32 @@ describe('LlmClient gate + health', () => {
 });
 
 describe('LlmClient completion', () => {
+    it('sends chat_template_kwargs on llama.cpp (thinking off) but never on vLLM', async () => {
+        const { llm, client } = await freshClient();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://a:8090/v1', model: 'qwen', engine: 'llama.cpp' });
+        llm.saveEndpoint({ name: 'verifier', base_url: 'http://b:8000/v1', model: 'deepseek', engine: 'vllm' });
+        const okBody = () => ({ choices: [{ message: { content: '{"note":"hi"}' } }], usage: {}, timings: {} });
+
+        mockedAxios.post.mockReset();
+        mockedAxios.post
+            .mockResolvedValueOnce({ data: okBody(), status: 200 })
+            .mockResolvedValueOnce({ data: okBody(), status: 200 });
+        await client.complete(llm.getEndpoint('primary')!, { systemPrompt: 's', userContent: 'u', jsonSchema: { name: 'x' } });
+        await client.complete(llm.getEndpoint('verifier')!, { systemPrompt: 's', userContent: 'u', jsonSchema: { name: 'x' } });
+
+        const llamaBody = (mockedAxios.post.mock.calls[0] as any[])[1];
+        const vllmBody = (mockedAxios.post.mock.calls[1] as any[])[1];
+        expect(llamaBody.chat_template_kwargs).toEqual({ enable_thinking: false });
+        expect(vllmBody.chat_template_kwargs).toBeUndefined();
+    });
+
     it('posts a JSON-schema completion and parses structured output + timings', async () => {
         const { llm, client } = await freshClient();
         const oldKey = process.env.LLM_API_KEY;
         process.env.LLM_API_KEY = 'secret123';
         llm.saveEndpoint({ name: 'primary', base_url: 'http://host:8090/v1', model: 'qwen', api_key_env: 'LLM_API_KEY' });
 
+        mockedAxios.post.mockClear();
         mockedAxios.post.mockResolvedValueOnce({
             data: {
                 choices: [{ message: { content: '{"summary":"hi","highlights":[],"flags":[]}' } }],

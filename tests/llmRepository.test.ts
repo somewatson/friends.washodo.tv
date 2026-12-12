@@ -24,6 +24,16 @@ async function freshRepos(): Promise<{ llm: LlmRepository, state: StreamerStateR
 }
 
 describe('llm_endpoints', () => {
+    it('round-trips endpoint engine, defaulting to llama.cpp', async () => {
+        const { llm } = await freshRepos();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://a/v1', model: 'qwen' });
+        expect(llm.getEndpoint('primary')!.engine).toBe('llama.cpp');
+        llm.saveEndpoint({ name: 'verifier', base_url: 'http://b:8000/v1', model: 'deepseek', engine: 'vllm' });
+        expect(llm.getEndpoint('verifier')!.engine).toBe('vllm');
+        llm.saveEndpoint({ name: 'verifier', base_url: 'http://b:8000/v1', model: 'deepseek', engine: 'nonsense' });
+        expect(llm.getEndpoint('verifier')!.engine).toBe('llama.cpp'); // validated fallback
+    });
+
     it('round-trips, honours enabled gate and removes', async () => {
         const { llm } = await freshRepos();
         llm.saveEndpoint({ name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY', supports_images: true });

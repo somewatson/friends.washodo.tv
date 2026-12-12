@@ -22,6 +22,14 @@ export interface LlmCompletionOptions {
     maxTokens?: number | null;
     /** Base64 data-URL images — only sent when the endpoint supports_images. */
     images?: Array<{ mime: string, base64: string }> | null;
+    /**
+     * Enable the model's thinking/reasoning. Defaults to false: the analysis
+     * pipeline wants direct answers, and thinking consumes the output budget
+     * (a Qwen4 thinking pass can eat max_tokens and return empty). Only
+     * llama.cpp supports per-request toggles (chat_template_kwargs); vLLM
+     * controls thinking at server launch and ignores this.
+     */
+    thinking?: boolean;
 }
 
 export interface LlmCompletionResult {
@@ -33,6 +41,8 @@ export interface LlmCompletionResult {
     promptPerSecond: number | null;
     predictedPerSecond: number | null;
     durationMs: number;
+    /** HTTP status of the completion response. */
+    status: number;
 }
 
 function parseMaybeJson(content: string): Record<string, any> | null {
@@ -138,6 +148,7 @@ export class LlmClient {
         }
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+        const authSent = Boolean(apiKey);
 
         const body: Record<string, any> = {
             model: String(row.model || ''),
@@ -149,6 +160,14 @@ export class LlmClient {
         if (opts.jsonSchema) {
             body.response_format = { type: 'json_schema', json_schema: opts.jsonSchema };
         }
+        // Engine-aware request shaping: llama.cpp supports per-request thinking
+        // (chat_template_kwargs.enable_thinking — Qtwen4-35B template honours
+        // it); vLLM and plain OpenAI servers control reasoning server-side and
+        // must not receive the llama.cpp-only kwarg.
+        const engine = String(row.engine || 'llama.cpp').toLowerCase();
+        if (engine === 'llama.cpp') {
+            body.chat_template_kwargs = { enable_thinking: opts.thinking === true };
+        }
         if (Number(row.supports_images) === 1 && Array.isArray(opts.images) && opts.images.length) {
             const parts: any[] = [{ type: 'text', text: String(opts.userContent || '') }];
             for (const img of opts.images) {
@@ -159,16 +178,53 @@ export class LlmClient {
             body.messages.push({ role: 'user', content: String(opts.userContent || '') });
         }
 
-        const started = Date.now();
         const timeoutMs = Math.max(5000, (Number(row.timeout_seconds) || 300) * 1000);
-        const res = await axios.post(`${base}/chat/completions`, body, { headers, timeout: timeoutMs });
-        const durationMs = Date.now() - started;
+        const url = `${base}/chat/completions`;
 
-        const data = res.data || {};
-        const choice = data.choices && data.choices[0] ? data.choices[0] : null;
-        const content = String(choice?.message?.content || '');
-        const usage = data.usage || {};
-        const timings = data.timings || {};
+        const exec = async (withSchema: boolean): Promise<{ data: any, status: number }> => {
+            const b = { ...body };
+            if (!withSchema) delete b.response_format;
+            const res = await axios.post(url, b, { headers, timeout: timeoutMs });
+            return { data: res.data, status: res.status };
+        };
+
+        const durationMsStart = Date.now();
+        let res: { data: any, status: number };
+        try {
+            res = await exec(true);
+        } catch (error: any) {
+            const status = Number(error?.response?.status);
+            if (status === 401) {
+                // Distinguish "key sent but rejected" from "no key sent at all"
+                // so the admin knows exactly what to check.
+                const hint = authSent
+                    ? `the API key (${row.api_key_env || '?'}) was rejected — check ${row.api_key_env} in .env matches what the server/gateway expects`
+                    : `no Authorization header was sent (api_key_env is blank on this endpoint) — set api_key_env, e.g. LLM_API_KEY`;
+                throw new Error(`401 from ${url} — ${hint}`);
+            }
+            const detail = String(error?.response?.data?.message || error?.message || error);
+            throw new Error(`LLM ${url} failed (${status || 'network'}): ${detail.slice(0, 300)}`);
+        }
+        let durationMs = Date.now() - durationMsStart;
+
+        const contentOf = (d: any): string => {
+            const choice = d?.choices && d.choices[0] ? d.choices[0] : null;
+            return String(choice?.message?.content || '');
+        };
+        let content = contentOf(res.data);
+
+        // Some servers (or misconfigured models) reply HTTP 200 with an EMPTY
+        // completion when response_format is unsupported. Retry once without
+        // structured output so the model can still answer as plain text.
+        if (opts.jsonSchema && !content.trim()) {
+            const fallback = await exec(false);
+            durationMs = Date.now() - durationMsStart;
+            content = contentOf(fallback.data) || '';
+            res = { data: fallback.data, status: fallback.status };
+        }
+
+        const usage = res.data?.usage || {};
+        const timings = res.data?.timings || {};
         const parsed = parseMaybeJson(content);
 
         Logger.debug('LlmClient', `completed ${row.name} | Context: { tokens_in: ${usage.prompt_tokens ?? '?'}, tokens_out: ${usage.completion_tokens ?? '?'}, ms: ${durationMs} }`);
@@ -181,6 +237,7 @@ export class LlmClient {
             promptPerSecond: Number.isFinite(Number(timings.prompt_per_second)) ? Number(timings.prompt_per_second) : null,
             predictedPerSecond: Number.isFinite(Number(timings.predicted_per_second)) ? Number(timings.predicted_per_second) : null,
             durationMs,
+            status: res.status,
         };
     }
 }

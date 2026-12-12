@@ -30,6 +30,8 @@ export interface LlmEndpointRow {
     supports_images: number;
     enabled: number;
     updated_at: string | null;
+    /** 'llama.cpp' | 'vllm' | 'openai' — drives per-engine request shaping. */
+    engine: string | null;
 }
 
 export interface ChatFlagRow {
@@ -108,9 +110,17 @@ export class LlmRepository {
                 timeout_seconds INTEGER DEFAULT 300,
                 supports_images INTEGER DEFAULT 0,
                 enabled INTEGER DEFAULT 1,
-                updated_at TEXT
+                updated_at TEXT,
+                engine TEXT DEFAULT 'llama.cpp'
             )
         `);
+        // Older DBs created the table before the engine column existed.
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(llm_endpoints)').all() as any[];
+            if (!cols.some((c: any) => c && c.name === 'engine')) {
+                this.db.exec('ALTER TABLE llm_endpoints ADD COLUMN engine TEXT DEFAULT \'llama.cpp\'');
+            }
+        } catch { /* concurrent migration */ }
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS llm_requests (
@@ -257,19 +267,22 @@ export class LlmRepository {
         timeout_seconds?: number;
         supports_images?: boolean;
         enabled?: boolean;
+        engine?: string | null;
     }): void {
         if (!this.db) throw new Error('Database not initialized');
         const n = (v: any, def: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x) : def; };
+        const engine = String(e.engine || '').trim().toLowerCase();
+        const engineVal = engine && ['llama.cpp', 'vllm', 'openai'].includes(engine) ? engine : 'llama.cpp';
         this.db.prepare(`
             INSERT INTO llm_endpoints
-                (name, base_url, model, api_key_env, max_concurrency, context_tokens, max_output_tokens, temperature, timeout_seconds, supports_images, enabled, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (name, base_url, model, api_key_env, max_concurrency, context_tokens, max_output_tokens, temperature, timeout_seconds, supports_images, enabled, updated_at, engine)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(name) DO UPDATE SET
                 base_url = excluded.base_url, model = excluded.model, api_key_env = excluded.api_key_env,
                 max_concurrency = excluded.max_concurrency, context_tokens = excluded.context_tokens,
                 max_output_tokens = excluded.max_output_tokens, temperature = excluded.temperature,
                 timeout_seconds = excluded.timeout_seconds, supports_images = excluded.supports_images,
-                enabled = excluded.enabled, updated_at = excluded.updated_at
+                enabled = excluded.enabled, updated_at = excluded.updated_at, engine = excluded.engine
         `).run(
             String(e.name || '').trim(),
             String(e.base_url || '').trim(),
@@ -283,6 +296,7 @@ export class LlmRepository {
             e.supports_images ? 1 : 0,
             e.enabled === false ? 0 : 1,
             new Date().toISOString(),
+            engineVal,
         );
     }
 

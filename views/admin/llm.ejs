@@ -82,6 +82,15 @@
                         <input name="model" placeholder="qwen4-35b-a3b">
                     </div>
                     <div class="input-wrapper">
+                        <label for="llm-endpoint-engine" style="font-weight:600;">Engine</label>
+                        <select id="llm-endpoint-engine" name="engine">
+                            <option value="llama.cpp" selected>llama.cpp</option>
+                            <option value="vllm">vLLM</option>
+                            <option value="openai">OpenAI-compatible</option>
+                        </select>
+                        <span style="font-size:0.78em; color:#6b7280;">llama.cpp (primary) gets thinking disabled per request; vLLM (verifier) never gets llama.cpp-only kwargs.</span>
+                    </div>
+                    <div class="input-wrapper">
                         <label style="font-weight:600;">API key env var</label>
                         <input name="api_key_env" placeholder="LLM_API_KEY (blank = accepts any key)">
                     </div>
@@ -118,11 +127,12 @@
                 <% } else { %>
                     <div class="table-responsive" style="margin-top:16px;">
                         <table>
-                            <thead><tr><th>Name</th><th>Base URL</th><th>Model</th><th>Key env</th><th>Max out / temp</th><th>Images</th><th>Status</th><th>Last test</th><th></th></tr></thead>
+                            <thead><tr><th>Name</th><th>Engine</th><th>Base URL</th><th>Model</th><th>Key env</th><th>Max out / temp</th><th>Images</th><th>Status</th><th>Last test</th><th></th></tr></thead>
                             <tbody>
                                 <% endpoints.forEach(function (e) { %>
                                     <tr>
                                         <td><strong><%= e.name %></strong></td>
+                                        <td><span class="status-pill" style="--pill-color:#38bdf8;"><%= e.engine || 'llama.cpp' %></span></td>
                                         <td style="font-family:monospace; font-size:0.85em;"><%= e.base_url %></td>
                                         <td><%= e.model || '—' %></td>
                                         <td><%= e.api_key_env || 'any' %><% if (e.api_key_env) { %> <span class="status-pill" style="--pill-color:<%= llmApiKeySet ? '#16a34a' : '#b60076' %>;"><%= llmApiKeySet ? '✓' : 'env missing' %></span><% } %></td>
