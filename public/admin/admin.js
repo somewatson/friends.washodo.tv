@@ -904,3 +904,20 @@ initAnalyticsRefresh();
 initMentionsPicker();
 initFeedPostEdit();
 initTypedDelete();
+
+// Keeps the active nav item in view. The left sidebar scrolls independently,
+// so after landing on a deep page the current item would otherwise sit out of
+// sight at the top. Scrolls only the sidebar (never the page) so the active
+// link stays roughly 6px from the top of the visible area.
+(function initNavScrollRestore() {
+    const side = document.querySelector('.sidebar');
+    const active = side ? side.querySelector('.nav-item.active') : null;
+    if (!side || !active) return;
+    const r = active.getBoundingClientRect();
+    const b = side.getBoundingClientRect();
+    const absTop = (r.top - b.top) + side.scrollTop; // offset within the full content
+    const absBottom = absTop + r.height;
+    if (absTop < side.scrollTop || absBottom > side.scrollTop + side.clientHeight) {
+        side.scrollTop = Math.max(0, absTop - 6);
+    }
+})();
