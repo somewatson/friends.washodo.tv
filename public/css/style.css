@@ -3414,7 +3414,41 @@ a.feed-actor-clear:hover {
     color: var(--color-on-surface-variant);
 }
 
-/* Follow toggle (streamer detail) */
+/* Follow controls (homepage card chip + streamer detail toggle) */
+
+.streamer-card-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.streamer-follow-chip {
+    align-self: flex-end;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: 100px;
+    border: 1px solid var(--color-outline-variant);
+    background: var(--color-surface);
+    color: var(--color-on-surface);
+    font-weight: 600;
+    font-size: var(--fs-label-md);
+    cursor: pointer;
+    transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.streamer-follow-chip:hover {
+    border-color: var(--color-secondary);
+    color: var(--color-secondary);
+    background: var(--color-surface-container-low);
+}
+
+.streamer-follow-chip.following {
+    border-color: rgb(22 163 74 / 60%);
+    color: #15803d;
+    background: rgb(22 163 74 / 8%);
+}
 
 .detail-follow-toggle {
     display: inline-flex;
