@@ -49,11 +49,12 @@ const CLIP_CHAT_WINDOW_MS = 10 * 60 * 1000;
 const CLIP_CHAT_LINES = 10;
 /** Chat-message count that marks a "spike" (triggers frame sampling). */
 const CLIP_SPIKE_MIN = 10;
-/** Output budget for the caption job — effectively unbounded for the payload;
- *  self-hosted, so the cap only guards against runaway generation (JSON-schema
- *  output stops at the closing brace, so normal responses finish in seconds).
- *  8192 tokens ≈ a few minutes as an absolute worst case on llama.cpp. */
-const CLIP_CAPTION_MAX_TOKENS = 8192;
+/** Shared output budget: effectively "let the LLM talk". Structured output
+ *  self-terminates at the JSON close + EOS and there is no per-token cost; the
+ *  cap exists ONLY as a runaway circuit-breaker for the serial completion
+ *  queue (32,768 tokens ≈ 12 min even at a crawl; normal jobs finish in
+ *  seconds). Used by caption jobs and the channel analysis recap. */
+const LLM_MAX_OUTPUT_TOKENS = 32768;
 /** Throttle for the moderation channel alert (per run, min gap). */
 const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
@@ -204,7 +205,7 @@ export class ChatIntelligenceService {
                 systemPrompt,
                 userContent: userPrompt,
                 jsonSchema: analysisJsonSchema(),
-                maxTokens: 512,
+                maxTokens: LLM_MAX_OUTPUT_TOKENS,
             });
         } catch (err: any) {
             this.llmRepo.logLlmRequest({
@@ -220,6 +221,9 @@ export class ChatIntelligenceService {
             promptPerSecond: result.promptPerSecond, predictedPerSecond: result.predictedPerSecond,
             durationMs: result.durationMs, status: 'ok',
         });
+        if (result.finishReason === 'length') {
+            Logger.warn('ChatIntelligence', `Analysis output hit the cap in #${channel} (finish_reason=length) — summary/highlights may be cut off.`);
+        }
 
         // Parse + validate; counting stays here (never in the model).
         const summary = String(result.data?.summary || '').trim();
@@ -480,7 +484,7 @@ export class ChatIntelligenceService {
                 userContent: opts.userContent,
                 jsonSchema: schema,
                 images,
-                maxTokens: CLIP_CAPTION_MAX_TOKENS,
+                maxTokens: LLM_MAX_OUTPUT_TOKENS,
             });
             let result = await captions({ userContent: promptFor([]) });
             let caption = String(result.data?.caption || '').trim();
@@ -509,6 +513,11 @@ export class ChatIntelligenceService {
                 promptPerSecond: result.promptPerSecond, predictedPerSecond: result.predictedPerSecond,
                 durationMs: result.durationMs, status: 'ok', error: null,
             });
+            // Truncation is flagged, never silent (the cap is a breaker only).
+            const truncated = result.finishReason === 'length';
+            if (truncated) {
+                Logger.warn('ChatIntelligence', `Clip caption hit the output cap (${clipId}) — finish_reason=length, output may be cut off.`);
+            }
 
             // Retry accounting: a fresh clip → 0; any re-caption / failed-then-
             // redone clip → previous count + 1.
@@ -529,7 +538,7 @@ export class ChatIntelligenceService {
                 tags: Array.isArray(result.data?.tags) ? result.data.tags.map((t: any) => String(t)).filter(Boolean).slice(0, 5) : null,
                 spikeHour,
                 captionPrompt: `${systemPrompt}\n\n${promptFor([])}`,
-                captionOutput: String(result.content || '').slice(0, 1000) || (caption ? JSON.stringify({ caption, tags: result.data?.tags }) : ''),
+                captionOutput: (truncated ? '⚠ TRUNCATED (finish_reason=length — the raw output below is cut off).\n\n' : '') + String(result.content || '').slice(0, 1000) || (caption ? JSON.stringify({ caption, description, tags: result.data?.tags }) : ''),
                 captionModel: String(primary.model || ''),
                 captionTokensIn: result.promptTokens,
                 captionTokensOut: result.completionTokens,
