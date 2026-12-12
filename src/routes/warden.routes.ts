@@ -670,13 +670,62 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     });
 
+    // Re-caption one clip (the per-card button on /warden/clips).
+    router.post('/api/admin/llm/clips/:id/caption', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.recaptionClip) return res.status(503).json({ error: 'Chat intelligence not initialized' });
+            const out = await im.recaptionClip(String((req.params || {}).id || ''));
+            res.json({ ok: Boolean(out?.ok), caption: out?.caption || null, message: out?.ok ? `Captioned: ${out.caption}` : (out?.error || 're-caption failed') });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Re-caption failed', details: error.message });
+        }
+    });
+
+    // Bulk re-caption of clips that still lack a caption.
+    router.post('/api/admin/llm/clips/re-caption-all', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.recaptionAllMissing) return res.status(503).json({ error: 'Chat intelligence not initialized' });
+            const out = await im.recaptionAllMissing(Number((req.body || {}).limit) || 20);
+            res.json(out);
+        } catch (error: any) {
+            res.status(500).json({ error: 'Bulk re-caption failed', details: error.message });
+        }
+    });
+
+    // Chat captured in the window around a clip (the lazily-loaded block).
+    router.get('/api/admin/llm/clips/:id/chat', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.getClipChat) return res.status(503).json({ error: 'Chat intelligence not initialized', messages: [] });
+            const messages = await im.getClipChat(String((req.params || {}).id || ''));
+            res.json({ messages });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to load clip chat', details: error.message, messages: [] });
+        }
+    });
+
+    // On-demand per-channel re-scan: fresh recap + not-yet-flagged flags.
+    router.post('/api/admin/llm/analysis/:channel', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.rerunChannel) return res.status(503).json({ error: 'Chat intelligence not initialized' });
+            const out = await im.rerunChannel(String((req.params || {}).channel || ''));
+            if (!out?.ok) return res.status(400).json({ ok: false, ...out });
+            res.json(out);
+        } catch (error: any) {
+            res.status(500).json({ error: 'Re-run failed', details: error.message });
+        }
+    });
+
     router.get('/warden/mattermost', requireAuth(async (req, res) => {
         const configs = await stateRepo.getMattermostConfigs();
         // Crew channel info (read-only here — the control lives in the
         // "Where messages go" card on this page / Chat Rules).
         const volume = await loadLiveAlertsTuning(stateRepo).catch(() => null);
         const rows = ((await stateRepo.getActionChannels().catch(() => [])) || []) as any[];
-        const actionChannels: Record<string, any[]> = { crew: [], signup: [], live: [], youtube: [], moderation: [], errors: [] };
+        const actionChannels: Record<string, any[]> = { crew: [], signup: [], live: [], youtube: [], moderation: [], errors: [], clips: [] };
         for (const r of rows || []) {
             const key = String(r?.action || '');
             if (!key) continue;
@@ -2564,7 +2613,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             const { action, picks } = req.body || {};
             const actionKey = String(action || '').trim();
-            if (!actionKey || (!['crew', 'signup', 'live', 'youtube', 'moderation', 'errors'].includes(actionKey) && !/^announcement:\d+$/.test(actionKey))) {
+            if (!actionKey || (!['crew', 'signup', 'live', 'youtube', 'moderation', 'errors', 'clips'].includes(actionKey) && !/^announcement:\d+$/.test(actionKey))) {
                 return res.status(400).json({ error: 'Invalid action' });
             }
             await stateRepo.setActionChannels(actionKey, Array.isArray(picks) ? picks : []);

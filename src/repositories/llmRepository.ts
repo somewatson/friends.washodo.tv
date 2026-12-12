@@ -238,9 +238,37 @@ export class LlmRepository {
                 caption TEXT,
                 tags TEXT,
                 spike_hour INTEGER,
+                caption_prompt TEXT,
+                caption_output TEXT,
+                caption_model TEXT,
+                caption_tokens_in INTEGER,
+                caption_tokens_out INTEGER,
+                caption_prompt_per_s REAL,
+                caption_predicted_per_s REAL,
+                caption_ms INTEGER,
+                caption_retries INTEGER DEFAULT 0,
                 created_at TEXT
             )
         `);
+        // Older DBs created the table before the caption-telemetry columns.
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(clip_entries)').all() as any[];
+            const have = new Set((cols || []).map((c: any) => c && c.name));
+            const add: Array<[string, string]> = [
+                ['caption_prompt', 'TEXT'],
+                ['caption_output', 'TEXT'],
+                ['caption_model', 'TEXT'],
+                ['caption_tokens_in', 'INTEGER'],
+                ['caption_tokens_out', 'INTEGER'],
+                ['caption_prompt_per_s', 'REAL'],
+                ['caption_predicted_per_s', 'REAL'],
+                ['caption_ms', 'INTEGER'],
+                ['caption_retries', 'INTEGER DEFAULT 0'],
+            ];
+            for (const [name, def] of add) {
+                if (!have.has(name)) this.db.exec(`ALTER TABLE clip_entries ADD COLUMN ${name} ${def}`);
+            }
+        } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_entries_channel ON clip_entries (channel, created_at)');
     }
 
@@ -553,13 +581,30 @@ export class LlmRepository {
         caption?: string | null;
         tags?: string[] | null;
         spikeHour?: number | null;
+        captionPrompt?: string | null;
+        captionOutput?: string | null;
+        captionModel?: string | null;
+        captionTokensIn?: number | null;
+        captionTokensOut?: number | null;
+        captionPromptPerS?: number | null;
+        captionPredictedPerS?: number | null;
+        captionMs?: number | null;
+        captionRetries?: number | null;
     }): void {
         if (!this.db) return;
         this.db.prepare(`
-            INSERT INTO clip_entries (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, tags, spike_hour, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO clip_entries
+                (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, tags, spike_hour,
+                 caption_prompt, caption_output, caption_model, caption_tokens_in, caption_tokens_out,
+                 caption_prompt_per_s, caption_predicted_per_s, caption_ms, caption_retries, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(clip_id) DO UPDATE SET
-                views = excluded.views, caption = excluded.caption, tags = excluded.tags, spike_hour = excluded.spike_hour
+                views = excluded.views, caption = excluded.caption, tags = excluded.tags, spike_hour = excluded.spike_hour,
+                title = excluded.title, thumbnail = excluded.thumbnail, creator = excluded.creator,
+                caption_prompt = excluded.caption_prompt, caption_output = excluded.caption_output, caption_model = excluded.caption_model,
+                caption_tokens_in = excluded.caption_tokens_in, caption_tokens_out = excluded.caption_tokens_out,
+                caption_prompt_per_s = excluded.caption_prompt_per_s, caption_predicted_per_s = excluded.caption_predicted_per_s,
+                caption_ms = excluded.caption_ms, caption_retries = excluded.caption_retries
         `).run(
             String(e.clip_id || ''),
             String(e.channel || '').toLowerCase().replace(/^#/, ''),
@@ -572,6 +617,15 @@ export class LlmRepository {
             e.caption || null,
             Array.isArray(e.tags) && e.tags.length ? JSON.stringify(e.tags) : null,
             e.spikeHour ?? null,
+            e.captionPrompt ? String(e.captionPrompt).slice(0, 3000) : null,
+            e.captionOutput ? String(e.captionOutput).slice(0, 1000) : null,
+            e.captionModel ? String(e.captionModel).slice(0, 120) : null,
+            Number.isFinite(Number(e.captionTokensIn)) ? Number(e.captionTokensIn) : null,
+            Number.isFinite(Number(e.captionTokensOut)) ? Number(e.captionTokensOut) : null,
+            Number.isFinite(Number(e.captionPromptPerS)) ? Number(e.captionPromptPerS) : null,
+            Number.isFinite(Number(e.captionPredictedPerS)) ? Number(e.captionPredictedPerS) : null,
+            Number.isFinite(Number(e.captionMs)) ? Number(e.captionMs) : null,
+            Number.isFinite(Number(e.captionRetries)) ? Number(e.captionRetries) : null,
             new Date().toISOString(),
         );
     }
@@ -580,6 +634,13 @@ export class LlmRepository {
         if (!this.db) return false;
         const row = this.db.prepare('SELECT 1 FROM clip_entries WHERE clip_id = ?').get(String(clipId || '')) as { 1: number } | undefined;
         return Boolean(row);
+    }
+
+    /** One clip row (for re-caption / chat lookup) or null. */
+    getClip(clipId: string): Record<string, any> | null {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT * FROM clip_entries WHERE clip_id = ?').get(String(clipId || '')) as Record<string, any> | undefined;
+        return row || null;
     }
 
     listClips(opts: { limit?: number; channel?: string | null } = {}): Array<Record<string, any>> {
@@ -631,5 +692,34 @@ export class LlmRepository {
             'SELECT COUNT(*) AS c FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts BETWEEN ? AND ?'
         ).get(ch, from, to) as { c: number } | undefined;
         return Number(row?.c || 0);
+    }
+
+    /** Captured messages inside a window (newest-first), for clip chat context. */
+    listMessagesBetween(channel: string, fromIso: string, toIso: string, limit = 12): Array<Record<string, any>> {
+        if (!this.db) return [];
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch) return [];
+        const lim = Math.min(50, Math.max(1, Number(limit) || 12));
+        const from = new Date(fromIso).getTime();
+        const to = new Date(toIso).getTime();
+        if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return [];
+        try {
+            return this.db.prepare(
+                'SELECT * FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts BETWEEN ? AND ? ORDER BY tmi_sent_ts DESC LIMIT ?'
+            ).all(ch, from, to, lim) as unknown as Array<Record<string, any>>;
+        } catch {
+            return [];
+        }
+    }
+
+    /** Already-flagged? Guards re-runs from inserting duplicate pending flags. */
+    flagExists(channel: string, msgId: string | null, category: string): boolean {
+        if (!this.db) return false;
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch || !msgId || !category) return false;
+        const row = this.db.prepare(
+            'SELECT 1 FROM chat_flags WHERE channel = ? AND msg_id = ? AND category = ? AND verdict = \'pending\' LIMIT 1'
+        ).get(ch, String(msgId), String(category)) as { 1: number } | undefined;
+        return Boolean(row);
     }
 }

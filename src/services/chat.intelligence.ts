@@ -1,9 +1,15 @@
 import { Logger } from './logger.service';
+import axios from 'axios';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../repositories/llmRepository';
 import { LlmClient } from './llm.client';
 import { MattermostNotifier } from './mattermost.notifier';
 import { getEnvPrefix } from '../utils/env';
-import { mmAttachments, mmColor } from '../utils/mattermostAttachments';
+import { mmAttachments, mmColor, mmField } from '../utils/mattermostAttachments';
 import {
     WindowMessage,
     buildSystemPrompt,
@@ -37,6 +43,12 @@ export interface AnalysisRunSummary {
 
 /** Min message volume for a window to be worth analyzing. */
 const MIN_WINDOW_MESSAGES = 5;
+/** How far before a clip we look for chat context (10 minutes). */
+const CLIP_CHAT_WINDOW_MS = 10 * 60 * 1000;
+/** Max chat lines fed to the clip caption (+ shown in the UX / MM card). */
+const CLIP_CHAT_LINES = 10;
+/** Chat-message count that marks a "spike" (triggers frame sampling). */
+const CLIP_SPIKE_MIN = 10;
 /** Throttle for the moderation channel alert (per run, min gap). */
 const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
@@ -119,6 +131,7 @@ export class ChatIntelligenceService {
         }
 
         const channels = await this.eligibleChannels();
+        const channelsAnalyzed = channels.length;
         const perChannelFlags = new Map<string, number>();
         let recapsAdded = 0;
         let flagsAdded = 0;
@@ -128,88 +141,129 @@ export class ChatIntelligenceService {
         const settings = await this.analysisSettings();
 
         for (const s of channels) {
-            const channel = String(s.username || '').toLowerCase().replace(/^#/, '').trim();
+            const channel = String((s && (s.username ?? '')) || '').toLowerCase().replace(/^#/, '').trim();
             if (!channel) continue;
-            try {
-                // Window: the newest N messages within window_minutes.
-                const cutoffIso = new Date(Date.now() - settings.windowMinutes * 60000).toISOString();
-                const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, settings.maxMessages);
-                if (!rows.length || rows.length < MIN_WINDOW_MESSAGES) continue;
-                // Chronological (oldest → newest) for a readable window.
-                const msgs: WindowMessage[] = rows.slice().reverse();
-
-                const windowStart = new Date(Number(msgs[0]?.tmi_sent_ts) || Date.now()).toISOString();
-                const windowEnd = new Date(Number(msgs[msgs.length - 1]?.tmi_sent_ts) || Date.now()).toISOString();
-                const systemPrompt = buildSystemPrompt(channel, {
-                    rules_text: settings.rulesText,
-                    emote_glossary: settings.glossaryJson,
-                    categories: settings.categoriesJson,
+            const out = await this.analyzeChannel(channel, settings, primary, perChannelFlags)
+                .catch((err: any) => {
+                    Logger.warn('ChatIntelligence', `Analysis loop failed in #${channel} | Context: ${err?.message || err}`);
+                    return null;
                 });
-                const { lines, byId } = buildNumberedWindow(msgs);
-                const userPrompt = buildUserPrompt(lines);
-
-                const started = Date.now();
-                let result;
-                try {
-                    result = await this.llm.complete(primary, {
-                        systemPrompt,
-                        userContent: userPrompt,
-                        jsonSchema: analysisJsonSchema(),
-                        maxTokens: 256,
-                    });
-                } catch (err: any) {
-                    this.llmRepo.logLlmRequest({
-                        endpoint: primaryKey, channel, windowStart, windowEnd,
-                        status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
-                    });
-                    Logger.warn('ChatIntelligence', `Analysis failed in #${channel} | Context: ${err?.message || err}`);
-                    continue;
-                }
-                this.llmRepo.logLlmRequest({
-                    endpoint: String(primary.name || 'primary'), channel, windowStart, windowEnd,
-                    promptTokens: result.promptTokens, completionTokens: result.completionTokens,
-                    promptPerSecond: result.promptPerSecond, predictedPerSecond: result.predictedPerSecond,
-                    durationMs: result.durationMs, status: 'ok',
-                });
-
-                // Parse + validate; counting stays here (never in the model).
-                const summary = String(result.data?.summary || '').trim();
-                const highlights = Array.isArray(result.data?.highlights)
-                    ? result.data.highlights.map((h: any) => String(h).slice(0, 200)).filter(Boolean).slice(0, 3)
-                    : [];
-                const { flags, dropped } = validateAnalysisResponse(result.data, byId);
-                droppedFlags += dropped.length;
-
-                if (summary) {
-                    this.llmRepo.insertRecap({ channel, windowStart, windowEnd, summary, highlights, model: String(primary.model || '') });
-                    recapsAdded += 1;
-                }
-                for (const f of flags) {
-                    const msg = byId.get(f.id);
-                    this.llmRepo.insertFlag({
-                        channel,
-                        msg_id: msg?.msg_id || null,
-                        user_id: msg?.user_id || null,
-                        username: msg?.username || null,
-                        category: f.category,
-                        ruleViolation: f.rule_violation,
-                        reason: f.reason,
-                        evidence: f.evidence,
-                        message: msg?.message || null,
-                        confidence: f.confidence,
-                    });
-                    flagsAdded += 1;
-                    perChannelFlags.set(channel, (perChannelFlags.get(channel) || 0) + 1);
-                }
-            } catch (err: any) {
-                Logger.warn('ChatIntelligence', `Analysis loop failed in #${channel} | Context: ${err?.message || err}`);
+            if (out) {
+                recapsAdded += out.recapsAdded;
+                flagsAdded += out.flagsAdded;
+                droppedFlags += out.droppedFlags;
             }
         }
 
         const alertsSent = perChannelFlags.size && this.llm.isConfigured()
             ? await this.alertModeration(perChannelFlags)
             : 0;
-        return { disabled: false, channelsAnalyzed: channels.length, recapsAdded, flagsAdded, droppedFlags, alertsSent };
+        return { disabled: false, channelsAnalyzed, recapsAdded, flagsAdded, droppedFlags, alertsSent };
+    }
+
+    /**
+     * One channel's analysis pass: numbers + window + primary completion →
+     * validated recap + flags. Flag inserts are deduped on (channel, msg_id,
+     * category) so scheduled re-runs and on-demand re-scan pushes are idempotent.
+     */
+    private async analyzeChannel(
+        channel: string,
+        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null },
+        primary: any,
+        perChannelFlags: Map<string, number>,
+    ): Promise<{ recapsAdded: number, flagsAdded: number, droppedFlags: number }> {
+        // Window: the newest N messages within window_minutes.
+        const cutoffIso = new Date(Date.now() - settings.windowMinutes * 60000).toISOString();
+        const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, settings.maxMessages);
+        if (!rows.length || rows.length < MIN_WINDOW_MESSAGES) {
+            return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0 };
+        }
+        // Chronological (oldest → newest) for a readable window.
+        const msgs: WindowMessage[] = rows.slice().reverse();
+
+        const windowStart = new Date(Number(msgs[0]?.tmi_sent_ts) || Date.now()).toISOString();
+        const windowEnd = new Date(Number(msgs[msgs.length - 1]?.tmi_sent_ts) || Date.now()).toISOString();
+        const systemPrompt = buildSystemPrompt(channel, {
+            rules_text: settings.rulesText,
+            emote_glossary: settings.glossaryJson,
+            categories: settings.categoriesJson,
+        });
+        const { lines, byId } = buildNumberedWindow(msgs);
+        const userPrompt = buildUserPrompt(lines);
+
+        const started = Date.now();
+        let result;
+        const primaryKey = String(primary.name || 'primary');
+        try {
+            result = await this.llm.complete(primary, {
+                systemPrompt,
+                userContent: userPrompt,
+                jsonSchema: analysisJsonSchema(),
+                maxTokens: 256,
+            });
+        } catch (err: any) {
+            this.llmRepo.logLlmRequest({
+                endpoint: primaryKey, channel, windowStart, windowEnd,
+                status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
+            });
+            Logger.warn('ChatIntelligence', `Analysis failed in #${channel} | Context: ${err?.message || err}`);
+            return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0 };
+        }
+        this.llmRepo.logLlmRequest({
+            endpoint: primaryKey, channel, windowStart, windowEnd,
+            promptTokens: result.promptTokens, completionTokens: result.completionTokens,
+            promptPerSecond: result.promptPerSecond, predictedPerSecond: result.predictedPerSecond,
+            durationMs: result.durationMs, status: 'ok',
+        });
+
+        // Parse + validate; counting stays here (never in the model).
+        const summary = String(result.data?.summary || '').trim();
+        const highlights = Array.isArray(result.data?.highlights)
+            ? result.data.highlights.map((h: any) => String(h).slice(0, 200)).filter(Boolean).slice(0, 3)
+            : [];
+        const { flags, dropped } = validateAnalysisResponse(result.data, byId);
+
+        let recapsAdded = 0;
+        let flagsAdded = 0;
+        if (summary) {
+            this.llmRepo.insertRecap({ channel, windowStart, windowEnd, summary, highlights, model: String(primary.model || '') });
+            recapsAdded += 1;
+        }
+        for (const f of flags) {
+            const msg = byId.get(f.id);
+            const msgId = msg?.msg_id || null;
+            // Idempotency: a pending flag for the same message+category exists
+            // (from an earlier run of the same window) → skip.
+            if (this.llmRepo.flagExists(channel, msgId, f.category)) continue;
+            this.llmRepo.insertFlag({
+                channel,
+                msg_id: msgId,
+                user_id: msg?.user_id || null,
+                username: msg?.username || null,
+                category: f.category,
+                ruleViolation: f.rule_violation,
+                reason: f.reason,
+                evidence: f.evidence,
+                message: msg?.message || null,
+                confidence: f.confidence,
+            });
+            flagsAdded += 1;
+            perChannelFlags.set(channel, (perChannelFlags.get(channel) || 0) + 1);
+        }
+        return { recapsAdded, flagsAdded, droppedFlags: dropped.length };
+    }
+
+    /** On-demand re-scan of one tracked channel: fresh recap + not-yet-flagged flags. */
+    async rerunChannel(channel: string): Promise<{ ok: boolean, reason?: string, recapsAdded: number, flagsAdded: number }> {
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch) return { ok: false, reason: 'no channel', recapsAdded: 0, flagsAdded: 0 };
+        if (!this.llm.isConfigured()) return { ok: false, reason: 'LLM not configured', recapsAdded: 0, flagsAdded: 0 };
+        const eligible = await this.eligibleChannels();
+        const known = (eligible || []).some((s: any) => String((s && (s.username ?? '')) || '').toLowerCase().replace(/^#/, '').trim() === ch);
+        if (!known) return { ok: false, reason: 'channel is not tracked/active/shown', recapsAdded: 0, flagsAdded: 0 };
+        const primary = this.llm.endpoint('primary')!;
+        const out = await this.analyzeChannel(ch, await this.analysisSettings(), primary, new Map<string, number>());
+        return { ok: true, recapsAdded: out.recapsAdded, flagsAdded: out.flagsAdded };
     }
 
     /** One batched, throttled alert to the 'moderation' action channel. */
@@ -276,6 +330,7 @@ export class ChatIntelligenceService {
 
         let entries = 0;
         let captions = 0;
+        const clipCaptions = new Map<string, string[]>(); // run-level dedupe per channel
         const startedAt = new Date(Date.now() - hours * 3600 * 1000).toISOString();
         for (const s of channels) {
             const channel = String(s.username || '').toLowerCase().replace(/^#/, '');
@@ -298,8 +353,14 @@ export class ChatIntelligenceService {
                     });
                     entries += 1;
                     if (flags && this.llm.isConfigured()) {
-                        const caption = await this.captionClip(this.llm.endpoint('primary')!, clipId, channel, String(c.title || ''), String(c.created_at || ''));
-                        if (caption) captions += 1;
+                        const row = this.llmRepo.getClip(clipId);
+                        if (row) {
+                            const out = await this.runCaption(this.llm.endpoint('primary')!, row, { retry: false, differentFrom: clipCaptions.get(channel) || [] });
+                            if (out?.ok && out.caption) {
+                                captions += 1;
+                                clipCaptions.set(channel, [...(clipCaptions.get(channel) || []), out.caption].slice(-3));
+                            }
+                        }
                     }
                 }
             } catch (err: any) {
@@ -309,15 +370,58 @@ export class ChatIntelligenceService {
         return { entries, captions };
     }
 
-    /** One tiny LLM call per clip: a one-line caption + tags (kept short; output is slow). */
-    private async captionClip(primary: any, clipId: string, channel: string, title: string, clippedAt: string): Promise<boolean> {
+    private async runCaption(primary: any, row: Record<string, any>, opts: { retry: boolean, differentFrom: string[] }): Promise<{ ok: boolean, caption?: string } | null> {
+        const clipId = String(row.clip_id || '');
+        const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!clipId || !channel) return null;
         const started = Date.now();
         try {
-            // Chat-spike check: how hot was chat in the 10 min before the clip?
-            const fromIso = new Date(new Date(clippedAt).getTime() - 10 * 60000).toISOString();
-            const spike = this.llmRepo.countMessagesBetween(channel, fromIso, clippedAt);
-            const spikeHour = spike >= 10 ? new Date(clippedAt).getUTCHours() : null;
+            const clippedAt = String(row.clipped_at || new Date().toISOString());
+            const clippedMs = new Date(clippedAt).getTime() || Date.now();
+            const fromIso = new Date(clippedMs - CLIP_CHAT_WINDOW_MS).toISOString();
+            const toIso = new Date(clippedMs).toISOString();
+            // Real chat in the window (newest-first API → oldest→newest display).
+            const chatRows = this.llmRepo.listMessagesBetween(channel, fromIso, toIso, CLIP_CHAT_LINES);
+            const chatChrono = chatRows.slice().reverse();
+            const spike = this.llmRepo.countMessagesBetween(channel, fromIso, toIso);
+            const spikeHour = spike >= CLIP_SPIKE_MIN ? new Date(clippedMs).getUTCHours() : null;
 
+            // Images: the poster frame always (when the endpoint supports images),
+            // plus best-effort sampled frames for spike clips (opt-in via
+            // bot_settings clip_frame_sampling — default on when the binary exists).
+            let images: Array<{ mime: string, base64: string }> = [];
+            if (Number(primary.supports_images) === 1) {
+                images = await this.buildClipImages(row, spike >= CLIP_SPIKE_MIN);
+            }
+
+            const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
+            const differentFrom = (opts.differentFrom || []).filter(Boolean).slice(-3);
+            const keepDistinct = differentFrom.length
+                ? `\nPreviously captioned clips in this stream: ${differentFrom.map((c) => `"${c.slice(0, 80)}"`).join(', ')}. If this clip shows a DIFFERENT moment, write a clearly different caption.`
+                : '';
+            const userContent = [
+                `Channel: #${channel}`,
+                `Clip title (the clip-maker's framing — NOT a reliable description of what's on screen): ${String(row.title || '(untitled)').slice(0, 200)}`,
+                ...(row.url ? [`Clip link: ${row.url}`] : []),
+                `Creator: ${row.creator || '?'} · Views: ${Number(row.views) || 0}`,
+                `Chat in the ~10 min before this clip (${spike} messages):`,
+                ...(chatLines.length ? chatLines : ['(no captured chat in this window)']),
+                keepDistinct,
+            ].filter(Boolean).join('\n');
+            const systemPrompt = [
+                'You write ONE short, fun caption + 1-3 plain tag words for a Twitch clip from a cozy anime/gaming community channel.',
+                'The clip title is the clip-maker\'s framing — do not trust it to describe what happens; use the chat context.',
+                "NAMES ARE PEOPLE: a name in the title (e.g. 'Will') is a person's name, never a modal verb or idiom. Never reinterpret it.",
+                'Only describe what the chat context + clip support. No fake events. If context is thin, keep the caption generic about the moment.',
+                'Keep the caption under 140 characters. Return caption + 1-3 hashtag-free tags.',
+            ].join('\n');
+
+            const promptFor = (different: string[]): string => {
+                const extra = different.length
+                    ? `\nDifferentiate from: ${different.map((c) => `"${c.slice(0, 80)}"`).join(', ')}.`
+                    : '';
+                return userContent + extra;
+            };
             const schema = {
                 name: 'clip_caption',
                 schema: {
@@ -329,32 +433,198 @@ export class ChatIntelligenceService {
                     required: ['caption', 'tags'],
                 },
             };
-            const result = await this.llm.complete(primary, {
-                systemPrompt: 'You write a one-line fun caption for a Twitch clip from a cozy anime/gaming community channel. Keep it under 140 chars. Return caption + 1-3 hashtag-free tag words.',
-                userContent: `Channel: #${channel}\nClip title: ${title || '(untitled)'}\nChat activity 10 min before clip: ${spike} message(s)`,
+
+            let result = await this.llm.complete(primary, {
+                systemPrompt,
+                userContent: promptFor([]),
                 jsonSchema: schema,
+                images,
                 maxTokens: 96,
             });
+            let caption = String(result.data?.caption || '').trim();
+            // Cross-clip dedupe: gave the same caption as its stream-mates? One
+            // regeneration pass with 'keep distinct' pushed into the prompt.
+            const seen = new Set(differentFrom.map((c) => String(c).trim().toLowerCase()));
+            if (caption && seen.has(String(caption).trim().toLowerCase())) {
+                const again = await this.llm.complete(primary, { systemPrompt, userContent: promptFor([caption]), jsonSchema: schema, images, maxTokens: 96 });
+                result = again;
+                caption = String(again.data?.caption || '').trim();
+            }
             this.llmRepo.logLlmRequest({
                 endpoint: String(primary.name || 'primary'), channel,
                 promptTokens: result.promptTokens, completionTokens: result.completionTokens,
-                durationMs: result.durationMs, status: 'ok',
+                promptPerSecond: result.promptPerSecond, predictedPerSecond: result.predictedPerSecond,
+                durationMs: result.durationMs, status: 'ok', error: null,
             });
-            const caption = String(result.data?.caption || '').trim();
+
+            // Retry accounting: a fresh clip → 0; any re-caption / failed-then-
+            // redone clip → previous count + 1.
+            const retries = opts.retry && Boolean(row.caption || row.caption_prompt)
+                ? (Number(row.caption_retries) || 0) + 1
+                : 0;
+
             this.llmRepo.upsertClip({
                 clip_id: clipId, channel,
                 caption: caption || null,
                 tags: Array.isArray(result.data?.tags) ? result.data.tags.map((t: any) => String(t)).filter(Boolean).slice(0, 5) : null,
                 spikeHour,
+                captionPrompt: `${systemPrompt}\n\n${promptFor([])}`,
+                captionOutput: String(result.content || '').slice(0, 1000) || (caption ? JSON.stringify({ caption, tags: result.data?.tags }) : ''),
+                captionModel: String(primary.model || ''),
+                captionTokensIn: result.promptTokens,
+                captionTokensOut: result.completionTokens,
+                captionPromptPerS: Number.isFinite(Number(result.promptPerSecond)) ? result.promptPerSecond : null,
+                captionPredictedPerS: Number.isFinite(Number(result.predictedPerSecond)) ? result.predictedPerSecond : null,
+                captionMs: result.durationMs,
+                captionRetries: retries,
             });
-            return Boolean(caption);
+            if (caption) await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono);
+            return caption ? { ok: true, caption } : { ok: false };
         } catch (err: any) {
             this.llmRepo.logLlmRequest({
                 endpoint: String(primary.name || 'primary'), channel,
                 status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
             });
             Logger.debug('ChatIntelligence', `Clip caption failed (${clipId}) | Context: ${err?.message || err}`);
-            return false;
+            return { ok: false };
+        }
+    }
+
+    /** Re-caption one existing clip (the /warden/clips button). */
+    async recaptionClip(clipId: string): Promise<{ ok: boolean, caption?: string, error?: string }> {
+        const row = this.llmRepo.getClip(String(clipId || ''));
+        if (!row) return { ok: false, error: 'clip not found' };
+        if (!this.llm.isConfigured()) return { ok: false, error: 'LLM not configured' };
+        const primary = this.llm.endpoint('primary')!;
+        const out = await this.runCaption(primary, row, { retry: true, differentFrom: [String(row.caption || '')].filter(Boolean) });
+        if (!out) return { ok: false, error: 'caption job returned nothing (no prior attempt)' };
+        return { ok: out.ok, ...(out.caption ? { caption: out.caption } : {}) };
+    }
+
+    /** Re-caption clips that still lack a caption (the bulk button). */
+    async recaptionAllMissing(limit = 20): Promise<{ ok: boolean, updated: number, error?: string }> {
+        if (!this.llm.isConfigured()) return { ok: false, updated: 0, error: 'LLM not configured' };
+        const primary = this.llm.endpoint('primary')!;
+        const clips = this.llmRepo.listClips({ limit: 100 }).filter((c: any) => !String(c.caption || '').trim()).slice(0, Math.min(50, Math.max(1, Number(limit) || 20)));
+        let updated = 0;
+        for (const row of clips) {
+            const out = await this.runCaption(primary, row, { retry: Boolean(row.caption_prompt), differentFrom: [] });
+            if (out?.ok) updated += 1;
+        }
+        return { ok: updated > 0 || clips.length === 0, updated };
+    }
+
+    /** Captured chat around a clip (the /warden/clips 'Chat around clip' block). */
+    async getClipChat(clipId: string): Promise<Array<{ username: string | null, message: string, tmi_sent_ts: number | null }>> {
+        const row = this.llmRepo.getClip(String(clipId || ''));
+        if (!row) return [];
+        const clippedMs = new Date(String(row.clipped_at || '')).getTime() || Date.now();
+        const rows = this.llmRepo.listMessagesBetween(String(row.channel || ''), new Date(clippedMs - CLIP_CHAT_WINDOW_MS).toISOString(), new Date(clippedMs).toISOString(), CLIP_CHAT_LINES);
+        return rows.slice().reverse().map((m) => ({
+            username: m.username != null ? String(m.username) : null,
+            message: String(m.message || ''),
+            tmi_sent_ts: Number.isFinite(Number(m.tmi_sent_ts)) ? Number(m.tmi_sent_ts) : null,
+        }));
+    }
+
+    /** The 'clips' MM card: caption + clip facts + the chat around the clip. */
+    private async postClipCaption(row: Record<string, any>, channel: string, caption: string, spikeHour: number | null, retries: number, chatChrono: Array<Record<string, any>>): Promise<void> {
+        const attachments: object[] = mmAttachments([
+            {
+                color: mmColor('teal'),
+                title: `✂️ #${channel} — clip caption`,
+                text: caption,
+                fields: [
+                    mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
+                    mmField('Creator', String(row.creator || '?').slice(0, 60)),
+                    mmField('Views', String(Number(row.views) || 0)),
+                    ...(spikeHour != null ? [mmField('Chat spike', `~${spikeHour}:00 UTC`)] : []),
+                    ...(retries > 0 ? [mmField('Re-caption', `#${retries}`)] : []),
+                    mmField('Watch', String(row.url || '')),
+                ],
+            },
+        ]);
+        const chatLines = chatChrono.map((m) => `**${String(m.username || '?')}:** ${String(m.message || '').slice(0, 160)}`);
+        if (chatLines.length) {
+            attachments.push(...mmAttachments({ color: mmColor('blue'), title: 'Chat around the clip', text: chatLines.join('\n').slice(0, 1500) }));
+        }
+        try {
+            const sent = await this.notifier.postToAction('clips', `${getEnvPrefix()}✂️ New clip caption — #${channel}`, attachments);
+            if (sent === 0) Logger.debug('ChatIntelligence', `Clip caption (${row.clip_id}) posted to no channels (clips action unassigned).`);
+        } catch (err: any) {
+            Logger.warn('ChatIntelligence', `Clip caption post failed (${row.clip_id}) | Context: ${err?.message || err}`);
+        }
+    }
+
+    /**
+     * Best-effort images for the caption request: the poster frame (thumbnail)
+     * always — plus, for spike clips when frame sampling is enabled and ffmpeg
+     * is available, 2 sampled frames (35% / 70% of the clip). Any failure drops
+     * back to the thumbnail (or no image at all) without aborting the caption.
+     */
+    private async buildClipImages(row: Record<string, any>, spiked: boolean): Promise<Array<{ mime: string, base64: string }>> {
+        const images: Array<{ mime: string, base64: string }> = [];
+        try {
+            if (row.thumbnail) {
+                const buf = await this.fetchImage(String(row.thumbnail));
+                if (buf) images.push({ mime: 'image/jpeg', base64: buf.toString('base64') });
+            }
+        } catch { /* poster frame optional */ }
+        if (spiked) {
+            try {
+                const framesOn = String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1';
+                if (framesOn) images.push(...await this.sampleClipFrames(row));
+            } catch { /* frame sampling optional */ }
+        }
+        return images.slice(0, 3);
+    }
+
+    private async fetchImage(url: string): Promise<Buffer | null> {
+        try {
+            const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 12000, maxContentLength: 12 * 1024 * 1024 });
+            const b = Buffer.from(res.data);
+            return b.length ? b : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately). */
+    private async sampleClipFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
+        const url = String(row.url || '').trim();
+        if (!url) return [];
+        const exec = promisify(execFile);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'washodo-clip-'));
+        try {
+            const video = await axios.get(url.includes('?') ? `${url}&source=1` : `${url}?source=1`, {
+                responseType: 'arraybuffer', timeout: 30000, maxContentLength: 80 * 1024 * 1024,
+            });
+            const mp4 = path.join(dir, 'clip.mp4');
+            fs.writeFileSync(mp4, Buffer.from(video.data));
+            let duration = 0;
+            try {
+                const { stdout } = await exec('ffprobe', ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp4], { timeout: 10000 });
+                duration = Number(String(stdout || '').trim());
+            } catch { /* duration probe optional */ }
+            const out: Array<{ mime: string, base64: string }> = [];
+            for (const frac of [0.35, 0.7]) {
+                if (out.length >= 2) break;
+                const t = duration > 0 ? Math.max(0, Math.min(duration, duration * frac)) : 0;
+                try {
+                    const { stdout: png } = await exec('ffmpeg', [
+                        '-ss', t.toFixed(2), '-i', mp4, '-frames:v', '1', '-vf', 'scale=640:-2',
+                        '-f', 'image2pipe', '-vcodec', 'png', '-',
+                    ], { timeout: 25000, encoding: 'buffer' });
+                    const b = Buffer.from(png as any);
+                    if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
+                } catch { /* skip that frame */ }
+            }
+            return out;
+        } catch (err: any) {
+            Logger.debug('ChatIntelligence', `Frame sampling skipped (${row.clip_id}) | Context: ${err?.message || err}`);
+            return [];
+        } finally {
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
         }
     }
 }

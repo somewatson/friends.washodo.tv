@@ -101,6 +101,8 @@ describe('clip_entries + chat reads', () => {
         llm.upsertClip({ clip_id: 'c1', channel: 'alice', title: 'Banger', views: 120, caption: 'wow' });
         llm.upsertClip({ clip_id: 'c2', channel: 'alice', title: 'Second', views: 2, clippedAt: '2026-01-02T00:00:00Z' });
         expect(llm.clipExists('c1')).toBe(true);
+        expect(llm.getClip('c1')).not.toBeNull();
+        expect(llm.getClip('nope')).toBeNull();
         const list = llm.listClips({ limit: 10 });
         expect(list).toHaveLength(2);
         expect(list[0]!.clip_id).toBe('c2'); // newest clipped_at first
@@ -108,6 +110,45 @@ describe('clip_entries + chat reads', () => {
         const c1 = list.find((c) => c.clip_id === 'c1');
         expect(c1!.views).toBe(120);
         expect(c1!.caption).toBe('wow');
+    });
+
+    it('stores the full caption telemetry (prompt/output/model/stats/retries)', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({
+            clip_id: 'c1', channel: 'alice', title: 'GTA VI', clippedAt: '2026-01-01T00:00:00Z',
+            caption: 'the moment', captionPrompt: 'system…\nuser…', captionOutput: '{"caption":"the moment"}',
+            captionModel: 'qwen4-35b-a3b', captionTokensIn: 120, captionTokensOut: 9,
+            captionPromptPerS: 1500, captionPredictedPerS: 37, captionMs: 370, captionRetries: 1,
+        });
+        const row = llm.getClip('c1')!;
+        expect(row.caption_prompt).toContain('system');
+        expect(row.caption_model).toBe('qwen4-35b-a3b');
+        expect(Number(row.caption_retries)).toBe(1);
+        expect(Number(row.caption_tokens_in)).toBe(120);
+        // A re-caption overwrites + bumps retries.
+        llm.upsertClip({ clip_id: 'c1', channel: 'alice', caption: 'v2', captionRetries: 2, captionMs: 400 });
+        const again = llm.getClip('c1')!;
+        expect(again.caption).toBe('v2');
+        expect(Number(again.caption_retries)).toBe(2);
+        expect(Number(again.caption_ms)).toBe(400);
+    });
+
+    it('reads messages between two timestamps and dedupes pending flags', async () => {
+        const { llm, state } = await freshRepos();
+        const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+        for (let i = 0; i < 4; i++) {
+            state.insertChatMessage({ msg_id: `m${i}`, channel: 'alice', user_id: 'u1', username: 'bob', message: `hi ${i}`, tmi_sent_ts: base + i * 60000 });
+        }
+        const from = new Date(base).toISOString();
+        const to = new Date(base + 2 * 60000).toISOString();
+        const inWindow = llm.listMessagesBetween('alice', from, to, 10);
+        expect(inWindow).toHaveLength(3); // m0..m2 (m3 is at the boundary +1m beyond)
+        expect(String(inWindow[0]!.msg_id)).toBe('m2'); // newest-first
+
+        expect(llm.flagExists('alice', 'm1', 'harassment')).toBe(false);
+        llm.insertFlag({ channel: 'alice', msg_id: 'm1', category: 'harassment', ruleViolation: true, confidence: 0.9 });
+        expect(llm.flagExists('alice', 'm1', 'harassment')).toBe(true);
+        expect(llm.flagExists('alice', 'm1', 'on_topic')).toBe(false); // different category
     });
 
     it('reads captured chat by window and counts bursts', async () => {

@@ -25,6 +25,9 @@ COPY views ./views
 
 # Create a non-root user for security
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+# ffmpeg/ffprobe: optional frame sampling for the clip-caption pipeline.
+# Missing binary degrades gracefully to poster-frame-only captions.
+RUN apk add --no-cache ffmpeg
 # Give the app user writable runtime directories (file logging + the mounted data volume)
 RUN mkdir -p /app/logs /app/data && chown -R appuser:appgroup /app/logs /app/data
 USER appuser

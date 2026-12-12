@@ -11,29 +11,50 @@
         <div class="container">
             <div class="page-header">
                 <h2>✂️ Clip captions &amp; chat correlation</h2>
-                <p>Recent Twitch clips crawled per channel. Captions + tags come from the primary LLM (optional); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip.</p>
+                <p>Recent Twitch clips crawled per channel. Captions summarize the moment from the real chat (plus the poster frame / sampled frames for spike clips); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip. Every caption is posted to the <code>clips</code> Mattermost channel when assigned.</p>
             </div>
+
+            <% if (clips.length) { %>
+                <div style="display:flex; justify-content:flex-end; margin-bottom:12px; gap:8px;">
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/clips/re-caption-all" data-params='{"limit":20}' data-flash="Re-captioned: {updated}" data-redirect="">Re-caption all missing</button>
+                </div>
+            <% } %>
 
             <% if (!clips.length) { %>
                 <div class="card">
                     <div class="empty-state"><div class="icon">✂️</div><h3>No clips captured yet</h3><p>The clip crawl runs daily at 03:30 UTC (or hit <code>Run a job → Crawl clips</code> on Chat Intelligence).</p></div>
                 </div>
             <% } else { %>
-                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px;">
                     <% clips.forEach(function (c) { %>
                         <div class="card" style="margin:0; display:flex; flex-direction:column;">
                             <% if (c.thumbnail) { %><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover;"><% } %>
                             <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
-                                <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %></div>
+                                <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %></div>
                                 <div style="font-size:0.95em; color:#374151;"><%= c.title || '(untitled clip)' %></div>
                                 <% if (c.caption) { %><div style="font-size:0.9em; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %></div><% } %>
                                 <% if (c.tags) { var tg = (function () { try { return JSON.parse(c.tags) || []; } catch (_e) { return []; } })(); if (tg.length) { %>
                                     <div style="display:flex; gap:6px; flex-wrap:wrap;"><% tg.forEach(function (t) { %><span class="status-pill" style="--pill-color:#a970ff;"><%= t %></span><% }); %></div>
                                 <% } } %>
-                                <div style="font-size:0.82em; color:#6b7280; margin-top:auto;">
+                                <div style="font-size:0.82em; color:#6b7280;">
                                     by <strong><%= c.creator || '?' %></strong> · <strong><%= Number(c.views || 0).toLocaleString() %></strong> views
                                     <% if (c.clipped_at) { %> · <em><%= (function () { var d = new Date(c.clipped_at); return isNaN(d.getTime()) ? c.clipped_at : d.toLocaleString(); })() %></em><% } %>
-                                    <% if (c.caption) { %><div>· LLM caption ✓</div><% } else if (c.title) { %><div>· no caption (LLM off or not run yet)</div><% } %>
+                                    <% if (c.caption_model) { %><div>· <%= c.caption_model %><% if (c.caption_tokens_in != null || c.caption_tokens_out != null) { %> · <%= c.caption_tokens_in %>/<%= c.caption_tokens_out %> tok<% } %><% if (c.caption_ms != null) { %> · <%= c.caption_ms %>ms<% } %><% if (c.caption_prompt_per_s != null || c.caption_predicted_per_s != null) { %> · <%= c.caption_prompt_per_s != null ? Number(c.caption_prompt_per_s).toFixed(0) : '?' %>/<%= c.caption_predicted_per_s != null ? Number(c.caption_predicted_per_s).toFixed(0) : '?' %> tok/s<% } %></div><% } %>
+                                </div>
+                                <details data-clip-chat="<%= c.clip_id %>" style="font-size:0.85em; border-top:1px solid var(--border-color); padding-top:8px;">
+                                    <summary style="cursor:pointer; color:#a970ff;">💬 Chat around the clip</summary>
+                                    <div style="color:#6b7280; padding:4px 0;">loading…</div>
+                                </details>
+                                <% if (c.caption_prompt) { %>
+                                    <details style="font-size:0.85em; border-top:1px solid var(--border-color); padding-top:8px;">
+                                        <summary style="cursor:pointer; color:#a970ff;">Inspect prompt &amp; output</summary>
+                                        <% if (c.caption_model || c.caption_ms != null) { %><div style="margin-top:6px; font-size:0.82em; color:#6b7280;">model: <strong><%= c.caption_model || '—' %></strong><% if (c.caption_tokens_in != null || c.caption_tokens_out != null) { %> · <%= (c.caption_tokens_in != null ? c.caption_tokens_in : '?') %> in / <%= (c.caption_tokens_out != null ? c.caption_tokens_out : '?') %> out<% } %><% if (c.caption_ms != null) { %> · <%= c.caption_ms %>ms<% } %><% if (c.caption_prompt_per_s != null || c.caption_predicted_per_s != null) { %> · <%= c.caption_prompt_per_s != null ? Number(c.caption_prompt_per_s).toFixed(0) : '?' %>/<%= c.caption_predicted_per_s != null ? Number(c.caption_predicted_per_s).toFixed(0) : '?' %> tok/s<% } %> · <%= Number(c.caption_retries) > 0 ? 're-caption #' + c.caption_retries : 'fresh' %></div><% } %>
+                                        <div style="margin-top:6px;"><strong>Prompt</strong><pre style="white-space:pre-wrap; word-break:break-word; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; padding:8px; margin:4px 0; max-height:220px; overflow:auto;"><%= c.caption_prompt %></pre></div>
+                                        <% if (c.caption_output) { %><div><strong>Output</strong><pre style="white-space:pre-wrap; word-break:break-word; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; padding:8px; margin:4px 0; max-height:220px; overflow:auto;"><%= c.caption_output %></pre></div><% } %>
+                                    </details>
+                                <% } %>
+                                <div style="display:flex; gap:8px; margin-top:10px;">
+                                    <button class="btn-primary" style="flex:1; padding:6px 10px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/clips/<%= c.clip_id %>/caption" data-flash="Caption: {caption}" data-redirect="">Re-caption</button>
                                 </div>
                             </div>
                         </div>
@@ -42,6 +63,34 @@
             <% } %>
         </div>
     </div>
+
+    <script>
+    // Lazy-load the chat window around a clip when its <details> is opened.
+    document.addEventListener('toggle', function (e) {
+        var el = e.target;
+        if (!el || !el.hasAttribute || !el.hasAttribute('data-clip-chat')) return;
+        var details = el;
+        if (!details.open || details.dataset.loaded) return;
+        details.dataset.loaded = '1';
+        var host = details.querySelector('div');
+        api('/api/admin/llm/clips/' + encodeURIComponent(details.dataset.clipChat) + '/chat', 'GET')
+            .then(function (data) {
+                var msgs = (data && Array.isArray(data.messages)) ? data.messages : [];
+                if (!host) return;
+                if (!msgs.length) { host.textContent = 'no chat captured in the ~10 min before this clip'; return; }
+                host.innerHTML = '';
+                msgs.forEach(function (m) {
+                    var line = document.createElement('div');
+                    line.style.margin = '2px 0';
+                    line.innerHTML = '<strong>' + (m.username || '?') + ':</strong> ' + String(m.message || '').slice(0, 200);
+                    host.appendChild(line);
+                });
+            })
+            .catch(function (err) {
+                if (host) host.textContent = err.message || 'failed to load chat';
+            });
+    });
+    </script>
 
     <%- include('partials/footer') %>
 </body>

@@ -58,8 +58,8 @@ describe('chat-intelligence admin pages', () => {
         // One global analysis-settings card (no per-channel table).
         expect(html).toContain('Analysis settings');
         expect(html).not.toContain('Per-channel analysis config');
-        // Inline last-test column + the persistent health/prompt-test log render without error.
-        expect(html).toContain('Last test');
+        // Inline last-test pill + the persistent health/prompt-test log render.
+        expect(html).toContain('endpoint-row');
         expect(html).toContain('Health &amp; test log');
         expect(html).toContain('ECONNREFUSED');
         // Prompt test capture + model list are inspectable in the log.
@@ -110,14 +110,31 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('Verifier');
     });
 
-    it('renders admin/clips with captions + tags', async () => {
+    it('renders admin/clips with captions + tags + telemetry + chat/buttons', async () => {
         const html = await render('admin/clips.ejs', {
             env: 'development', active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
             clips: [
-                { clip_id: 'c1', channel: 'alice', title: 'Banger', thumbnail: 'https://example.test/t.png', caption: 'hype moment', tags: JSON.stringify(['pog']), views: 120, creator: 'carol', clipped_at: '2026-01-01T00:00:00.000Z', spike_hour: 4 },
+                { clip_id: 'c1', channel: 'alice', title: 'Banger', thumbnail: 'https://example.test/t.png', caption: 'hype moment',
+                  tags: JSON.stringify(['pog']), views: 120, creator: 'carol', clipped_at: '2026-01-01T00:00:00.000Z', spike_hour: 4,
+                  caption_prompt: 'system\nuser', caption_output: '{"caption":"hype moment"}', caption_model: 'qwen4-35b-a3b',
+                  caption_tokens_in: 120, caption_tokens_out: 9, caption_prompt_per_s: 1500, caption_predicted_per_s: 37, caption_ms: 370,
+                  caption_retries: 1 },
             ],
         });
         expect(html).toContain('hype moment');
         expect(html).toContain('spike ~4:00');
+        expect(html).toContain('↻ re-caption #1');
+        expect(html).toContain('Chat around the clip');
+        expect(html).toContain('Inspect prompt &amp; output');
+        expect(html).toContain('Re-caption');
+        expect(html).toContain('Re-caption all missing');
+    });
+
+    it('renders admin/recaps with its re-run button', async () => {
+        const html = await render('admin/recaps.ejs', {
+            env: 'development', active: 'recaps', pageTitle: 'Chat Recaps | Washodo Ward',
+            recaps: [{ channel: 'alice', summary: 'chat talked about RPGs', highlights: JSON.stringify(['big moment']), created_at: '2026-01-01T00:00:00.000Z', model: 'qwen' }],
+        });
+        expect(html).toContain('Re-run recap + rescan');
     });
 });
