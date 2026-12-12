@@ -286,18 +286,25 @@ export class LlmClient {
             (stream as any).on('error', (err: any) => { if (!settled) { settled = true; reject(err); } });
         });
 
-        // Usage usually arrives in the final chunk; fall back to a length
-        // estimate so the progress/counter UI has something sane.
-        const completion = Number(usage?.completion_tokens) || 0;
-        Logger.debug('LlmClient', `streamed ${row.name} | Context: { chars: ${cumulativeChars}, finish: ${finishReason || '?'}, ms: ${Date.now() - started} }`);
+        // Usage usually arrives in the final chunk; many streamed responses omit
+        // it — then estimate BOTH token counts from character lengths so the
+        // telemetry always has prompt/gen numbers (marked estimated in the UI).
+        const promptChars = String(opts.systemPrompt || '').length + String(opts.userContent || '').length;
+        const promptTokens = Number(usage?.prompt_tokens) || Math.max(1, Math.round(promptChars / 3.5));
+        const completionTokens = Number(usage?.completion_tokens) || Math.max(1, Math.round(cumulativeChars / 3.5));
+        const durationMs = Date.now() - started;
+        const genPerSecond = durationMs > 0 ? (completionTokens / (durationMs / 1000)) : null;
+        Logger.debug('LlmClient', `streamed ${row.name} | Context: { prompt: ${promptTokens}, gen: ${completionTokens}, chars: ${cumulativeChars}, finish: ${finishReason || '?'}, ms: ${durationMs} }`);
         return {
             content,
             data: parseMaybeJson(content),
-            promptTokens: Number(usage?.prompt_tokens) || 0,
-            completionTokens: completion || Math.round(cumulativeChars / 3.5),
+            promptTokens,
+            completionTokens,
+            // Prompt tok/s is not measurable on a stream (no prompt timings);
+            // generation rate is derived from the measured duration.
             promptPerSecond: null,
-            predictedPerSecond: null,
-            durationMs: Date.now() - started,
+            predictedPerSecond: Number.isFinite(genPerSecond) ? genPerSecond : null,
+            durationMs,
             status: 200,
             reasoning: null,
             finishReason,

@@ -125,6 +125,21 @@ export class ChatIntelligenceService {
         return { windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson };
     }
 
+    private ffmpegCache: { at: number, ok: boolean } | null = null;
+
+    /** Runtime probe (cached 5 min): is ffmpeg available for frame sampling? */
+    async ffmpegStatus(): Promise<{ ok: boolean, checked: boolean }> {
+        const now = Date.now();
+        if (this.ffmpegCache && now - this.ffmpegCache.at < 5 * 60 * 1000) {
+            return { ok: this.ffmpegCache.ok, checked: true };
+        }
+        const exec = promisify(execFile);
+        let ok: boolean;
+        try { await exec('ffmpeg', ['-version'], { timeout: 8000 }); ok = true; } catch { ok = false; }
+        this.ffmpegCache = { at: now, ok };
+        return { ok, checked: false };
+    }
+
     /** The full analysis pass: windows → primary LLM → validated recaps + flags + alert. */
     async runAnalysis(): Promise<AnalysisRunSummary> {
         if (!this.llm.isConfigured()) {
@@ -789,7 +804,6 @@ export class ChatIntelligenceService {
         const inp = num(freshRow?.caption_tokens_in);
         const outp = num(freshRow?.caption_tokens_out);
         const ms = num(freshRow?.caption_ms);
-        const ps = num(freshRow?.caption_prompt_per_s);
         const os = num(freshRow?.caption_predicted_per_s);
         const model = String(freshRow?.caption_model || '');
         const description = String(freshRow?.description || '').trim();
@@ -827,7 +841,7 @@ export class ChatIntelligenceService {
             {
                 color: mmColor('purple'),
                 title: 'LLM details',
-                text: `${model || '?'} · ${fmt(inp)} in / ${fmt(outp)} out · ${fmt(ms)}ms · ${fmt(ps)}/${fmt(os)} tok/s · ${retries > 0 ? `re-caption #${retries}` : 'fresh'}\n\n**Screen grabs sent to the model:** ${imagesSummary}`,
+                text: `${model || '?'} · ${fmt(inp)} prompt / ${fmt(outp)} gen · ${fmt(ms)}ms${os != null ? ` · ${fmt(os)} gen tok/s` : ''} · ${retries > 0 ? `re-caption #${retries}` : 'fresh'}\n\n**Screen grabs sent to the model:** ${imagesSummary}`,
             },
             { color: mmColor('teal'), title: 'Generated caption prompt', text: String(freshRow?.caption_prompt || '(prompt not recorded)').slice(0, 1500) },
             ...(freshRow?.caption_output ? mmAttachments({ title: 'Output', text: String(freshRow.caption_output).slice(0, 800) }) : []),
@@ -868,21 +882,26 @@ export class ChatIntelligenceService {
             }
         }
         if (spiked) {
-            try {
-                const framesOn = String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1';
-                if (framesOn) {
+            if (String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1') {
+                try {
                     const frames = await this.sampleClipFrames(row);
                     images.push(...frames);
-                    parts.push(frames.length ? `${frames.length} sampled frame(s) (35%, 70%)` : 'frame sampling attempted (no frames)');
+                    parts.push(frames.length ? `${frames.length} sampled frame(s) (35%, 70%)` : 'frame sampling attempted (no frames extracted)');
+                } catch (err: any) {
+                    const why = String(err?.message || err).slice(0, 90);
+                    parts.push(`frame sampling failed: ${why}${/(ENOENT|ffmpeg)/i.test(why) ? ' — is ffmpeg installed?' : ''}`);
                 }
-            } catch { /* frame sampling optional */ }
+            }
         }
         return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 3) };
     }
 
     private async fetchImage(url: string): Promise<Buffer | null> {
         try {
-            const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 12000, maxContentLength: 12 * 1024 * 1024 });
+            const res = await axios.get(url, {
+                responseType: 'arraybuffer', timeout: 12000, maxContentLength: 12 * 1024 * 1024,
+                headers: { 'User-Agent': 'WashodoWard-Bot/1.0 (https://friends.washodo.tv)' },
+            });
             const b = Buffer.from(res.data);
             return b.length ? b : null;
         } catch {
@@ -890,23 +909,31 @@ export class ChatIntelligenceService {
         }
     }
 
-    /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately). */
+    /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately).
+     *  Hard failures (download denied by the CDN, ffmpeg missing) THROW so the
+     *  caption_images summary can say exactly why; returning [] means the video
+     *  downloaded but no frame could be extracted. */
     private async sampleClipFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
         const url = String(row.url || '').trim();
-        if (!url) return [];
+        if (!url) throw new Error('clip has no URL');
         const exec = promisify(execFile);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'washodo-clip-'));
         try {
             const video = await axios.get(url.includes('?') ? `${url}&source=1` : `${url}?source=1`, {
                 responseType: 'arraybuffer', timeout: 30000, maxContentLength: 80 * 1024 * 1024,
+                headers: { 'User-Agent': 'WashodoWard-Bot/1.0 (https://friends.washodo.tv)' },
             });
+            const buf = Buffer.from(video.data);
+            if (!buf.length) throw new Error('clip download returned an empty body');
             const mp4 = path.join(dir, 'clip.mp4');
-            fs.writeFileSync(mp4, Buffer.from(video.data));
+            fs.writeFileSync(mp4, buf);
             let duration = 0;
             try {
                 const { stdout } = await exec('ffprobe', ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp4], { timeout: 10000 });
                 duration = Number(String(stdout || '').trim());
-            } catch { /* duration probe optional */ }
+            } catch (err: any) {
+                Logger.debug('ChatIntelligence', `ffprobe failed (${row.clip_id}) | Context: ${err?.message || err}`);
+            }
             const out: Array<{ mime: string, base64: string }> = [];
             for (const frac of [0.35, 0.7]) {
                 if (out.length >= 2) break;
@@ -918,12 +945,15 @@ export class ChatIntelligenceService {
                     ], { timeout: 25000, encoding: 'buffer' });
                     const b = Buffer.from(png as any);
                     if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
-                } catch { /* skip that frame */ }
+                } catch (err: any) {
+                    throw new Error(`ffmpeg frame extraction failed: ${String(err?.message || err).slice(0, 120)}`);
+                }
             }
             return out;
         } catch (err: any) {
-            Logger.debug('ChatIntelligence', `Frame sampling skipped (${row.clip_id}) | Context: ${err?.message || err}`);
-            return [];
+            // Re-throw AXios network / CDN / extraction errors with context; a
+            // missing binary spikes as ENOENT from execFile.
+            throw new Error(String(err?.response?.status ? `clip download HTTP ${err.response.status}` : (err?.message || err)).slice(0, 200));
         } finally {
             try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
         }

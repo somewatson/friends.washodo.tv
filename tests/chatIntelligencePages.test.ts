@@ -122,12 +122,14 @@ describe('chat-intelligence admin pages', () => {
                   caption_retries: 1 },
             ],
             clipsCount: 1,
+            ffmpegOk: true,
         });
         expect(html).toContain('hype moment');
         expect(html).toContain('the chat exploded when things went wild in game');
         expect(html).toContain('spike ~4:00');
         expect(html).toContain('poster frame + 2 sampled frames (35%, 70%)');
         expect(html).toContain('clips channel: 1 assigned');
+        expect(html).toContain('ffmpeg ✔');
         expect(html).toContain('Send test post');
         expect(html).toContain('↻ re-caption #1');
         expect(html).toContain('Chat around the clip');

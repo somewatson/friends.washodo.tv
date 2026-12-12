@@ -647,7 +647,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const llmRepo = (mainApp as any)?.llmRepo;
         const clips = llmRepo?.listClips?.({ limit: 200 }) || [];
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
-        res.render('admin/clips', { env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward', clips, clipsCount });
+        const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
+        res.render('admin/clips', { env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward', clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok) });
     }));
 
     // Push a sample caption through the exact 'clips' channel path (diagnostics).
