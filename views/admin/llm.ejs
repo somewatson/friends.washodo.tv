@@ -96,6 +96,7 @@
                         <select id="llm-endpoint-model" name="model">
                             <option value="">— load models below —</option>
                         </select>
+                        <button type="button" class="btn-primary" id="llm-load-models" style="margin-top:6px; width:100%;">Load models</button>
                         <span style="font-size:0.78em; color:#6b7280;">Optional: hit <strong>Load models</strong> to fetch what this base URL serves, then pick. Leaving it unselected uses the first model found at save time.</span>
                     </div>
                     <div class="input-wrapper">
@@ -110,7 +111,6 @@
                     <div class="input-wrapper">
                         <label for="llm-endpoint-keyenv" style="font-weight:600;">API key env var</label>
                         <input id="llm-endpoint-keyenv" name="api_key_env" placeholder="LLM_API_KEY (blank = accepts any key)">
-                        <button type="button" class="btn-primary" id="llm-load-models" style="margin-top:6px; width:100%;">Load models</button>
                     </div>
                     <div class="input-wrapper">
                         <label style="font-weight:600;">Max output tokens</label>
