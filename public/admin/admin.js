@@ -3,6 +3,72 @@
 // submits actions (toggles, saves, deletes) and reloads.
 const BASE_URL = window.location.origin;
 
+// --- Sidebar nav: retain scroll position across page loads ------------------
+// The warden sidebar (div.nav-menu) scrolls inside a fixed-height sidebar; on
+// every page load it starts at the top. Remember where the operator was and
+// put it back, so clicking a nav link deep in the list doesn't lose their spot.
+(function () {
+    var KEY = 'wardo_warden_nav_scroll';
+    var nav = document.querySelector('.nav-menu');
+    if (!nav) return;
+    var saved = null;
+    try { saved = parseInt(sessionStorage.getItem(KEY), 10); } catch (e) { /* blocked storage */ }
+    var save = function () {
+        try { sessionStorage.setItem(KEY, String(nav.scrollTop || 0)); } catch (e) { /* blocked storage */ }
+    };
+    var restore = function () {
+        if (saved && saved > 0 && nav.scrollHeight > saved) {
+            nav.scrollTop = saved;
+            return;
+        }
+        // First visit (or a fresh tab): instead of a remembered offset, keep the
+        // current page's nav item in view.
+        var active = nav.querySelector('.nav-item.active');
+        if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+    };
+    if (document.readyState !== 'loading') restore();
+    else document.addEventListener('DOMContentLoaded', restore);
+    window.addEventListener('load', function () { setTimeout(restore, 0); }); // late layout shifts
+    var t = null;
+    nav.addEventListener('scroll', function () {
+        clearTimeout(t);
+        t = setTimeout(save, 120);
+    }, { passive: true });
+    window.addEventListener('pagehide', save); // link-click leaves the page
+    // Click a nav link while scrolled somewhere — persist before navigating.
+    nav.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('a')) save();
+    });
+})();
+
+// --- Localize [data-utc] timestamps (recap rows, clip cards, etc.) ----------
+// Render the visitor's local time in their browser zone, keeping the UTC
+// anchor visible alongside and in the hover title — dual context.
+(function () {
+    function pad(n) { return String(n).padStart(2, '0'); }
+    function localize(el) {
+        if (el.dataset && el.dataset.localized) return;
+        el.dataset.localized = '1';
+        var iso = el.getAttribute('data-utc');
+        if (!iso) return;
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return;
+        var utc = d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' +
+            pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
+        var local = d.toLocaleString();
+        var sep = document.createElement('span');
+        sep.textContent = ' · ' + utc;
+        sep.style.opacity = '0.6';
+        sep.style.fontSize = '0.92em';
+        el.textContent = local + ' ';
+        el.appendChild(sep);
+        el.title = 'Local: ' + local + ' — ' + utc;
+    }
+    document.querySelectorAll('[data-utc]').forEach(localize);
+    // Images/tables can inject later nodes — one pass on load catches stragglers.
+    window.addEventListener('load', function () { document.querySelectorAll('[data-utc]').forEach(localize); });
+})();
+
 function notify(message, type = 'success') {
     if (type === 'error') console.error('[admin]', message);
     let text = typeof message === 'string' ? message

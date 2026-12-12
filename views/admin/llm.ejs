@@ -272,7 +272,12 @@
                     <div class="input-wrapper">
                         <label style="font-weight:600;">Categories (comma-separated)</label>
                         <input name="categories" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (function () { try { var a = JSON.parse(analysisSettings.categories || '[]'); return Array.isArray(a) ? a.join(', ') : ''; } catch (_e) { return analysisSettings.categories || ''; } })() : 'on_topic, question_to_streamer, off_topic, self_promotion, spam_or_scam, harassment' %>">
-                        <span style="font-size:0.82em; color:#6b7280;">The category set the model may flag into.</span>
+                        <span style="font-size:0.82em; color:#6b7280;">The category set the model may classify into.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Never flag these categories (comma-separated)</label>
+                        <input name="non_flag_categories" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings && analysisSettings.nonFlagCategories) ? analysisSettings.nonFlagCategories.join(', ') : 'question_to_streamer' %>">
+                        <span style="font-size:0.82em; color:#6b7280;">Classified for recaps but never flagged. Questions (<code>question_to_streamer</code>) are welcome chat — not moderation fodder.</span>
                     </div>
                     <div class="input-wrapper" style="grid-column:1/-1;">
                         <label style="font-weight:600;">Emote glossary (JSON, optional)</label>

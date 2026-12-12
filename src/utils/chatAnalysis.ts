@@ -112,7 +112,8 @@ export function buildSystemPrompt(channel: string, cfg: {
         `You analyze Twitch chat in the channel #${channel} for a community that runs 24/7 VOD streams.`,
         'The chat window is provided as numbered lines: [id] username: text.',
         `Classify notable messages into EXACTLY one of these categories: ${categories.join(', ')}.`,
-        'Flag ONLY messages worth a human seeing (self-promotion, spam/scam, harassment, question_to_streamer, or clearly notable on_topic/off_topic moments). Do NOT flag mundane small talk.',
+        'Flag ONLY messages worth a human seeing (self-promotion, spam/scam, harassment — plus only clearly notable on_topic/off_topic moments). Do NOT flag mundane small talk.',
+        'NEVER flag question_to_streamer — questions between a viewer and the streamer are welcome chat and are never a moderation flag.',
         'For every flagged message return: id (must match the window), category, rule_violation (false for question_to_streamer / on_topic / off_topic), reason, evidence (an EXACT verbatim quote from that message), and confidence (0..1).',
         'Use ONLY the text you are given. Quote evidence exactly — if you cannot quote it verbatim, lower your confidence and do not guess.',
         'Also return: a 2-3 sentence summary of what chat talked about in this window, and up to 3 short highlights (running jokes, topics, big moments).',
@@ -123,6 +124,17 @@ export function buildSystemPrompt(channel: string, cfg: {
     if (glossLines) parts.push(`Emote glossary:\n${glossLines}`);
     parts.push('Never invent messages, usernames, or quotes.');
     return parts.join('\n');
+}
+
+/** Determine if a category is (never) flag-worthy — the deterministic guard so
+ *  "never flag" categories (e.g. question_to_streamer) can't reappear as cards
+ *  even when the model or a custom category list emits them. */
+export function isFlagWorthy(category: string, nonFlag: string[] = []): boolean {
+    const c = String(category || '').trim().toLowerCase();
+    if (!c) return false;
+    return !(nonFlag || [])
+        .map((x) => String(x).trim().toLowerCase())
+        .includes(c);
 }
 
 /** Build the numbered window: lines + an id→message map for code-side validation. */

@@ -441,12 +441,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         await (mainApp as any)?.chatIntelligence?.ensureDefaultRules?.().catch(() => null);
         const g = async (key: string): Promise<string> =>
             String((await stateRepo.getBotSetting(key).catch(() => null))?.value || '');
+        let nonFlagCategories: string[] = ['question_to_streamer'];
+        try {
+            const nfRaw = (await g('non_flag_categories')).trim();
+            const nfParsed = nfRaw ? JSON.parse(nfRaw) : [];
+            if (Array.isArray(nfParsed) && nfParsed.length) nonFlagCategories = nfParsed.map(String);
+        } catch { /* keep default */ }
         const analysisSettings = {
             windowMinutes: Number(await g('llm_window_minutes')) || 60,
             maxMessages: Number(await g('llm_max_messages')) || 150,
             categories: (await g('channel_categories')).trim() || JSON.stringify(['on_topic', 'question_to_streamer', 'off_topic', 'self_promotion', 'spam_or_scam', 'harassment']),
             emoteGlossary: (await g('channel_emote_glossary')).trim(),
             rulesText: (await g('channel_rules_default')).trim(),
+            nonFlagCategories,
         };
         // Chatbot + runner status so the page can say what runs and what can't.
         const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
@@ -532,6 +539,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 ? b.categories.map((c: any) => String(c)).filter(Boolean)
                 : String(b.categories || '').split(',').map((c: any) => String(c).trim()).filter(Boolean);
             await stateRepo.setBotSetting('channel_categories', categories.length ? JSON.stringify(categories) : JSON.stringify(['on_topic', 'question_to_streamer', 'off_topic', 'self_promotion', 'spam_or_scam', 'harassment']));
+            // Categories the analysis classifies but never flags (questions).
+            const nonFlag = Array.isArray(b.non_flag_categories)
+                ? b.non_flag_categories.map((c: any) => String(c)).filter(Boolean)
+                : String(b.non_flag_categories || '').split(',').map((c: any) => String(c).trim()).filter(Boolean);
+            await stateRepo.setBotSetting('non_flag_categories', JSON.stringify(nonFlag.length ? nonFlag : ['question_to_streamer']));
             const glossary = String(b.emote_glossary || '').trim();
             if (glossary && glossary !== '{}') {
                 try { JSON.parse(glossary); } catch { return res.status(400).json({ error: 'Emote glossary must be valid JSON, e.g. {"Pog": "hype moment"}' }); }

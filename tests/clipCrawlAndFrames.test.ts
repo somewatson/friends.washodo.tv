@@ -1,5 +1,5 @@
 import { ChatIntelligenceService } from '../src/services/chat.intelligence';
-import { buildSystemPrompt } from '../src/utils/chatAnalysis';
+import { buildSystemPrompt, isFlagWorthy } from '../src/utils/chatAnalysis';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -196,5 +196,21 @@ describe('clip crawl + frame-grab jobs', () => {
         expect(p).toContain('Never comment on viewer count');
         expect(p).toContain('talking WITH the streamer');
         expect(p).toContain('Never describe anyone as chatting alone');
+    });
+
+    it('recap prompt bans flagging questions, and isFlagWorthy enforces it', () => {
+        const p = buildSystemPrompt('alice', {
+            rules_text: 'rules',
+            categories: JSON.stringify(['on_topic', 'question_to_streamer']),
+            emote_glossary: null,
+        });
+        expect(p).toContain('NEVER flag question_to_streamer');
+
+        // Questions dropped by default; other categories stay flag-worthy.
+        expect(isFlagWorthy('question_to_streamer', ['question_to_streamer'])).toBe(false);
+        expect(isFlagWorthy('harassment', ['question_to_streamer'])).toBe(true);
+        expect(isFlagWorthy('self_promotion')).toBe(true); // default no non-flag list
+        // An empty/custom override can re-enable questions later if a crew wants them.
+        expect(isFlagWorthy('question_to_streamer', [])).toBe(true);
     });
 });

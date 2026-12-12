@@ -18,6 +18,7 @@ import {
     validateAnalysisResponse,
     countWindowStats,
     dayKey,
+    isFlagWorthy,
 } from '../utils/chatAnalysis';
 
 /**
@@ -181,7 +182,7 @@ export class ChatIntelligenceService {
     }
 
     /** One shared analysis config (bot_settings) — no per-channel tuning. */
-    private async analysisSettings(): Promise<{ windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null }> {
+    private async analysisSettings(): Promise<{ windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[] }> {
         const g = async (key: string): Promise<string> =>
             String((await this.stateRepo?.getBotSetting?.(key).catch(() => null))?.value || '');
         const windowMinutes = Math.min(1440, Math.max(5, Number(await g('llm_window_minutes')) || 60));
@@ -189,7 +190,17 @@ export class ChatIntelligenceService {
         const rulesText = await this.ensureDefaultRules();
         const categoriesJson = (await g('channel_categories')).trim() || JSON.stringify(DEFAULT_CATEGORIES);
         const glossaryJson = (await g('channel_emote_glossary')).trim() || null;
-        return { windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson };
+        // Categories the analysis may classify (recap context) but NEVER flags —
+        // questions are welcome chat, not moderation fodder.
+        const nonFlagRaw = (await g('non_flag_categories')).trim();
+        let nonFlagCategories: string[] = [];
+        try {
+            const parsed = JSON.parse(nonFlagRaw);
+            nonFlagCategories = Array.isArray(parsed) ? parsed.map((x: any) => String(x)).filter(Boolean) : [];
+        } catch { /* older comma-list form */ }
+        if (!nonFlagCategories.length && nonFlagRaw) nonFlagCategories = nonFlagRaw.split(',').map((s) => s.trim()).filter(Boolean);
+        if (!nonFlagCategories.length) nonFlagCategories = ['question_to_streamer'];
+        return { windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson, nonFlagCategories };
     }
 
     private ffmpegCache: { at: number, ok: boolean } | null = null;
@@ -344,7 +355,7 @@ export class ChatIntelligenceService {
      */
     private async analyzeChannel(
         channel: string,
-        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null },
+        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[] },
         primary: any,
         perChannelFlags: Map<string, number>,
     ): Promise<{ recapsAdded: number, flagsAdded: number, droppedFlags: number }> {
@@ -412,6 +423,13 @@ export class ChatIntelligenceService {
             if (rc) await this.postRecapCard(rc).catch(() => null);
         }
         for (const f of flags) {
+            // The "never flag" allow-list: questions (and anything else the crew
+            // adds) stay chat context, never moderation cards — enforced in code
+            // so a model slip can't re-flag them.
+            if (!isFlagWorthy(f.category, settings.nonFlagCategories)) {
+                dropped.push(`never-flag category ${String(f.category || '?')}`);
+                continue;
+            }
             const msg = byId.get(f.id);
             const msgId = msg?.msg_id || null;
             // Idempotency: a pending flag for the same message+category exists
@@ -455,8 +473,8 @@ export class ChatIntelligenceService {
 
     /** Command footer appended to every flag/recap/clip MM post, so the reader
      *  knows they can reply in the thread to act. */
-    private static readonly MGMT_FOOTER_FLAG = 'Act in this thread with the bot mentioned: `@wardbot !safe [reason]` mark OK · `@wardbot !dismiss [reason]` false positive · `@wardbot !review [reason]` needs a look · `@wardbot !rescan` re-analyze the channel.';
-    private static readonly MGMT_FOOTER_RECAP = 'Re-run the channel by replying `@wardbot !rescan`.';
+    private static readonly MGMT_FOOTER_FLAG = 'Mention the bot and follow with the command: `@wardbot !safe [reason]` · `@wardbot !dismiss [reason]` · `@wardbot !review [reason]` · `@wardbot !rescan`';
+    private static readonly MGMT_FOOTER_RECAP = 'Re-run the channel: `@wardbot !rescan`';
 
     /** Post one moderation-flag card (= the moderation log card) to the shared
      *  'moderation' channel, threaded, with the commands footer + mgmt props. */
@@ -486,7 +504,7 @@ export class ChatIntelligenceService {
             'moderation',
             base,
             att,
-            `${getEnvPrefix()}Flag internals — #${flag.id}\n_(reply in this thread with_ \`!safe\` _/_ \`!dismiss\` _/_ \`!review\` _/_ \`!rescan\`)_`,
+            `${getEnvPrefix()}Flag internals — #${flag.id}\n_Mention the bot and reply with a command: \`@wardbot !safe\` / \`@wardbot !dismiss\` / \`@wardbot !review\` / \`@wardbot !rescan\`_`,
             [],
             { kind: 'flag', id: Number(flag.id), channel: String(flag.channel || '') },
         );

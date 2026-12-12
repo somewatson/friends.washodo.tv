@@ -220,12 +220,19 @@ export class InteractiveReceiver {
     const command = `!${matchedKeyword}`;
     const args = parts.slice(commandIndex + 1);
 
-    // Human-review thread commands: only valid as replies inside one of OUR
-    // cards' threads (flags / recaps / clips). We read the thread's root post
-    // metadata to know which record it is, act, and reply right here.
+    // Human-review thread commands (safe/dismiss/review/rescan/retry): they
+    // need a flag/recap/clip card's thread to act on. ALWAYS answer — act in
+    // the thread, or tell the user where commands work — never silently no-op.
     const MGMT_CMDS = ['safe', 'dismiss', 'review', 'rescan', 'retry'];
-    if (rootId && MGMT_CMDS.indexOf(matchedKeyword) !== -1 && this.chatIntelligence) {
-      const reply = await this.handleMgmtCommand(matchedKeyword, args, rootId, serverConfig, String(userName || ''));
+    if (MGMT_CMDS.indexOf(matchedKeyword) !== -1) {
+      let reply: string | null;
+      if (rootId && this.chatIntelligence) {
+        reply = await this.handleMgmtCommand(matchedKeyword, args, rootId, serverConfig, String(userName || ''));
+      } else if (!rootId) {
+        reply = 'These commands only work as a reply to a flag / recap / clip card\'s thread — mention me there, e.g. `@wardbot !safe [reason]`.';
+      } else {
+        reply = 'That command isn\'t wired up in this instance yet, sorry.';
+      }
       if (reply) await this.sendResponse(channelId, reply, serverConfig, rootId, false);
       return matchedKeyword;
     }
