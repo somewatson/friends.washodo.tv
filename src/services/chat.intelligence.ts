@@ -183,10 +183,17 @@ export class ChatIntelligenceService {
 
     private ffmpegCache: { at: number, ok: boolean } | null = null;
     private channelIdCache = new Map<string, string>();
-    /** null = unknown yet, true = launch params accepted, false = must retry plain. */
-    private blLaunchParamsOk: boolean | null = null;
     /** Cached editor-probe results (official download access per channel). */
     private editorCache: { at: number, data: EditorStatus } | null = null;
+
+    /** Browserless CDP websocket URL (the visual-loop scheme: http→ws + token). */
+    private browserlessWs(): string {
+        const base = String(process.env.BROWSERLESS_URL || '').trim();
+        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
+        if (!base) return '';
+        const ws = base.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+        return `${ws}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    }
 
     /** Environment config of the Browserless fallback (for the clips page). */
     async browserlessStatus(): Promise<{ urlSet: boolean, tokenSet: boolean }> {
@@ -196,63 +203,36 @@ export class ChatIntelligenceService {
         };
     }
 
-    /** Run a /function request with the v2 launch params (stealth/headless/args),
-     *  falling back to a plain session when the instance rejects them with a
-     *  4xx that isn't auth (some self-hosted builds 400 unknown query params).
-     *  Remembers the outcome so we don't pay a failed attempt per clip. */
-    private async blLaunchAttempt(opts: { method: 'get' | 'post', base: string, path: string, body?: Record<string, any>, timeoutMs: number }): Promise<{ res: { status: number, data: any }, usedLaunch: boolean }> {
-        if (this.blLaunchParamsOk !== false) {
-            try {
-                const withLaunch = await this.blRequest({ ...opts, query: this.blLaunchQuery() });
-                if (withLaunch.status < 400 || withLaunch.status === 401 || withLaunch.status === 403) {
-                    if (withLaunch.status < 400) this.blLaunchParamsOk = true;
-                    return { res: withLaunch, usedLaunch: true };
-                }
-            } catch { /* network hiccup — fall through to a plain attempt */ }
-        }
-        const res = await this.blRequest(opts);
-        this.blLaunchParamsOk = false;
-        return { res, usedLaunch: false };
-    }
-
     /** Connection probe against Browserless. The test is REAL, not a ping:
-     *  via the authenticated /function endpoint it must launch a browser,
-     *  navigate, run JS and return data derived from the page — the exact
-     *  chain the frame-grab uses (a plain /json/version 200 proves nothing). */
+     *  an authenticated Playwright CDP session must connect, render a page,
+     *  run JS and return page-derived data — the exact mechanism the frame
+     *  grab uses (a plain /json/version 200 proves nothing). */
     async testBrowserless(): Promise<{ ok: boolean, detail: string, ms: number }> {
-        const base = String(process.env.BROWSERLESS_URL || '').trim();
-        if (!base) return { ok: false, detail: 'BROWSERLESS_URL is not set', ms: 0 };
         const started = Date.now();
-        const code = ChatIntelligenceService.blFunction([
-            '  var out = { ok: false, pong: null };',
-            '  try {',
-            "    await page.setViewport({ width: 1280, height: 720 });",
-            "    await page.goto('data:text/html,<html><body>pong</body></html>', { waitUntil: 'domcontentloaded', timeout: 20000 });",
-            "    out.pong = await page.evaluate(function () { return document.body.textContent.trim(); });",
-            '    out.webdriver = await page.evaluate(function () { return !!navigator.webdriver; });',
-            '    out.ok = true;',
-            '  } catch (e) { out.error = String(e && e.message ? e.message : e); }',
-            '  return out;',
-        ].join('\n'));
-        let res: { status: number, data: any };
-        let usedLaunch: boolean;
+        const ws = this.browserlessWs();
+        if (!ws) return { ok: false, detail: 'BROWSERLESS_URL is not set', ms: 0 };
+        let browser: any = null;
         try {
-            const attempt = await this.blLaunchAttempt({ method: 'post', base, path: 'function', body: { code }, timeoutMs: 30000 });
-            res = attempt.res;
-            usedLaunch = attempt.usedLaunch;
+            const { chromium } = await import('playwright');
+            const ms = Date.now() - started;
+            browser = await chromium.connectOverCDP(ws);
+            const context = await browser.newContext({
+                userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                viewport: { width: 1280, height: 720 },
+            });
+            const page = await context.newPage();
+            await page.goto('data:text/html,<html><body>pong</body></html>', { waitUntil: 'domcontentloaded', timeout: 20000 });
+            const pong = await page.evaluate(() => document.body.textContent.trim());
+            const webdriver = await page.evaluate(() => !!navigator.webdriver);
+            if (String(pong).trim() === 'pong') {
+                return { ok: true, detail: `real session OK — browserless Playwright (CDP) rendered 'pong' · ${ms}ms${webdriver ? ' · webdriver=true' : ''}`, ms };
+            }
+            return { ok: false, detail: `session ran but did not render 'pong' (got ${String(pong).slice(0, 20)}) · ${ms}ms`, ms };
         } catch (err: any) {
             return { ok: false, detail: String(err?.code || err?.message || err).slice(0, 140), ms: Date.now() - started };
+        } finally {
+            if (browser) browser.close().catch(() => { /* best-effort */ });
         }
-        const ms = Date.now() - started;
-        const config = usedLaunch ? 'export default ESM + launch params' : 'export default ESM (launch params rejected → plain)';
-        if (res.status >= 200 && res.status < 300 && res.data && res.data.ok === true && String(res.data.pong).trim() === 'pong') {
-            const detect = res.data.webdriver ? ' · navigator.webdriver=true (headless-detection risk for Twitch)' : '';
-            return { ok: true, detail: `real session OK — authenticated browser rendered 'pong' (${config})${detect} · ${ms}ms`, ms };
-        }
-        if (res.status === 401 || res.status === 403) {
-            return { ok: false, detail: `auth rejected (HTTP ${res.status}): check BROWSERLESS_TOKEN (Bearer header / ?token=)`, ms };
-        }
-        return { ok: false, detail: `function did not return 'pong': HTTP ${res.status} · ${JSON.stringify(res.data || {}).slice(0, 140)}`, ms };
     }
 
     /** Runtime probe (cached 5 min): is ffmpeg available for frame sampling? */
@@ -1293,145 +1273,114 @@ export class ChatIntelligenceService {
         return true;
     }
 
-    /** Browserless v2 is ESM: /function code must `export default` the handler.
-     *  (v1's `module.exports` form is gone.) The handler receives { page, context }
-     *  and whatever it returns becomes the HTTP response. */
-    private static blFunction(body: string): string {
-        return `export default async ({ page, context }) => {\n${body}\n};\n`;
-    }
-
-    /** v2 launch parameters — the documented query-string mechanism (/function's
-     *  JSON body only takes code + context). Passed URL-encoded; individual
-     *  params merge with the `launch` JSON (individual params win). */
-    private blLaunchQuery(): Record<string, string> {
-        return {
-            stealth: 'true',
-            headless: 'new',
-            launch: JSON.stringify({
-                args: [
-                    '--window-size=1920,1080',
-                    '--mute-audio',
-                    '--autoplay-policy=no-user-gesture-required',
-                    '--disable-blink-features=AutomationControlled',
-                ],
-            }),
-        };
-    }
-
-    /** Browserless auth: try the schemes the instances accept — the
-     *  x-browserless-token header, then ?token=, then Basic browserless:<token>,
-     *  and finally unauthenticated. Returns the first non-auth-rejected
-     *  response, or the last auth error when all reject. */
-    private async blRequest(opts: { method: 'get' | 'post', base: string, path: string, body?: Record<string, any>, timeoutMs: number, responseType?: 'json' | 'arraybuffer', query?: Record<string, string> }): Promise<{ status: number, data: any }> {
-        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
-        const qs = opts.query ? `?${new URLSearchParams(opts.query).toString()}` : '';
-        const url0 = `${opts.base.replace(/\/+$/, '')}/${opts.path}${qs}`;
-        const common = { 'Content-Type': 'application/json' } as Record<string, string>;
-        const respType = (opts.responseType === 'arraybuffer' ? 'arraybuffer' : 'json') as any;
-        const attempts: Array<{ url: string, headers: Record<string, string> }> = [];
-        if (token) {
-            // This instance's proven scheme (visual-loop verify-connection):
-            // Authorization: Bearer <token> on the HTTP API, ?token= on WS/CDP.
-            attempts.push({ url: url0, headers: { ...common, Authorization: `Bearer ${token}` } });
-            attempts.push({ url: url0, headers: { ...common, 'x-browserless-token': token } });
-            attempts.push({ url: `${url0}${qs ? '&' : '?'}token=${encodeURIComponent(token)}`, headers: common });
-            attempts.push({ url: url0, headers: { ...common, Authorization: `Basic ${Buffer.from(`browserless:${token}`).toString('base64')}` } });
-        } else {
-            attempts.push({ url: url0, headers: common });
-        }
-        let last: any = null;
-        for (const a of attempts) {
-            try {
-                const res = opts.method === 'get'
-                    ? await axios.get(a.url, { headers: a.headers, timeout: opts.timeoutMs, responseType: respType as any })
-                    : await axios.post(a.url, opts.body || {}, { headers: a.headers, timeout: opts.timeoutMs, responseType: respType as any });
-                return { status: res.status, data: res.data };
-            } catch (err: any) {
-                last = err;
-                const s = err?.response?.status;
-                if (s && s !== 401 && s !== 403) break; // non-auth errors: stop trying
-            }
-        }
-        const status = last?.response?.status;
-        if (status) return { status, data: last?.response?.data };
-        throw last;
-    }
-
     /**
-     * Browserless fallback: let Twitch's own player (headless Chromium) do the
-     * CDN auth/handshake, seek to 25%/50%/75% of the clip and capture PNG
-     * frames off the <video> element — no video download, no playback token.
-     * v2 semantics: the code is an ESM `export default async ({ page, context })`
-     * handler (launch params via query string; the clip URL via `context`).
-     * Returns [] + a note when Browserless is not configured or the page can't
-     * deliver frames (with diagnostics so the reason is never a guess).
+     * Browserless frame grab via REAL Playwright over CDP (the mechanism the
+     * visual loop + the clip probe proved): connect, open the clip page, click
+     * the player with the mouse, mute+autoplay, let the video decode, then
+     * seek to 25/50/75% and capture PNG frames off the <video> element via
+     * canvas. No /function code-strings, no CDN fighting. Returns [] + a note
+     * (with diagnostics) when the page can't deliver frames.
      */
     private async browserlessFrames(row: Record<string, any>): Promise<{ frames: Array<{ mime: string, base64: string }>, note: string }> {
-        const base = String(process.env.BROWSERLESS_URL || '').trim();
-        if (!base) return { frames: [], note: 'not configured' };
+        const ws = this.browserlessWs();
+        if (!ws) return { frames: [], note: 'not configured (BROWSERLESS_URL/TOKEN)' };
         const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
-        const code = ChatIntelligenceService.blFunction([
-            '  await page.setViewport({ width: 1280, height: 720 });',
-            "  await page.goto(context.url, { waitUntil: 'domcontentloaded', timeout: 45000 });",
-            "  await page.waitForFunction(function () { return !!document.querySelector('video'); }, { timeout: 20000 }).catch(function () {});",
-            "  try { await page.mouse.click(640, 360); } catch (e) {}",
-            "  await page.evaluate(function () { var v = document.querySelector('video'); if (v) { v.muted = true; v.playsInline = true; try { v.play(); } catch (e) {} } });",
-            "  try { await new Promise(function (r) { setTimeout(r, 1500); }); await page.mouse.click(640, 360); } catch (e) {}",
-            "  await page.evaluate(function () { var v = document.querySelector('video'); if (v) { try { v.play(); } catch (e) {} } });",
-            '  var r = await page.evaluate(async function () {',
-            "    var v = document.querySelector('video');",
-            "    if (!v) return { error: 'no video element' };",
-            '    var ready = await new Promise(function (res) {',
-            '      var tries = setInterval(function () { if (v.readyState >= 2 || (v.duration > 0 && !v.paused)) { clearInterval(tries); res(true); } }, 250);',
-            '      setTimeout(function () { clearInterval(tries); res(false); }, 20000);',
-            '    });',
-            "    if (!ready) return { error: 'video never became ready', diag: { url: location.href.slice(0, 120), title: String(document.title).slice(0, 80), webdriver: !!navigator.webdriver, readyState: v.readyState, paused: v.paused, vw: v.videoWidth, vh: v.videoHeight, src: String(v.currentSrc || '').slice(0, 120) } };",
-            '    var dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;',
-            '    var out = [];',
-            '    var fracs = [0.25, 0.5, 0.75];',
-            '    for (var i = 0; i < fracs.length; i++) {',
-            '      var t = Math.max(0, Math.min(dur, dur * fracs[i]));',
-            '      v.currentTime = t;',
-            '      await new Promise(function (res) { var done = function () { res(); }; v.addEventListener("seeked", done, { once: true }); setTimeout(done, 5000); });',
-            '      await new Promise(function (r) { setTimeout(r, 600); });',
-            '      try {',
-            '        var c = document.createElement("canvas");',
-            '        c.width = Math.min(1280, v.videoWidth || 640);',
-            '        c.height = v.videoHeight ? Math.round(c.width * v.videoHeight / (v.videoWidth || 1)) : 360;',
-            '        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);',
-            '        out.push(c.toDataURL("image/png"));',
-            '      } catch (e) { out.push(""); }',
-            '    }',
-            '    return { duration: dur, frames: out.filter(function (x) { return x && x.length; }) };',
-            '  });',
-            '  return r;',
-        ].join('\n'));
+        const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+        let browser: any = null;
         try {
-            const attempt = await this.blLaunchAttempt({ method: 'post', base, path: 'function', body: { code, context: { url: clipUrl } }, timeoutMs: 90000 });
-            const res = attempt.res;
-            const usedLaunch = attempt.usedLaunch;
-            const d = res.data || {};
-            if (d.error) {
-                const diag = d.diag
-                    ? ` | webdriver=${d.diag.webdriver ? 'true (headless detected — Twitch may be refusing playback)' : 'false'} readyState=${d.diag.readyState} paused=${d.diag.paused}${d.diag.vw ? ` video=${d.diag.vw}x${d.diag.vh}` : ''} src=${d.diag.src || 'none'}`
-                    : '';
-                return { frames: [], note: `${String(d.error).slice(0, 60)}${diag}${usedLaunch ? '' : ' (launch params rejected → plain session)'}` };
+            const { chromium } = await import('playwright');
+            browser = await chromium.connectOverCDP(ws);
+            const context = await browser.newContext({ userAgent: UA, viewport: { width: 1280, height: 720 } });
+            const page = await context.newPage();
+            const cdp = await context.newCDPSession(page).catch(() => null);
+            if (cdp) {
+                await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }).catch(() => { /* optional */ });
             }
-            const frames = Array.isArray(d.frames) ? d.frames : [];
+            await page.goto(clipUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await page.waitForSelector('video', { timeout: 20000 }).catch(() => { /* poll below handles it */ });
+
+            // Press play: mute + autoplay, then a real mouse click on the player,
+            // a beat for the player to boot, another click, and one more play().
+            await page.evaluate(() => {
+                const v = document.querySelector('video') as HTMLVideoElement | null;
+                if (v) { v.muted = true; v.playsInline = true; }
+            }).catch(() => { /* best effort */ });
+            await page.mouse.move(640, 360).catch(() => { });
+            await page.mouse.click(640, 360).catch(() => { });
+            await new Promise((r) => setTimeout(r, 1800));
+            await page.mouse.click(640, 360).catch(() => { });
+            await page.evaluate(() => {
+                const v = document.querySelector('video') as HTMLVideoElement | null;
+                if (v) { try { v.play(); } catch { /* best effort */ } }
+            }).catch(() => { /* best effort */ });
+
+            // Readiness: poll from Node until the player is actually decoding
+            // (readyState>=2 OR duration known AND advancing), up to 25s.
+            const ready = await new Promise<boolean>((resolve) => {
+                const started = Date.now();
+                const tick = async () => {
+                    const st = await page.evaluate(() => {
+                        const v = document.querySelector('video') as HTMLVideoElement | null;
+                        return v ? { rs: v.readyState, paused: v.paused, t: v.currentTime, d: v.duration, w: v.videoWidth } : null;
+                    }).catch(() => null);
+                    if (st && (st.rs >= 2 || (st.d && isFinite(st.d) && !st.paused && st.t > 0))) resolve(true);
+                    else if (Date.now() - started > 25000) resolve(false);
+                    else setTimeout(tick, 400);
+                };
+                tick();
+            });
+            if (!ready) {
+                const diag = await page.evaluate(() => {
+                    const v = document.querySelector('video') as HTMLVideoElement | null;
+                    return {
+                        title: String(document.title || '').slice(0, 80),
+                        webdriver: !!navigator.webdriver,
+                        readyState: v ? v.readyState : null,
+                        paused: v ? v.paused : null,
+                        video: v && v.videoWidth ? `${v.videoWidth}x${v.videoHeight}` : '0x0',
+                        src: v ? String(v.currentSrc || '').slice(0, 120) : 'none',
+                    };
+                }).catch(() => ({}));
+                return { frames: [], note: `video never became ready | ${JSON.stringify(diag).slice(0, 220)}` };
+            }
+
+            // Seek 25/50/75% + canvas-draw the decoded frames, inside the page.
+            const frames = await page.evaluate(async () => {
+                const v = document.querySelector('video') as any;
+                if (!v) return { frames: [] };
+                const dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;
+                const out: string[] = [];
+                for (const frac of [0.25, 0.5, 0.75]) {
+                    const t = Math.max(0, Math.min(dur, dur * frac));
+                    v.currentTime = t;
+                    await new Promise<void>((res) => {
+                        const done = () => res();
+                        v.addEventListener('seeked', done, { once: true });
+                        setTimeout(done, 5000);
+                    });
+                    await new Promise((r) => setTimeout(r, 600));
+                    try {
+                        const c = document.createElement('canvas');
+                        c.width = Math.min(1280, v.videoWidth || 640);
+                        c.height = v.videoHeight ? Math.round((c.width * v.videoHeight) / (v.videoWidth || 1)) : 360;
+                        c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height);
+                        out.push(c.toDataURL('image/png'));
+                    } catch { /* blank frame skipped */ }
+                }
+                return { frames: out.filter((x) => x && x.length) };
+            }).catch((err: any) => ({ frames: [], error: String(err?.message || err) }));
+
+            const list: string[] = Array.isArray((frames as any)?.frames) ? (frames as any).frames : [];
             const out: Array<{ mime: string, base64: string }> = [];
-            for (const f of frames.slice(0, 3)) {
+            for (const f of list.slice(0, 3)) {
                 const comma = String(f).indexOf(',');
                 if (comma > 0) out.push({ mime: 'image/png', base64: String(f).slice(comma + 1) });
             }
-            return { frames: out, note: out.length ? '' : `no frames extracted (page loaded, video empty${usedLaunch ? ', launch params' : ''})` };
+            return { frames: out, note: out.length ? '' : `no frames extracted (player played but canvas draw gave nothing${(frames as any)?.error ? ` — ${String((frames as any).error).slice(0, 80)}` : ''})` };
         } catch (err: any) {
-            const isAuth = err?.response?.status === 401;
-            if (isAuth) {
-                Logger.warn('ChatIntelligence', `Browserless auth rejected (401) — check BROWSERLESS_TOKEN (Bearer header / ?token=): ${row.clip_id}`);
-            } else {
-                Logger.debug('ChatIntelligence', `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
-            }
-            return { frames: [], note: isAuth ? 'auth rejected (401)' : `request failed: ${String(err?.message || err).slice(0, 60)}` };
+            return { frames: [], note: `request failed: ${String(err?.message || err).slice(0, 120)}` };
+        } finally {
+            if (browser) browser.close().catch(() => { /* best-effort */ });
         }
     }
 
