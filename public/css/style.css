@@ -334,6 +334,12 @@ img {
     .hero-title {
         font-size: var(--fs-display-lg);
     }
+
+    /* Pricing page: the hero title runs long, so scale it down from the
+       display tier to a compact clamp — still hero-sized, no towering. */
+    body[data-route="pricing"] .hero-title {
+        font-size: clamp(var(--fs-headline-lg), 5vw, 46px);
+    }
 }
 
 .hero-description {
