@@ -14,6 +14,36 @@
                 <p>Recent Twitch clips crawled per channel. Captions summarize the moment from the real chat (plus the poster frame / sampled frames for spike clips); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip. Every caption is posted to the <code>clips</code> Mattermost channel when assigned.</p>
             </div>
 
+            <% if (typeof editors !== 'undefined' && editors) { %>
+                <div class="card" style="margin-bottom:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <div>
+                            <h3 style="margin:0 0 4px;">⬇️ Official clip downloads</h3>
+                            <% if (!editors.connected) { %>
+                                <p style="color:#6b7280; margin:0; font-size:0.9em;">No clip-download account connected. Official download URLs (the reliable no-browser path) need a Twitch user token with <code>clips:edit</code> — <a href="<%= clipsConnectUrl %>">connect one now</a>.</p>
+                                <% if (editors.error) { %><p style="margin:4px 0 0; font-size:0.85em; color:#b45309;"><%= editors.error %></p><% } %>
+                            <% } else if (editors.missingScope) { %>
+                                <p style="margin:0; color:#b45309;">Connected as <strong><%= editors.login %></strong> but the token lacks <code>clips:edit</code> — <a href="<%= clipsConnectUrl %>">re-authorize with that scope</a>.</p>
+                            <% } else { %>
+                                <p style="margin:0; font-size:0.9em; color:#6b7280;">Signed in as <strong><%= editors.login %></strong> · scopes: <code><%= (editors.scopes || []).join(', ') %></code> · checked <%= editors.checkedAt ? new Date(editors.checkedAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '—' %></p>
+                            <% } %>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button class="btn-primary" data-action="post" data-url="/api/admin/llm/clips/editors/refresh" data-flash="Editor status refreshed" data-redirect="">↻ Refresh</button>
+                            <button class="btn-danger" data-action="post" data-url="/api/admin/llm/clips/editors/disconnect" data-confirm="Disconnect the clip-download account? Official download URLs stop working until you re-authorize." data-redirect="/warden/clips">Disconnect</button>
+                        </div>
+                    </div>
+                    <% if (editors.connected && !editors.missingScope) { %>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                            <% [['editor', 'editor — official download ✓', '#16a34a'], ['notEditor', 'not an editor — browserless only', '#6b7280'], ['unchecked', 'unchecked', '#b45309']].forEach(function (k) { (editors[k[0]] || []).forEach(function (ch) { %>
+                                <span class="status-pill" style="--pill-color:<%= k[2] %>;"><%= ch %> · <%= k[1] %></span>
+                            <% }); }); %>
+                            <% if (!editors.editor.length && !editors.notEditor.length && !editors.unchecked.length) { %><span style="color:#6b7280; font-size:0.9em;">no eligible channels to probe yet (run a crawl first to populate clips)</span><% } %>
+                        </div>
+                    <% } %>
+                </div>
+            <% } %>
+
             <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; var brUrl = (typeof browserlessUrlSet !== 'undefined') ? Boolean(browserlessUrlSet) : false; var brTok = (typeof browserlessTokenSet !== 'undefined') ? Boolean(browserlessTokenSet) : false; %>
                 <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
                     <span class="status-pill" style="--pill-color:<%= ffOk ? '#16a34a' : '#b60076' %>;" title="Runtime probe of the app container"><%= ffOk ? 'ffmpeg ✔' : 'ffmpeg ✗' %> <%= ffOk ? '' : '(frame sampling unavailable)' %></span>
@@ -63,7 +93,11 @@
                                     </details>
                                 <% } %>
                                 <div style="display:flex; gap:8px; margin-top:10px; flex-direction:column;">
-                                    <button class="btn-primary btn-recap" style="padding:6px 10px; font-size:0.85rem;" data-recap="<%= c.clip_id %>">Re-caption</button>
+                                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                        <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-frames="<%= c.clip_id %>">🖼 Grab frames</button>
+                                        <button class="btn-primary btn-recap" style="padding:6px 10px; font-size:0.85rem;" data-recap="<%= c.clip_id %>" title="Run the caption job — also grabs frames as part of it">Re-caption</button>
+                                    </div>
+                                    <div class="recap-progress" data-frames-progress="<%= c.clip_id %>" hidden></div>
                                     <div class="recap-progress" data-recap-progress="<%= c.clip_id %>" hidden></div>
                                 </div>
                             </div>
@@ -137,6 +171,89 @@
                 status.textContent = (err && err.message) || 'failed to start';
             });
     });
+
+    // "Grab frames" step: run ONLY the frame pipeline (no LLM call, nothing
+    // persisted) and surface the per-attempt log + the actual grabbed images
+    // right on the card — so frames can be tested before spending a caption.
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('button[data-frames]') : null;
+        if (!btn) return;
+        var clipId = btn.getAttribute('data-frames');
+        var box = document.querySelector('[data-frames-progress="' + clipId + '"]');
+        if (!box || btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Grabbing…';
+        box.hidden = false;
+        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">starting… (browserless → direct download + ffmpeg)</div>';
+
+        fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/frames', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok || !r.d.jobId) throw new Error((r.d && r.d.error) || 'could not start');
+                return r.d.jobId;
+            })
+            .then(function (jobId) { return pollFramesJob(jobId, box); })
+            .then(function () { btn.disabled = false; btn.textContent = 'Grab frames'; })
+            .catch(function (err) {
+                btn.disabled = false;
+                btn.textContent = 'Grab frames';
+                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed to start frame grab') + '</div>';
+            });
+    });
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    function pollFramesJob(jobId, box) {
+        return new Promise(function (resolve, reject) {
+            var attempts = 0;
+            (function tick() {
+                fetch('/api/admin/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) {
+                        var job = d && d.job;
+                        if (!job) { attempts += 1; return schedule(); }
+                        if (job.status === 'running') {
+                            box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">' + (job.stage === 'poster' ? 'poster frame…' : 'sampling frames…') + '</div>';
+                            return schedule();
+                        }
+                        if (job.status === 'error') { return reject(new Error(job.error || 'frame grab failed')); }
+                        var html = '';
+                        if (job.summary) {
+                            html += '<div class="recap-status" style="font-size:0.85em; color:' + (job.summaryOk ? '#16a34a' : '#b60076') + ';">' + esc(job.summary) + '</div>';
+                        }
+                        var log = Array.isArray(job.log) ? job.log : [];
+                        if (log.length) {
+                            html += '<div style="margin-top:6px; display:flex; flex-direction:column; gap:3px;">';
+                            log.forEach(function (l) {
+                                html += '<div style="font-size:0.8em; color:#374151; word-break:break-word;">'
+                                    + '<span style="color:' + (l.ok ? '#16a34a' : '#b60076') + ';">' + (l.ok ? '✓' : '✗') + '</span> '
+                                    + '<strong>' + esc(l.step) + ':</strong> <span style="color:#6b7280;">' + esc(l.detail) + '</span></div>';
+                            });
+                            html += '</div>';
+                        }
+                        var imgs = Array.isArray(job.images) ? job.images : [];
+                        if (imgs.length) {
+                            html += '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">';
+                            imgs.slice(0, 4).forEach(function (im) {
+                                html += '<img src="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" alt="grabbed frame" style="width:120px; border-radius:6px; border:1px solid var(--border-color);">';
+                            });
+                            html += '</div>';
+                        }
+                        box.innerHTML = html;
+                        resolve();
+                    })
+                    .catch(function () { attempts += 1; schedule(); });
+                function schedule() {
+                    if (attempts > 600) { reject(new Error('timed out waiting for the frame grab')); return; }
+                    setTimeout(tick, 900);
+                }
+            })();
+        });
+    }
 
     function pollCaptionJob(jobId, bar, status) {
         return new Promise(function (resolve, reject) {

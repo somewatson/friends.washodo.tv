@@ -47,10 +47,15 @@ describe('chat-intelligence admin pages', () => {
             chatbot: { connected: false, reason: 'Token refresh failed — anonymous' },
             runner: { connected: true, channelCount: 5 },
             errorsCount: 1,
+            crawlWindowHours: 96,
             requests: [{ id: 1, endpoint: 'primary', channel: 'alice', prompt_tokens: 10, completion_tokens: 2, prompt_per_second: 1500, predicted_per_second: 48, duration_ms: 90, status: 'ok', error: null, created_at: '2026-01-01T00:00:00.000Z' }],
         });
         expect(html).toContain('Chat LLM');
         expect(html).toContain('primary');
+        // Crawl clips button is the async-job variant with a window input.
+        expect(html).toContain('data-crawl-clips="1"');
+        expect(html).toContain('id="crawl-hours" value="96"');
+        expect(html).toContain('id="crawl-progress" hidden');
         // Chatbot status banner + error-channel test button render.
         expect(html).toContain('Chatbot status');
         expect(html).toContain('Send test alert');
@@ -125,6 +130,11 @@ describe('chat-intelligence admin pages', () => {
             ffmpegOk: true,
             browserlessUrlSet: true,
             browserlessTokenSet: true,
+            editors: {
+                connected: true, login: 'wardo', missingScope: false, scopes: ['clips:edit'],
+                editor: ['alice'], notEditor: ['bob'], unchecked: [], checkedAt: 1735689600000,
+            },
+            clipsConnectUrl: 'https://id.twitch.tv/oauth2/authorize?client_id=x&scope=clips%3Aedit',
         });
         expect(html).toContain('hype moment');
         expect(html).toContain('the chat exploded when things went wild in game');
@@ -141,6 +151,14 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('Inspect prompt &amp; output');
         expect(html).toContain('Re-caption');
         expect(html).toContain('Re-caption all missing');
+        // The standalone frame-grab step + its log UI render on each card.
+        expect(html).toContain('data-frames="c1"');
+        expect(html).toContain('🖼 Grab frames');
+        // The official-download / editor card renders the probe result.
+        expect(html).toContain('Official clip downloads');
+        expect(html).toContain('alice · editor — official download ✓');
+        expect(html).toContain('bob · not an editor');
+        expect(html).toContain('scopes: <code>clips:edit</code>');
     });
 
     it('renders admin/recaps with its re-run button', async () => {

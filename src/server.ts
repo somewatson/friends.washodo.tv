@@ -41,7 +41,7 @@ import { PostService } from './services/post.service';
 import { GrantService } from './services/grant.service';
 import { StripeService } from './services/stripe.service';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
-
+import { TwitchClipsService } from './services/twitch-clips.service';
 dotenv.config();
 
 function relativeTime(iso: string): string {
@@ -649,6 +649,41 @@ export class ApiServer {
                 renderFlow('✅ Chatbot Connected', `${profile.display_name || profile.login} is now your Twitch chatbot. The chat runner will use this account for chat-back and broadcasts (modded channels only). You can now close this window or return to the dashboard.`);
             } catch (error: any) {
                 Logger.error('Twitch OAuth', 'Chatbot setup error:', error.response?.data || error.message);
+                renderFlow('❌ Setup Failed', `An unexpected error occurred: ${error.message}`, true, 500);
+            }
+        });
+
+        // Twitch Clip-Downloads OAuth callback — same exchange, but for the
+        // clips:edit consent that powers official clip-download URLs (the
+        // reliable no-browser path on editor channels). Stored as bot_settings
+        // twitch_clips_token; a separate redirect URI from the chat bot so the
+        // two accounts can differ.
+        this.app.get('/api/twitch/clips-callback', async (req, res) => {
+            const { code, error } = req.query as { code?: string, error?: string };
+
+            const renderFlow = (title: string, content: string, isError: boolean = false, status = 200) => {
+                res.status(status).render('oauth-callback', {
+                    title,
+                    content,
+                    isError,
+                    env: this.getEnv(),
+                    ...this.umamiLocals(),
+                });
+            };
+
+            if (error === 'access_denied') {
+                return renderFlow('❌ Access Denied', 'You declined the authorization request. No clip-download token was stored.');
+            }
+            if (!code) {
+                return renderFlow('❌ Setup Error', 'Missing authorization code from Twitch. Please try again.', false, 400);
+            }
+
+            try {
+                const service = new TwitchClipsService(this.stateRepo);
+                const profile = await service.exchangeCode(code);
+                renderFlow('✅ Clip Downloads Connected', `${profile.display_name || profile.login} is now authorized for official clip downloads (clips:edit). On channels where that account is an editor, captions can grab the real MP4 — Warden → Clips shows exactly which channels qualify. You can close this window.`);
+            } catch (error: any) {
+                Logger.error('Twitch OAuth', 'Clip-download setup error:', error.response?.data || error.message);
                 renderFlow('❌ Setup Failed', `An unexpected error occurred: ${error.message}`, true, 500);
             }
         });

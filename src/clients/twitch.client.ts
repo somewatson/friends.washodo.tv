@@ -9,9 +9,20 @@ export interface TwitchConfig {
   clientSecret: string;
 }
 
+/** User OAuth credential for official clip downloads (scope clips:edit). */
+export interface ClipsCredential {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  scopes: string[];
+  login: string;
+}
+
 export class TwitchClient {
   private accessToken: string | null = null;
   private tokenExpiry: number = 0;
+  /** Optional user-access-token (clips:edit) for official clip downloads. */
+  private clips: ClipsCredential | null = null;
 
   constructor(private config: TwitchConfig) {}
 
@@ -63,6 +74,67 @@ export class TwitchClient {
         return this.request(url, config, false);
       }
       throw error;
+    }
+  }
+
+  // --- Official clip-download credential (user token with clips:edit) --------
+
+  setClipsCredential(c: ClipsCredential | null): void {
+    this.clips = c;
+  }
+
+  getClipsCredential(): ClipsCredential | null {
+    return this.clips;
+  }
+
+  /** A usable clips access token, refreshing via the refresh-token flow when
+   *  expired. Returns null when no credential is set or refresh fails. */
+  private async clipsAccessToken(): Promise<string | null> {
+    if (!this.clips) return null;
+    if (Date.now() < this.clips.expiresAt) return this.clips.accessToken;
+    try {
+      const r = await axios.post('https://id.twitch.tv/oauth2/token', null, {
+        params: {
+          grant_type: 'refresh_token',
+          refresh_token: this.clips.refreshToken,
+          client_id: this.config.clientId,
+          client_secret: this.config.clientSecret,
+        },
+        timeout: 10000,
+      });
+      this.clips.accessToken = String(r.data.access_token);
+      this.clips.expiresAt = Date.now() + (Number(r.data.expires_in) || 3600) * 1000 - 60000;
+      if (r.data.refresh_token) this.clips.refreshToken = String(r.data.refresh_token);
+      if (Array.isArray(r.data.scope)) this.clips.scopes = r.data.scope.map(String);
+      return this.clips.accessToken;
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `Clips token refresh failed | Context: ${error?.response?.status || error?.message}`);
+      return null;
+    }
+  }
+
+  /** Validate the clips token against id.twitch.tv/oauth2/validate — reports
+   *  the token's owner (login) and scopes so the UI can distinguish "token
+   *  missing clips:edit scope" from "not an editor on this channel". */
+  async validateClipsToken(): Promise<{ ok: boolean, login?: string, userId?: string, scopes?: string[], error?: string }> {
+    const token = await this.clipsAccessToken();
+    if (!token) return { ok: false, error: 'no clips:edit token stored' };
+    try {
+      const r = await axios.get('https://id.twitch.tv/oauth2/validate', {
+        headers: { Authorization: `OAuth ${token}` },
+        timeout: 8000,
+      });
+      return {
+        ok: true,
+        ...(r.data.login ? { login: String(r.data.login) } : {}),
+        ...(r.data.user_id ? { userId: String(r.data.user_id) } : {}),
+        scopes: Array.isArray(r.data.scopes) ? r.data.scopes.map(String) : [],
+      };
+    } catch (error: any) {
+      return {
+        ok: false,
+        error: `${error?.response?.status || 'err'}: ${((error?.response?.data as any)?.message) || error?.message || 'invalid'}`.slice(0, 120),
+      };
     }
   }
 
@@ -214,18 +286,24 @@ export class TwitchClient {
 
   /**
    * Official clip-download URL (open-beta helix endpoint): signed temporary
-   * files for a clip, usable when the caller is the broadcaster/editor of the
-   * channel. Returns null on any failure (no editor rights / non-owner) so
-   * callers fall through to public CDN methods.
+   * files for a clip, usable when the calling user has channel-editor rights
+   * on the broadcaster's channel. Requires a USER access token with the
+   * clips:edit scope (the app token cannot do this) — loaded via
+   * setClipsCredential() from the stored TwitchClipDownloads OAuth consent.
+   * Returns null when no credential is present, refresh fails, or the user
+   * is not an editor (callers fall through to public CDN / browserless).
    */
   async getClipDownload(broadcasterId: string, clipId: string): Promise<string | null> {
     if (!broadcasterId || !clipId) return null;
+    const token = await this.clipsAccessToken();
+    if (!token) return null;
     try {
-      const data = await this.request('https://api.twitch.tv/helix/clips/download', {
+      const res = await axios.get('https://api.twitch.tv/helix/clips/download', {
+        headers: { 'Client-ID': this.config.clientId, Authorization: `Bearer ${token}` },
         params: { broadcaster_id: String(broadcasterId), clip_id: String(clipId) },
         timeout: 10000,
       });
-      const d = data?.data?.[0];
+      const d = res.data?.data?.[0];
       return d?.landscape_download_url || d?.portrait_download_url || null;
     } catch (error: any) {
       Logger.debug('TwitchClient', `getClipDownload skipped (${clipId}) — not authorized/available: ${error?.response?.status || error?.message}`);

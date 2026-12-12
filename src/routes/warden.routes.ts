@@ -28,6 +28,7 @@ import { buildCrewCheckContent } from '../utils/crewCheck';
 import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 import { isCommandAllowed } from '../services/command.responder';
 import { OAUTH_PROVIDER_LABELS, OAUTH_PROVIDERS } from '../services/oauth.service';
+import { TwitchClipsService } from '../services/twitch-clips.service';
 import { getSupportEmail, getSupportDiscordUrl } from '../services/kofiSettings.service';
 
 /**
@@ -457,6 +458,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             healthLog, latestChecks, chatbot, runner, errorsCount,
             endpointSuggestions: ENDPOINT_ROLE_SUGGESTIONS,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
+            crawlWindowHours: Number(await g('clip_crawl_window_hours').catch(() => null)) || 48,
         });
     }));
 
@@ -649,10 +651,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
+        const editors = await ((mainApp as any)?.chatIntelligence?.editorStatus?.().catch(() => null)) || null;
+        const clipsConnectUrl = new TwitchClipsService(stateRepo).authorizeUrl();
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
             clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
+            editors, clipsConnectUrl,
         });
     }));
 
@@ -706,7 +711,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const job = String((req.body || {}).job || 'analysis');
             if (job === 'analysis') { const r = await im.runAnalysis(); return res.json({ ok: true, ...r }); }
             if (job === 'stats') { const r = await im.runDailyStats(); return res.json({ ok: true, ...r }); }
-            if (job === 'clips') { const r = await im.runClipCrawl({ hours: 48, perChannel: 10, captions: true }); return res.json({ ok: true, ...r }); }
+            if (job === 'clips') {
+                // Async background crawl with progress (the caption pass is slow).
+                const hours = Number((req.body || {}).hours) || undefined;
+                const out = await im.startClipCrawlJob({ captions: true, ...(hours ? { hours } : {}) });
+                if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start crawl' });
+                return res.status(202).json({ ok: true, jobId: out.jobId });
+            }
             res.status(400).json({ error: 'job must be analysis | stats | clips' });
         } catch (error: any) {
             res.status(500).json({ error: 'Job failed', details: error.message });
@@ -727,13 +738,60 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     });
 
-    // Progress for an in-flight re-caption (status/stage + live character count).
+    // Progress for an in-flight background job (re-caption / frame-grab / crawl).
     router.get('/api/admin/llm/jobs/:runId', async (req, res) => {
         try {
             const im = (mainApp as any)?.chatIntelligence;
-            const job = im?.getCaptionJob ? im.getCaptionJob(String((req.params || {}).runId || '')) : null;
+            const job = (im?.getJob ? im.getJob(String((req.params || {}).runId || '')) : null) || null;
             if (!job) return res.status(404).json({ error: 'job not found', job: null });
             res.json({ ok: true, job });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
+
+    // "Grab frames" step: run ONLY the frame pipeline (poster + sampled frames
+    // via browserless / direct-download+ffmpeg) with a full attempt log — no
+    // LLM call, nothing persisted. Lets the operator test frames first.
+    router.post('/api/admin/llm/clips/:id/frames', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.startFramesJob) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const out = await im.startFramesJob(String((req.params || {}).id || ''));
+            if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start frame grab' });
+            res.status(202).json({ ok: true, jobId: out.jobId });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: 'Frame grab failed', details: error.message });
+        }
+    });
+
+    // Editor status: which eligible channels accept official clip-download URLs
+    // for the connected clips:edit account (cached 6h; refresh to re-probe).
+    router.get('/api/admin/llm/clips/editors', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            const out = await (im?.editorStatus ? im.editorStatus() : Promise.resolve({ connected: false, missingScope: false, scopes: [], editor: [], notEditor: [], unchecked: [], checkedAt: 0, error: 'Chat intelligence not initialized' }));
+            res.json({ ok: true, ...out });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
+
+    router.post('/api/admin/llm/clips/editors/refresh', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            const out = await (im?.refreshEditorStatus ? im.refreshEditorStatus() : Promise.resolve({ connected: false, missingScope: false, scopes: [], editor: [], notEditor: [], unchecked: [], checkedAt: 0, error: 'Chat intelligence not initialized' }));
+            res.json({ ok: true, ...out });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
+
+    router.post('/api/admin/llm/clips/editors/disconnect', async (req, res) => {
+        try {
+            await stateRepo?.setBotSetting?.('twitch_clips_token', '').catch(() => null);
+            (mainApp as any)?.chatIntelligence?.clearClipsCredential?.();
+            res.json({ ok: true });
         } catch (error: any) {
             res.status(500).json({ ok: false, error: error?.message || String(error) });
         }

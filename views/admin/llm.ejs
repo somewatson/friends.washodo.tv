@@ -286,12 +286,17 @@
             <div class="card">
                 <h3 style="margin:0 0 4px;">▶️ Run a job</h3>
                 <p style="color:#6b7280; margin:0 0 14px;">Handy for testing once you point an endpoint at a real server. Each button fires the same code the cron uses.</p>
-                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"analysis"}' data-flash="Analysis: {recapsAdded} recap(s), {flagsAdded} flag(s) across {channelsAnalyzed} channel(s)" data-redirect="">Run analysis</button>
                     <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"stats"}' data-flash="Stats written for {channels} channel(s)" data-redirect="">Run daily stats</button>
-                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"clips"}' data-flash="Clips: {entries} new, {captions} captioned" data-redirect="">Crawl clips</button>
+                    <button class="btn-primary" data-crawl-clips="1" title="Crawl clips + captions as a background job with live progress. Window = hours back from now (channels with nothing in-window still get their latest clip).">Crawl clips</button>
+                    <label style="font-size:0.85em; color:#6b7280;">window <input type="number" id="crawl-hours" value="<%= typeof crawlWindowHours !== 'undefined' ? crawlWindowHours : 48 %>" min="1" max="2160" style="width:64px; padding:5px 8px; font-size:0.85em; border:1px solid var(--border-color); border-radius:6px;" title="Clip crawl window in hours. Stored in bot_settings so the 03:30 UTC cron uses the same window."> h</label>
                     <a class="btn-primary" href="/warden/recaps" style="text-decoration:none;">Recaps</a>
                     <a class="btn-primary" href="/warden/clips" style="text-decoration:none;">Clips</a>
+                </div>
+                <div id="crawl-progress" hidden style="margin-top:12px; max-width:600px;">
+                    <div style="display:flex; justify-content:space-between; font-size:0.8em; color:#6b7280; margin-bottom:4px;"><span id="crawl-progress-text">…</span><span id="crawl-progress-pct"></span></div>
+                    <div style="height:8px; background:rgba(0,0,0,0.08); border-radius:4px; overflow:hidden;"><div id="crawl-bar" style="height:100%; width:0%; background:#a970ff; transition:width .4s;"></div></div>
                 </div>
                 <% if (!configured) { %><p style="font-size:0.85em; color:#b45309; margin-top:10px;">Analysis &amp; clip captions no-op until an enabled <code>primary</code> endpoint exists; daily stats still run (they never touch the LLM).</p><% } %>
             </div>
@@ -444,6 +449,65 @@
             }
         });
     })();
+    </script>
+
+    <script>
+    // Crawl clips: background job + live per-channel progress (the caption pass
+    // is the slow part; the button must not block on the response).
+    document.addEventListener('click', async function (e) {
+        var btn = e.target.closest ? e.target.closest('[data-crawl-clips]') : null;
+        if (!btn || btn.disabled) return;
+        e.preventDefault();
+        btn.disabled = true;
+        var box = document.getElementById('crawl-progress');
+        var bar = document.getElementById('crawl-bar');
+        var text = document.getElementById('crawl-progress-text');
+        var pct = document.getElementById('crawl-progress-pct');
+        if (!box || !bar || !text) return;
+        box.hidden = false;
+        bar.style.width = '2%';
+        pct.textContent = '';
+        text.textContent = 'starting…';
+        var hours = Math.max(1, Math.min(2160, parseInt((document.getElementById('crawl-hours') || {}).value, 10) || 48));
+        try {
+            var resp = await fetch('/api/admin/llm/trigger', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job: 'clips', hours: hours }) });
+            var d = await resp.json();
+            if (!resp.ok || !d.jobId) throw new Error((d && d.error) || 'could not start the crawl');
+            await pollCrawlJob(d.jobId, bar, text, pct);
+            notify('Crawl done — check /warden/clips', 'success');
+        } catch (err) {
+            notify((err && err.message) || 'crawl failed', 'error');
+            if (text) text.textContent = (err && err.message) || 'failed to start crawl';
+            if (bar) bar.style.background = '#b60076';
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    async function pollCrawlJob(jobId, bar, text, pct) {
+        for (var i = 0; i < 1500; i += 1) {
+            var resp = await fetch('/api/admin/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            var d = await resp.json();
+            var job = d && d.job;
+            if (!job) { await sleep(1000); continue; }
+            if (job.status === 'error') throw new Error(job.error || 'crawl failed');
+            var total = Number(job.totalChannels) || 0;
+            var idx = Math.min(Number(job.channelIndex) || 0, total);
+            bar.style.width = (job.status === 'done' ? 100 : (total > 0 ? Math.min(95, Math.round((idx / total) * 95)) : 4)) + '%';
+            pct.textContent = job.status === 'done' ? (total ? total + '/' + total : 'done') : (total > 0 ? idx + '/' + total : '…');
+            if (job.status === 'done') {
+                text.textContent = (job.detail || 'done') + ((job.errors && job.errors.length) ? ' · errors: ' + job.errors.join('; ') : '');
+                return;
+            }
+            var errNote = (job.errors && job.errors.length) ? ' · ' + job.errors.length + ' channel error(s)' : '';
+            text.textContent = 'channel ' + idx + '/' + total + (job.currentChannel ? ' · #' + job.currentChannel : '')
+                + ' · ' + Number(job.entries || 0) + ' new · ' + Number(job.captions || 0) + ' captioned · ' + Number(job.fallbackLatest || 0) + ' via latest-clip fallback' + errNote;
+            await sleep(1000);
+        }
+        throw new Error('timed out waiting for the crawl');
+    }
+
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
     </script>
 
     <%- include('partials/footer') %>
