@@ -501,7 +501,10 @@ export class ChatIntelligenceService {
                 captionMs: result.durationMs,
                 captionRetries: retries,
             });
-            if (caption) await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono);
+            if (caption) {
+                const fresh = this.llmRepo.getClip(clipId) || row;
+                await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, fresh);
+            }
             return caption ? { ok: true, caption } : { ok: false };
         } catch (err: any) {
             this.llmRepo.logLlmRequest({
@@ -550,14 +553,27 @@ export class ChatIntelligenceService {
         }));
     }
 
-    /** The 'clips' MM card: thumbnail (when available) + caption + clip facts + chat. */
-    private async postClipCaption(row: Record<string, any>, channel: string, caption: string, spikeHour: number | null, retries: number, chatChrono: Array<Record<string, any>>): Promise<void> {
+    /** The 'clips' MM card: thumbnail + "Generated caption:" + clip facts + an
+     *  LLM-details line, then a threaded reply carrying the exact prompt/output. */
+    private async postClipCaption(
+        row: Record<string, any>, channel: string, caption: string, spikeHour: number | null,
+        retries: number, chatChrono: Array<Record<string, any>>, freshRow: Record<string, any> | null,
+    ): Promise<void> {
         const thumb = String(row.thumbnail || '').trim();
-        const attachments: object[] = mmAttachments([
+        const num = (v: any): number | null => (Number.isFinite(Number(v)) ? Number(v) : null);
+        const inp = num(freshRow?.caption_tokens_in);
+        const outp = num(freshRow?.caption_tokens_out);
+        const ms = num(freshRow?.caption_ms);
+        const ps = num(freshRow?.caption_prompt_per_s);
+        const os = num(freshRow?.caption_predicted_per_s);
+        const model = String(freshRow?.caption_model || '');
+        const fmt = (v: number | null): string => (v == null ? '?' : `${Math.round(v)}`);
+
+        const mainAttachments: object[] = mmAttachments([
             {
                 color: mmColor('teal'),
                 title: `✂️ #${channel} — clip caption`,
-                text: thumb ? `[![](${thumb})](${String(row.url || '')})\n\n${caption}` : caption,
+                text: `${thumb ? `[![](${thumb})](${String(row.url || '')})\n\n` : ''}**Generated caption:** ${caption}`,
                 fields: [
                     mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
                     mmField('Creator', String(row.creator || '?').slice(0, 60)),
@@ -568,12 +584,32 @@ export class ChatIntelligenceService {
                 ],
             },
         ]);
+        if (model || inp != null || outp != null || ms != null) {
+            mainAttachments.push(...mmAttachments({
+                color: mmColor('purple'),
+                title: 'LLM details',
+                text: `${model || '?'} · ${fmt(inp)} in / ${fmt(outp)} out · ${fmt(ms)}ms · ${fmt(ps)}/${fmt(os)} tok/s · ${retries > 0 ? `re-caption #${retries}` : 'fresh'}`,
+            }));
+        }
         const chatLines = chatChrono.map((m) => `**${String(m.username || '?')}:** ${String(m.message || '').slice(0, 160)}`);
         if (chatLines.length) {
-            attachments.push(...mmAttachments({ color: mmColor('blue'), title: 'Chat around the clip', text: chatLines.join('\n').slice(0, 1500) }));
+            mainAttachments.push(...mmAttachments({ color: mmColor('blue'), title: 'Chat around the clip', text: chatLines.join('\n').slice(0, 1500) }));
         }
+
+        // Threaded reply: the exact prompt (+ raw output) that produced the caption.
+        const replyAttachment: object[] = mmAttachments([
+            { color: mmColor('teal'), title: 'Generated caption prompt', text: String(freshRow?.caption_prompt || '(prompt not recorded)').slice(0, 1500) },
+            ...(freshRow?.caption_output ? mmAttachments({ title: 'Output', text: String(freshRow.caption_output).slice(0, 800) }) : []),
+        ]);
+
         try {
-            const sent = await this.notifier.postToAction('clips', `${getEnvPrefix()}✂️ New clip caption — #${channel}`, attachments);
+            const { sent } = await this.notifier.postToActionThreaded(
+                'clips',
+                `${getEnvPrefix()}✂️ New clip caption — #${channel}`,
+                mainAttachments,
+                `${getEnvPrefix()}Caption internals — #${channel}`,
+                replyAttachment,
+            );
             if (sent === 0) Logger.debug('ChatIntelligence', `Clip caption (${row.clip_id}) posted to no channels (clips action unassigned).`);
         } catch (err: any) {
             Logger.warn('ChatIntelligence', `Clip caption post failed (${row.clip_id}) | Context: ${err?.message || err}`);

@@ -49,6 +49,35 @@ describe('MattermostNotifier.broadcast', () => {
         expect(payload.props.attachments[0]).toMatchObject({ title: 'Community Announcement', color: '#a970ff' });
     });
 
+    it('posts a threaded reply under the main post (root_id = created post id)', async () => {
+        const stateRepo = buildStateRepo(
+            [
+                { id: 1, server_url: 'https://a.example', channel_id: 'on', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' },
+            ],
+            [{ action: 'clips', server_url: 'https://a.example', channel_id: 'on' }],
+        );
+        const notifier = new MattermostNotifier(stateRepo);
+        // Main post returns an id; the reply returns one too.
+        mockedAxios.post
+            .mockResolvedValueOnce({ data: { id: 'main-post-1' } })
+            .mockResolvedValueOnce({ data: { id: 'reply-post-1' } });
+
+        const out = await notifier.postToActionThreaded(
+            'clips',
+            '✂️ main',
+            [{ title: 'Caption', text: 'hi' }],
+            'reply',
+            [{ title: 'Prompt', text: 'system…' }],
+        );
+
+        expect(out).toEqual({ sent: 1, replies: 1 });
+        const calls = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
+        expect(calls).toHaveLength(2);
+        expect((calls[0]![1] as any).root_id).toBeUndefined();       // main post
+        expect((calls[1]![1] as any).root_id).toBe('main-post-1');   // threaded reply
+        expect(Array.isArray((calls[1]![1] as any).props?.attachments)).toBe(true);
+    });
+
     it('sends to no one when no channels are selected for the announcement', async () => {
         const stateRepo = buildStateRepo([
             { id: 1, server_url: 'https://c.example', channel_id: 'c1', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'C' },

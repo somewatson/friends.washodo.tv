@@ -106,7 +106,7 @@ export class MattermostNotifier {
 
   /**
    * Post one message to every channel assigned to an action (crew / signup /
-   * live / youtube / moderation / errors). Returns how many channels accepted it.
+   * live / youtube / moderation / errors / clips). Returns how many channels accepted it.
    */
   async postToAction(action: string, message: string, attachments?: object[]): Promise<number> {
     const rows = await this.actionChannelRows(action);
@@ -120,6 +120,59 @@ export class MattermostNotifier {
       if (await this.postRaw(t.server, t.channelId, message, attachments)) sent += 1;
     }
     return sent;
+  }
+
+  /**
+   * Post a main message to every target of an action, THEN reply to each inside
+   * its thread (root_id = the created post) with a second message (the MM
+   * threading contract: POST /api/v4/posts + root_id "the post ID to comment on").
+   */
+  async postToActionThreaded(
+    action: string,
+    message: string,
+    attachments: object[] | undefined,
+    replyMessage: string,
+    replyAttachments?: object[],
+  ): Promise<{ sent: number, replies: number }> {
+    const rows = await this.actionChannelRows(action);
+    const targets = await this.resolveActionTargets(rows);
+    if (!targets.length) return { sent: 0, replies: 0 };
+    let sent = 0;
+    let replies = 0;
+    for (const t of targets) {
+      const main = await this.postRawId(t.server, t.channelId, message, attachments);
+      if (!main) continue;
+      sent += 1;
+      const rep = await this.postRawId(t.server, t.channelId, replyMessage, replyAttachments, main.id);
+      if (rep) replies += 1;
+    }
+    return { sent, replies };
+  }
+
+  /** Like postRaw but returns the created post id (needed for threaded replies). */
+  private async postRawId(server: ServerConfig, channelId: string, message: string, attachments?: any[], rootId?: string): Promise<{ id: string } | null> {
+    try {
+      const payload: any = { channel_id: channelId, message: String(message).slice(0, 4000) };
+      if (attachments && attachments.length) payload.props = { attachments };
+      if (rootId) payload.root_id = String(rootId); // thread reply contract
+      const res = await withRetry(
+        () => axios.post(`${String(server.serverUrl).replace(/\/$/, '')}/api/v4/posts`, payload, {
+          headers: { 'Authorization': `Bearer ${server.botToken}` },
+          timeout: 10000,
+        }),
+        3,
+        1000,
+        (err, attempt) => Logger.info('MattermostNotifier', `Retry ${attempt} for ${server.label || server.serverUrl}: ${err.message}`),
+      );
+      const id = String(res?.data?.id || '');
+      return id ? { id } : null;
+    } catch (error: any) {
+      const logKey = `mm_postid_${server.serverUrl}_${channelId}${rootId ? '_reply' : ''}`;
+      if (LogThrottler.shouldLog(logKey)) {
+        Logger.error('MattermostNotifier', `Post${rootId ? ' reply' : ''} to ${server.label || server.serverUrl} (${channelId}) failed:`, error.response?.data || error.message);
+      }
+      return null;
+    }
   }
 
   async sendMattermostTest(message: string, config: any): Promise<void> {
