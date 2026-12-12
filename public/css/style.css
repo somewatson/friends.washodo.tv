@@ -3414,38 +3414,7 @@ a.feed-actor-clear:hover {
     color: var(--color-on-surface-variant);
 }
 
-/* Follow toggles (status grid chips + streamer detail) */
-
-.streamer-card-wrap {
-    position: relative;
-}
-
-.streamer-follow-chip {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    padding: 4px 10px;
-    border: none;
-    border-radius: 999px;
-    background: rgb(0 0 0 / 55%);
-    color: #fff;
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    cursor: pointer;
-    transition: background 0.2s;
-}
-
-.streamer-follow-chip:hover {
-    background: rgb(182 0 118 / 85%);
-}
-
-.streamer-follow-chip.following {
-    background: rgb(22 163 74 / 80%);
-}
+/* Follow toggle (streamer detail) */
 
 .detail-follow-toggle {
     display: inline-flex;
