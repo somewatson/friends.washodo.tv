@@ -158,14 +158,22 @@ export class LlmRepository {
                 detail TEXT,
                 ms INTEGER,
                 kind TEXT DEFAULT 'health',
+                prompt TEXT,
+                output TEXT,
                 created_at TEXT
             )
         `);
-        // Older DBs created the table before the kind column existed.
+        // Older DBs created the table before the kind/prompt/output columns.
         try {
             const cols = this.db.prepare('PRAGMA table_info(llm_health_checks)').all() as any[];
             if (!cols.some((c: any) => c && c.name === 'kind')) {
                 this.db.exec('ALTER TABLE llm_health_checks ADD COLUMN kind TEXT DEFAULT \'health\'');
+            }
+            if (!cols.some((c: any) => c && c.name === 'prompt')) {
+                this.db.exec('ALTER TABLE llm_health_checks ADD COLUMN prompt TEXT');
+            }
+            if (!cols.some((c: any) => c && c.name === 'output')) {
+                this.db.exec('ALTER TABLE llm_health_checks ADD COLUMN output TEXT');
             }
         } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_llm_health_checks_created ON llm_health_checks (endpoint, created_at)');
@@ -363,17 +371,27 @@ export class LlmRepository {
     // ----- llm_health_checks ---------------------------------------------------
 
     /** Record one endpoint health-check result (the admin "Test" button). */
-    logHealthCheck(e: { endpoint: string; ok: boolean; detail?: string | null; ms?: number; kind?: 'health' | 'completion' }): void {
+    logHealthCheck(e: {
+        endpoint: string;
+        ok: boolean;
+        detail?: string | null;
+        ms?: number;
+        kind?: 'health' | 'completion' | 'models';
+        prompt?: string | null;
+        output?: string | null;
+    }): void {
         if (!this.db) return;
         this.db.prepare(`
-            INSERT INTO llm_health_checks (endpoint, ok, detail, ms, kind, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO llm_health_checks (endpoint, ok, detail, ms, kind, prompt, output, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             String(e.endpoint || ''),
             e.ok ? 1 : 0,
             e.detail ? String(e.detail).slice(0, 400) : null,
             Number.isFinite(Number(e.ms)) ? Number(e.ms) : null,
             e.kind || 'health',
+            e.prompt ? String(e.prompt).slice(0, 2000) : null,
+            e.output ? String(e.output).slice(0, 2000) : null,
             new Date().toISOString(),
         );
     }

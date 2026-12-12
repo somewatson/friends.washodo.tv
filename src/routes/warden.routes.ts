@@ -18,6 +18,7 @@ import { createUmamiRouter } from './umami.routes';
 import { loadChatConfig, resetChatConfigCache, GIF_TYPES, GifType } from '../utils/smalltalk';
 import { loadWelcome247Config, resetWelcome247Cache, WELCOME_MAX_CHARS, DEFAULT_WELCOME_247_MESSAGE } from '../utils/twitchWelcome';
 import { ENDPOINT_ROLE_SUGGESTIONS } from '../repositories/llmRepository';
+import { mmAttachments, mmColor } from '../utils/mattermostAttachments';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service';
@@ -464,7 +465,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             const notifier = (mainApp as any)?.mattermostNotifier;
             if (!notifier?.postToAction) return res.status(503).json({ ok: false, detail: 'Mattermost notifier is not initialized' });
-            const sent = await notifier.postToAction('errors', '🧪 Test alert — the error channel is wired correctly.');
+            const sent = await notifier.postToAction(
+                'errors',
+                '🧪 Test alert — the error channel is wired correctly.',
+                mmAttachments({ color: mmColor('teal'), title: 'Test alert', text: 'This post is a diagnostic sent from Warden → Chat LLM.' }),
+            );
             res.json({
                 ok: sent > 0,
                 sent,
@@ -553,20 +558,25 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const llmClient = (mainApp as any)?.llmClient;
             const name = String((req.body || {}).name || '');
             // mode 'completion' = full prompt test (auth + model + JSON schema);
-            // anything else = plain GET /health liveness probe.
-            const mode = String((req.body || {}).mode || 'health') === 'completion' ? 'completion' : 'health';
+            // mode 'models' = list what the provider is serving; anything else
+            // is the plain GET /health liveness probe.
+            const mode = String((req.body || {}).mode || 'health');
             const row = name ? llmRepo?.getEndpoint?.(name) : (llmClient?.isConfigured?.() ? llmRepo?.getEnabledEndpoint?.('primary') || llmRepo?.getEndpoint?.('primary') : null);
             if (!row) return res.status(404).json({ ok: false, detail: 'Endpoint not found or disabled' });
             const result = mode === 'completion'
                 ? await llmClient.promptProbe(row)
-                : await llmClient.healthCheck(row);
+                : mode === 'models'
+                    ? await llmClient.listModels(row)
+                    : await llmClient.healthCheck(row);
             // Persist the result so the row + the log below keep history.
             llmRepo?.logHealthCheck?.({
                 endpoint: String(row.name || name || 'primary'),
                 ok: Boolean(result.ok),
                 detail: result.detail,
                 ms: result.ms,
-                kind: mode,
+                kind: mode === 'completion' ? 'completion' : (mode === 'models' ? 'models' : 'health'),
+                prompt: (result as any).prompt ?? null,
+                output: (result as any).output ?? null,
             });
             res.json(result);
         } catch (error: any) {

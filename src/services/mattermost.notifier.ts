@@ -3,6 +3,7 @@ import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
 import { resolveCooldownMinutes, starCount } from '../utils/notification';
 import type { CooldownTuning } from '../utils/notification';
+import { mmAttachments, mmColor, mmField } from '../utils/mattermostAttachments';
 import { Logger } from './logger.service';
 
 interface ServerConfig {
@@ -107,7 +108,7 @@ export class MattermostNotifier {
    * Post one message to every channel assigned to an action (crew / signup /
    * live / youtube / moderation / errors). Returns how many channels accepted it.
    */
-  async postToAction(action: string, message: string): Promise<number> {
+  async postToAction(action: string, message: string, attachments?: object[]): Promise<number> {
     const rows = await this.actionChannelRows(action);
     const targets = await this.resolveActionTargets(rows);
     if (!targets.length) {
@@ -116,7 +117,7 @@ export class MattermostNotifier {
     }
     let sent = 0;
     for (const t of targets) {
-      if (await this.postRaw(t.server, t.channelId, message)) sent += 1;
+      if (await this.postRaw(t.server, t.channelId, message, attachments)) sent += 1;
     }
     return sent;
   }
@@ -187,9 +188,20 @@ export class MattermostNotifier {
           continue;
         }
     
-        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}\n${thumbnail ? `![Stream Thumbnail](${thumbnail})\n` : ''}Title: ${streamer.title || 'No title provided'}\nLink: ${streamer.url || `https://twitch.tv/${streamer.user_login}`}${scheduleText ? `\n\n${scheduleText}` : ''}`;
-    
-        const ok = await this.postRaw(server, channelId, message);
+        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}`;
+        const scheduleBlock = String(scheduleText || '').trim();
+        const attachments = mmAttachments({
+          color: mmColor(isRecurring ? 'amber' : 'red'),
+          title: `${streamer.user_name} ${statusText}`,
+          ...(scheduleBlock ? { text: scheduleBlock } : {}),
+          fields: [
+            mmField('Stream', streamer.url || `https://twitch.tv/${streamer.user_login}`, false),
+            mmField('Title', streamer.title || 'No title provided', false),
+            ...(thumbnail ? [mmField('Preview', `[thumbnail](${thumbnail})`, false)] : []),
+          ],
+        });
+
+        const ok = await this.postRaw(server, channelId, message, attachments);
         if (!ok) continue;
         Logger.info('MattermostNotifier', `Successfully notified ${streamer.user_name} on ${server.label || server.serverUrl} (Channel: ${channelId})`);
     
@@ -218,11 +230,17 @@ export class MattermostNotifier {
       return;
     }
     const prefix = getEnvPrefix();
-    const lines = [...new Set(streamers.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
-    const message = `${prefix}🎉 ${starCount(streamers.length)} streamers just went live\n\n${lines.join('\n\n')}`.slice(0, 3800);
+    const lines = [...new Set(streamers.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}`))];
+    const links = [...new Set(streamers.map((s: any) => `${s.url || `https://twitch.tv/${s.user_login || s.user_name}`}`))];
+    const message = `${prefix}🎉 ${starCount(streamers.length)} streamers just went live`;
+    const attachments = mmAttachments({
+      color: mmColor('red'),
+      title: `${starCount(streamers.length)} streamers just went live`,
+      text: `${lines.join('\n')}${links.length ? `\n\n${links.join('\n')}` : ''}`.slice(0, 3800),
+    });
 
     for (const { server, channelId } of targets) {
-      const ok = await this.postRaw(server, channelId, message);
+      const ok = await this.postRaw(server, channelId, message, attachments);
       if (!ok) continue;
       for (const s of streamers) {
         await this.stateRepo.recordNotification(s.user_login, 'mattermost', channelId);
@@ -256,9 +274,14 @@ export class MattermostNotifier {
         } catch { /* keep going */ }
       }
       if (!due.length) continue;
-      const lines = [...new Set(due.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}\n${s.url || `https://twitch.tv/${s.user_login}`}`))];
-      const message = `${prefix}🔔 Still live ${starCount(due.length)}\n\n${lines.join('\n\n')}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800);
-      const ok = await this.postRaw(server, channelId, message);
+      const lines = [...new Set(due.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}`))];
+      const message = `${prefix}🔔 Still live ${starCount(due.length)}`;
+      const attachments = mmAttachments({
+        color: mmColor('amber'),
+        title: `Still live ${starCount(due.length)}`,
+        text: `${lines.join('\n')}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800),
+      });
+      const ok = await this.postRaw(server, channelId, message, attachments);
       if (!ok) continue;
       for (const s of due) {
         await this.stateRepo.recordNotification(s.user_login, 'mattermost', channelId);
@@ -331,7 +354,12 @@ export class MattermostNotifier {
    */
   async broadcast(text: string, targets?: Array<{ server_url: string, channel_id: string }>): Promise<void> {
     const envPrefix = getEnvPrefix();
-    const message = `${envPrefix}📢 **Community Announcement**\n\n${text}`;
+    const message = `${envPrefix}📢 **Community Announcement**`;
+    const attachments = mmAttachments({
+      color: mmColor('purple'),
+      title: 'Community Announcement',
+      text: String(text || ''),
+    });
     await this.initializeServers();
 
     const picks = (targets || [])
@@ -350,7 +378,7 @@ export class MattermostNotifier {
         Logger.warn('MattermostNotifier', `Broadcast target ${t.serverUrl} has no bot config; skipping.`);
         continue;
       }
-      await this.postRaw(server, t.channelId, message);
+      await this.postRaw(server, t.channelId, message, attachments);
     }
   }
 
@@ -372,10 +400,15 @@ export class MattermostNotifier {
     const lines = items.map((i: any) =>
       `- **${i.title || 'Untitled video'}** — ${i.url} (${i.channel_name || i.channel_id})`);
     const envPrefix = getEnvPrefix();
-    const message = `${envPrefix}📅 **YouTube Digest**\n${lines.join('\n')}`.slice(0, 4000);
+    const message = `${envPrefix}📅 **YouTube Digest**`;
+    const attachments = mmAttachments({
+      color: mmColor('blue'),
+      title: 'YouTube Digest',
+      text: lines.join('\n').slice(0, 3980),
+    });
 
     for (const { server, channelId } of targets) {
-      const ok = await this.postRaw(server, channelId, message);
+      const ok = await this.postRaw(server, channelId, message, attachments);
       if (ok) Logger.info('MattermostNotifier', `Sent YouTube digest (${items.length} channels) to ${server.label || server.serverUrl}`);
     }
   }

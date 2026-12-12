@@ -33,6 +33,22 @@ describe('MattermostNotifier.broadcast', () => {
         expect(String(posts[0][0])).toContain('https://a.example');
     });
 
+    it('formats the broadcast as a Mattermost attachment', async () => {
+        const stateRepo = buildStateRepo([
+            { id: 1, server_url: 'https://a.example', channel_id: 'on', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' },
+        ]);
+        const notifier = new MattermostNotifier(stateRepo);
+
+        await notifier.broadcast('Scheduled announcement', [{ server_url: 'https://a.example', channel_id: 'on' }]);
+
+        const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
+        expect(posts).toHaveLength(1);
+        const payload = posts[0]![1] as any;
+        expect(payload.channel_id).toBe('on');
+        expect(Array.isArray(payload.props?.attachments)).toBe(true);
+        expect(payload.props.attachments[0]).toMatchObject({ title: 'Community Announcement', color: '#a970ff' });
+    });
+
     it('sends to no one when no channels are selected for the announcement', async () => {
         const stateRepo = buildStateRepo([
             { id: 1, server_url: 'https://c.example', channel_id: 'c1', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'C' },

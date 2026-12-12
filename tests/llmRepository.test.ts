@@ -140,7 +140,11 @@ describe('clip_entries + chat reads', () => {
         const { llm } = await freshRepos();
         llm.logHealthCheck({ endpoint: 'primary', ok: true, detail: 'ok', ms: 12, kind: 'health' });
         llm.logHealthCheck({ endpoint: 'primary', ok: false, detail: 'ECONNREFUSED', ms: 3, kind: 'health' });
-        llm.logHealthCheck({ endpoint: 'primary', ok: true, detail: 'completion ok', ms: 90, kind: 'completion' });
+        llm.logHealthCheck({
+            endpoint: 'primary', ok: true, detail: 'completion ok', ms: 90, kind: 'completion',
+            prompt: 'You are a self-test.\n\nSay hello in the note field.',
+            output: '{"note":"hi"}',
+        });
         llm.logHealthCheck({ endpoint: 'verifier', ok: true, detail: 'ok', ms: 40 });
         const all = llm.listHealthChecks({ limit: 10 });
         expect(all).toHaveLength(4);
@@ -148,6 +152,9 @@ describe('clip_entries + chat reads', () => {
         expect(all[0]!.kind).toBe('health');
         const withKind = llm.listHealthChecks({ limit: 10, endpoint: 'primary' });
         expect(withKind).toHaveLength(3);
-        expect(withKind.find((h) => h.detail === 'completion ok')!.kind).toBe('completion');
+        const probe = withKind.find((h) => h.detail === 'completion ok')!;
+        expect(probe.kind).toBe('completion');
+        expect(probe.prompt).toContain('self-test');
+        expect(probe.output).toContain('{"note":"hi"}');
     });
 });

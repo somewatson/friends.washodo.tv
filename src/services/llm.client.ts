@@ -96,13 +96,18 @@ export class LlmClient {
      * Full-chain self-test: one tiny real completion (auth + model + JSON-schema
      * structured output) against the endpoint. Probes what GET /health cannot:
      * the API key, the model name, OpenAI-compatibility and response_format.
+     * Also returns the exact prompt sent + the raw output so the admin can
+     * inspect failures (saved to the health-check log).
      */
-    async promptProbe(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number }> {
+    async promptProbe(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number, prompt: string, output: string }> {
+        const systemPrompt = 'You are a self-test. Respond with JSON matching the schema.';
+        const userContent = 'Say hello in the note field.';
+        const prompt = `${systemPrompt}\n\n${userContent}`;
         const started = Date.now();
         try {
             const res = await this.complete(row, {
-                systemPrompt: 'You are a self-test. Respond with JSON matching the schema.',
-                userContent: 'Say hello in the note field.',
+                systemPrompt,
+                userContent,
                 jsonSchema: {
                     name: 'self_test',
                     schema: {
@@ -113,17 +118,41 @@ export class LlmClient {
                 },
                 maxTokens: 32,
             });
+            const output = String(res.content || '').trim().slice(0, 800);
             const inRate = Number.isFinite(Number(res.promptPerSecond)) ? `${Number(res.promptPerSecond).toFixed(0)} tok/s in` : '— in';
             const outRate = Number.isFinite(Number(res.predictedPerSecond)) ? `${Number(res.predictedPerSecond).toFixed(0)} tok/s out` : '— out';
             return {
                 ok: res.data !== null,
                 detail: res.data !== null
                     ? `completion ok — ${res.completionTokens} tok out · ${inRate} · ${outRate}`
-                    : `server replied but output did not parse as JSON: ${String(res.content || '').slice(0, 120)}`,
+                    : `server replied (HTTP ${res.status}) but output did not parse as JSON${output ? `: ${output.slice(0, 120)}` : ' — the completion content was empty (check the model name / server)'}`,
                 ms: res.durationMs,
+                prompt,
+                output,
             };
         } catch (err: any) {
-            return { ok: false, detail: String(err?.message || err).slice(0, 300), ms: Date.now() - started };
+            return { ok: false, detail: String(err?.message || err).slice(0, 300), ms: Date.now() - started, prompt, output: '' };
+        }
+    }
+
+    /**
+     * Ask the provider what it's serving: GET {base}/models (OpenAI-style).
+     * llama.cpp returns the single loaded model; vLLM lists every served one.
+     */
+    async listModels(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number, models: string[] }> {
+        const base = String(row.base_url || '').replace(/\/+$/, '');
+        const headers: Record<string, string> = {};
+        const apiKey = this.resolveApiKey(row);
+        if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+        const started = Date.now();
+        try {
+            const res = await axios.get(`${base}/models`, { headers, timeout: 10000 });
+            const data = (res.data && Array.isArray(res.data.data) ? res.data.data : []) || [];
+            const models = data.map((d: any) => String(d?.id || '')).filter(Boolean).slice(0, 20);
+            const detail = models.length ? models.join(', ') : 'server returned no models';
+            return { ok: models.length > 0, detail, ms: Date.now() - started, models };
+        } catch (error: any) {
+            return { ok: false, detail: String(error?.response?.data?.message || error?.message || error).slice(0, 300), ms: Date.now() - started, models: [] };
         }
     }
 

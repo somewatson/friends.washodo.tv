@@ -150,6 +150,7 @@
                                         <td style="white-space:nowrap;">
                                             <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Health: {ok} — {detail} ({ms}ms)" title="Liveness check: GET /health" data-redirect="">Test</button>
                                             <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "completion" }) %>' data-flash="Prompt test: {ok} — {detail} ({ms}ms)" title="Full-chain test: auth + model + JSON-schema completion" data-redirect="">Prompt test</button>
+                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "models" }) %>' data-flash="Models: {ok} — {detail} ({ms}ms)" title="What this provider is serving: GET /models" data-redirect="">Models</button>
                                             <button class="btn-danger" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
                                         </td>
                                     </tr>
@@ -220,11 +221,20 @@
                                     <tr>
                                         <td style="font-family:monospace; font-size:0.8em;"><%= h.created_at ? (function () { var d = new Date(h.created_at); return isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 19).replace('T', ' '); })() : '—' %></td>
                                         <td><%= h.endpoint || '—' %></td>
-                                        <td><span class="status-pill" style="--pill-color:<%= h.kind === 'completion' ? '#a970ff' : '#38bdf8' %>;"><%= h.kind === 'completion' ? 'prompt test' : 'health' %></span></td>
+                                        <td><span class="status-pill" style="--pill-color:<%= h.kind === 'completion' ? '#a970ff' : (h.kind === 'models' ? '#16a34a' : '#38bdf8') %>;"><%= h.kind === 'completion' ? 'prompt test' : (h.kind === 'models' ? 'models' : 'health') %></span></td>
                                         <td><span class="status-pill" style="--pill-color:<%= Number(h.ok) ? '#16a34a' : '#b60076' %>;"><%= Number(h.ok) ? 'ok' : 'error' %></span></td>
                                         <td style="max-width:380px; word-break:break-word;"><%= h.detail || '—' %></td>
                                         <td><%= h.ms != null ? h.ms : '—' %></td>
                                     </tr>
+                                    <% if (h.kind === 'completion' && (h.prompt || h.output)) { %>
+                                        <tr><td colspan="6" style="padding:0 0 10px;">
+                                            <details style="font-size:0.85em;">
+                                                <summary style="cursor:pointer; color:#a970ff;">Inspect prompt &amp; output</summary>
+                                                <% if (h.prompt) { %><div style="margin-top:6px;"><strong>Prompt</strong><pre style="white-space:pre-wrap; word-break:break-word; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; padding:8px; margin:4px 0;"><%= h.prompt %></pre></div><% } %>
+                                                <% if (h.output) { %><div><strong>Output</strong><pre style="white-space:pre-wrap; word-break:break-word; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; padding:8px; margin:4px 0;"><%= h.output %></pre></div><% } else { %><div style="color:#6b7280; margin-top:6px;">(no output — the completion failed or returned empty)</div><% } %>
+                                            </details>
+                                        </td></tr>
+                                    <% } %>
                                 <% }) %>
                             </tbody>
                         </table>

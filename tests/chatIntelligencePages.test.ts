@@ -38,8 +38,10 @@ describe('chat-intelligence admin pages', () => {
                 rulesText: 'Default crew rules',
             },
             healthLog: [
-                { id: 1, endpoint: 'primary', ok: 1, detail: 'ok', ms: 12, created_at: '2026-01-01T00:00:00.000Z' },
-                { id: 2, endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3, created_at: '2026-01-01T00:01:00.000Z' },
+                { id: 1, endpoint: 'primary', ok: 1, detail: 'ok', ms: 12, kind: 'health', created_at: '2026-01-01T00:00:00.000Z' },
+                { id: 2, endpoint: 'primary', ok: 1, detail: 'completion ok — 4 tok out', ms: 1403, kind: 'completion', prompt: 'You are a self-test.\n\nSay hello in the note field.', output: '{"note":"hi"}', created_at: '2026-01-01T00:00:10.000Z' },
+                { id: 3, endpoint: 'primary', ok: 1, detail: 'qwen4-35b-a3b', ms: 4, kind: 'models', created_at: '2026-01-01T00:00:20.000Z' },
+                { id: 4, endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3, kind: 'health', created_at: '2026-01-01T00:01:00.000Z' },
             ],
             latestChecks: { primary: { endpoint: 'primary', ok: 1, detail: 'ok', ms: 12 }, verifier: { endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3 } },
             chatbot: { connected: false, reason: 'Token refresh failed — anonymous' },
@@ -60,6 +62,12 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('Last test');
         expect(html).toContain('Health &amp; test log');
         expect(html).toContain('ECONNREFUSED');
+        // Prompt test capture + model list are inspectable in the log.
+        expect(html).toContain('Inspect prompt &amp; output');
+        expect(html).toContain('You are a self-test.');
+        expect(html).toContain('qwen4-35b-a3b');
+        // The Models button exists.
+        expect(html).toContain('Models');
         // Role-aware hint spans + the updater script render without error.
         expect(html).toContain('data-hint-for="max_output_tokens"');
         expect(html).toContain('llm-endpoint-name');

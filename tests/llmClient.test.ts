@@ -125,10 +125,37 @@ describe('LlmClient completion', () => {
         expect(res.ok).toBe(true);
         expect(res.detail).toContain('completion ok — 2 tok out');
         expect(res.detail).toContain('tok/s out');
+        // The prompt sent + raw output are captured for the admin log.
+        expect(res.prompt).toContain('You are a self-test.');
+        expect(res.output).toBe('{"note":"hi"}');
         // It went through the JSON-schema completion path.
         const body = (mockedAxios.post.mock.calls[0] as any[])[1];
         expect(body.response_format.type).toBe('json_schema');
         if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
+    });
+
+    it('listModels reports what the provider is serving', async () => {
+        const { llm, client } = await freshClient();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://a:8090/v1', model: 'qwen', engine: 'llama.cpp' });
+        llm.saveEndpoint({ name: 'verifier', base_url: 'http://b:8000/v1', model: 'deepseek', engine: 'vllm' });
+
+        mockedAxios.post.mockReset();
+        mockedAxios.get.mockClear();
+        mockedAxios.get
+            .mockResolvedValueOnce({ data: { object: 'list', data: [{ id: 'qwen4-35b-a3b' }] }, status: 200 })
+            .mockResolvedValueOnce({ data: { object: 'list', data: [{ id: 'deepseek-ai/DeepSeek-V4-Flash-0731' }, { id: 'alias2' }] }, status: 200 });
+        const llama = await client.listModels(llm.getEndpoint('primary')!);
+        const vllm = await client.listModels(llm.getEndpoint('verifier')!);
+        expect(llama.ok).toBe(true);
+        expect(llama.models).toEqual(['qwen4-35b-a3b']);
+        expect(vllm.models).toHaveLength(2);
+        expect(vllm.models[0]).toContain('DeepSeek-V4-Flash');
+
+        mockedAxios.get.mockClear();
+        mockedAxios.get.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+        const down = await client.listModels(llm.getEndpoint('primary')!);
+        expect(down.ok).toBe(false);
+        expect(down.models).toHaveLength(0);
     });
 
     it('promptProbe reports failure (missing key / bad model) instead of throwing', async () => {

@@ -1,6 +1,7 @@
 import { Logger } from './logger.service';
 import { MattermostNotifier } from './mattermost.notifier';
 import { getEnvPrefix } from '../utils/env';
+import { mmAttachments, mmColor } from '../utils/mattermostAttachments';
 
 /**
  * Central, throttled error surfacing.
@@ -84,7 +85,11 @@ export class ErrorReporter {
         this.sentThisWindow += 1;
 
         const line = `${getEnvPrefix()}⚠️ [${component}] ${text}`;
-        this.notifier.postToAction('errors', line).catch((err: any) => {
+        this.notifier.postToAction('errors', line, mmAttachments({
+            color: mmColor('red'),
+            title: `Error: ${component}`,
+            text,
+        })).catch((err: any) => {
             Logger.debug('ErrorReporter', `Error alert post failed | Context: ${err?.message || err}`);
         });
     }

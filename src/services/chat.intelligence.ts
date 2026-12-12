@@ -3,6 +3,7 @@ import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../rep
 import { LlmClient } from './llm.client';
 import { MattermostNotifier } from './mattermost.notifier';
 import { getEnvPrefix } from '../utils/env';
+import { mmAttachments, mmColor } from '../utils/mattermostAttachments';
 import {
     WindowMessage,
     buildSystemPrompt,
@@ -221,7 +222,11 @@ export class ChatIntelligenceService {
         const parts = [...perChannelFlags.entries()].map(([ch, n]) => `#${ch} (${n})`).join(', ');
         const message = `${getEnvPrefix()}⚠️ ${perChannelFlags.size} channel(s) just produced ${[...perChannelFlags.values()].reduce((a, b) => a + b, 0)} chat flag(s): ${parts} — full log at /warden/moderation.`;
         try {
-            const sent = await this.notifier.postToAction('moderation', message);
+            const sent = await this.notifier.postToAction('moderation', message, mmAttachments({
+                color: mmColor('red'),
+                title: 'Moderation flags',
+                text: parts,
+            }));
             this.lastModAlertAt = now;
             return sent;
         } catch (err: any) {
