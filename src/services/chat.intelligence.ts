@@ -136,26 +136,37 @@ export class ChatIntelligenceService {
         };
     }
 
-    /** Connection probe against Browserless. Probes the REAL /function path
-     *  (the endpoint frame sampling uses) so a green result means the fallback
-     *  can actually run, and reports the auth scheme that succeeded. */
+    /** Connection probe against Browserless. The test is REAL, not a ping:
+     *  via the authenticated /function endpoint it must launch a browser,
+     *  navigate, run JS and return data derived from the page — the exact
+     *  chain the frame-grab uses (a plain /json/version 200 proves nothing). */
     async testBrowserless(): Promise<{ ok: boolean, detail: string, ms: number }> {
         const base = String(process.env.BROWSERLESS_URL || '').trim();
         if (!base) return { ok: false, detail: 'BROWSERLESS_URL is not set', ms: 0 };
         const started = Date.now();
-        const heartbeat = 'async ({ page }) => ({ ok: true })';
+        const code = [
+            'async ({ page }) => {',
+            '  var out = { ok: false, pong: null };',
+            '  try {',
+            "    await page.goto('data:text/html,<html><body>pong</body></html>', { waitUntil: 'domcontentloaded', timeout: 20000 });",
+            "    out.pong = await page.evaluate(function () { return document.body.textContent.trim(); });",
+            '    out.ok = true;',
+            '  } catch (e) { out.error = String(e && e.message ? e.message : e); }',
+            '  return out;',
+            '}',
+        ].join('\n');
         try {
-            const res = await this.blRequest({ method: 'post', base, path: 'function', body: { code: heartbeat }, timeoutMs: 20000 });
+            const res = await this.blRequest({ method: 'post', base, path: 'function', body: { code }, timeoutMs: 30000 });
             const ms = Date.now() - started;
-            if (res.status >= 200 && res.status < 300) {
-                return { ok: true, detail: `function OK (HTTP ${res.status}) · ${res.data && res.data.ok === true ? 'pong' : 'responded'}`, ms };
+            if (res.status >= 200 && res.status < 300 && res.data && res.data.ok === true && String(res.data.pong).trim() === 'pong') {
+                return { ok: true, detail: `real session OK — authenticated browser rendered 'pong' (HTTP ${res.status}) · ${ms}ms`, ms };
             }
             if (res.status === 401 || res.status === 403) {
-                return { ok: true, detail: `reachable — auth rejected (HTTP ${res.status}): check BROWSERLESS_TOKEN (tried header / ?token= / Basic browserless:TOKEN)`, ms };
+                return { ok: false, detail: `auth rejected (HTTP ${res.status}): check BROWSERLESS_TOKEN (Bearer header / ?token=)`, ms };
             }
-            return { ok: true, detail: `server responded HTTP ${res.status}`, ms };
+            return { ok: false, detail: `function did not return 'pong': HTTP ${res.status} · ${JSON.stringify(res.data || {}).slice(0, 120)}`, ms };
         } catch (err: any) {
-            return { ok: false, detail: String(err?.code || err?.message || err).slice(0, 120), ms: Date.now() - started };
+            return { ok: false, detail: String(err?.code || err?.message || err).slice(0, 140), ms: Date.now() - started };
         }
     }
 
