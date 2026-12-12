@@ -242,6 +242,7 @@ export class LlmRepository {
                 caption_prompt TEXT,
                 caption_output TEXT,
                 caption_model TEXT,
+                caption_images TEXT,
                 caption_tokens_in INTEGER,
                 caption_tokens_out INTEGER,
                 caption_prompt_per_s REAL,
@@ -257,6 +258,7 @@ export class LlmRepository {
             const have = new Set((cols || []).map((c: any) => c && c.name));
             const add: Array<[string, string]> = [
                 ['description', 'TEXT'],
+                ['caption_images', 'TEXT'],
                 ['caption_prompt', 'TEXT'],
                 ['caption_output', 'TEXT'],
                 ['caption_model', 'TEXT'],
@@ -587,6 +589,7 @@ export class LlmRepository {
         captionPrompt?: string | null;
         captionOutput?: string | null;
         captionModel?: string | null;
+        captionImages?: string | null;
         captionTokensIn?: number | null;
         captionTokensOut?: number | null;
         captionPromptPerS?: number | null;
@@ -601,9 +604,9 @@ export class LlmRepository {
         this.db.prepare(`
             INSERT INTO clip_entries
                 (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, description, tags, spike_hour,
-                 caption_prompt, caption_output, caption_model, caption_tokens_in, caption_tokens_out,
+                 caption_prompt, caption_output, caption_model, caption_images, caption_tokens_in, caption_tokens_out,
                  caption_prompt_per_s, caption_predicted_per_s, caption_ms, caption_retries, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(clip_id) DO UPDATE SET
                 -- Metadata (title/thumbnail/creator/url/views) is only replaced
                 -- when the caller actually provides it; a caption-only update
@@ -620,6 +623,7 @@ export class LlmRepository {
                 caption_prompt = COALESCE(excluded.caption_prompt, caption_prompt),
                 caption_output = COALESCE(excluded.caption_output, caption_output),
                 caption_model = COALESCE(excluded.caption_model, caption_model),
+                caption_images = COALESCE(excluded.caption_images, caption_images),
                 caption_tokens_in = COALESCE(excluded.caption_tokens_in, caption_tokens_in),
                 caption_tokens_out = COALESCE(excluded.caption_tokens_out, caption_tokens_out),
                 caption_prompt_per_s = COALESCE(excluded.caption_prompt_per_s, caption_prompt_per_s),
@@ -642,6 +646,7 @@ export class LlmRepository {
             e.captionPrompt ? String(e.captionPrompt).slice(0, 3000) : null,
             e.captionOutput ? String(e.captionOutput).slice(0, 1000) : null,
             e.captionModel ? String(e.captionModel).slice(0, 120) : null,
+            e.captionImages ? String(e.captionImages).slice(0, 200) : null,
             num(e.captionTokensIn),
             num(e.captionTokensOut),
             num(e.captionPromptPerS),

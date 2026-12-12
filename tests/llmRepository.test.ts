@@ -117,7 +117,7 @@ describe('clip_entries + chat reads', () => {
         llm.upsertClip({
             clip_id: 'c1', channel: 'alice', title: 'GTA VI', thumbnail: 'https://cdn.example/t1.jpg', views: 99, clippedAt: '2026-01-01T00:00:00Z',
             caption: 'the moment', description: 'chat blew up when the crew met up', captionPrompt: 'system…\nuser…', captionOutput: '{"caption":"the moment"}',
-            captionModel: 'qwen4-35b-a3b', captionTokensIn: 120, captionTokensOut: 9,
+            captionModel: 'qwen4-35b-a3b', captionImages: 'poster frame + 2 sampled frames (35%, 70%)', captionTokensIn: 120, captionTokensOut: 9,
             captionPromptPerS: 1500, captionPredictedPerS: 37, captionMs: 370, captionRetries: 1,
         });
         const row = llm.getClip('c1')!;
@@ -126,6 +126,7 @@ describe('clip_entries + chat reads', () => {
         expect(Number(row.caption_retries)).toBe(1);
         expect(Number(row.caption_tokens_in)).toBe(120);
         expect(row.description).toBe('chat blew up when the crew met up');
+        expect(row.caption_images).toBe('poster frame + 2 sampled frames (35%, 70%)');
         // A caption-only re-caption must NOT wipe the metadata (the bug that
         // made cards lose their thumbnail/title); description stays too.
         llm.upsertClip({ clip_id: 'c1', channel: 'alice', caption: 'v2', captionRetries: 2, captionMs: 400 });

@@ -441,9 +441,13 @@ export class ChatIntelligenceService {
             // Images: the poster frame always (when the endpoint supports images),
             // plus best-effort sampled frames for spike clips (opt-in via
             // bot_settings clip_frame_sampling — default on when the binary exists).
+            // The summary records exactly what was sent (UI + MM thread reply).
+            let captionImages = 'endpoint does not accept images';
             let images: Array<{ mime: string, base64: string }> = [];
             if (Number(primary.supports_images) === 1) {
-                images = await this.buildClipImages(row, spike >= CLIP_SPIKE_MIN);
+                const built = await this.buildClipImages(row, spike >= CLIP_SPIKE_MIN);
+                images = built.images;
+                captionImages = built.summary;
             }
 
             const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
@@ -553,10 +557,10 @@ export class ChatIntelligenceService {
                 captionPrompt: `${systemPrompt}\n\n${promptFor([])}`,
                 captionOutput: (truncated ? '⚠ TRUNCATED (finish_reason=length — the raw output below is cut off).\n\n' : '') + String(result.content || '').slice(0, 1000) || (caption ? JSON.stringify({ caption, description, tags: result.data?.tags }) : ''),
                 captionModel: String(primary.model || ''),
+                captionImages,
                 captionTokensIn: result.promptTokens,
                 captionTokensOut: result.completionTokens,
                 captionPromptPerS: Number.isFinite(Number(result.promptPerSecond)) ? result.promptPerSecond : null,
-                captionPredictedPerS: Number.isFinite(Number(result.predictedPerSecond)) ? result.predictedPerSecond : null,
                 captionMs: result.durationMs,
                 captionRetries: retries,
             });
@@ -632,9 +636,12 @@ export class ChatIntelligenceService {
                 const chatChrono = chatRows.slice().reverse();
                 const spike = this.llmRepo.countMessagesBetween(channel, fromIso, toIso);
                 const spikeHour = spike >= CLIP_SPIKE_MIN ? new Date(clippedMs).getUTCHours() : null;
+                let captionImages = 'endpoint does not accept images';
                 let images: Array<{ mime: string, base64: string }> = [];
                 if (Number(primary.supports_images) === 1) {
-                    images = await this.buildClipImages(row, spike >= CLIP_SPIKE_MIN);
+                    const built = await this.buildClipImages(row, spike >= CLIP_SPIKE_MIN);
+                    images = built.images;
+                    captionImages = built.summary;
                 }
                 const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
                 const differentFrom = [String(row.caption || '')].filter(Boolean).slice(-3);
@@ -712,6 +719,7 @@ export class ChatIntelligenceService {
                     captionPrompt: `${systemPrompt}\n\n${promptFor([])}`,
                     captionOutput: (truncated ? '⚠ TRUNCATED (finish_reason=length — the raw output below is cut off).\n\n' : '') + String(result.content || '').slice(0, 1000),
                     captionModel: String(primary.model || ''),
+                    captionImages,
                     captionTokensIn: result.promptTokens, captionTokensOut: result.completionTokens,
                     captionPromptPerS: Number.isFinite(Number(result.promptPerSecond)) ? result.promptPerSecond : null,
                     captionPredictedPerS: Number.isFinite(Number(result.predictedPerSecond)) ? result.predictedPerSecond : null,
@@ -806,20 +814,21 @@ export class ChatIntelligenceService {
                 ],
             },
         ]);
-        if (model || inp != null || outp != null || ms != null) {
-            mainAttachments.push(...mmAttachments({
-                color: mmColor('purple'),
-                title: 'LLM details',
-                text: `${model || '?'} · ${fmt(inp)} in / ${fmt(outp)} out · ${fmt(ms)}ms · ${fmt(ps)}/${fmt(os)} tok/s · ${retries > 0 ? `re-caption #${retries}` : 'fresh'}`,
-            }));
-        }
         const chatLines = chatChrono.map((m) => `**${String(m.username || '?')}:** ${String(m.message || '').slice(0, 160)}`);
         if (chatLines.length) {
             mainAttachments.push(...mmAttachments({ color: mmColor('blue'), title: 'Chat around the clip', text: chatLines.join('\n').slice(0, 1500) }));
         }
 
-        // Threaded reply: the exact prompt (+ raw output) that produced the caption.
+        // Threaded reply: LLM details (incl. which screen grabs were sent) +
+        // the exact prompt (+ raw output) that produced the caption. The root
+        // post stays about the clip; the internals live in the thread.
+        const imagesSummary = String(freshRow?.caption_images || '').trim() || '(not recorded)';
         const replyAttachment: object[] = mmAttachments([
+            {
+                color: mmColor('purple'),
+                title: 'LLM details',
+                text: `${model || '?'} · ${fmt(inp)} in / ${fmt(outp)} out · ${fmt(ms)}ms · ${fmt(ps)}/${fmt(os)} tok/s · ${retries > 0 ? `re-caption #${retries}` : 'fresh'}\n\n**Screen grabs sent to the model:** ${imagesSummary}`,
+            },
             { color: mmColor('teal'), title: 'Generated caption prompt', text: String(freshRow?.caption_prompt || '(prompt not recorded)').slice(0, 1500) },
             ...(freshRow?.caption_output ? mmAttachments({ title: 'Output', text: String(freshRow.caption_output).slice(0, 800) }) : []),
         ]);
@@ -843,24 +852,32 @@ export class ChatIntelligenceService {
     /**
      * Best-effort images for the caption request: the poster frame (thumbnail)
      * always — plus, for spike clips when frame sampling is enabled and ffmpeg
-     * is available, 2 sampled frames (35% / 70% of the clip). Any failure drops
-     * back to the thumbnail (or no image at all) without aborting the caption.
+     * is available, sampled frames (35% / 70%). Returns a human summary of
+     * EXACTLY what was sent (surfaced in the UI and in the MM thread reply).
      */
-    private async buildClipImages(row: Record<string, any>, spiked: boolean): Promise<Array<{ mime: string, base64: string }>> {
+    private async buildClipImages(row: Record<string, any>, spiked: boolean): Promise<{ summary: string, images: Array<{ mime: string, base64: string }> }> {
         const images: Array<{ mime: string, base64: string }> = [];
-        try {
-            if (row.thumbnail) {
-                const buf = await this.fetchImage(String(row.thumbnail));
-                if (buf) images.push({ mime: 'image/jpeg', base64: buf.toString('base64') });
+        const parts: string[] = [];
+        if (row.thumbnail) {
+            const buf = await this.fetchImage(String(row.thumbnail));
+            if (buf) {
+                images.push({ mime: 'image/jpeg', base64: buf.toString('base64') });
+                parts.push('poster frame');
+            } else {
+                parts.push('poster frame (fetch failed)');
             }
-        } catch { /* poster frame optional */ }
+        }
         if (spiked) {
             try {
                 const framesOn = String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1';
-                if (framesOn) images.push(...await this.sampleClipFrames(row));
+                if (framesOn) {
+                    const frames = await this.sampleClipFrames(row);
+                    images.push(...frames);
+                    parts.push(frames.length ? `${frames.length} sampled frame(s) (35%, 70%)` : 'frame sampling attempted (no frames)');
+                }
             } catch { /* frame sampling optional */ }
         }
-        return images.slice(0, 3);
+        return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 3) };
     }
 
     private async fetchImage(url: string): Promise<Buffer | null> {
