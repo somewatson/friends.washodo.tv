@@ -370,6 +370,19 @@ export class ChatIntelligenceService {
         return { entries, captions };
     }
 
+    /**
+     * Best-effort extraction of caption/description from the raw completion
+     * when the top-level JSON parse fails (e.g. output truncated by the token
+     * budget) — so a re-caption never silently drops the fields.
+     */
+    private static extractTextFields(content: string): { caption: string, description: string } {
+        const grab = (key: string): string => {
+            const m = String(content || '').match(new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`));
+            return m && m[1] ? String(m[1]).replace(/\\"/g, '"').replace(/\\\\/g, '\\') : '';
+        };
+        return { caption: grab('caption'), description: grab('description') };
+    }
+
     private async runCaption(primary: any, row: Record<string, any>, opts: { retry: boolean, differentFrom: string[] }): Promise<{ ok: boolean, caption?: string } | null> {
         const clipId = String(row.clip_id || '');
         const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
@@ -466,6 +479,12 @@ export class ChatIntelligenceService {
             });
             let caption = String(result.data?.caption || '').trim();
             let description = String(result.data?.description || '').trim();
+            // Lenient fallback: the completion may parse partially (token
+            // budget cutting the output mid-JSON) — pull fields from the raw
+            // text so caption/description are never dropped.
+            const fromContent = ChatIntelligenceService.extractTextFields(String(result.content || ''));
+            if (!caption && fromContent.caption) caption = fromContent.caption;
+            if (!description && fromContent.description) description = fromContent.description;
             // Cross-clip dedupe: gave the same caption as its stream-mates? One
             // regeneration pass with 'keep distinct' pushed into the prompt.
             const seen = new Set(differentFrom.map((c) => String(c).trim().toLowerCase()));
@@ -474,6 +493,9 @@ export class ChatIntelligenceService {
                 result = again;
                 caption = String(again.data?.caption || '').trim();
                 description = String(again.data?.description || '').trim();
+                const againContent = ChatIntelligenceService.extractTextFields(String(again.content || ''));
+                if (!caption && againContent.caption) caption = againContent.caption;
+                if (!description && againContent.description) description = againContent.description;
             }
             this.llmRepo.logLlmRequest({
                 endpoint: String(primary.name || 'primary'), channel,
