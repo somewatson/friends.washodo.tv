@@ -3,8 +3,9 @@ import { LIVE_ALERTS_DEFAULTS } from '../src/utils/liveAlerts';
 
 const MIN = 60 * 1000;
 
-const ev = (username: string, broadcasterId = `id-${username}`): BatchGoLive => ({
-    username, displayName: username, title: `${username} title`, broadcasterId,
+const ev = (username: string, category?: string): BatchGoLive => ({
+    username, displayName: username, title: `${username} title`, broadcasterId: `id-${username}`,
+    ...(category ? { category } : {}),
 });
 
 interface Harness {
@@ -57,6 +58,29 @@ describe('LiveBatchService', () => {
 
         await jest.advanceTimersByTimeAsync(30 * MIN);
         expect(flushes).toHaveLength(1); // never double-flushes
+    });
+
+    it('never batches 24/7 (always-on) streamers — no crew question, not in the flush', async () => {
+        const { svc, flushes, asks } = build();
+        await svc.enqueue(ev('alwayson', '247')); // 24/7 VOD loop, e.g. wardbot
+        await svc.enqueue(ev('alice'));
+        await svc.enqueue(ev('bob'));
+        // The question fires (threshold reached by the real go-lives only) and
+        // only lists them — the 24/7 channel is invisible to the crew.
+        expect(asks).toHaveLength(1);
+        expect(JSON.stringify(asks[0])).not.toContain('alwayson');
+
+        await jest.advanceTimersByTimeAsync(16 * MIN);
+        expect(flushes).toHaveLength(1);
+        expect(flushes[0].batch.map((b) => b.username).sort()).toEqual(['alice', 'bob']);
+    });
+
+    it('a lone 24/7 streamer never opens a batch window', async () => {
+        const { svc, flushes, asks } = build();
+        await svc.enqueue(ev('alwayson', '247'));
+        await jest.advanceTimersByTimeAsync(30 * MIN);
+        expect(flushes).toHaveLength(0);
+        expect(asks).toHaveLength(0);
     });
 
     it("'no' flushes the roundup immediately", async () => {

@@ -52,6 +52,13 @@ records each (no per-streamer pings).
 batching toggle · window (15) · threshold (2) · solo grace (3) ·
 recurring minutes (240) · 24/7 cap (1440) · crew channel (Mattermost chat id).
 
+**24/7 channels opt out of the batch** (2026-12-11): category `247` streamers
+are dropped at enqueue — an always-live VOD loop never joins a window, never
+triggers/counts toward the crew question, and never appears in a roundup. The
+grouped "still live" recap still covers them, gated by the 24/7 cooldown. The
+crew-check card thumbs the first member's **profile picture** (stable CDN URL)
+— the signed/expiring live previews rendered as broken images by read time.
+
 ## Implementation shape
 
 - `src/utils/liveAlerts.ts` — tuning loader (bot_settings keys + defaults,

@@ -3,11 +3,19 @@
  * and the "Test batch question" button so tests show the exact production
  * formatting. Renders as Mattermost's rich attachment card (the bordered
  * "box" with a color stripe) via `props.attachments`.
+ *
+ * 24/7 streamers (category "247") never reach this builder: the batch service
+ * excludes them at enqueue, because always-on channels don't "go live" and
+ * must not trigger (or be counted in) the "more coming?" question.
  */
 
 export interface CrewCheckStreamer {
     displayName: string;
-    thumbnailUrl?: string | undefined;
+    /**
+     * Stable Twitch CDN profile picture (never the signed/expiring live
+     * preview). Attached as the card's thumbnail when present.
+     */
+    profileImageUrl?: string | undefined;
 }
 
 export interface CrewCheckContent {
@@ -53,8 +61,11 @@ export function buildCrewCheckContent(
         fields: names.length ? [{ title: `In the batch (${count})`, value: names.join('\n'), short: true }] : [],
         footer: 'Reply @wardbot yes/no — yes extends the window, no rounds the roundup up now.',
     };
-    const thumb = (streamers || []).find((s) => String(s?.thumbnailUrl || '').trim());
-    if (thumb && String(thumb.thumbnailUrl || '').trim()) attachment.thumb_url = String(thumb.thumbnailUrl).trim();
+    // Card thumb = the first available streamer's PROFILE picture (stable CDN
+    // URL). The live-stream previews were signed/expiring and rendered as a
+    // broken image by the time anyone read the message — never attach those.
+    const profile = (streamers || []).find((s) => String(s?.profileImageUrl || '').trim());
+    if (profile) attachment.thumb_url = String(profile.profileImageUrl).trim();
 
     return { message, attachments: [attachment] };
 }

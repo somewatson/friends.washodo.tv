@@ -1,5 +1,6 @@
 import { Logger } from './logger.service';
 import { LiveAlertsTuning } from '../utils/liveAlerts';
+import { ALWAYS_ON_CATEGORY } from '../utils/notification';
 import { buildCrewCheckContent, CrewCheckContent } from '../utils/crewCheck';
 
 export interface BatchGoLive {
@@ -8,6 +9,8 @@ export interface BatchGoLive {
     displayName: string;
     title: string;
     thumbnailUrl?: string;
+    /** Stable Twitch profile picture (for the crew-check card thumb). */
+    profileImageUrl?: string;
     category?: string | null;
 }
 
@@ -59,6 +62,16 @@ export class LiveBatchService {
     }
 
     async enqueue(ev: BatchGoLive): Promise<void> {
+        // 24/7 (always-on) channels never join the batch: an always-live VOD
+        // loop doesn't "go live", so it must neither trigger the "more coming?"
+        // crew question nor inflate a roundup. The grouped "still live" recap
+        // still covers them, gated by the 24/7 cooldown (once per day).
+        const category = String(ev?.category || '').toLowerCase();
+        if (category === ALWAYS_ON_CATEGORY) {
+            Logger.debug('LIVE_BATCH', `Skipping batch enqueue for ${ev?.username || '?'} — 24/7 streamer.`);
+            return;
+        }
+
         const starting = this.queue.length === 0;
         if (starting) this.resetState();
         this.queue.push(ev);
@@ -113,7 +126,7 @@ export class LiveBatchService {
     private async maybeAskCrew(tuning: LiveAlertsTuning): Promise<void> {
         if (this.askedAt > 0) return;
         const content = buildCrewCheckContent(
-            this.queue.map((q) => ({ displayName: q.displayName, thumbnailUrl: q.thumbnailUrl })),
+            this.queue.map((q) => ({ displayName: q.displayName, profileImageUrl: q.profileImageUrl })),
             { sharedChat: this.sharedChatDetected },
         );
         this.askedAt = Date.now();

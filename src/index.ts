@@ -325,6 +325,7 @@ class WashodoWardApp {
                             displayName: String(streamData.displayName || streamData.user_login || username),
                             title: String(streamData.title || ''),
                             thumbnailUrl: String(streamData.thumbnail_url || ''),
+                            profileImageUrl: String(streamData.profile_image_url || ''),
                             category: entity.category,
                         };
                         if (streamData.user_id) batchEvent.broadcasterId = String(streamData.user_id);
