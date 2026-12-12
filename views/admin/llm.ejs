@@ -74,12 +74,15 @@
                         </select>
                     </div>
                     <div class="input-wrapper" style="grid-column:span 2;">
-                        <label style="font-weight:600;">Base URL</label>
-                        <input name="base_url" placeholder="http://192.168.1.71:8090/v1" required>
+                        <label for="llm-endpoint-base" style="font-weight:600;">Base URL</label>
+                        <input id="llm-endpoint-base" name="base_url" placeholder="http://192.168.1.71:8090/v1" required>
                     </div>
                     <div class="input-wrapper">
-                        <label style="font-weight:600;">Model</label>
-                        <input name="model" placeholder="qwen4-35b-a3b">
+                        <label for="llm-endpoint-model" style="font-weight:600;">Model</label>
+                        <select id="llm-endpoint-model" name="model">
+                            <option value="">— load models below —</option>
+                        </select>
+                        <span style="font-size:0.78em; color:#6b7280;">Optional: hit <strong>Load models</strong> to fetch what this base URL serves, then pick. Leaving it unselected uses the first model found at save time.</span>
                     </div>
                     <div class="input-wrapper">
                         <label for="llm-endpoint-engine" style="font-weight:600;">Engine</label>
@@ -91,8 +94,9 @@
                         <span style="font-size:0.78em; color:#6b7280;">llama.cpp (primary) gets thinking disabled per request; vLLM (verifier) never gets llama.cpp-only kwargs.</span>
                     </div>
                     <div class="input-wrapper">
-                        <label style="font-weight:600;">API key env var</label>
-                        <input name="api_key_env" placeholder="LLM_API_KEY (blank = accepts any key)">
+                        <label for="llm-endpoint-keyenv" style="font-weight:600;">API key env var</label>
+                        <input id="llm-endpoint-keyenv" name="api_key_env" placeholder="LLM_API_KEY (blank = accepts any key)">
+                        <button type="button" class="btn-primary" id="llm-load-models" style="margin-top:6px; width:100%;">Load models</button>
                     </div>
                     <div class="input-wrapper">
                         <label style="font-weight:600;">Max output tokens</label>
@@ -304,6 +308,56 @@
             sel.addEventListener('change', function () { renderHints(sel.value); });
             renderHints(sel.value);
         }
+    })();
+    </script>
+
+    <script>
+    // Fetch the provider's served models into the endpoint form before saving.
+    (function loadModelsFromForm() {
+        const btn = document.getElementById('llm-load-models');
+        const base = document.getElementById('llm-endpoint-base');
+        const keyEnv = document.getElementById('llm-endpoint-keyenv');
+        const modelSel = document.getElementById('llm-endpoint-model');
+        const nameSel = document.getElementById('llm-endpoint-name');
+        const engineSel = document.getElementById('llm-endpoint-engine');
+        if (!btn || !base || !modelSel) return;
+        btn.addEventListener('click', async function () {
+            const url = (base.value || '').trim();
+            if (!url) { notify('Type a Base URL first, then Load models.', 'error'); return; }
+            btn.disabled = true;
+            btn.textContent = 'Loading…';
+            try {
+                const data = await api('/api/admin/llm/models', 'POST', {
+                    base_url: url,
+                    api_key_env: (keyEnv && keyEnv.value.trim()) || ((nameSel && nameSel.value === 'primary') ? 'LLM_API_KEY' : ''),
+                    name: nameSel ? nameSel.value : 'primary',
+                    engine: (engineSel && engineSel.value) || 'llama.cpp',
+                });
+                const list = (data && Array.isArray(data.models)) ? data.models : [];
+                modelSel.innerHTML = '';
+                if (!list.length) {
+                    const o = document.createElement('option');
+                    o.value = '';
+                    o.textContent = '— no models returned —';
+                    modelSel.appendChild(o);
+                    notify((data && data.detail) || 'No models returned', 'error');
+                } else {
+                    list.forEach(function (m, i) {
+                        const o = document.createElement('option');
+                        o.value = m;
+                        o.textContent = m + (i === 0 ? ' (first)' : '');
+                        modelSel.appendChild(o);
+                    });
+                    modelSel.value = list[0]; // default to the first one found
+                    notify('Models: ' + list.join(', '));
+                }
+            } catch (err) {
+                notify(err.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Load models';
+            }
+        });
     })();
     </script>
 

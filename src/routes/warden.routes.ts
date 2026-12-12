@@ -460,6 +460,38 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // Probe a provider for its served models BEFORE the endpoint exists (the
+    // form's "Load models" button): POST /api/admin/llm/models with the typed
+    // base_url (+ optional api_key_env) → the OpenAI /models list.
+    router.post('/api/admin/llm/models', async (req, res) => {
+        try {
+            const llmClient = (mainApp as any)?.llmClient;
+            if (!llmClient?.listModels) return res.status(503).json({ ok: false, detail: 'LLM client not initialized', models: [] });
+            const b = req.body || {};
+            const baseUrl = String(b.base_url || '').trim();
+            if (!baseUrl) return res.status(400).json({ ok: false, detail: 'base_url is required', models: [] });
+            const tempRow = {
+                name: String(b.name || 'probe'),
+                base_url: baseUrl,
+                model: String(b.model || ''),
+                api_key_env: b.api_key_env ? String(b.api_key_env).trim() : (String(b.name || 'primary') === 'primary' ? 'LLM_API_KEY' : null),
+                max_concurrency: 1,
+                context_tokens: 8192,
+                max_output_tokens: 1024,
+                temperature: 0.2,
+                timeout_seconds: 300,
+                supports_images: 0,
+                enabled: 1,
+                updated_at: null,
+                engine: String(b.engine || 'llama.cpp'),
+            } as any;
+            const result = await llmClient.listModels(tempRow);
+            res.json(result);
+        } catch (error: any) {
+            res.status(500).json({ ok: false, detail: error?.message || String(error), models: [] });
+        }
+    });
+
     // Push a test line through the exact 'errors' channel path (diagnostics).
     router.post('/api/admin/llm/test-alert', async (req, res) => {
         try {
@@ -512,16 +544,35 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.post('/api/admin/llm/endpoints', async (req, res) => {
         try {
             const llmRepo = (mainApp as any)?.llmRepo;
+            const llmClient = (mainApp as any)?.llmClient;
             if (!llmRepo) return res.status(503).json({ error: 'LLM repository not initialized' });
             const b = req.body || {};
             const name = String(b.name || '').trim();
             const baseUrl = String(b.base_url || '').trim();
             if (!name || !baseUrl) return res.status(400).json({ error: 'name and base_url are required' });
             if (baseUrl.length > 400) return res.status(400).json({ error: 'base_url is too long' });
+            // No model picked? Ask the provider which one it's serving and use
+            // the first — an explicit choice isn't required.
+            let model = b.model ? String(b.model).trim() : null;
+            if (!model && llmClient?.listModels) {
+                try {
+                    const tempRow = {
+                        name,
+                        base_url: baseUrl,
+                        model: '',
+                        api_key_env: (b.api_key_env ? String(b.api_key_env).trim() : null) ?? (name === 'primary' ? 'LLM_API_KEY' : null),
+                        max_concurrency: 1, context_tokens: 8192, max_output_tokens: 1024,
+                        temperature: 0.2, timeout_seconds: 300, supports_images: 0, enabled: 1, updated_at: null,
+                        engine: String(b.engine || 'llama.cpp'),
+                    } as any;
+                    const found = await llmClient.listModels(tempRow);
+                    if (found.models && found.models.length) model = found.models[0];
+                } catch { /* leave model blank — the prompt test will explain */ }
+            }
             llmRepo.saveEndpoint({
                 name,
                 base_url: baseUrl,
-                model: b.model ? String(b.model).trim() : null,
+                model,
                 // The primary endpoint always authenticates with LLM_API_KEY;
                 // a blank box still becomes 'LLM_API_KEY' so the key is actually
                 // sent (a gateway that sees no header rejects with 401).

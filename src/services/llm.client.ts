@@ -80,6 +80,21 @@ export class LlmClient {
         return envName ? (process.env[envName] || null) : null;
     }
 
+    /**
+     * The key that will actually be sent. An endpoint with a configured
+     * api_key_env uses that env var; a blank api_key_env falls back to
+     * LLM_API_KEY when it is present in the environment (covers rows saved
+     * before the key defaulting existed). Never throws here — the missing-key
+     * error is raised by call() only when the row explicitly named an env var
+     * that isn't set.
+     */
+    effectiveApiKey(row: LlmEndpointRow): string | null {
+        const explicit = this.resolveApiKey(row);
+        if (explicit !== null) return explicit;
+        if (!String(row.api_key_env || '').trim() && process.env.LLM_API_KEY) return process.env.LLM_API_KEY || null;
+        return null;
+    }
+
     /** llama.cpp /health probe (no auth). Strips a trailing /v1 from base_url. */
     async healthCheck(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number }> {
         const base = String(row.base_url || '').replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -142,7 +157,7 @@ export class LlmClient {
     async listModels(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number, models: string[] }> {
         const base = String(row.base_url || '').replace(/\/+$/, '');
         const headers: Record<string, string> = {};
-        const apiKey = this.resolveApiKey(row);
+        const apiKey = this.effectiveApiKey(row);
         if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
         const started = Date.now();
         try {
@@ -171,7 +186,7 @@ export class LlmClient {
 
     private async call(row: LlmEndpointRow, opts: LlmCompletionOptions): Promise<LlmCompletionResult> {
         const base = String(row.base_url || '').replace(/\/+$/, '');
-        const apiKey = this.resolveApiKey(row);
+        const apiKey = this.effectiveApiKey(row);
         if (String(row.api_key_env || '').trim() && !apiKey) {
             throw new Error(`LLM endpoint "${row.name}": env var ${row.api_key_env} is not set — set it in .env (or clear api_key_env to accept any key).`);
         }
@@ -227,8 +242,8 @@ export class LlmClient {
                 // Distinguish "key sent but rejected" from "no key sent at all"
                 // so the admin knows exactly what to check.
                 const hint = authSent
-                    ? `the API key (${row.api_key_env || '?'}) was rejected — check ${row.api_key_env} in .env matches what the server/gateway expects`
-                    : `no Authorization header was sent (api_key_env is blank on this endpoint) — set api_key_env, e.g. LLM_API_KEY`;
+                    ? `the API key (${row.api_key_env || 'LLM_API_KEY'}) was rejected — check ${row.api_key_env || 'LLM_API_KEY'} in .env matches what the server/gateway expects`
+                    : `no Authorization header was sent (api_key_env is blank AND LLM_API_KEY is not in this process's env) — set api_key_env (e.g. LLM_API_KEY) or add LLM_API_KEY to .env and restart`;
                 throw new Error(`401 from ${url} — ${hint}`);
             }
             const detail = String(error?.response?.data?.message || error?.message || error);

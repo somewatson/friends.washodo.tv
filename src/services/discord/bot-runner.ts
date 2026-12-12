@@ -62,6 +62,35 @@ app.post('/send', async (req, res) => {
             .setThumbnail(embed.thumbnail || null)
             .setTimestamp();
 
+        // Optional full-anatomy fields (see docs/discord-mattermost-messaging.md):
+        // url (title link), image, author, footer, and labelled fields.
+        if (embed.url) discordEmbed.setURL(String(embed.url).slice(0, 2000));
+        if (embed.image?.url) discordEmbed.setImage(String(embed.image.url).slice(0, 2000));
+        if (embed.footer?.text) {
+            discordEmbed.setFooter(
+                embed.footer.iconURL
+                    ? { text: String(embed.footer.text).slice(0, 2048), iconURL: String(embed.footer.iconURL) }
+                    : { text: String(embed.footer.text).slice(0, 2048) },
+            );
+        }
+        if (embed.author?.name) {
+            discordEmbed.setAuthor(
+                embed.author.iconURL
+                    ? { name: String(embed.author.name).slice(0, 256), iconURL: String(embed.author.iconURL) }
+                    : { name: String(embed.author.name).slice(0, 256) },
+            );
+        }
+        if (Array.isArray(embed.fields)) {
+            for (const f of embed.fields.slice(0, 25)) {
+                if (!f || (!f.name && f.value === undefined)) continue;
+                discordEmbed.addFields({
+                    name: String(f.name || '').slice(0, 256),
+                    value: String(f.value || '—').slice(0, 1024),
+                    inline: Boolean(f.inline),
+                });
+            }
+        }
+
         await (channel as any).send({ embeds: [discordEmbed] });
         stateRepo.bumpNotificationVolume('discord', 'message').catch(() => { /* non-critical */ });
         res.json({ success: true });

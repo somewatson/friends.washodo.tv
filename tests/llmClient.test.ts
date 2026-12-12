@@ -169,6 +169,21 @@ describe('LlmClient completion', () => {
         if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
     });
 
+    it('sends LLM_API_KEY even when api_key_env is blank (old-row fallback)', async () => {
+        const { llm, client } = await freshClient();
+        const oldKey = process.env.LLM_API_KEY;
+        process.env.LLM_API_KEY = 'fallback-secret';
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host:8090/v1', model: 'qwen' }); // api_key_env left blank (pre-defaulting row)
+
+        mockedAxios.post.mockClear();
+        mockedAxios.post.mockResolvedValueOnce({ data: { choices: [{ message: { content: '{"note":"hi"}' } }], usage: {}, timings: {} }, status: 200 });
+        await client.complete(llm.getEndpoint('primary')!, { systemPrompt: 's', userContent: 'u' });
+        const headers = (mockedAxios.post.mock.calls[0] as any[])[2].headers;
+        expect(headers.Authorization).toBe('Bearer fallback-secret');
+
+        if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
+    });
+
     it('fails clearly when the named env key is missing and never calls the server', async () => {
         const { llm, client } = await freshClient();
         const oldKey = process.env.LLM_API_KEY;

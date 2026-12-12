@@ -89,8 +89,9 @@ Mattermost strings come from `mmColor(...)`.
 **Discord embeds** (discord.js → bot-runner `/send`):
 - title ≤ 256 · description ≤ 4096 · **25 fields max** · field name ≤ 256 · field value ≤ 1024
 - footer ≤ 2048 · one thumbnail + one image · total payload soft-limit 6000 chars
-- Bot-runner currently maps `{ color, title, description, thumbnail }` only — if you need
-  `fields`/`author`/`footer`, extend the send handler in `bot-runner.ts` (single choke point).
+- Bot-runner `/send` maps the full anatomy: `{ color, title, description, url, thumbnail,
+  image:{url}, author:{name,iconURL}, footer:{text,iconURL}, fields:[{name,value,inline}] }`
+  (values are sliced to the caps above) — one choke point, no per-caller embed code.
 
 **Mattermost attachments** (props.attachments, via `postRaw`):
 - the top `message` is capped at **4000** (notifier slices it)
