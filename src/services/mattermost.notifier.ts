@@ -103,6 +103,24 @@ export class MattermostNotifier {
     }
   }
 
+  /**
+   * Post one message to every channel assigned to an action (crew / signup /
+   * live / youtube / moderation / errors). Returns how many channels accepted it.
+   */
+  async postToAction(action: string, message: string): Promise<number> {
+    const rows = await this.actionChannelRows(action);
+    const targets = await this.resolveActionTargets(rows);
+    if (!targets.length) {
+      Logger.debug('MattermostNotifier', `postToAction(${action}): no channels assigned.`);
+      return 0;
+    }
+    let sent = 0;
+    for (const t of targets) {
+      if (await this.postRaw(t.server, t.channelId, message)) sent += 1;
+    }
+    return sent;
+  }
+
   async sendMattermostTest(message: string, config: any): Promise<void> {
     const serverUrl = String(config?.server_url || '').replace(/\/$/, '');
     if (!serverUrl || !config?.channel_id || !config?.bot_token) {

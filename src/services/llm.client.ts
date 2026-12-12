@@ -1,0 +1,151 @@
+import axios from 'axios';
+import { Logger } from './logger.service';
+import { LlmRepository, LlmEndpointRow } from '../repositories/llmRepository';
+
+/**
+ * Thin OpenAI-compatible client for the self-hosted llama.cpp endpoint.
+ *
+ * Server facts we honour:
+ *  - POST {base_url}/chat/completions, GET {base_url}/models, GET /health (no auth)
+ *  - Bearer auth from the endpoint's api_key_env (secret lives ONLY in env)
+ *  - structured output: response_format {type: json_schema}
+ *  - output is slow (~48 tok/s) → keep max_tokens small and replies short
+ *  - requests are queued per endpoint (never more than one in flight — the
+ *    server has a few slots and other agents share the box)
+ *  - llama.cpp timings (prompt/predicted per second) flow back for telemetry
+ */
+
+export interface LlmCompletionOptions {
+    systemPrompt: string;
+    userContent: string;
+    jsonSchema?: Record<string, any> | null;
+    maxTokens?: number | null;
+    /** Base64 data-URL images — only sent when the endpoint supports_images. */
+    images?: Array<{ mime: string, base64: string }> | null;
+}
+
+export interface LlmCompletionResult {
+    content: string;
+    /** Parsed structured output (null when not valid JSON). */
+    data: Record<string, any> | null;
+    promptTokens: number;
+    completionTokens: number;
+    promptPerSecond: number | null;
+    predictedPerSecond: number | null;
+    durationMs: number;
+}
+
+function parseMaybeJson(content: string): Record<string, any> | null {
+    let text = String(content || '').trim();
+    if (text.startsWith('```')) {
+        text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    }
+    try {
+        const obj = JSON.parse(text);
+        return obj && typeof obj === 'object' ? obj as Record<string, any> : null;
+    } catch {
+        return null;
+    }
+}
+
+export class LlmClient {
+    private queues = new Map<string, Promise<unknown>>();
+
+    constructor(private repo: LlmRepository) {}
+
+    /** The gate: an enabled "primary" endpoint with a base URL + model is required. */
+    isConfigured(): boolean {
+        const row = this.repo.getEnabledEndpoint('primary');
+        return Boolean(row && String(row.base_url || '').trim() && String(row.model || '').trim());
+    }
+
+    /** A named endpoint that is enabled, or null (verifier etc.). */
+    endpoint(name: string): LlmEndpointRow | null {
+        return this.repo.getEnabledEndpoint(name);
+    }
+
+    /** Resolve the runtime secret for an endpoint; null when unset (accepts any key). */
+    resolveApiKey(row: LlmEndpointRow): string | null {
+        const envName = String(row.api_key_env || '').trim();
+        return envName ? (process.env[envName] || null) : null;
+    }
+
+    /** llama.cpp /health probe (no auth). Strips a trailing /v1 from base_url. */
+    async healthCheck(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number }> {
+        const base = String(row.base_url || '').replace(/\/+$/, '').replace(/\/v1$/, '');
+        const started = Date.now();
+        try {
+            const res = await axios.get(`${base}/health`, { timeout: 8000 });
+            return { ok: true, detail: String(res.data?.status || 'ok'), ms: Date.now() - started };
+        } catch (error: any) {
+            return { ok: false, detail: error?.message || String(error), ms: Date.now() - started };
+        }
+    }
+
+    /** Serial-queue per endpoint so we never exceed one concurrent request. */
+    private enqueue<T = unknown>(endpointName: string, fn: () => Promise<T>): Promise<T> {
+        const prev = this.queues.get(endpointName) || Promise.resolve();
+        const run = prev.then(fn, fn);
+        this.queues.set(endpointName, run.catch(() => { /* keep the chain usable */ }));
+        return run;
+    }
+
+    /** Run a completion against an enabled endpoint (queued per endpoint). */
+    complete(row: LlmEndpointRow, opts: LlmCompletionOptions): Promise<LlmCompletionResult> {
+        return this.enqueue<LlmCompletionResult>(String(row.name || 'primary'), () => this.call(row, opts));
+    }
+
+    private async call(row: LlmEndpointRow, opts: LlmCompletionOptions): Promise<LlmCompletionResult> {
+        const base = String(row.base_url || '').replace(/\/+$/, '');
+        const apiKey = this.resolveApiKey(row);
+        if (String(row.api_key_env || '').trim() && !apiKey) {
+            throw new Error(`LLM endpoint "${row.name}": env var ${row.api_key_env} is not set — set it in .env (or clear api_key_env to accept any key).`);
+        }
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+        const body: Record<string, any> = {
+            model: String(row.model || ''),
+            temperature: Number(row.temperature) || 0.2,
+            max_tokens: Number(opts.maxTokens) || Number(row.max_output_tokens) || 1024,
+            messages: [{ role: 'system', content: String(opts.systemPrompt || '') }],
+        };
+
+        if (opts.jsonSchema) {
+            body.response_format = { type: 'json_schema', json_schema: opts.jsonSchema };
+        }
+        if (Number(row.supports_images) === 1 && Array.isArray(opts.images) && opts.images.length) {
+            const parts: any[] = [{ type: 'text', text: String(opts.userContent || '') }];
+            for (const img of opts.images) {
+                parts.push({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } });
+            }
+            body.messages.push({ role: 'user', content: parts });
+        } else {
+            body.messages.push({ role: 'user', content: String(opts.userContent || '') });
+        }
+
+        const started = Date.now();
+        const timeoutMs = Math.max(5000, (Number(row.timeout_seconds) || 300) * 1000);
+        const res = await axios.post(`${base}/chat/completions`, body, { headers, timeout: timeoutMs });
+        const durationMs = Date.now() - started;
+
+        const data = res.data || {};
+        const choice = data.choices && data.choices[0] ? data.choices[0] : null;
+        const content = String(choice?.message?.content || '');
+        const usage = data.usage || {};
+        const timings = data.timings || {};
+        const parsed = parseMaybeJson(content);
+
+        Logger.debug('LlmClient', `completed ${row.name} | Context: { tokens_in: ${usage.prompt_tokens ?? '?'}, tokens_out: ${usage.completion_tokens ?? '?'}, ms: ${durationMs} }`);
+
+        return {
+            content,
+            data: parsed,
+            promptTokens: Number(usage.prompt_tokens) || 0,
+            completionTokens: Number(usage.completion_tokens) || 0,
+            promptPerSecond: Number.isFinite(Number(timings.prompt_per_second)) ? Number(timings.prompt_per_second) : null,
+            predictedPerSecond: Number.isFinite(Number(timings.predicted_per_second)) ? Number(timings.predicted_per_second) : null,
+            durationMs,
+        };
+    }
+}

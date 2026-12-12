@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-moderation">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>🛡️ Moderation queue</h2>
+                <p>Everything the LLM flagged. <strong>Nothing is ever acted on automatically</strong> — review here or in the assigned Mattermost channel with <code>!mod</code>. <code>!mod verify</code> / the Verify button asks the verifier LLM for a 2nd opinion on one flag.</p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
+                    <h3 style="margin:0;">Flags</h3>
+                    <form method="get" action="/warden/moderation" style="display:flex; gap:8px; align-items:center;">
+                        <select name="verdict" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                            <% ['pending', 'review', 'verified', 'dismissed'].forEach(function (v) { %>
+                                <option value="<%= v %>" <%= verdict === v ? 'selected' : '' %>><%= v %></option>
+                            <% }) %>
+                        </select>
+                        <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
+                    </form>
+                </div>
+
+                <% if (!flags.length) { %>
+                    <div class="empty-state"><div class="icon">🛡️</div><h3>No <%= verdict %> flags</h3><p>New flags land here once the analysis job runs against a configured LLM.</p></div>
+                <% } else { %>
+                    <div style="display:flex; flex-direction:column; gap:12px;">
+                        <% flags.forEach(function (f) { %>
+                            <div class="interaction-card" style="background:rgba(0,0,0,0.03); border-left:4px solid <%= Number(f.rule_violation) ? '#b60076' : '#38bdf8' %>; border-radius:4px; padding:12px; border:1px solid #e4e2dd;">
+                                <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px; font-size:0.85em;">
+                                    <div>
+                                        <strong>#<%= f.id %></strong> · <strong>#<%= f.channel %></strong> · @<%= f.username || '?' %>
+                                    </div>
+                                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                        <span class="status-pill" style="--pill-color:#a970ff;"><%= f.category %></span>
+                                        <span class="status-pill" style="--pill-color:<%= Number(f.rule_violation) ? '#b60076' : '#38bdf8' %>;"><%= Number(f.rule_violation) ? 'rule violation' : 'notable' %></span>
+                                        <span class="status-pill" style="--pill-color:<%= f.verdict === 'pending' ? '#b45309' : f.verdict === 'review' ? '#b60076' : '#16a34a' %>;"><%= f.verdict %></span>
+                                        <span style="color:#9ca3af;">conf <%= Number(f.confidence).toFixed(2) %></span>
+                                    </div>
+                                </div>
+                                <div style="color:#374151; line-height:1.5; margin:8px 0;">“<%= f.message || f.evidence || '' %>”</div>
+                                <div style="font-size:0.85em; color:#6b7280;">Evidence: <em><%= f.evidence %></em></div>
+                                <% if (f.reason) { %><div style="font-size:0.85em; color:#6b7280; margin-top:4px;">Why: <%= f.reason %></div><% } %>
+                                <% if (f.second_opinion) { %>
+                                    <% var op = (function () { try { return JSON.parse(f.second_opinion) || {}; } catch (_e) { return {}; } })(); %>
+                                    <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); font-size:0.85em;">
+                                        🔍 Verifier (<%= op.endpoint || 'verifier' %>): <strong><%= op.category %></strong> · violation <%= op.rule_violation ? 'yes' : 'no' %> · conf <strong><%= Number(op.confidence || 0).toFixed(2) %></strong><% if (op.reason) { %> — <%= op.reason %><% } %>
+                                    </div>
+                                <% } %>
+                                <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                                    <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/flags/<%= f.id %>" data-params='{"action":"accept"}' data-confirm="Mark flag #<%= f.id %> as verified (real violation/notable)?" data-redirect="/warden/moderation?verdict=<%= verdict %>">Accept</button>
+                                    <button class="btn-danger" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/flags/<%= f.id %>" data-params='{"action":"dismiss"}' data-confirm="Dismiss flag #<%= f.id %> as a false positive?" data-redirect="/warden/moderation?verdict=<%= verdict %>">Dismiss</button>
+                                    <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/flags/<%= f.id %>" data-params='{"action":"verify"}' data-redirect="/warden/moderation?verdict=<%= verdict %>">Ask verifier</button>
+                                </div>
+                            </div>
+                        <% }) %>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

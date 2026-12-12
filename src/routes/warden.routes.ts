@@ -418,13 +418,158 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/twitch-logs', { env: getEnv(), active: 'twitch-logs', pageTitle: 'Twitch Bot Interactions | Washodo Ward', logs, channel, kind });
     }));
 
+    // --- Chat intelligence: LLM endpoints + per-channel analysis config -------
+    // Everything is DB-driven (llm_endpoints / channel_config) and read at the
+    // start of every run; the secret (LLM_API_KEY) only ever lives in .env.
+    router.get('/warden/llm', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const llmClient = (mainApp as any)?.llmClient;
+        const endpoints = llmRepo?.getEndpoints?.() || [];
+        const channelConfigs = llmRepo?.getChannelConfigs?.() || [];
+        const requests = llmRepo?.listLlmRequests?.({ limit: 20 }) || [];
+        const configured = Boolean(llmClient?.isConfigured?.());
+        const eligible = ((await stateRepo.getStreamers().catch(() => [])) || [])
+            .filter((s: any) => s && String(s.platform || 'twitch') !== 'youtube' && Number(s.is_active) !== 0 && Number(s.show_on_page) !== 0)
+            .map((s: any) => String(s.username || '').toLowerCase());
+        res.render('admin/llm', {
+            env: getEnv(), active: 'llm', pageTitle: 'Chat Intelligence | Washodo Ward',
+            endpoints, channelConfigs, requests, configured, eligible,
+            llmApiKeySet: Boolean(process.env.LLM_API_KEY),
+        });
+    }));
+
+    router.post('/api/admin/llm/endpoints', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            if (!llmRepo) return res.status(503).json({ error: 'LLM repository not initialized' });
+            const b = req.body || {};
+            const name = String(b.name || '').trim();
+            const baseUrl = String(b.base_url || '').trim();
+            if (!name || !baseUrl) return res.status(400).json({ error: 'name and base_url are required' });
+            if (baseUrl.length > 400) return res.status(400).json({ error: 'base_url is too long' });
+            llmRepo.saveEndpoint({
+                name,
+                base_url: baseUrl,
+                model: b.model ? String(b.model).trim() : null,
+                api_key_env: b.api_key_env ? String(b.api_key_env).trim() : null,
+                max_concurrency: Number(b.max_concurrency),
+                context_tokens: Number(b.context_tokens),
+                max_output_tokens: Number(b.max_output_tokens),
+                temperature: Number(b.temperature),
+                timeout_seconds: Number(b.timeout_seconds),
+                supports_images: Boolean(b.supports_images),
+                enabled: b.enabled === undefined ? true : Boolean(b.enabled),
+            });
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save endpoint', details: error.message });
+        }
+    });
+
+    router.post('/api/admin/llm/endpoints/remove', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            if (!llmRepo) return res.status(503).json({ error: 'LLM repository not initialized' });
+            llmRepo.removeEndpoint(String((req.body || {}).name || '').trim());
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to remove endpoint', details: error.message });
+        }
+    });
+
+    router.post('/api/admin/llm/test', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            const llmClient = (mainApp as any)?.llmClient;
+            const name = String((req.body || {}).name || ''); 
+            const row = name ? llmRepo?.getEndpoint?.(name) : (llmClient?.isConfigured?.() ? llmRepo?.getEnabledEndpoint?.('primary') || llmRepo?.getEndpoint?.('primary') : null);
+            if (!row) return res.status(404).json({ ok: false, detail: 'Endpoint not found or disabled' });
+            const health = await llmClient.healthCheck(row);
+            res.json(health);
+        } catch (error: any) {
+            res.status(500).json({ error: 'Test failed', details: error.message });
+        }
+    });
+
+    router.post('/api/admin/llm/channel-config', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            if (!llmRepo) return res.status(503).json({ error: 'LLM repository not initialized' });
+            const b = req.body || {};
+            const channel = String(b.channel || '').toLowerCase().trim();
+            if (!channel) return res.status(400).json({ error: 'channel is required' });
+            llmRepo.upsertChannelConfig({
+                channel,
+                window_minutes: Number(b.window_minutes),
+                max_messages: Number(b.max_messages),
+                rules_text: String(b.rules_text || ''),
+                emote_glossary: typeof b.emote_glossary === 'string' && b.emote_glossary.trim() ? JSON.parse(b.emote_glossary) : undefined,
+                categories: Array.isArray(b.categories) ? b.categories.map((c: any) => String(c)).filter(Boolean) : undefined,
+                enabled: b.enabled === undefined ? true : Boolean(b.enabled),
+            });
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save channel config', details: error.message });
+        }
+    });
+
+    // --- Chat intelligence: recaps / clips / moderation queue -----------------
+
+    router.get('/warden/recaps', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const recaps = llmRepo?.listRecaps?.({ limit: 200 }) || [];
+        res.render('admin/recaps', { env: getEnv(), active: 'recaps', pageTitle: 'Chat Recaps | Washodo Ward', recaps });
+    }));
+
+    router.get('/warden/clips', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const clips = llmRepo?.listClips?.({ limit: 200 }) || [];
+        res.render('admin/clips', { env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward', clips });
+    }));
+
+    router.get('/warden/moderation', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const verdict = typeof req.query.verdict === 'string' && req.query.verdict ? String(req.query.verdict) : 'pending';
+        const flags = llmRepo?.listFlags?.({ limit: 200, verdict }) || [];
+        res.render('admin/moderation', { env: getEnv(), active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward', flags, verdict });
+    }));
+
+    router.post('/api/admin/llm/flags/:id', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            const moderation = (mainApp as any)?.moderation;
+            if (!llmRepo || !moderation) return res.status(503).json({ error: 'Moderation service not initialized' });
+            const id = String((req.params || {}).id || '');
+            const action = String((req.body || {}).action || '');
+            if (!['accept', 'dismiss', 'verify'].includes(action)) return res.status(400).json({ error: 'action must be accept | dismiss | verify' });
+            const reply = await moderation.handle(['!mod', action, id]);
+            res.json({ ok: true, message: reply || 'done' });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to update flag', details: error.message });
+        }
+    });
+
+    router.post('/api/admin/llm/trigger', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im) return res.status(503).json({ error: 'Chat intelligence not initialized' });
+            const job = String((req.body || {}).job || 'analysis');
+            if (job === 'analysis') { const r = await im.runAnalysis(); return res.json({ ok: true, ...r }); }
+            if (job === 'stats') { const r = await im.runDailyStats(); return res.json({ ok: true, ...r }); }
+            if (job === 'clips') { const r = await im.runClipCrawl({ hours: 48, perChannel: 10, captions: true }); return res.json({ ok: true, ...r }); }
+            res.status(400).json({ error: 'job must be analysis | stats | clips' });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Job failed', details: error.message });
+        }
+    });
+
     router.get('/warden/mattermost', requireAuth(async (req, res) => {
         const configs = await stateRepo.getMattermostConfigs();
         // Crew channel info (read-only here — the control lives in the
         // "Where messages go" card on this page / Chat Rules).
         const volume = await loadLiveAlertsTuning(stateRepo).catch(() => null);
         const rows = ((await stateRepo.getActionChannels().catch(() => [])) || []) as any[];
-        const actionChannels: Record<string, any[]> = { crew: [], signup: [], live: [], youtube: [] };
+        const actionChannels: Record<string, any[]> = { crew: [], signup: [], live: [], youtube: [], moderation: [], errors: [] };
         for (const r of rows || []) {
             const key = String(r?.action || '');
             if (!key) continue;
@@ -649,6 +794,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden/bot', requireAuth(async (req, res) => {
         const settings = await loadChatConfig(stateRepo);
         const welcomeSettings = await loadWelcome247Config(stateRepo).catch(() => ({ enabled: true, message: DEFAULT_WELCOME_247_MESSAGE }));
+        const welcomeFlavorOn = (await stateRepo.getBotSetting('welcome247_flavor').catch(() => null))?.value === '1';
         const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
         const runner = await (mainApp?.twitchChatClient?.getStatus?.().catch(() => ({})) || Promise.resolve({}));
         let modded: any[] = [];
@@ -704,6 +850,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
             welcomeSettings,
+            welcomeFlavorOn,
             volume: await loadLiveAlertsTuning(stateRepo),
             mattermostConfigs,
             crewRows,
@@ -1139,13 +1286,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // and a shared handler with absent keys would clobber this feature's.
     router.post('/api/admin/bot/welcome-settings', async (req, res) => {
         try {
-            const { welcomeEnabled, welcomeMessage } = req.body || {};
+            const { welcomeEnabled, welcomeMessage, welcomeFlavor } = req.body || {};
             const tpl = String(welcomeMessage || '').trim();
             if (tpl.length > WELCOME_MAX_CHARS) {
                 return res.status(400).json({ error: `Welcome message is limited to ${WELCOME_MAX_CHARS} characters` });
             }
             await stateRepo.setBotSetting('welcome247_enabled', welcomeEnabled ? '1' : '0');
             await stateRepo.setBotSetting('welcome247_message', tpl || DEFAULT_WELCOME_247_MESSAGE);
+            await stateRepo.setBotSetting('welcome247_flavor', welcomeFlavor ? '1' : '0');
             resetWelcome247Cache();
             res.json({ success: true });
         } catch (error: any) {
@@ -2309,7 +2457,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             const { action, picks } = req.body || {};
             const actionKey = String(action || '').trim();
-            if (!actionKey || (!['crew', 'signup', 'live', 'youtube'].includes(actionKey) && !/^announcement:\d+$/.test(actionKey))) {
+            if (!actionKey || (!['crew', 'signup', 'live', 'youtube', 'moderation', 'errors'].includes(actionKey) && !/^announcement:\d+$/.test(actionKey))) {
                 return res.status(400).json({ error: 'Invalid action' });
             }
             await stateRepo.setActionChannels(actionKey, Array.isArray(picks) ? picks : []);

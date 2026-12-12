@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-clips">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>✂️ Clip captions &amp; chat correlation</h2>
+                <p>Recent Twitch clips crawled per channel. Captions + tags come from the primary LLM (optional); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip.</p>
+            </div>
+
+            <% if (!clips.length) { %>
+                <div class="card">
+                    <div class="empty-state"><div class="icon">✂️</div><h3>No clips captured yet</h3><p>The clip crawl runs daily at 03:30 UTC (or hit <code>Run a job → Crawl clips</code> on Chat Intelligence).</p></div>
+                </div>
+            <% } else { %>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px;">
+                    <% clips.forEach(function (c) { %>
+                        <div class="card" style="margin:0; display:flex; flex-direction:column;">
+                            <% if (c.thumbnail) { %><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover;"><% } %>
+                            <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
+                                <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %></div>
+                                <div style="font-size:0.95em; color:#374151;"><%= c.title || '(untitled clip)' %></div>
+                                <% if (c.caption) { %><div style="font-size:0.9em; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %></div><% } %>
+                                <% if (c.tags) { var tg = (function () { try { return JSON.parse(c.tags) || []; } catch (_e) { return []; } })(); if (tg.length) { %>
+                                    <div style="display:flex; gap:6px; flex-wrap:wrap;"><% tg.forEach(function (t) { %><span class="status-pill" style="--pill-color:#a970ff;"><%= t %></span><% }); %></div>
+                                <% } } %>
+                                <div style="font-size:0.82em; color:#6b7280; margin-top:auto;">
+                                    by <strong><%= c.creator || '?' %></strong> · <strong><%= Number(c.views || 0).toLocaleString() %></strong> views
+                                    <% if (c.clipped_at) { %> · <em><%= (function () { var d = new Date(c.clipped_at); return isNaN(d.getTime()) ? c.clipped_at : d.toLocaleString(); })() %></em><% } %>
+                                    <% if (c.caption) { %><div>· LLM caption ✓</div><% } else if (c.title) { %><div>· no caption (LLM off or not run yet)</div><% } %>
+                                </div>
+                            </div>
+                        </div>
+                    <% }) %>
+                </div>
+            <% } %>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

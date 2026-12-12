@@ -11,6 +11,7 @@ import { Smalltalk, loadChatConfig, smalltalkReply } from '../../utils/smalltalk
 import { isCommandAllowed, respondToCommand } from '../command.responder';
 import { stripBotMention, twitchPlainText } from '../../utils/twitchChat';
 import { loadWelcome247Config, buildWelcomeMessage } from '../../utils/twitchWelcome';
+import { LlmRepository } from '../../repositories/llmRepository';
 import { UmamiAnalytics } from '../umami.service';
 
 /**
@@ -40,6 +41,7 @@ app.use(express.json());
 const stateRepo = new StreamerStateRepository();
 const grantRepo = new GrantRepository();
 const chatbotService = new TwitchChatbotService(stateRepo);
+const llmRepo = new LlmRepository();
 const smalltalk = new Smalltalk();
 // API-backed commands (!status/!streamers/!live/!check/!uptime) need Helix.
 const twitchApi = new TwitchClient({
@@ -64,6 +66,25 @@ let lastMessageAt: number | null = null;
 const startedAt = Date.now();
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * 24/7 welcome flavor: when enabled (bot_settings welcome247_flavor) and a
+ * recap exists for this room, append a short line about what chat has been
+ * talking about. Best-effort — any failure falls back to the plain welcome.
+ */
+async function welcomeFlavorLine(room: string): Promise<string | null> {
+    try {
+        const flag = await stateRepo.getBotSetting('welcome247_flavor').catch(() => null);
+        if (flag?.value !== '1') return null;
+        const recap = await llmRepo.getLatestRecap(room);
+        const summary = String(recap?.summary || '').trim();
+        if (!summary) return null;
+        const firstSentence = summary.split(/[.!?]\s/)[0] || summary;
+        return `(chat's been: ${firstSentence.slice(0, 120)})`;
+    } catch {
+        return null;
+    }
+}
 
 /** Does the message address the bot by @login or @user-id? */
 function mentionsBot(text: string, login: string, userId: string | null): boolean {
@@ -217,7 +238,9 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
             } else if (Date.now() - (lastWelcomeAt.get(room) || 0) < WELCOME_PACING_MS) {
                 Logger.debug('ChatRunner', `24/7 welcome pacing-skipped in #${room} | Context: { user: ${String(userId || '')} }`);
             } else {
-                const welcomeText = buildWelcomeMessage(welcomeCfg.message, tags?.['display-name'] || tags?.username);
+                let welcomeText = buildWelcomeMessage(welcomeCfg.message, tags?.['display-name'] || tags?.username);
+                const flavor = await welcomeFlavorLine(room);
+                if (flavor) welcomeText = `${welcomeText} ${flavor}`;
                 await client.say(room, welcomeText);
                 lastWelcomeAt.set(room, Date.now());
                 tagChatReply(msgId, welcomeText);
@@ -252,7 +275,7 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                 const args = rest.trim().split(/\s+/).filter(Boolean);
                 let reply: string | null = null;
                 try {
-                    reply = await respondToCommand('twitch', keyword, args, { stateRepo, twitch: twitchApi });
+                    reply = await respondToCommand('twitch', keyword, args, { stateRepo, twitch: twitchApi, llmRepo, channel: room });
                     if (reply && client && connected) {
                         // Twitch chat has no Markdown — drop the **/` markers
                         // the shared responder emits for Discord/Mattermost.
@@ -565,6 +588,7 @@ async function bootstrap() {
     try {
         await stateRepo.init();
         await grantRepo.init();
+        await llmRepo.init();
         await connectClient();
         // Populate per-channel mod state at boot (manual overrides + API, if
         // the scope is present) so chat-back/broadcast gating works immediately.

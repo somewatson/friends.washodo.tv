@@ -86,6 +86,8 @@
                         { key: 'signup', icon: '🎉', name: 'New signups', desc: 'Homepage join-CTA / new-account signup pings.', multiple: false },
                         { key: 'live', icon: '🔴', name: 'Go-live alerts', desc: 'Solo + batch live roundups and the still-live recap.', multiple: true },
                         { key: 'youtube', icon: '📅', name: 'YouTube digest', desc: 'The daily new-videos digest — keep it on its own channel, separate from go-lives.', multiple: true },
+                        { key: 'moderation', icon: '🛡️', name: 'Moderation queue', desc: 'Batched alerts when chat intelligence flags messages — reply with <code>!mod</code> right here to review (accept / dismiss / verifier 2nd opinion).', multiple: false },
+                        { key: 'errors', icon: '🚨', name: 'Error alerts', desc: 'Throttled app errors (uncaught exceptions, HTTP 500s, LLM job failures).', multiple: true },
                     ];
                 %>
                 <% pickActions.forEach(function (a) {

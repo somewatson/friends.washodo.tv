@@ -8,6 +8,11 @@ import { StateManager } from './services/state.manager';
 import { InteractiveReceiver } from './services/interactive.receiver';
 import { StreamerStateRepository } from './streamerStateRepository';
 import { FeedRepository } from './feedRepository';
+import { LlmRepository } from './repositories/llmRepository';
+import { LlmClient } from './services/llm.client';
+import { ChatIntelligenceService } from './services/chat.intelligence';
+import { ModerationService } from './services/moderation.service';
+import { ErrorReporter } from './services/error.reporter';
 import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
 import { getEnvPrefix } from './utils/env';
@@ -633,7 +638,20 @@ class WashodoWardApp {
             });
             (this as any).liveBatch = liveBatch;
 
-            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch);
+            const llmRepo = new LlmRepository();
+            await llmRepo.init().catch(err => Logger.error('BOOT', `LlmRepository init failed: ${err}`));
+            const llmClient = new LlmClient(llmRepo);
+            const chatIntelligence = new ChatIntelligenceService(stateRepo, llmRepo, llmClient, mattermostNotifier, twitchClient);
+            const moderation = new ModerationService(llmRepo, llmClient);
+            (this as any).llmRepo = llmRepo;
+            (this as any).llmClient = llmClient;
+            (this as any).chatIntelligence = chatIntelligence;
+            (this as any).moderation = moderation;
+            const errorReporter = ErrorReporter.init(mattermostNotifier);
+            errorReporter.installProcessHooks();
+            (this as any).errorReporter = errorReporter;
+
+            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch, moderation);
             // Exposed for admin endpoints (e.g. the crew-test button arms a
             // simulated crew check through the same process).
             (this as any).interactiveReceiver = receiver;
@@ -655,6 +673,24 @@ class WashodoWardApp {
             metricsCollector.collectAll().catch(err => Logger.error('MetricsCollector', `Startup collection failed: ${err.message}`, err));
             cron.schedule(metricsInterval, () => {
                 metricsCollector.collectAll().catch(err => Logger.error('MetricsCollector', `Scheduled collection failed: ${err.message}`, err));
+            });
+
+            // Chat intelligence: LLM analysis (recaps + flags → moderation MM
+            // channel), deterministic daily stats, and the clips crawl. Every
+            // job short-circuits cleanly when no LLM endpoint is configured.
+            const chatAnalysisInterval = process.env.CHAT_ANALYSIS_INTERVAL || '*/30 * * * *';
+            cron.schedule(chatAnalysisInterval, () => {
+                chatIntelligence.runAnalysis()
+                    .then((r) => Logger.info('ChatIntelligence', `Analysis run done | Context: ${JSON.stringify(r)}`))
+                    .catch((err: any) => Logger.error('ChatIntelligence', `Analysis run failed | Context: ${err?.message || err}`));
+            });
+            cron.schedule('10 0 * * *', () => {
+                chatIntelligence.runDailyStats()
+                    .catch((err: any) => Logger.error('ChatIntelligence', `Daily stats failed | Context: ${err?.message || err}`));
+            });
+            cron.schedule('30 3 * * *', () => {
+                chatIntelligence.runClipCrawl({ hours: 48, perChannel: 10, captions: true })
+                    .catch((err: any) => Logger.error('ChatIntelligence', `Clip crawl failed | Context: ${err?.message || err}`));
             });
 
             // Schedule broadcasts once on bootstrap

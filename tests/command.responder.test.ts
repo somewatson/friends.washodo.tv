@@ -8,11 +8,15 @@ describe('command responder — platform gating', () => {
     });
 
     it('text commands run on every platform', () => {
-        const textCommands = COMMAND_KEYWORDS.filter((k) => k !== 'setup');
+        // `!recap` is Twitch-only by design: a recap is channel-local, so
+        // Discord/Mattermost never advertise or answer it.
+        const textCommands = COMMAND_KEYWORDS.filter((k) => k !== 'setup' && k !== 'recap');
         for (const k of textCommands) {
             expect(isCommandAllowed('discord', k)).toBe(true);
             expect(isCommandAllowed('mattermost', k)).toBe(true);
         }
+        expect(isCommandAllowed('discord', 'recap')).toBe(false);
+        expect(isCommandAllowed('mattermost', 'recap')).toBe(false);
         // Twitch deliberately drops the room-revealing commands so chat can't
         // be used to jump channels.
         for (const k of COMMAND_KEYWORDS) {

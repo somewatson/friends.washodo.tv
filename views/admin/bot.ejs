@@ -275,6 +275,17 @@
                         <span style="font-size:0.85em; color:#6b7280; line-height:1.5;"><code>{name}</code> is replaced with the viewer&rsquo;s display name. Twitch is plain text (no Markdown or line breaks) and messages are capped at 500 characters. Submitting an empty box restores the default.</span>
                     </div>
 
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Chat flavor</span>
+                            <label class="switch">
+                                <input type="checkbox" name="welcomeFlavor" <%= (typeof welcomeFlavorOn !== 'undefined' && welcomeFlavorOn) ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">When on, the welcome appends a short line about what the channel&rsquo;s chat has been talking about (from Chat Intelligence recaps). No recap or no LLM configured → falls back to the plain message.</span>
+                        </div>
+                    </div>
+
                     <div style="grid-column:1/-1; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                         <button class="btn-primary" type="submit">Save 24/7 Welcome</button>
                         <a class="btn-primary" href="/warden/twitch-logs?kind=welcome" style="text-decoration:none;">View 24/7 welcome logs</a>

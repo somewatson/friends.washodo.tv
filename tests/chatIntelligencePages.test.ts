@@ -1,0 +1,76 @@
+import * as ejs from 'ejs';
+import * as path from 'path';
+
+const viewsDir = path.join(__dirname, '../views');
+
+function render(view: string, locals: any): Promise<string> {
+    return ejs.renderFile(path.join(viewsDir, view), locals);
+}
+
+describe('chat-intelligence admin pages', () => {
+    const base = { env: 'development', active: 'llm', pageTitle: 'Chat Intelligence | Washodo Ward' };
+
+    it('renders admin/llm with endpoints + configs + requests', async () => {
+        const html = await render('admin/llm.ejs', {
+            ...base,
+            configured: false,
+            llmApiKeySet: false,
+            endpoints: [
+                { name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY', max_output_tokens: 2048, temperature: 0.2, supports_images: 1, enabled: 1 },
+            ],
+            channelConfigs: [
+                { channel: 'alice', window_minutes: 60, max_messages: 150, categories: JSON.stringify(['on_topic']), rules_text: '', emote_glossary: null, enabled: 1 },
+            ],
+            eligible: ['alice', 'dave'],
+            requests: [{ id: 1, endpoint: 'primary', channel: 'alice', prompt_tokens: 10, completion_tokens: 2, prompt_per_second: 1500, predicted_per_second: 48, duration_ms: 90, status: 'ok', created_at: '2026-01-01T00:00:00.000Z' }],
+        });
+        expect(html).toContain('Chat Intelligence');
+        expect(html).toContain('primary');
+    });
+
+    it('renders admin/llm in the fully-empty (never configured) state', async () => {
+        const html = await render('admin/llm.ejs', {
+            ...base, configured: false, llmApiKeySet: false, endpoints: [], channelConfigs: [], eligible: [], requests: [],
+        });
+        expect(html).toContain('LLM not configured');
+        expect(html).toContain('No endpoints yet');
+    });
+
+    it('renders admin/recaps', async () => {
+        const html = await render('admin/recaps.ejs', {
+            env: 'development', active: 'recaps', pageTitle: 'Chat Recaps | Washodo Ward',
+            recaps: [
+                { channel: 'alice', summary: 'chat talked about RPGs', highlights: JSON.stringify(['big moment']), created_at: '2026-01-01T00:00:00.000Z', model: 'qwen' },
+            ],
+        });
+        expect(html).toContain('chat talked about RPGs');
+        expect(html).toContain('big moment');
+    });
+
+    it('renders admin/recaps empty', async () => {
+        const html = await render('admin/recaps.ejs', { env: 'development', active: 'recaps', pageTitle: 'x', recaps: [] });
+        expect(html).toContain('No recaps yet');
+    });
+
+    it('renders admin/moderation with a flagged row incl. a verifier opinion', async () => {
+        const html = await render('admin/moderation.ejs', {
+            env: 'development', active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward', verdict: 'pending',
+            flags: [
+                { id: 1, channel: 'alice', username: 'bob', category: 'harassment', rule_violation: 1, evidence: 'bad line', message: 'bad line', reason: 'harassment', confidence: 0.95, verdict: 'pending', second_opinion: JSON.stringify({ endpoint: 'verifier', category: 'harassment', rule_violation: true, confidence: 0.8, reason: 'agree' }) },
+            ],
+        });
+        expect(html).toContain('#1');
+        expect(html).toContain('Verifier');
+    });
+
+    it('renders admin/clips with captions + tags', async () => {
+        const html = await render('admin/clips.ejs', {
+            env: 'development', active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
+            clips: [
+                { clip_id: 'c1', channel: 'alice', title: 'Banger', thumbnail: 'https://example.test/t.png', caption: 'hype moment', tags: JSON.stringify(['pog']), views: 120, creator: 'carol', clipped_at: '2026-01-01T00:00:00.000Z', spike_hour: 4 },
+            ],
+        });
+        expect(html).toContain('hype moment');
+        expect(html).toContain('spike ~4:00');
+    });
+});

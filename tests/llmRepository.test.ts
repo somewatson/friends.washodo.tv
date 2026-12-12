@@ -1,0 +1,140 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { LlmRepository, DEFAULT_CATEGORIES } from '../src/repositories/llmRepository';
+import { StreamerStateRepository } from '../src/streamerStateRepository';
+
+const created: string[] = [];
+let seq = 0;
+
+afterAll(() => {
+    process.env.DATABASE_PATH = './data/streamers.db';
+    for (const f of created) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
+});
+
+async function freshRepos(): Promise<{ llm: LlmRepository, state: StreamerStateRepository }> {
+    const p = path.join(os.tmpdir(), `llm-repo-test-${Date.now()}-${seq++}.db`);
+    created.push(p);
+    process.env.DATABASE_PATH = p;
+    const llm = new LlmRepository();
+    const state = new StreamerStateRepository();
+    await llm.init();
+    await state.init();
+    return { llm, state };
+}
+
+describe('llm_endpoints', () => {
+    it('round-trips, honours enabled gate and removes', async () => {
+        const { llm } = await freshRepos();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY', supports_images: true });
+        const row = llm.getEnabledEndpoint('primary')!;
+        expect(row.model).toBe('qwen');
+        expect(Number(row.supports_images)).toBe(1);
+        expect(Number(row.enabled)).toBe(1);
+
+        llm.setEndpointEnabled('primary', false);
+        expect(llm.getEnabledEndpoint('primary')).toBeNull();
+        expect(llm.getEndpoint('primary')).not.toBeNull();
+
+        llm.removeEndpoint('primary');
+        expect(llm.getEndpoint('primary')).toBeNull();
+        expect(llm.getEndpoints()).toHaveLength(0);
+    });
+
+    it('upsert keeps settings when fields are omitted', async () => {
+        const { llm } = await freshRepos();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://a/v1' });
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://b/v1', temperature: 0.5 });
+        const row = llm.getEndpoint('primary')!;
+        expect(row.base_url).toBe('http://b/v1');
+        expect(row.temperature).toBe(0.5);
+        expect(Number(row.max_concurrency)).toBe(1); // default survived
+    });
+});
+
+describe('channel_config', () => {
+    it('auto-seeds defaults on first upsert and preserves them', async () => {
+        const { llm } = await freshRepos();
+        const cfg = llm.upsertChannelConfig({ channel: '#Alice' });
+        expect(cfg.channel).toBe('alice');
+        expect(Number(cfg.window_minutes)).toBe(60);
+        expect(JSON.parse(cfg.categories!).map((c: any) => c)).toEqual(DEFAULT_CATEGORIES);
+
+        const edited = llm.upsertChannelConfig({ channel: 'alice', rules_text: 'be nice', enabled: false });
+        expect(edited.rules_text).toBe('be nice');
+        expect(Number(edited.enabled)).toBe(0);
+        expect(Number(edited.window_minutes)).toBe(60); // untouched
+    });
+});
+
+describe('chat_flags + recaps', () => {
+    it('inserts, filters by verdict/channel, counts and sets verdicts', async () => {
+        const { llm } = await freshRepos();
+        llm.insertFlag({ channel: 'alice', msg_id: 'm1', username: 'bob', category: 'harassment', ruleViolation: true, evidence: 'you stink', message: 'you stink', confidence: 0.95 });
+        llm.insertFlag({ channel: 'dave', username: 'carol', category: 'off_topic', ruleViolation: false, confidence: 0.4 });
+
+        expect(llm.countFlags()).toBe(2);
+        expect(llm.countFlags('pending')).toBe(2);
+
+        const first = llm.listFlags({ limit: 10, verdict: 'pending' })[0]!;
+        llm.setFlagVerdict(first.id, 'verified');
+        expect(llm.countFlags('verified')).toBe(1);
+        expect(llm.listFlags({ limit: 10, verdict: 'pending' })).toHaveLength(1);
+
+        const review = llm.listFlags({ limit: 10, channel: 'dave' })[0]!;
+        llm.setFlagVerdict(review.id, 'review', { endpoint: 'verifier', category: 'harassment', rule_violation: true, confidence: 0.8, reason: 'agreeing', created_at: 'now' });
+        const withOpinion = llm.getFlag(review.id)!;
+        expect(withOpinion.verdict).toBe('review');
+        expect(JSON.parse(withOpinion.second_opinion!).category).toBe('harassment');
+    });
+
+    it('stores and reads the latest recap per channel', async () => {
+        const { llm } = await freshRepos();
+        llm.insertRecap({ channel: 'alice', windowStart: 'a', windowEnd: 'b', summary: 'chat talked about RPGs', highlights: ['big moment'], model: 'qwen' });
+        const recap = llm.getLatestRecap('alice')!;
+        expect(recap.summary).toBe('chat talked about RPGs');
+        expect(JSON.parse(recap.highlights!)).toEqual(['big moment']);
+        expect(llm.getLatestRecap('nobody')).toBeNull();
+        expect(llm.listRecaps({ limit: 10 })).toHaveLength(1);
+    });
+});
+
+describe('clip_entries + chat reads', () => {
+    it('upserts deduped clips and lists them newest-first', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({ clip_id: 'c1', channel: 'alice', title: 'Banger', views: 99, clippedAt: '2026-01-01T00:00:00Z' });
+        llm.upsertClip({ clip_id: 'c1', channel: 'alice', title: 'Banger', views: 120, caption: 'wow' });
+        llm.upsertClip({ clip_id: 'c2', channel: 'alice', title: 'Second', views: 2, clippedAt: '2026-01-02T00:00:00Z' });
+        expect(llm.clipExists('c1')).toBe(true);
+        const list = llm.listClips({ limit: 10 });
+        expect(list).toHaveLength(2);
+        expect(list[0]!.clip_id).toBe('c2'); // newest clipped_at first
+        // view count + caption updated by the second upsert
+        const c1 = list.find((c) => c.clip_id === 'c1');
+        expect(c1!.views).toBe(120);
+        expect(c1!.caption).toBe('wow');
+    });
+
+    it('reads captured chat by window and counts bursts', async () => {
+        const { llm, state } = await freshRepos();
+        const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+        for (let i = 0; i < 5; i++) {
+            state.insertChatMessage({
+                msg_id: `w${i}`, channel: 'alice', user_id: 'u1', username: 'bob', message: `hello ${i}`,
+                tmi_sent_ts: base + i * 60000,
+            });
+        }
+        const since = new Date(base + 2 * 60000).toISOString();
+        expect(llm.listMessagesSince('alice', since).length).toBeGreaterThanOrEqual(3);
+        expect(llm.countMessagesBetween('alice', new Date(base).toISOString(), new Date(base + 2 * 60000).toISOString())).toBe(3);
+        expect(llm.listMessagesSince('nobody', null)).toHaveLength(0);
+    });
+
+    it('logs LLM request telemetry', async () => {
+        const { llm } = await freshRepos();
+        llm.logLlmRequest({ endpoint: 'primary', channel: 'alice', status: 'ok', promptTokens: 10, completionTokens: 2, durationMs: 50 });
+        const rows = llm.listLlmRequests({ limit: 10, endpoint: 'primary' });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.status).toBe('ok');
+    });
+});

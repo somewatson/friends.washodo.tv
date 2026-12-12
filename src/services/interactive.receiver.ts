@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import axios from 'axios';
 import { Smalltalk, loadChatConfig, classifyReply, gifUrlFor } from '../utils/smalltalk';
 import { COMMAND_KEYWORDS, isCommandAllowed, respondToCommand } from './command.responder';
+import { ModerationService } from './moderation.service';
 
 dotenv.config();
 
@@ -25,7 +26,7 @@ export class InteractiveReceiver {
   /** ChannelId → expiry for the simulated crew check (see armCrewTest). */
   private crewTestUntil = new Map<string, number>();
 
-  constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any) {
+  constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any, private moderation?: ModerationService) {
     this.app = express();
     this.twitchClient = twitchClient;
     this.stateRepo = stateRepo;
@@ -158,6 +159,26 @@ export class InteractiveReceiver {
 
     const parts = trimmedText.split(/\s+/);
     const lowerParts = parts.map(p => p.toLowerCase());
+
+    // Moderation commands (`!mod …`) — only answered in the channel assigned to
+    // the 'moderation' action; everything else gets a polite refusal. This is
+    // the human-in-the-loop surface: list/show/accept/dismiss/verify/status.
+    if (this.moderation && parts[0]?.startsWith('!') && lowerParts[0]?.replace(/^!/, '') === 'mod') {
+      try {
+        const rows = (await this.stateRepo.getActionChannels?.('moderation').catch(() => [])) || [];
+        const allowed = (rows || []).some((r: any) => String(r.channel_id || '').trim() === channelId);
+        if (!allowed) {
+          await this.sendResponse(channelId, 'Moderation commands only work in the channel assigned to the moderation queue.', serverConfig, rootId, false);
+          return 'mod-denied';
+        }
+        const reply = await this.moderation.handle(parts);
+        if (reply) await this.sendResponse(channelId, reply, serverConfig, rootId, false);
+        return 'mod';
+      } catch (error: any) {
+        Logger.warn('Receiver', `!mod handling failed | Context: ${error?.message || error}`);
+        return null;
+      }
+    }
 
     // Friendly chat-back for short greetings/pleasantries (scope 'any' only —
     // Mattermost outgoing-webhooks don't expose mention data reliably, so we

@@ -20,18 +20,23 @@ export type CommandPlatform = 'discord' | 'mattermost' | 'twitch';
 export interface CommandDeps {
     stateRepo: any;
     twitch: any;
+    /** Chat-intelligence repo (recap reads). Optional — recap is disabled without it. */
+    llmRepo?: any;
+    /** The room/channel the command arrived in (Twitch chat runner supplies it). */
+    channel?: string | null;
 }
 
 /** The canonical command keywords (lowercase, no `!`). */
-export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedule', 'streamers', 'live', 'check', 'uptime', 'digest', 'setup'];
+export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedule', 'streamers', 'live', 'check', 'uptime', 'digest', 'recap', 'setup'];
 
 /** Per-platform gating: which commands are allowed on each platform. */
 export const COMMANDS_BY_PLATFORM: Record<CommandPlatform, ReadonlySet<string>> = {
-    discord: new Set(COMMAND_KEYWORDS),
-    mattermost: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'setup')),
+    // `recap` is a channel-local feature — only Twitch chat can answer it.
+    discord: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap')),
+    mattermost: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap' && k !== 'setup')),
     // Twitch is a public room — keep the room-revealing commands (streamers /
     // live / check / uptime) out so chat can't be used to jump channels.
-    twitch: new Set(['help', 'privacy', 'support', 'status', 'schedule', 'digest']),
+    twitch: new Set(['help', 'privacy', 'support', 'status', 'schedule', 'digest', 'recap']),
 };
 
 export function isCommandAllowed(platform: CommandPlatform, keyword: string): boolean {
@@ -118,6 +123,22 @@ export async function respondToCommand(platform: CommandPlatform, command: strin
 
         case 'digest':
             return digestLinkReply();
+
+        case 'recap': {
+            // Channel-local recap (Twitch-only via COMMANDS_BY_PLATFORM). The
+            // reply is a text teaser linked to nothing — short, capped, safe.
+            if (!deps.llmRepo || !deps.channel) return null;
+            try {
+                const recap = await deps.llmRepo.getLatestRecap(deps.channel);
+                if (!recap || !String(recap.summary || '').trim()) return '🤖 No recap for this channel yet.';
+                const summary = String(recap.summary).trim();
+                const teaser = summary.length > 450 ? `${summary.slice(0, 447)}…` : summary;
+                return `📼 **#${deps.channel} recap**\n${teaser}`;
+            } catch (error: any) {
+                Logger.warn('CommandResponder', `!recap failed | Context: ${error?.message}`);
+                return '❌ Recap unavailable right now.';
+            }
+        }
 
         case 'streamers': {
             try {

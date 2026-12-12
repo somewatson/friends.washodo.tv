@@ -171,6 +171,28 @@ export class TwitchClient {
     return Array.from(sessions.values());
   }
 
+  /**
+   * Recent clips for a broadcaster (GET /helix/clips with the app access token).
+   * Returns [] on API failure so the crawl degrades silently.
+   */
+  async getClips(broadcasterId: string, opts: { first?: number, startedAt?: string } = {}): Promise<any[]> {
+    if (!broadcasterId) return [];
+    try {
+      const data = await this.request('https://api.twitch.tv/helix/clips', {
+        params: {
+          broadcaster_id: String(broadcasterId),
+          first: Math.min(20, Math.max(1, Number(opts.first) || 10)),
+          ...(opts.startedAt ? { started_at: String(opts.startedAt) } : {}),
+        },
+        timeout: 10000,
+      });
+      return data?.data || [];
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `getClips(${broadcasterId}) failed | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
+      return [];
+    }
+  }
+
   async searchUsers(query: string): Promise<any[]> {
     if (!query) {
       if (process.env.DEBUG === 'true') {

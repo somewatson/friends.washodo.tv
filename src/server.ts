@@ -16,6 +16,7 @@ import { createWardenRouter } from './routes/warden.routes';
 import { createChatRouter } from './routes/chat.routes';
 import { fetchLinkMetadata } from './services/link-metadata.service';
 import { UMAMI_WEBSITE_ID, UMAMI_SCRIPT_URL } from './services/umami.service';
+import { ErrorReporter } from './services/error.reporter';
 import { getSupportEmail, getSupportDiscordUrl } from './services/kofiSettings.service';
 import { FeedEvent, FeedEventType } from './feedRepository';
 import { linkifyMentions } from './utils/feedText';
@@ -183,6 +184,10 @@ export class ApiServer {
         'warden-posts': '/warden/posts',
         'warden-join': '/warden/join',
         'warden-twitch-logs': '/warden/twitch-logs',
+        'warden-llm': '/warden/llm',
+        'warden-moderation': '/warden/moderation',
+        'warden-recaps': '/warden/recaps',
+        'warden-clips': '/warden/clips',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
@@ -307,10 +312,14 @@ export class ApiServer {
     }
 
     /** Locals shared by every public view that includes partials/head.ejs. */
-    private umamiLocals(): { umamiWebsiteId: string, umamiScriptUrl: string } {
+    private umamiLocals(): { umamiWebsiteId: string, umamiScriptUrl: string, umamiEnv: string, umamiRelease: string } {
         return {
             umamiWebsiteId: this.getUmamiId(),
             umamiScriptUrl: this.getUmamiScriptUrl(),
+            // Error-tracking labels: fed to data-environment / data-release on
+            // the browser tracker so the Umami Errors tab can be filtered.
+            umamiEnv: String(process.env.APP_ENV || '').trim() || 'production',
+            umamiRelease: process.env.npm_package_version || 'dev',
         };
     }
 
@@ -1586,6 +1595,18 @@ export class ApiServer {
                 res.setHeader('Cache-Control', 'no-cache');
             }
         }));
+
+        // Last stop for anything that fell through: log + surface to the MM
+        // errors channel (throttled, via ErrorReporter) instead of a bare 500.
+        // Never exposes internals — the response stays generic.
+        this.app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+            const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500;
+            if (status >= 500) {
+                Logger.error('HTTP', `Unhandled route error (${status}): ${err?.message || err}`);
+                ErrorReporter.report('http', `HTTP ${status}: ${err?.message || String(err)}`, { key: `http:${status}` });
+            }
+            if (!res.headersSent) res.status(status).json({ error: 'Internal server error' });
+        });
     }
 
     public async start() {

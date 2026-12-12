@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-llm">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>🧠 Chat Intelligence</h2>
+                <p>Local-LLM chat analysis. Everything here is DB-driven — the only secret (<code>LLM_API_KEY</code>) lives in <code>.env</code>. When no enabled endpoint is configured, every LLM-backed feature is disabled automatically.</p>
+            </div>
+
+            <% if (configured) { %>
+                <div class="card" style="border-left:4px solid #16a34a;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span class="status-pill" style="--pill-color:#16a34a;">LLM configured</span>
+                        <span style="font-size:0.9em; color:#374151;">Analysis runs every 30&nbsp;min (UTC) → recaps, flags, and moderation MM alerts. Run a job now below.</span>
+                        <a class="btn-primary" href="/warden/moderation" style="margin-left:auto; text-decoration:none;">Moderation queue</a>
+                    </div>
+                </div>
+            <% } else { %>
+                <div class="card" style="border-left:4px solid #b45309;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span class="status-pill" style="--pill-color:#b45309;">LLM not configured</span>
+                        <span style="font-size:0.9em; color:#374151;"><strong>LLM-based features are disabled.</strong> Add an enabled <code>primary</code> endpoint with a base URL + model (and set <code>LLM_API_KEY</code> in <code>.env</code> when the endpoint uses one). Chat capture, <code>!mod</code> lists and review still work.</span>
+                        <span class="status-pill" style="--pill-color:<%= llmApiKeySet ? '#16a34a' : '#b60076' %>;"><%= llmApiKeySet ? 'LLM_API_KEY set' : 'LLM_API_KEY missing (only needed if api_key_env is used)' %></span>
+                    </div>
+                </div>
+            <% } %>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">🔌 Model endpoints</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">One row per model server. <code>primary</code> is used automatically by analysis; <code>verifier</code> is only ever called on demand (<code>!mod verify</code> / the review inbox).</p>
+
+                <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/endpoints" method="post" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Name (<code>primary</code>/<code>verifier</code>)</label>
+                        <input name="name" placeholder="primary" required>
+                    </div>
+                    <div class="input-wrapper" style="grid-column:span 2;">
+                        <label style="font-weight:600;">Base URL</label>
+                        <input name="base_url" placeholder="http://192.168.1.71:8090/v1" required>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Model</label>
+                        <input name="model" placeholder="qwen4-35b-a3b">
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">API key env var</label>
+                        <input name="api_key_env" placeholder="LLM_API_KEY (blank = accepts any key)">
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Max output tokens</label>
+                        <input name="max_output_tokens" type="number" value="2048">
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Temperature</label>
+                        <input name="temperature" type="number" step="0.05" value="0.2">
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Timeout (s)</label>
+                        <input name="timeout_seconds" type="number" value="600">
+                    </div>
+                    <div class="input-wrapper">
+                        <div style="display:flex; align-items:center; gap:10px; margin-top:22px;">
+                            <label class="switch"><input type="checkbox" name="supports_images" value="1"><span class="slider"></span></label>
+                            <span style="font-size:0.85em; color:#6b7280;">Supports images</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px; margin-top:8px;">
+                            <label class="switch"><input type="checkbox" name="enabled" value="1" checked><span class="slider"></span></label>
+                            <span style="font-size:0.85em; color:#6b7280;">Enabled</span>
+                        </div>
+                    </div>
+                    <button class="btn-primary" type="submit" style="align-self:end;">Save endpoint</button>
+                </form>
+
+                <% if (!endpoints.length) { %>
+                    <div class="empty-state" style="margin-top:18px;"><div class="icon">🔌</div><h3>No endpoints yet</h3><p>Add a <code>primary</code> endpoint above to switch the LLM features on.</p></div>
+                <% } else { %>
+                    <div class="table-responsive" style="margin-top:16px;">
+                        <table>
+                            <thead><tr><th>Name</th><th>Base URL</th><th>Model</th><th>Key env</th><th>Max out / temp</th><th>Images</th><th>Status</th><th></th></tr></thead>
+                            <tbody>
+                                <% endpoints.forEach(function (e) { %>
+                                    <tr>
+                                        <td><strong><%= e.name %></strong></td>
+                                        <td style="font-family:monospace; font-size:0.85em;"><%= e.base_url %></td>
+                                        <td><%= e.model || '—' %></td>
+                                        <td><%= e.api_key_env || 'any' %></td>
+                                        <td><%= e.max_output_tokens %> / <%= e.temperature %></td>
+                                        <td><%= Number(e.supports_images) ? '✓' : '—' %></td>
+                                        <td><span class="status-pill" style="--pill-color:<%= Number(e.enabled) ? '#16a34a' : '#6b7280' %>;"><%= Number(e.enabled) ? 'enabled' : 'disabled' %></span></td>
+                                        <td style="white-space:nowrap;">
+                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-redirect=""><%= e.name === 'primary' && configured ? 'Test' : 'Test' %></button>
+                                            <button class="btn-danger" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
+                                        </td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">📰 Per-channel analysis config</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Only tracked channels that are <strong>active and shown</strong> are analyzed. Missing rows are auto-created with defaults on the first run.</p>
+                <div class="table-responsive">
+                    <table>
+                        <thead><tr><th>Channel</th><th>Window (min)</th><th>Max msgs</th><th>Categories</th><th>Rules / glossary</th><th>Enabled</th><th></th></tr></thead>
+                        <tbody>
+                            <% [].concat(
+                                channelConfigs.map(function (c) { return { _has: true, channel: c.channel, window_minutes: c.window_minutes, max_messages: c.max_messages, categories: c.categories, rules_text: c.rules_text, emote_glossary: c.emote_glossary, enabled: c.enabled }; }),
+                                eligible.filter(function (u) { return !channelConfigs.some(function (c) { return c.channel === u; }); }).map(function (u) { return { _has: false, channel: u, window_minutes: 60, max_messages: 150, categories: null, rules_text: '', emote_glossary: null, enabled: 1 }; })
+                            ).forEach(function (c) { %>
+                                <tr>
+                                    <td><strong>#<%= c.channel %></strong><% if (!c._has) { %> <span class="status-pill" style="--pill-color:#b45309;">auto</span><% } %></td>
+                                    <td><input form="cfg-<%= c.channel %>" name="window_minutes" type="number" min="5" value="<%= c.window_minutes %>" style="width:70px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);"></td>
+                                    <td><input form="cfg-<%= c.channel %>" name="max_messages" type="number" min="10" max="500" value="<%= c.max_messages %>" style="width:70px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);"></td>
+                                    <td style="max-width:260px;"><textarea form="cfg-<%= c.channel %>" name="categories" rows="2" style="width:100%;"><%= (function () { try { var a = JSON.parse(c.categories); return Array.isArray(a) ? a.join(', ') : ''; } catch (_e) { return ''; } })() %></textarea></td>
+                                    <td style="max-width:240px;"><textarea form="cfg-<%= c.channel %>" name="rules_text" rows="2" placeholder="channel rules" style="width:100%;"><%= c.rules_text || '' %></textarea><textarea form="cfg-<%= c.channel %>" name="emote_glossary" rows="1" placeholder='emote glossary JSON, e.g. {"Pog":"hype moment"}' style="width:100%; margin-top:4px;"><%= c.emote_glossary || '' %></textarea></td>
+                                    <td class="text-center"><input form="cfg-<%= c.channel %>" type="checkbox" name="enabled" value="1" <%= Number(c.enabled) ? 'checked' : '' %> style="transform:scale(1.2);"></td>
+                                    <td>
+                                        <form id="cfg-<%= c.channel %>" action="/api/admin/llm/channel-config" method="post" data-form="record" data-redirect="/warden/llm" style="display:none;">
+                                            <input type="hidden" name="channel" value="<%= c.channel %>">
+                                        </form>
+                                        <button class="btn-primary" type="submit" form="cfg-<%= c.channel %>" style="padding:6px 10px; font-size:0.8rem;">Save</button>
+                                    </td>
+                                </tr>
+                            <% }); %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">▶️ Run a job</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Handy for testing once you point an endpoint at a real server. Each button fires the same code the cron uses.</p>
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"analysis"}' data-redirect="">Run analysis</button>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"stats"}' data-redirect="">Run daily stats</button>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"clips"}' data-redirect="">Crawl clips</button>
+                    <a class="btn-primary" href="/warden/recaps" style="text-decoration:none;">Recaps</a>
+                    <a class="btn-primary" href="/warden/clips" style="text-decoration:none;">Clips</a>
+                </div>
+                <% if (!configured) { %><p style="font-size:0.85em; color:#b45309; margin-top:10px;">Analysis &amp; clip captions no-op until an enabled <code>primary</code> endpoint exists; daily stats still run (they never touch the LLM).</p><% } %>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">📡 Recent LLM requests</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Usage + llama.cpp timings per request (prompt/s and tokens/s).</p>
+                <% if (!requests.length) { %>
+                    <div class="empty-state"><div class="icon">📡</div><h3>No requests logged yet</h3><p>LLM calls land here once an endpoint is configured and a job runs.</p></div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table>
+                            <thead><tr><th>When (UTC)</th><th>Endpoint</th><th>Channel</th><th>Tokens in/out</th><th>prompt/s · out/s</th><th>ms</th><th>Status</th></tr></thead>
+                            <tbody>
+                                <% requests.forEach(function (r) { %>
+                                    <tr>
+                                        <td style="font-family:monospace; font-size:0.8em;"><%= r.created_at ? (function () { var d = new Date(r.created_at); return isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 19).replace('T', ' '); })() : '—' %></td>
+                                        <td><%= r.endpoint %></td>
+                                        <td><%= r.channel || '—' %></td>
+                                        <td><%= r.prompt_tokens != null ? r.prompt_tokens : '?' %> / <%= r.completion_tokens != null ? r.completion_tokens : '?' %></td>
+                                        <td><%= r.prompt_per_second != null ? r.prompt_per_second : '—' %> · <%= r.predicted_per_second != null ? r.predicted_per_second : '—' %></td>
+                                        <td><%= r.duration_ms || '—' %></td>
+                                        <td><span class="status-pill" style="--pill-color:<%= r.status === 'ok' ? '#16a34a' : '#b60076' %>;"><%= r.status %></span></td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

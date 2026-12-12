@@ -1,0 +1,102 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import axios from 'axios';
+import { LlmRepository } from '../src/repositories/llmRepository';
+import { LlmClient } from '../src/services/llm.client';
+
+jest.mock('axios');
+const mockedAxios = axios as jest.Mocked<typeof axios>;
+
+const created: string[] = [];
+let seq = 0;
+
+afterAll(() => {
+    process.env.DATABASE_PATH = './data/streamers.db';
+    for (const f of created) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
+});
+
+async function freshClient(): Promise<{ llm: LlmRepository, client: LlmClient }> {
+    const p = path.join(os.tmpdir(), `llm-client-test-${Date.now()}-${seq++}.db`);
+    created.push(p);
+    process.env.DATABASE_PATH = p;
+    const llm = new LlmRepository();
+    await llm.init();
+    return { llm, client: new LlmClient(llm) };
+}
+
+describe('LlmClient gate + health', () => {
+    it('isConfigured is false until an enabled primary with url+model exists', async () => {
+        const { llm, client } = await freshClient();
+        expect(client.isConfigured()).toBe(false);
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host/v1' }); // no model yet
+        expect(client.isConfigured()).toBe(false);
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host/v1', model: 'qwen' });
+        expect(client.isConfigured()).toBe(true);
+        llm.setEndpointEnabled('primary', false);
+        expect(client.isConfigured()).toBe(false);
+    });
+
+    it('healthCheck hits /health and reports ok/fail', async () => {
+        const { llm, client } = await freshClient();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host:8090/v1', model: 'qwen' });
+        mockedAxios.get.mockResolvedValueOnce({ data: { status: 'ok' } });
+        const ok = await client.healthCheck(llm.getEndpoint('primary')!);
+        expect(ok.ok).toBe(true);
+        expect(ok.detail).toBe('ok');
+
+        mockedAxios.get.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+        const bad = await client.healthCheck(llm.getEndpoint('primary')!);
+        expect(bad.ok).toBe(false);
+    });
+});
+
+describe('LlmClient completion', () => {
+    it('posts a JSON-schema completion and parses structured output + timings', async () => {
+        const { llm, client } = await freshClient();
+        const oldKey = process.env.LLM_API_KEY;
+        process.env.LLM_API_KEY = 'secret123';
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host:8090/v1', model: 'qwen', api_key_env: 'LLM_API_KEY' });
+
+        mockedAxios.post.mockResolvedValueOnce({
+            data: {
+                choices: [{ message: { content: '{"summary":"hi","highlights":[],"flags":[]}' } }],
+                usage: { prompt_tokens: 120, completion_tokens: 9 },
+                timings: { prompt_per_second: 1500, predicted_per_second: 48 },
+            },
+        });
+
+        const res = await client.complete(llm.getEndpoint('primary')!, {
+            systemPrompt: 'sys',
+            userContent: '[1] bob: hi',
+            jsonSchema: { name: 'x', schema: { type: 'object' } },
+            maxTokens: 96,
+        });
+
+        expect(res.data).toEqual({ summary: 'hi', highlights: [], flags: [] });
+        expect(res.promptTokens).toBe(120);
+        expect(res.predictedPerSecond).toBe(48);
+
+        const [url, body] = mockedAxios.post.mock.calls[0] as [string, any, any];
+        expect(url).toBe('http://host:8090/v1/chat/completions');
+        expect(body.response_format).toEqual({ type: 'json_schema', json_schema: { name: 'x', schema: { type: 'object' } } });
+        expect(body.max_tokens).toBe(96);
+        expect(body.messages[0].role).toBe('system');
+        const headers = (mockedAxios.post.mock.calls[0][2] as any).headers;
+        expect(headers.Authorization).toBe('Bearer secret123');
+
+        process.env.LLM_API_KEY = oldKey;
+    });
+
+    it('fails clearly when the named env key is missing and never calls the server', async () => {
+        const { llm, client } = await freshClient();
+        const oldKey = process.env.LLM_API_KEY;
+        delete process.env.LLM_API_KEY;
+        mockedAxios.post.mockClear();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY' });
+        await expect(client.complete(llm.getEndpoint('primary')!, { systemPrompt: 's', userContent: 'u' }))
+            .rejects.toThrow(/LLM_API_KEY is not set/);
+        expect(mockedAxios.post).not.toHaveBeenCalled();
+        if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
+    });
+});
