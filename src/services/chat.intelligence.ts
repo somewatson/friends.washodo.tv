@@ -49,9 +49,11 @@ const CLIP_CHAT_WINDOW_MS = 10 * 60 * 1000;
 const CLIP_CHAT_LINES = 10;
 /** Chat-message count that marks a "spike" (triggers frame sampling). */
 const CLIP_SPIKE_MIN = 10;
-/** Output budget for the caption job — caption + description + tags need room;
- *  the old 96 tokens truncated the JSON mid-description. ~8x headroom. */
-const CLIP_CAPTION_MAX_TOKENS = 768;
+/** Output budget for the caption job — caption + description + tags + JSON
+ *  overhead need real room. The old 96 depressed the earliest caption-only
+ *  era and was never raised when description joined; 1024 is generous without
+ *  being unbounded (llama.cpp output is the slow part, but captions are rare). */
+const CLIP_CAPTION_MAX_TOKENS = 1024;
 /** Throttle for the moderation channel alert (per run, min gap). */
 const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
@@ -202,7 +204,7 @@ export class ChatIntelligenceService {
                 systemPrompt,
                 userContent: userPrompt,
                 jsonSchema: analysisJsonSchema(),
-                maxTokens: 256,
+                maxTokens: 512,
             });
         } catch (err: any) {
             this.llmRepo.logLlmRequest({
