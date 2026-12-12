@@ -342,6 +342,17 @@ img {
     }
 }
 
+/* Hero title + subtitle hierarchy: the second line of a hero reads as a
+   lighter, smaller subtitle under the bold main line. */
+.hero-title-sub {
+    display: block;
+    margin-top: var(--spacing-xs);
+    font-size: 0.68em; /* scales with the title's clamp at every breakpoint */
+    font-weight: 500;
+    color: var(--color-on-surface-variant);
+    letter-spacing: -0.01em;
+}
+
 .hero-description {
     font-size: var(--fs-body-lg);
     color: var(--color-on-surface-variant);

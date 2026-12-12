@@ -481,7 +481,7 @@ describe('EJS views render without error', () => {
             ],
         });
         expect(html).toContain('data-route="pricing"');
-        expect(html).toContain('Free to follow. Ko-fi supporters get featured posts &amp; more.');
+        expect(html).toContain('Free to follow.<span class="hero-title-sub">Ko-fi supporters get featured posts &amp; more.</span>');
         expect(html).toContain('Featured posts on the feed');
         expect(html).toContain('$5');
         expect(html).toContain('$10');
