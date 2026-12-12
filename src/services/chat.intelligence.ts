@@ -49,6 +49,9 @@ const CLIP_CHAT_WINDOW_MS = 10 * 60 * 1000;
 const CLIP_CHAT_LINES = 10;
 /** Chat-message count that marks a "spike" (triggers frame sampling). */
 const CLIP_SPIKE_MIN = 10;
+/** Output budget for the caption job — caption + description + tags need room;
+ *  the old 96 tokens truncated the JSON mid-description. ~8x headroom. */
+const CLIP_CAPTION_MAX_TOKENS = 768;
 /** Throttle for the moderation channel alert (per run, min gap). */
 const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
@@ -470,13 +473,14 @@ export class ChatIntelligenceService {
                 },
             };
 
-            let result = await this.llm.complete(primary, {
+            const captions = async (opts: { userContent: string }) => this.llm.complete(primary, {
                 systemPrompt,
-                userContent: promptFor([]),
+                userContent: opts.userContent,
                 jsonSchema: schema,
                 images,
-                maxTokens: 96,
+                maxTokens: CLIP_CAPTION_MAX_TOKENS,
             });
+            let result = await captions({ userContent: promptFor([]) });
             let caption = String(result.data?.caption || '').trim();
             let description = String(result.data?.description || '').trim();
             // Lenient fallback: the completion may parse partially (token
@@ -489,7 +493,7 @@ export class ChatIntelligenceService {
             // regeneration pass with 'keep distinct' pushed into the prompt.
             const seen = new Set(differentFrom.map((c) => String(c).trim().toLowerCase()));
             if (caption && seen.has(String(caption).trim().toLowerCase())) {
-                const again = await this.llm.complete(primary, { systemPrompt, userContent: promptFor([caption]), jsonSchema: schema, images, maxTokens: 96 });
+                const again = await captions({ userContent: promptFor([caption]) });
                 result = again;
                 caption = String(again.data?.caption || '').trim();
                 description = String(again.data?.description || '').trim();
