@@ -619,6 +619,8 @@ export class ApiServer {
                     isError,
                     env: this.getEnv(),
                     ...this.umamiLocals(),
+                    returnUrl: '/warden/bot',
+                    flowLabel: 'Twitch Chatbot',
                 });
             };
 
@@ -659,7 +661,7 @@ export class ApiServer {
         // twitch_clips_token; a separate redirect URI from the chat bot so the
         // two accounts can differ.
         this.app.get('/api/twitch/clips-callback', async (req, res) => {
-            const { code, error } = req.query as { code?: string, error?: string };
+            const { code, error, error_description } = req.query as { code?: string, error?: string, error_description?: string };
 
             const renderFlow = (title: string, content: string, isError: boolean = false, status = 200) => {
                 res.status(status).render('oauth-callback', {
@@ -668,9 +670,16 @@ export class ApiServer {
                     isError,
                     env: this.getEnv(),
                     ...this.umamiLocals(),
+                    returnUrl: '/warden/clips',
+                    flowLabel: 'Twitch Clips',
                 });
             };
 
+            if (error && error !== 'access_denied') {
+                const detail = error_description ? ` — ${String(error_description).slice(0, 400)}` : '';
+                const redirectUri = new TwitchClipsService(this.stateRepo).redirectUri;
+                return renderFlow('❌ Setup Error', `Twitch rejected the authorization (${String(error)})${detail}.<br><br>Most likely the redirect URI <code>${redirectUri}</code> is not registered — add it in the <strong>Twitch Developer Console → your app → OAuth → Redirect URLs</strong>, and make sure <code>BASE_URL</code> is the public https:// URL.`, true, 400);
+            }
             if (error === 'access_denied') {
                 return renderFlow('❌ Access Denied', 'You declined the authorization request. No clip-download token was stored.');
             }

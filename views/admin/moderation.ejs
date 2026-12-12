@@ -10,8 +10,8 @@
     <div class="main-content">
         <div class="container">
             <div class="page-header">
-                <h2>🛡️ Moderation flags</h2>
-                <p>Everything the Chat LLM analysis flagged — a <strong>read-only log</strong>. Nothing is ever acted on automatically and no action workflow is wired up yet: new flags land here <em>and</em> a batched alert is posted to the assigned <strong>moderation</strong> Mattermost channel. Acting on flags (accept / dismiss / verifier 2nd opinion) can be added later.</p>
+                <h2>🛡️ Moderation &amp; recaps</h2>
+                <p>Everything the Chat LLM analysis flagged, plus the per-channel chat recaps — both land here <em>and</em> as cards in the assigned <strong>Moderation &amp; recaps</strong> Mattermost channel. Nothing is ever acted on automatically; you review each flag here or from the thread (reply <code>!safe [reason]</code> · <code>!dismiss [reason]</code> · <code>!review [reason]</code> · <code>!rescan</code>) and the verdict is reflected back in Mattermost.</p>
             </div>
 
             <div class="card">
@@ -53,6 +53,21 @@
                                         🔍 Verifier (<%= op.endpoint || 'verifier' %>): <strong><%= op.category %></strong> · violation <%= op.rule_violation ? 'yes' : 'no' %> · conf <strong><%= Number(op.confidence || 0).toFixed(2) %></strong><% if (op.reason) { %> — <%= op.reason %><% } %>
                                     </div>
                                 <% } %>
+                                <% if (f.review_reason || f.reviewed_by) { %>
+                                    <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(22,163,74,0.08); border:1px solid rgba(22,163,74,0.25); font-size:0.85em;">
+                                        ✅ Reviewed<%= f.reviewed_by ? ' by <strong>' + f.reviewed_by + '</strong>' : '' %><%= f.reviewed_at ? ' · ' + new Date(f.reviewed_at).toLocaleString() : '' %><% if (f.review_reason) { %> — <em><%= f.review_reason %></em><% } %>
+                                    </div>
+                                <% } %>
+                                <form data-form action="/api/admin/llm/flags/<%= f.id %>/verdict" data-redirect="/warden/moderation?verdict=<%= verdict %>" style="margin-top:10px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:0.85em;">
+                                    <select name="verdict" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                                        <option value="verified">✅ safe</option>
+                                        <option value="dismissed">🚫 dismiss (false positive)</option>
+                                        <option value="review">🔍 needs review</option>
+                                        <option value="pending">↩ back to pending</option>
+                                    </select>
+                                    <input name="reason" placeholder="reason (optional) — e.g. safe: he didn't mean to overshare" style="flex:1; min-width:160px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px;">
+                                    <button class="btn-primary" type="submit" style="padding:6px 12px;">Update</button>
+                                </form>
                             </div>
                         <% }) %>
                     </div>

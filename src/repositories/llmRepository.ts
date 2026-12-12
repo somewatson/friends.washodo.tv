@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import fs from 'fs';
 import { Logger } from '../services/logger.service';
 
 /**
@@ -48,6 +49,10 @@ export interface ChatFlagRow {
     confidence: number;
     verdict: string; // pending | verified | dismissed | review
     second_opinion: string | null;   // JSON {endpoint, answer, confidence, created_at}
+    review_reason: string | null;    // the human reviewer's note (optional)
+    reviewed_by: string | null;      // who marked it (MM username / 'warden')
+    reviewed_at: string | null;
+    mm_post: string | null;          // JSON {server_url, channel_id, post_id} of the card thread
     created_at: string;
 }
 
@@ -211,6 +216,16 @@ export class LlmRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_flags_verdict ON chat_flags (verdict, channel)');
+        // Human-review columns (verdict updates + the flag's MM thread pointer).
+        // Older DBs created the table before these existed — additive ALTERs.
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(chat_flags)').all() as any[];
+            const have = new Set((cols || []).map((c: any) => c && c.name));
+            if (!have.has('review_reason')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN review_reason TEXT');
+            if (!have.has('reviewed_by')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN reviewed_by TEXT');
+            if (!have.has('reviewed_at')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN reviewed_at TEXT');
+            if (!have.has('mm_post')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN mm_post TEXT');
+        } catch { /* concurrent migration */ }
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS chat_channel_stats (
@@ -489,9 +504,9 @@ export class LlmRepository {
         evidence?: string | null;
         message?: string | null;
         confidence?: number;
-    }): void {
-        if (!this.db) return;
-        this.db.prepare(`
+    }): number | null {
+        if (!this.db) return null;
+        const res = this.db.prepare(`
             INSERT INTO chat_flags (channel, msg_id, user_id, username, category, rule_violation, reason, evidence, message, confidence, verdict, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
         `).run(
@@ -507,6 +522,7 @@ export class LlmRepository {
             Number.isFinite(Number(e.confidence)) ? Number(e.confidence) : 0,
             new Date().toISOString(),
         );
+        return typeof res.lastInsertRowid === 'bigint' ? Number(res.lastInsertRowid) : (Number(res.lastInsertRowid) || null);
     }
 
     listFlags(opts: { limit?: number; channel?: string | null; verdict?: string | null } = {}): ChatFlagRow[] {
@@ -541,6 +557,45 @@ export class LlmRepository {
         if (!this.db) return;
         this.db.prepare('UPDATE chat_flags SET verdict = ?, second_opinion = ? WHERE id = ?')
             .run(verdict, secondOpinion ? JSON.stringify(secondOpinion) : null, Number(id));
+    }
+
+    /** Human review: verdict + optional reason + who + when (reflects in MM). */
+    setFlagReview(id: number, verdict: 'verified' | 'dismissed' | 'review' | 'pending', reason?: string | null, reviewer?: string | null): void {
+        if (!this.db) return;
+        this.db.prepare('UPDATE chat_flags SET verdict = ?, review_reason = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
+            .run(verdict, reason || null, reviewer || null, new Date().toISOString(), Number(id));
+    }
+
+    /** Remember which MM thread hosts this flag's card (for in-thread updates). */
+    setFlagMmPost(id: number, mmPost: { server_url: string, channel_id: string, post_id: string } | null): void {
+        if (!this.db) return;
+        this.db.prepare('UPDATE chat_flags SET mm_post = ? WHERE id = ?')
+            .run(mmPost ? JSON.stringify(mmPost) : null, Number(id));
+    }
+
+    /** Boot-time DB audit + WAL checkpoint. Counts let a redeploy self-document
+     *  whether chat data survived; checkpoint(TRUNCATE) flushes the WAL into
+     *  the main DB file. Returns the snapshot (or null when unavailable). */
+    bootAudit(): { flagsPending: number, flagsTotal: number, recaps: number, messages: number, walBytes: number } | null {
+        if (!this.db) return null;
+        try {
+            const one = (sql: string): number => {
+                try { const r = this.db!.prepare(sql).get() as any; return Number(r?.c || 0); } catch { return -1; }
+            };
+            let walBytes = 0;
+            try { walBytes = fs.statSync(`${this.dbPath}-wal`).size; } catch { /* no wal file */ }
+            const counts = {
+                flagsPending: one('SELECT COUNT(*) AS c FROM chat_flags WHERE verdict = \'pending\''),
+                flagsTotal: one('SELECT COUNT(*) AS c FROM chat_flags'),
+                recaps: one('SELECT COUNT(*) AS c FROM chat_recaps'),
+                messages: one('SELECT COUNT(*) AS c FROM chat_messages'),
+                walBytes,
+            };
+            try { this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* non-fatal */ }
+            return counts;
+        } catch {
+            return null;
+        }
     }
 
     // ----- chat_channel_stats -------------------------------------------------

@@ -25,7 +25,7 @@ export class InteractiveReceiver {
   /** ChannelId → expiry for the simulated crew check (see armCrewTest). */
   private crewTestUntil = new Map<string, number>();
 
-  constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any) {
+  constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any, private chatIntelligence?: any) {
     this.app = express();
     this.twitchClient = twitchClient;
     this.stateRepo = stateRepo;
@@ -88,7 +88,7 @@ export class InteractiveReceiver {
         .catch(err => Logger.error('Umami', `Tracking failed for ${user_name}: ${err.message}`));
 
       try {
-        const command = await this.handleCommand(text, channel_id, serverConfig, root_id);
+        const command = await this.handleCommand(text, channel_id, serverConfig, root_id, user_name);
         // Persist the interaction for the Mattermost Logs admin page. Failures to
         // persist must never break the webhook response or the command reply.
         if (this.stateRepo?.saveMattermostLog) {
@@ -108,7 +108,7 @@ export class InteractiveReceiver {
     });
   }
 
-  private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string): Promise<string | null> {
+  private async handleCommand(text: string, channelId: string, serverConfig: ServerConfig, rootId?: string, userName?: string): Promise<string | null> {
     const trimmedText = text.trim();
     if (!trimmedText) return null;
 
@@ -220,6 +220,16 @@ export class InteractiveReceiver {
     const command = `!${matchedKeyword}`;
     const args = parts.slice(commandIndex + 1);
 
+    // Human-review thread commands: only valid as replies inside one of OUR
+    // cards' threads (flags / recaps / clips). We read the thread's root post
+    // metadata to know which record it is, act, and reply right here.
+    const MGMT_CMDS = ['safe', 'dismiss', 'review', 'rescan', 'retry'];
+    if (rootId && MGMT_CMDS.indexOf(matchedKeyword) !== -1 && this.chatIntelligence) {
+      const reply = await this.handleMgmtCommand(matchedKeyword, args, rootId, serverConfig, String(userName || ''));
+      if (reply) await this.sendResponse(channelId, reply, serverConfig, rootId, false);
+      return matchedKeyword;
+    }
+
     // Shared responder: identical reply text on every platform. `includePromo`
     // keeps the old per-command "🌐 status page" footer behavior.
     const reply = await respondToCommand('mattermost', command, args, {
@@ -231,6 +241,49 @@ export class InteractiveReceiver {
       await this.sendResponse(channelId, reply, serverConfig, rootId, includePromo);
     }
     return matchedKeyword || null;
+  }
+
+  /**
+   * Thread review commands: read the root post's `props.mgmt` metadata (kind,
+   * id / channel / clipId) that OUR cards embed, act on the record, and return
+   * the text to reply into the thread. Returns null when nothing applies.
+   */
+  private async handleMgmtCommand(keyword: string, args: string[], rootId: string, serverConfig: ServerConfig, reviewer: string): Promise<string | null> {
+    if (!this.chatIntelligence) return 'Review commands are not wired up in this instance.';
+    let mgmt: any = null;
+    try {
+      const res = await axios.get(`${serverConfig.serverUrl}/api/v4/posts/${encodeURIComponent(rootId)}`, {
+        headers: { Authorization: `Bearer ${serverConfig.botToken}` },
+        timeout: 8000,
+      });
+      mgmt = res.data && res.data.props && res.data.props.mgmt ? res.data.props.mgmt : null;
+    } catch { /* fall through to the "can't read" reply */ }
+    if (!mgmt) {
+      return 'I can’t tell what this thread is about — reply to one of my flag / recap / clip cards (or see `!help`).';
+    }
+    const reason = args.join(' ').trim() || null;
+
+    if (keyword === 'safe' || keyword === 'dismiss' || keyword === 'review') {
+      if (mgmt.kind !== 'flag') return 'This thread is not a moderation flag card.';
+      const verdict = keyword === 'safe' ? 'verified' : keyword === 'dismiss' ? 'dismissed' : 'review';
+      const out = await this.chatIntelligence.updateFlagVerdict(Number(mgmt.id), verdict, reason, reviewer || null);
+      if (!out.ok) return `❌ ${out.error || 'could not update the flag'}`;
+      return `✅ Flag #${mgmt.id} marked **${verdict}**${reason ? ` — _${String(reason).slice(0, 200)}_` : ''}${reviewer ? ` (by ${String(reviewer).slice(0, 40)})` : ''}`;
+    }
+    if (keyword === 'rescan') {
+      const ch = String(reason || mgmt.channel || '').replace(/^#/, '');
+      if (!ch) return 'No channel on this thread — reply `!rescan <channel>` instead.';
+      const out = await this.chatIntelligence.rerunChannel(ch);
+      if (!out || !out.ok) return `❌ Rescan failed: ${(out && out.reason) || 'unknown channel'}`;
+      return `Re-scanned #${ch}: ${out.recapsAdded} recap(s), ${out.flagsAdded} flag(s) — new cards are being posted.`;
+    }
+    if (keyword === 'retry') {
+      if (mgmt.kind !== 'clip' || !mgmt.clipId) return 'This thread is not a clip caption.';
+      const out = await this.chatIntelligence.startRecaptionJob(String(mgmt.clipId));
+      if (!out || !out.ok) return `❌ ${(out && out.error) || 'could not start the re-caption'}`;
+      return 'Re-caption started — the new caption will post to the clips channel when it’s done.';
+    }
+    return null;
   }
 
   private async sendResponse(channelId: string, message: string, serverConfig: ServerConfig, rootId?: string, includePromo: boolean = true): Promise<void> {

@@ -27,12 +27,14 @@ export interface CommandDeps {
 }
 
 /** The canonical command keywords (lowercase, no `!`). */
-export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedule', 'streamers', 'live', 'check', 'uptime', 'digest', 'recap', 'setup'];
+export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedule', 'streamers', 'live', 'check', 'uptime', 'digest', 'recap', 'setup', 'safe', 'dismiss', 'review', 'rescan', 'retry'];
 
 /** Per-platform gating: which commands are allowed on each platform. */
 export const COMMANDS_BY_PLATFORM: Record<CommandPlatform, ReadonlySet<string>> = {
     // `recap` is a channel-local feature — only Twitch chat can answer it.
     discord: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap')),
+    // The human-review commands only make sense as replies inside the review
+    // channel's threads — Mattermost-only.
     mattermost: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap' && k !== 'setup')),
     // Twitch is a public room — keep the room-revealing commands (streamers /
     // live / check / uptime) out so chat can't be used to jump channels.
@@ -68,6 +70,13 @@ export function helpText(platform: CommandPlatform): string {
     if (isCommandAllowed(platform, 'support')) lines.push('- `!support`: Support Washodo on Ko-fi');
     if (isCommandAllowed(platform, 'privacy')) lines.push('- `!privacy`: Bot privacy policy & terms');
     if (isCommandAllowed(platform, 'setup')) lines.push('- `!setup`: Automatically create the announcement channel');
+    if (isCommandAllowed(platform, 'safe')) {
+        lines.push('- `!safe [reason]`: mark a moderation flag safe (on its thread)');
+        lines.push('- `!dismiss [reason]`: dismiss a flag as a false positive (on its thread)');
+        lines.push('- `!review [reason]`: mark a flag as needs-review (on its thread)');
+        lines.push('- `!rescan`: re-analyze a recap/flag thread\'s channel');
+        lines.push('- `!retry`: re-caption a clip (on its thread)');
+    }
     lines.push('- `!help`: Show this menu');
     return lines.join('\n');
 }

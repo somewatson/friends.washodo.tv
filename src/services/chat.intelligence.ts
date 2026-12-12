@@ -121,11 +121,7 @@ interface FramesJob {
 }
 const frameJobs = new Map<string, FramesJob>();
 
-/** Throttle for the moderation channel alert (per run, min gap). */
-const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
-
 export class ChatIntelligenceService {
-    private lastModAlertAt = 0;
     /** Endpoint → time when it may be tried again after a failed health check. */
     private healthFailAt = new Map<string, number>();
     private readonly healthCooldownMs = 5 * 60 * 1000;
@@ -182,6 +178,11 @@ export class ChatIntelligenceService {
     private channelIdCache = new Map<string, string>();
     /** Cached editor-probe results (official download access per channel). */
     private editorCache: { at: number, data: EditorStatus } | null = null;
+
+    /** Public base URL (for queues/links in MM cards). */
+    private siteBase(): string {
+        return String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '');
+    }
 
     /** Browserless CDP websocket URL (the visual-loop scheme: http→ws + token). */
     private browserlessWs(): string {
@@ -294,9 +295,7 @@ export class ChatIntelligenceService {
             }
         }
 
-        const alertsSent = perChannelFlags.size && this.llm.isConfigured()
-            ? await this.alertModeration(perChannelFlags)
-            : 0;
+        const alertsSent = 0; // per-flag cards replace the old batched alert
         return { disabled: false, channelsAnalyzed, recapsAdded, flagsAdded, droppedFlags, alertsSent };
     }
 
@@ -370,6 +369,9 @@ export class ChatIntelligenceService {
         if (summary) {
             this.llmRepo.insertRecap({ channel, windowStart, windowEnd, summary, highlights, model: String(primary.model || '') });
             recapsAdded += 1;
+            // Post the recap card to the shared 'moderation' channel.
+            const rc = this.llmRepo.getLatestRecap(channel);
+            if (rc) await this.postRecapCard(rc).catch(() => null);
         }
         for (const f of flags) {
             const msg = byId.get(f.id);
@@ -377,7 +379,7 @@ export class ChatIntelligenceService {
             // Idempotency: a pending flag for the same message+category exists
             // (from an earlier run of the same window) → skip.
             if (this.llmRepo.flagExists(channel, msgId, f.category)) continue;
-            this.llmRepo.insertFlag({
+            const flagId = this.llmRepo.insertFlag({
                 channel,
                 msg_id: msgId,
                 user_id: msg?.user_id || null,
@@ -391,6 +393,11 @@ export class ChatIntelligenceService {
             });
             flagsAdded += 1;
             perChannelFlags.set(channel, (perChannelFlags.get(channel) || 0) + 1);
+            // Each NEW flag posts its own card (the data, not a "go look" link).
+            if (flagId != null) {
+                const row = this.llmRepo.getFlag(flagId);
+                if (row) await this.postFlagCard(row).catch(() => null);
+            }
         }
         return { recapsAdded, flagsAdded, droppedFlags: dropped.length };
     }
@@ -408,27 +415,93 @@ export class ChatIntelligenceService {
         return { ok: true, recapsAdded: out.recapsAdded, flagsAdded: out.flagsAdded };
     }
 
-    /** One batched, throttled alert to the 'moderation' action channel. */
-    private async alertModeration(perChannelFlags: Map<string, number>): Promise<number> {
-        const now = Date.now();
-        if (now - this.lastModAlertAt < MOD_ALERT_MIN_GAP_MS) {
-            Logger.info('ChatIntelligence', 'Moderation alert throttled (last alert too recent).');
-            return 0;
+    /** Command footer appended to every flag/recap/clip MM post, so the reader
+     *  knows they can reply in the thread to act. */
+    private static readonly MGMT_FOOTER_FLAG = 'Reply in this thread: `!safe [reason]` mark OK · `!dismiss [reason]` false positive · `!review [reason]` needs a look · `!rescan` re-analyze the channel';
+    private static readonly MGMT_FOOTER_RECAP = 'Reply in this thread: `!rescan` re-analyze the channel';
+    private static readonly MGMT_FOOTER_CLIP = 'Reply in this thread: `!retry` re-caption this clip';
+
+    /** Post one moderation-flag card (= the moderation log card) to the shared
+     *  'moderation' channel, threaded, with the commands footer + mgmt props. */
+    private async postFlagCard(flag: Record<string, any>): Promise<void> {
+        if (!flag || !flag.id) return;
+        const base = `${getEnvPrefix()}🛡️ Flag #${flag.id} — #${String(flag.channel || '?')}`;
+        const att: object[] = mmAttachments({
+            color: mmColor(Number(flag.rule_violation) ? 'red' : 'blue'),
+            title: `#${flag.id} · #${String(flag.channel)} · @${String(flag.username || '?')}`,
+            text: [
+                `“${String(flag.message || flag.evidence || '').slice(0, 300)}”`,
+                '',
+                `**Evidence:** ${String(flag.evidence || '').slice(0, 300)}`,
+                `**Why:** ${String(flag.reason || '').slice(0, 300)}`,
+                '',
+                `\`\`\`${ChatIntelligenceService.MGMT_FOOTER_FLAG}\`\`\``,
+            ].join('\n'),
+            fields: [
+                mmField('Category', String(flag.category || '—'), true),
+                mmField('Rule violation', Number(flag.rule_violation) ? 'yes' : 'no', true),
+                mmField('Confidence', Number(flag.confidence ?? 0).toFixed(2), true),
+                mmField('Verdict', String(flag.verdict || 'pending'), true),
+                mmField('Queue', `${this.siteBase()}/warden/moderation`, false),
+            ],
+        });
+        const { roots } = await this.notifier.postToActionThreaded(
+            'moderation',
+            base,
+            att,
+            `${getEnvPrefix()}Flag internals — #${flag.id}\n_(reply in this thread with_ \`!safe\` _/_ \`!dismiss\` _/_ \`!review\` _/_ \`!rescan\`)_`,
+            [],
+            { kind: 'flag', id: Number(flag.id), channel: String(flag.channel || '') },
+        );
+        // Remember the first card's thread so the warden UI can reply in-thread too.
+        const r0 = roots && roots[0];
+        if (r0) this.llmRepo.setFlagMmPost(Number(flag.id), r0);
+    }
+
+    /** Post one channel recap to the shared 'moderation' channel, threaded. */
+    private async postRecapCard(recap: Record<string, any>): Promise<void> {
+        if (!recap || !recap.channel) return;
+        const highlights = (() => {
+            try { return JSON.parse(String(recap.highlights || '[]')); } catch { return []; }
+        })();
+        const hl = Array.isArray(highlights) && highlights.length
+            ? `\n\n**Highlights:**\n${highlights.slice(0, 3).map((h: any) => `- ${String(h).slice(0, 200)}`).join('\n')}`
+            : '';
+        const att: object[] = [{
+            color: mmColor('blue'),
+            title: `💬 Chat recap — #${String(recap.channel)}`,
+            text: `${String(recap.summary || '').slice(0, 900)}${hl}\n\n\`\`\`${ChatIntelligenceService.MGMT_FOOTER_RECAP}\`\`\``,
+            fields: [mmField('Channel', `#${String(recap.channel)}`, true)],
+        }];
+        await this.notifier.postToActionThreaded(
+            'moderation',
+            `${getEnvPrefix()}💬 Recap — #${String(recap.channel)}`,
+            att,
+            `${getEnvPrefix()}Recap — #${String(recap.channel)} · ${String(recap.model || '?')} · ${String(recap.created_at || '').slice(0, 10)}`,
+            [],
+            { kind: 'recap', channel: String(recap.channel || '') },
+        );
+    }
+
+    /** Human review: update a flag's verdict (+ optional reason) and reflect it
+     *  in the flag's MM thread when we know its card thread. */
+    async updateFlagVerdict(flagId: number, verdict: string, reason?: string | null, reviewer?: string | null): Promise<{ ok: boolean, error?: string }> {
+        const id = Number(flagId);
+        const flag = this.llmRepo.getFlag(id);
+        if (!flag) return { ok: false, error: `flag #${id} not found` };
+        if (!['verified', 'dismissed', 'review', 'pending'].includes(String(verdict))) {
+            return { ok: false, error: `unknown verdict '${String(verdict)}'` };
         }
-        const parts = [...perChannelFlags.entries()].map(([ch, n]) => `#${ch} (${n})`).join(', ');
-        const message = `${getEnvPrefix()}⚠️ ${perChannelFlags.size} channel(s) just produced ${[...perChannelFlags.values()].reduce((a, b) => a + b, 0)} chat flag(s): ${parts} — full log at /warden/moderation.`;
-        try {
-            const sent = await this.notifier.postToAction('moderation', message, mmAttachments({
-                color: mmColor('red'),
-                title: 'Moderation flags',
-                text: parts,
-            }));
-            this.lastModAlertAt = now;
-            return sent;
-        } catch (err: any) {
-            Logger.warn('ChatIntelligence', `Moderation alert failed | Context: ${err?.message || err}`);
-            return 0;
+        this.llmRepo.setFlagReview(id, verdict as any, reason ? String(reason).slice(0, 300) : null, reviewer ? String(reviewer).slice(0, 60) : null);
+        const mmRaw = String(flag.mm_post || '').trim();
+        if (mmRaw) {
+            try {
+                const t = JSON.parse(mmRaw);
+                const line = `✅ Flag #${id} marked **${verdict}**${reason ? ` — _${String(reason).slice(0, 200)}_` : ''}${reviewer ? ` (by ${String(reviewer).slice(0, 40)})` : ''}`;
+                await this.notifier.postThreadReply({ server_url: String(t.server_url), channel_id: String(t.channel_id), post_id: String(t.post_id) }, line).catch(() => null);
+            } catch { /* best-effort */ }
         }
+        return { ok: true };
     }
 
     /** Deterministic daily stats ("counting in SQL/code, never in the model"). */
@@ -1131,6 +1204,7 @@ export class ChatIntelligenceService {
                     thumb ? `[![](${thumb})](${String(row.url || '')})` : '',
                     `**Generated caption:** ${caption}`,
                     description ? `**Description:** ${description}` : '',
+                    `\`\`\`${ChatIntelligenceService.MGMT_FOOTER_CLIP}\`\`\``,
                 ].filter(Boolean).join('\n\n'),
                 fields: [
                     mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
@@ -1168,6 +1242,7 @@ export class ChatIntelligenceService {
                 mainAttachments,
                 `${getEnvPrefix()}Caption internals — #${channel}`,
                 replyAttachment,
+                { kind: 'clip', clipId: String(row.clip_id || ''), channel },
             );
             if (sent === 0) {
                 Logger.warn('ChatIntelligence', `Clip caption (${row.clip_id}) posted to NO channels — assign 'clips' in Mattermost → Where messages go → Clip captions, or check the server_url matches a Mattermost config.`);
@@ -1208,7 +1283,7 @@ export class ChatIntelligenceService {
         const samplingOn = String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1';
         if (samplingOn) {
             const grab = await this.browserlessFrames(row);
-            if (frames.length) {
+            if (grab.frames.length) {
                 frames = grab.frames;
                 source = 'browserless';
                 log.push({ step: 'browserless frames', ok: true, detail: `${grab.frames.length} frame(s) at 25/50/75%${grab.tier ? ` (${grab.tier})` : ''}` });

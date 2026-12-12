@@ -17,10 +17,12 @@ describe('command responder — platform gating', () => {
         }
         expect(isCommandAllowed('discord', 'recap')).toBe(false);
         expect(isCommandAllowed('mattermost', 'recap')).toBe(false);
-        // Twitch deliberately drops the room-revealing commands so chat can't
-        // be used to jump channels.
+        // Twitch deliberately drops the room-revealing + private commands so
+        // chat can't be used to jump channels; the review commands are
+        // Mattermost-thread-only.
         for (const k of COMMAND_KEYWORDS) {
-            const allowedOnTwitch = !['setup', 'streamers', 'live', 'check', 'uptime'].includes(k);
+            const notPublic = ['setup', 'streamers', 'live', 'check', 'uptime', 'safe', 'dismiss', 'review', 'rescan', 'retry'];
+            const allowedOnTwitch = !notPublic.includes(k);
             expect(isCommandAllowed('twitch', k)).toBe(allowedOnTwitch);
         }
         expect(isCommandAllowed('twitch', 'PRIVACY')).toBe(true); // case-insensitive, strips !

@@ -676,6 +676,13 @@ export class WashodoWardApp {
 
             const llmRepo = new LlmRepository();
             await llmRepo.init().catch(err => Logger.error('BOOT', `LlmRepository init failed: ${err}`));
+            // Boot-time DB audit: log chat-data counts + checkpoint the WAL, so
+            // every restart self-documents whether chat data survived.
+            try {
+                const audit = llmRepo.bootAudit();
+                if (audit) Logger.info('BOOT', `DB audit | Context: ${JSON.stringify(audit)}`);
+                else Logger.warn('BOOT', 'DB audit unavailable — could not read chat tables.');
+            } catch { /* non-fatal */ }
             const llmClient = new LlmClient(llmRepo);
             const chatIntelligence = new ChatIntelligenceService(stateRepo, llmRepo, llmClient, mattermostNotifier, twitchClient);
             const errorReporter = ErrorReporter.init(mattermostNotifier);
@@ -685,7 +692,7 @@ export class WashodoWardApp {
             (this as any).chatIntelligence = chatIntelligence;
             (this as any).errorReporter = errorReporter;
 
-            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch);
+            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch, chatIntelligence);
             // Exposed for admin endpoints (e.g. the crew-test button arms a
             // simulated crew check through the same process).
             (this as any).interactiveReceiver = receiver;

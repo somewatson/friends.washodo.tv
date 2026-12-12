@@ -117,6 +117,7 @@ export function buildSystemPrompt(channel: string, cfg: {
         'Use ONLY the text you are given. Quote evidence exactly — if you cannot quote it verbatim, lower your confidence and do not guess.',
         'Also return: a 2-3 sentence summary of what chat talked about in this window, and up to 3 short highlights (running jokes, topics, big moments).',
         'Do NOT count totals or trends — you only flag and summarize.',
+        'Never comment on viewer count, chat volume, or how quiet/busy the channel is. A small or single-participant window is normal here — the chatter(s) are talking WITH the streamer. Never describe anyone as chatting alone, \u201cby themselves\u201d, or \u201cthe only active viewer\u201d.',
     ];
     if (rules) parts.push(`Channel rules:\n${rules}`);
     if (glossLines) parts.push(`Emote glossary:\n${glossLines}`);

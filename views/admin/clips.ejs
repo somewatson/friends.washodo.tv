@@ -22,6 +22,7 @@
                             <% if (!editors.connected) { %>
                                 <p style="color:#6b7280; margin:0; font-size:0.9em;">No clip-download account connected. Official download URLs (the reliable no-browser path) need a Twitch user token with <code>clips:edit</code> — <a href="<%= clipsConnectUrl %>">connect one now</a>.</p>
                                 <% if (editors.error) { %><p style="margin:4px 0 0; font-size:0.85em; color:#b45309;"><%= editors.error %></p><% } %>
+                                <p style="margin:6px 0 0; font-size:0.82em; color:#6b7280;">If the consent bounces with a Twitch error, register this redirect URI in the Twitch Developer Console (app → OAuth → Redirect URLs): <code><%= clipsRedirectUri %></code> (and make sure <code>BASE_URL</code> is your public https:// URL).</p>
                             <% } else if (editors.missingScope) { %>
                                 <p style="margin:0; color:#b45309;">Connected as <strong><%= editors.login %></strong> but the token lacks <code>clips:edit</code> — <a href="<%= clipsConnectUrl %>">re-authorize with that scope</a>.</p>
                             <% } else { %>

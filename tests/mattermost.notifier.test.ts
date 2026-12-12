@@ -70,7 +70,11 @@ describe('MattermostNotifier.broadcast', () => {
             [{ title: 'Prompt', text: 'system…' }],
         );
 
-        expect(out).toEqual({ sent: 1, replies: 1 });
+        expect(out).toEqual({
+            sent: 1,
+            replies: 1,
+            roots: [{ server_url: 'https://a.example', channel_id: 'on', post_id: 'main-post-1' }],
+        });
         const calls = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
         expect(calls).toHaveLength(2);
         expect((calls[0]![1] as any).root_id).toBeUndefined();       // main post

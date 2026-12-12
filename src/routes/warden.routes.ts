@@ -653,11 +653,12 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
         const editors = await ((mainApp as any)?.chatIntelligence?.editorStatus?.().catch(() => null)) || null;
         const clipsConnectUrl = new TwitchClipsService(stateRepo).authorizeUrl();
+        const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
             clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
-            editors, clipsConnectUrl,
+            editors, clipsConnectUrl, clipsRedirectUri,
         });
     }));
 
@@ -703,6 +704,25 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const flags = llmRepo?.listFlags?.({ limit: 200, verdict }) || [];
         res.render('admin/moderation', { env: getEnv(), active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward', flags, verdict });
     }));
+
+    // Human review: update a flag's verdict (+ optional reason) from the warden
+    // UI. The verdict is reflected in the flag's Mattermost thread when known.
+    router.post('/api/admin/llm/flags/:id/verdict', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.updateFlagVerdict) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const out = await im.updateFlagVerdict(
+                Number((req.params || {}).id),
+                String((req.body || {}).verdict || ''),
+                String((req.body || {}).reason || '').trim() || null,
+                'warden',
+            );
+            if (!out?.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not update flag' });
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
 
     router.post('/api/admin/llm/trigger', async (req, res) => {
         try {

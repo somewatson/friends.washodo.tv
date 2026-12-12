@@ -86,7 +86,7 @@
                         { key: 'signup', icon: '🎉', name: 'New signups', desc: 'Homepage join-CTA / new-account signup pings.', multiple: false },
                         { key: 'live', icon: '🔴', name: 'Go-live alerts', desc: 'Solo + batch live roundups and the still-live recap.', multiple: true },
                         { key: 'youtube', icon: '📅', name: 'YouTube digest', desc: 'The daily new-videos digest — keep it on its own channel, separate from go-lives.', multiple: true },
-                        { key: 'moderation', icon: '🛡️', name: 'Moderation flags', desc: 'Batched alerts when chat intelligence flags messages. Read-only log at <code>/warden/moderation</code> — no action workflow wired yet.', multiple: false },
+                        { key: 'moderation', icon: '🛡️', name: 'Moderation & recaps', desc: 'Every new moderation flag as its own card (message, category, evidence, confidence) plus the per-channel chat recaps. Review in-thread: <code>!safe [reason]</code> · <code>!dismiss [reason]</code> · <code>!review [reason]</code> · <code>!rescan</code> — same as the queue at <code>/warden/moderation</code>.', multiple: false },
                         { key: 'clips', icon: '✂️', name: 'Clip captions', desc: 'Every clip caption the Chat LLM writes — a card with the clip facts + the chat around the clip. Unassigned = nothing is sent.', multiple: true },
                         { key: 'errors', icon: '🚨', name: 'Error alerts', desc: 'Throttled app errors (uncaught exceptions, HTTP 500s, LLM job failures).', multiple: true },
                     ];

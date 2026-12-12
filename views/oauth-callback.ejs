@@ -19,14 +19,14 @@
     <div class="card">
         <h1><%= title %></h1>
         <p><%= content %></p>
-        <a href="/discord-setup" class="btn">Return to Setup</a>
+        <a href="<%= typeof returnUrl !== 'undefined' && returnUrl ? returnUrl : '/discord-setup' %>" class="btn">Return to <%= typeof flowLabel !== 'undefined' && flowLabel ? flowLabel : 'Setup' %></a>
     </div>
     <script>
-        // Complete the Discord-setup funnel: track whether the OAuth flow
-        // finished (or failed) once the page has loaded.
+        // Track whether this OAuth flow finished (or failed) once loaded.
         window.addEventListener('load', function () {
+            var flow = '<%= (typeof flowLabel !== 'undefined' && flowLabel) ? flowLabel.replace(/'/g, "\\'") : 'Discord Auth' %>';
             if (window.umami) {
-                window.umami.track("<%= isError ? 'Discord Auth Failed' : 'Discord Auth Complete' %>");
+                window.umami.track(flow + ' ' + ('<%= isError ? 'Failed' : 'Complete' %>'));
             }
         });
     </script>

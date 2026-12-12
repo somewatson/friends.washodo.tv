@@ -133,27 +133,43 @@ export class MattermostNotifier {
     attachments: object[] | undefined,
     replyMessage: string,
     replyAttachments?: object[],
-  ): Promise<{ sent: number, replies: number }> {
+    mgmt?: Record<string, any>,
+  ): Promise<{ sent: number, replies: number, roots: Array<{ server_url: string, channel_id: string, post_id: string }> }> {
     const rows = await this.actionChannelRows(action);
     const targets = await this.resolveActionTargets(rows);
-    if (!targets.length) return { sent: 0, replies: 0 };
+    if (!targets.length) return { sent: 0, replies: 0, roots: [] };
     let sent = 0;
     let replies = 0;
+    const roots: Array<{ server_url: string, channel_id: string, post_id: string }> = [];
     for (const t of targets) {
-      const main = await this.postRawId(t.server, t.channelId, message, attachments);
+      const main = await this.postRawId(t.server, t.channelId, message, attachments, undefined, mgmt);
       if (!main) continue;
       sent += 1;
+      roots.push({ server_url: String(t.server.serverUrl || ''), channel_id: String(t.channelId || ''), post_id: String(main.id || '') });
       const rep = await this.postRawId(t.server, t.channelId, replyMessage, replyAttachments, main.id);
       if (rep) replies += 1;
     }
-    return { sent, replies };
+    return { sent, replies, roots };
+  }
+
+  /** Reply inside an existing thread (root_id) on a specific server + channel —
+   *  used to reflect flag verdicts in their card's thread from the warden UI. */
+  async postThreadReply(target: { server_url: string, channel_id: string, post_id: string }, message: string): Promise<boolean> {
+    await this.initializeServers();
+    const srv = String(target?.server_url || '').trim();
+    const server = this.servers.find((s) => String(s.serverUrl).trim() === srv && s.isActive)
+      || this.servers.find((s) => String(s.serverUrl).trim() === srv);
+    if (!server || !target?.channel_id || !target?.post_id) return false;
+    const rep = await this.postRawId(server, String(target.channel_id), String(message).slice(0, 3800), [], String(target.post_id));
+    return rep != null;
   }
 
   /** Like postRaw but returns the created post id (needed for threaded replies). */
-  private async postRawId(server: ServerConfig, channelId: string, message: string, attachments?: any[], rootId?: string): Promise<{ id: string } | null> {
+  private async postRawId(server: ServerConfig, channelId: string, message: string, attachments?: any[], rootId?: string, mgmt?: Record<string, any>): Promise<{ id: string } | null> {
     try {
       const payload: any = { channel_id: channelId, message: String(message).slice(0, 4000) };
       if (attachments && attachments.length) payload.props = { attachments };
+      if (mgmt) payload.props = { ...(payload.props || {}), mgmt };
       if (rootId) payload.root_id = String(rootId); // thread reply contract
       const res = await withRetry(
         () => axios.post(`${String(server.serverUrl).replace(/\/$/, '')}/api/v4/posts`, payload, {

@@ -1,4 +1,5 @@
 import { ChatIntelligenceService } from '../src/services/chat.intelligence';
+import { buildSystemPrompt } from '../src/utils/chatAnalysis';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -152,5 +153,37 @@ describe('clip crawl + frame-grab jobs', () => {
         // The probe used each channel's newest local clip id.
         expect(twitch.getClipDownload).toHaveBeenCalledWith('1', 'a1');
         expect(twitch.getClipDownload).toHaveBeenCalledWith('2', 'b1');
+    });
+
+    it('updateFlagVerdict: persists verdict+reason and replies into the flag thread', async () => {
+        const flags: any[] = [{ id: 7, channel: 'alice', verdict: 'pending', mm_post: JSON.stringify({ server_url: 'https://a.example', channel_id: 'on', post_id: 'p7' }) }];
+        const repo = makeRepo();
+        repo.getFlag = jest.fn((id: number) => flags.find((f) => f.id === id) || null);
+        repo.setFlagReview = jest.fn();
+        const notifier = { postThreadReply: jest.fn(async () => true) } as any;
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, {} as any, notifier, {} as any);
+
+        const out = await svc.updateFlagVerdict(7, 'verified', 'he meant it as a joke', 'bob');
+        expect(out.ok).toBe(true);
+        expect(repo.setFlagReview).toHaveBeenCalledWith(7, 'verified', 'he meant it as a joke', 'bob');
+        expect(notifier.postThreadReply).toHaveBeenCalledWith(
+            { server_url: 'https://a.example', channel_id: 'on', post_id: 'p7' },
+            expect.stringContaining('marked **verified**'),
+        );
+
+        // An unknown verdict is rejected before touching the DB.
+        const bad = await svc.updateFlagVerdict(7, 'nope', null, 'bob');
+        expect(bad.ok).toBe(false);
+    });
+
+    it('recap prompt never highlights a small/single-viewer chat', () => {
+        const p = buildSystemPrompt('alice', {
+            rules_text: 'rules',
+            categories: JSON.stringify(['on_topic']),
+            emote_glossary: null,
+        });
+        expect(p).toContain('Never comment on viewer count');
+        expect(p).toContain('talking WITH the streamer');
+        expect(p).toContain('Never describe anyone as chatting alone');
     });
 });
