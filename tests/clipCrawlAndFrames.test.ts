@@ -110,13 +110,11 @@ describe('clip crawl + frame-grab jobs', () => {
             expect(job!.summary).toContain('frame sampling failed');
 
             const steps = (job!.log || []).map((l: any) => l.step);
-            expect(steps).toContain('browserless /function');
-            expect(steps).toContain('direct download + ffmpeg');
-            const bl = (job!.log || []).find((l: any) => l.step === 'browserless /function');
+            expect(steps).toContain('browserless frames');
+            expect(steps).not.toContain('direct download + ffmpeg'); // download path dropped
+            const bl = (job!.log || []).find((l: any) => l.step === 'browserless frames');
             expect(bl && bl.ok).toBe(false);
             expect(bl && bl.detail).toContain('not configured');
-            const dl = (job!.log || []).find((l: any) => l.step === 'direct download + ffmpeg');
-            expect(dl && dl.ok).toBe(false);
         } finally {
             if (prevUrl !== undefined) process.env.BROWSERLESS_URL = prevUrl; else delete process.env.BROWSERLESS_URL;
             if (prevTok !== undefined) process.env.BROWSERLESS_TOKEN = prevTok; else delete process.env.BROWSERLESS_TOKEN;

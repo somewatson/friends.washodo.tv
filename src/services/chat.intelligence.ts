@@ -1,8 +1,5 @@
 import { Logger } from './logger.service';
 import axios from 'axios';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../repositories/llmRepository';
@@ -1205,31 +1202,18 @@ export class ChatIntelligenceService {
         let frames: Array<{ mime: string, base64: string }> = [];
         let source = '';
         // Frame sampling ALWAYS runs (3 frames at 25/50/75%, regardless of chat
-        // traffic) unless the clip_frame_sampling toggle is off. Attempt order:
-        // browserless canvas frame-grab → direct download + ffmpeg. Every
-        // attempt's outcome lands in the summary AND the per-attempt log.
+        // traffic) unless the clip_frame_sampling toggle is off. The ONLY grab
+        // path is browserless: Twitch's own player in a headless browser (the
+        // download/CDN routes are dead — 404s and HTML masquerading as MP4s).
         const samplingOn = String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1';
         if (samplingOn) {
             const grab = await this.browserlessFrames(row);
             if (grab.frames.length) {
                 frames = grab.frames;
                 source = 'browserless';
-                log.push({ step: 'browserless /function', ok: true, detail: `${grab.frames.length} PNG frame(s) at 25/50/75%` });
+                log.push({ step: 'browserless frames', ok: true, detail: `${grab.frames.length} PNG frame(s) at 25/50/75%` });
             } else {
-                log.push({ step: 'browserless /function', ok: false, detail: grab.note || 'no frames' });
-                try {
-                    const dl = await this.sampleClipFrames(row);
-                    if (dl.frames.length) {
-                        frames = dl.frames;
-                        source = 'ffmpeg';
-                        log.push({ step: 'direct download + ffmpeg', ok: true, detail: `${dl.frames.length} PNG frame(s) at 25/50/75% (source: ${dl.source})` });
-                    } else {
-                        log.push({ step: 'direct download + ffmpeg', ok: false, detail: 'video downloaded but ffmpeg produced no frames' });
-                    }
-                } catch (err: any) {
-                    const msg = String(err?.message || err);
-                    log.push({ step: 'direct download + ffmpeg', ok: false, detail: msg.slice(0, 400) });
-                }
+                log.push({ step: 'browserless frames', ok: false, detail: grab.note || 'no frames' });
             }
             images.push(...frames);
             if (frames.length) {
@@ -1257,20 +1241,6 @@ export class ChatIntelligenceService {
         } catch {
             return null;
         }
-    }
-
-    /** Relaxed video sniff: reject bodies Twitch serves that are clearly NOT
-     *  video (HTML error pages / JSON), accept anything else — a short clip MP4
-     *  may well place its moov atom past the first few KB. ffmpeg is the real
-     *  validator; its stderr is surfaced when it fails. */
-    private static isLikelyVideoContent(buf: Buffer): boolean {
-        if (!buf || buf.length < 32) return false;
-        const head = buf.subarray(0, 512).toString('latin1').trimStart();
-        if (!head) return false;
-        const first = head[0];
-        // '<' html / '{' '[' json error pages are never extractable.
-        if (first === '<' || first === '{' || first === '[') return false;
-        return true;
     }
 
     /**
@@ -1381,113 +1351,6 @@ export class ChatIntelligenceService {
             return { frames: [], note: `request failed: ${String(err?.message || err).slice(0, 120)}` };
         } finally {
             if (browser) browser.close().catch(() => { /* best-effort */ });
-        }
-    }
-
-    /** ffprobe duration + ffmpeg PNG frames at 25/50/75% of a local video file. */
-    private async framesFromVideoFile(file: string, label: string): Promise<Array<{ mime: string, base64: string }>> {
-        const exec = promisify(execFile);
-        let duration = 0;
-        try {
-            const { stdout } = await exec('ffprobe', ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { timeout: 10000 });
-            duration = Number(String(stdout || '').trim());
-        } catch { /* duration optional */ }
-        const out: Array<{ mime: string, base64: string }> = [];
-        for (const frac of [0.25, 0.5, 0.75]) {
-            if (out.length >= 3) break;
-            const t = duration > 0 ? Math.max(0, Math.min(duration, duration * frac)) : 0;
-            const { stdout: png, stderr } = await exec('ffmpeg', [
-                '-ss', t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2',
-                '-f', 'image2pipe', '-vcodec', 'png', '-',
-            ], { timeout: 25000, encoding: 'buffer' }).catch((err: any) => {
-                throw new Error(`ffmpeg (${label}) frame extraction failed: ${String(err?.stderr || err?.message || err).trim().slice(0, 140)}`);
-            });
-            const b = Buffer.from(png as any);
-            if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
-        }
-        return out;
-    }
-
-    /**
-     * Fetch the clip's video as a real MP4. Twitch removed the naive
-     * thumbnail→.mp4 link, so try, in order:
-     *   1. the official Helix clip-download endpoint (own channels),
-     *   2. a thumbnail-derived .mp4 / -source.mp4 (still works for some),
-     *   3. ?source=1 (legacy).
-     * Validates the bytes are an MP4 and returns the first that parses.
-     */
-    private async fetchClipVideo(row: Record<string, any>): Promise<{ buffer: Buffer, source: string }> {
-        const candidates: Array<{ url: string, label: string }> = [];
-        // 1) official — resolvable for channels we are the broadcaster/editor of.
-        const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
-        if (channel && this.twitch?.getUsers && this.twitch?.getClipDownload) {
-            try {
-                let bId = this.channelIdCache.get(channel);
-                if (!bId) {
-                    const users = await this.twitch.getUsers([channel]).catch(() => []);
-                    if (users?.[0]?.id) {
-                        bId = String(users[0].id);
-                        this.channelIdCache.set(channel, bId);
-                    }
-                }
-                if (bId) {
-                    const official = await this.twitch.getClipDownload(bId, String(row.clip_id || '')).catch(() => null);
-                    if (official) candidates.push({ url: official, label: 'official API' });
-                }
-            } catch { /* official optional */ }
-        }
-        // 2) thumbnail-derived (the classic trick, various modern shapes):
-        //    -preview-<w>x<h>.jpg / -<w>x<h>.jpg / just a final .jpg.
-        const thumb = String(row.thumbnail || '').trim();
-        if (thumb) {
-            const base0 = thumb.includes('-preview-') ? thumb.split('-preview-')[0] : '';
-            if (base0) {
-                candidates.push({ url: `${base0}.mp4`, label: 'thumbnail .mp4' });
-                candidates.push({ url: `${base0}-source.mp4`, label: 'thumbnail -source.mp4' });
-            }
-            const stripped = thumb.replace(/-\d+x\d+(\.\w+)?$/i, '');
-            if (stripped !== thumb) candidates.push({ url: `${stripped}.mp4`, label: 'thumbnail sized→.mp4' });
-            const naive = thumb.replace(/\.\w+$/i, '.mp4');
-            if (naive !== thumb) candidates.push({ url: naive, label: 'thumbnail naive .mp4' });
-        }
-        // 3) legacy ?source=1.
-        const url = String(row.url || '').trim();
-        if (url) candidates.push({ url: url.includes('?') ? `${url}&source=1` : `${url}?source=1`, label: '?source=1' });
-
-        const seen: string[] = [];
-        for (const c of candidates) {
-            try {
-                const res = await axios.get(c.url, {
-                    responseType: 'arraybuffer', timeout: 30000, maxContentLength: 80 * 1024 * 1024,
-                    headers: { 'User-Agent': 'WashodoWard-Bot/1.0 (https://friends.washodo.tv)' },
-                });
-                const buf = Buffer.from(res.data);
-                const hex = buf.length ? buf.subarray(0, 8).toString('hex') : 'empty';
-                seen.push(`${c.label}:${res.status}(${buf.length}B 0x${hex})`);
-                if (buf.length && ChatIntelligenceService.isLikelyVideoContent(buf)) {
-                    return { buffer: buf, source: c.label };
-                }
-            } catch (err: any) {
-                seen.push(`${c.label}:ERR ${err?.response?.status || err?.code || 'x'}`);
-            }
-        }
-        throw new Error(`Twitch did not serve an extractable video — tried [${seen.join(', ')}]`);
-    }
-
-    /** Direct-download path: fetch the video, then feed it to the shared
-     *  ffmpeg frame extractor (3 frames at 25/50/75%). Returns the frames plus
-     *  which download candidate won (for the grab-frames log). May throw with
-     *  the full candidate forensics when no candidate serves a video. */
-    private async sampleClipFrames(row: Record<string, any>): Promise<{ frames: Array<{ mime: string, base64: string }>, source: string }> {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'washodo-clip-'));
-        try {
-            const { buffer, source } = await this.fetchClipVideo(row);
-            const mp4 = path.join(dir, 'clip.mp4');
-            fs.writeFileSync(mp4, buffer);
-            const frames = await this.framesFromVideoFile(mp4, `download/${source}`);
-            return { frames, source };
-        } finally {
-            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
         }
     }
 }
