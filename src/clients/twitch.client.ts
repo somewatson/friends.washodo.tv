@@ -212,6 +212,27 @@ export class TwitchClient {
     }
   }
 
+  /**
+   * Official clip-download URL (open-beta helix endpoint): signed temporary
+   * files for a clip, usable when the caller is the broadcaster/editor of the
+   * channel. Returns null on any failure (no editor rights / non-owner) so
+   * callers fall through to public CDN methods.
+   */
+  async getClipDownload(broadcasterId: string, clipId: string): Promise<string | null> {
+    if (!broadcasterId || !clipId) return null;
+    try {
+      const data = await this.request('https://api.twitch.tv/helix/clips/download', {
+        params: { broadcaster_id: String(broadcasterId), clip_id: String(clipId) },
+        timeout: 10000,
+      });
+      const d = data?.data?.[0];
+      return d?.landscape_download_url || d?.portrait_download_url || null;
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `getClipDownload skipped (${clipId}) — not authorized/available: ${error?.response?.status || error?.message}`);
+      return null;
+    }
+  }
+
   async searchUsers(query: string): Promise<any[]> {
     if (!query) {
       if (process.env.DEBUG === 'true') {

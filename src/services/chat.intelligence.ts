@@ -126,6 +126,7 @@ export class ChatIntelligenceService {
     }
 
     private ffmpegCache: { at: number, ok: boolean } | null = null;
+    private channelIdCache = new Map<string, string>();
 
     /** Runtime probe (cached 5 min): is ffmpeg available for frame sampling? */
     async ffmpegStatus(): Promise<{ ok: boolean, checked: boolean }> {
@@ -888,8 +889,8 @@ export class ChatIntelligenceService {
                     images.push(...frames);
                     parts.push(frames.length ? `${frames.length} sampled frame(s) (35%, 70%)` : 'frame sampling attempted (no frames extracted)');
                 } catch (err: any) {
-                    const why = String(err?.message || err).slice(0, 90);
-                    parts.push(`frame sampling failed: ${why}${/(ENOENT|ffmpeg)/i.test(why) ? ' — is ffmpeg installed?' : ''}`);
+                    const why = String(err?.message || err).slice(0, 130);
+                    parts.push(`frame sampling failed: ${why}${/ENOENT/i.test(why) ? ' — ffmpeg binary not found?' : ''}`);
                 }
             }
         }
@@ -909,51 +910,104 @@ export class ChatIntelligenceService {
         }
     }
 
-    /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately).
-     *  Hard failures (download denied by the CDN, ffmpeg missing) THROW so the
-     *  caption_images summary can say exactly why; returning [] means the video
-     *  downloaded but no frame could be extracted. */
-    private async sampleClipFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
+    /** Cheap MP4 sniff: a container starting with an ftyp box (or containing moov). */
+    private static isLikelyMp4(buf: Buffer): boolean {
+        if (!buf || buf.length < 12) return false;
+        const head = buf.subarray(0, 16).toString('latin1');
+        if (head.includes('ftyp')) return true;
+        if (buf.length > 1024 && buf.subarray(0, 4096).toString('latin1').includes('moov')) return true;
+        return head.startsWith('....') && /mp4|isom|dash/i.test(head.slice(8, 16));
+    }
+
+    /**
+     * Fetch the clip's video as a real MP4. Twitch removed the naive
+     * thumbnail→.mp4 link, so try, in order:
+     *   1. the official Helix clip-download endpoint (own channels),
+     *   2. a thumbnail-derived .mp4 / -source.mp4 (still works for some),
+     *   3. ?source=1 (legacy).
+     * Validates the bytes are an MP4 and returns the first that parses.
+     */
+    private async fetchClipVideo(row: Record<string, any>): Promise<{ buffer: Buffer, source: string }> {
+        const candidates: Array<{ url: string, label: string }> = [];
+        // 1) official — resolvable for channels we are the broadcaster/editor of.
+        const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (channel && this.twitch?.getUsers && this.twitch?.getClipDownload) {
+            try {
+                let bId = this.channelIdCache.get(channel);
+                if (!bId) {
+                    const users = await this.twitch.getUsers([channel]).catch(() => []);
+                    if (users?.[0]?.id) {
+                        bId = String(users[0].id);
+                        this.channelIdCache.set(channel, bId);
+                    }
+                }
+                if (bId) {
+                    const official = await this.twitch.getClipDownload(bId, String(row.clip_id || '')).catch(() => null);
+                    if (official) candidates.push({ url: official, label: 'official API' });
+                }
+            } catch { /* official optional */ }
+        }
+        // 2) thumbnail-derived (-preview-… → .mp4 / -source.mp4).
+        const thumb = String(row.thumbnail || '').trim();
+        if (thumb && thumb.includes('-preview-')) {
+            const base = thumb.split('-preview-')[0];
+            candidates.push({ url: `${base}.mp4`, label: 'thumbnail .mp4' });
+            candidates.push({ url: `${base}-source.mp4`, label: 'thumbnail -source.mp4' });
+        }
+        // 3) legacy ?source=1.
         const url = String(row.url || '').trim();
-        if (!url) throw new Error('clip has no URL');
+        if (url) candidates.push({ url: url.includes('?') ? `${url}&source=1` : `${url}?source=1`, label: '?source=1' });
+
+        const seen: string[] = [];
+        for (const c of candidates) {
+            try {
+                const res = await axios.get(c.url, {
+                    responseType: 'arraybuffer', timeout: 30000, maxContentLength: 80 * 1024 * 1024,
+                    headers: { 'User-Agent': 'WashodoWard-Bot/1.0 (https://friends.washodo.tv)' },
+                });
+                const buf = Buffer.from(res.data);
+                seen.push(`${c.label}:${res.status}(${buf.length}B)`);
+                if (buf.length && ChatIntelligenceService.isLikelyMp4(buf)) {
+                    return { buffer: buf, source: c.label };
+                }
+            } catch (err: any) {
+                seen.push(`${c.label}:ERR ${err?.response?.status || err?.code || 'x'}`);
+            }
+        }
+        throw new Error(`Twitch did not serve an extractable MP4 — tried [${seen.join(', ')}]`);
+    }
+
+    /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately).
+     *  Hard failures (download denied, bad container, extraction error) THROW
+     *  with the real reason so caption_images can say exactly what broke. */
+    private async sampleClipFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
         const exec = promisify(execFile);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'washodo-clip-'));
         try {
-            const video = await axios.get(url.includes('?') ? `${url}&source=1` : `${url}?source=1`, {
-                responseType: 'arraybuffer', timeout: 30000, maxContentLength: 80 * 1024 * 1024,
-                headers: { 'User-Agent': 'WashodoWard-Bot/1.0 (https://friends.washodo.tv)' },
-            });
-            const buf = Buffer.from(video.data);
-            if (!buf.length) throw new Error('clip download returned an empty body');
+            const { buffer, source } = await this.fetchClipVideo(row);
             const mp4 = path.join(dir, 'clip.mp4');
-            fs.writeFileSync(mp4, buf);
+            fs.writeFileSync(mp4, buffer);
             let duration = 0;
             try {
                 const { stdout } = await exec('ffprobe', ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp4], { timeout: 10000 });
                 duration = Number(String(stdout || '').trim());
             } catch (err: any) {
-                Logger.debug('ChatIntelligence', `ffprobe failed (${row.clip_id}) | Context: ${err?.message || err}`);
+                Logger.debug('ChatIntelligence', `ffprobe failed (${row.clip_id}) | Context: ${err?.stderr || err?.message || err}`);
             }
             const out: Array<{ mime: string, base64: string }> = [];
             for (const frac of [0.35, 0.7]) {
                 if (out.length >= 2) break;
                 const t = duration > 0 ? Math.max(0, Math.min(duration, duration * frac)) : 0;
-                try {
-                    const { stdout: png } = await exec('ffmpeg', [
-                        '-ss', t.toFixed(2), '-i', mp4, '-frames:v', '1', '-vf', 'scale=640:-2',
-                        '-f', 'image2pipe', '-vcodec', 'png', '-',
-                    ], { timeout: 25000, encoding: 'buffer' });
-                    const b = Buffer.from(png as any);
-                    if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
-                } catch (err: any) {
-                    throw new Error(`ffmpeg frame extraction failed: ${String(err?.message || err).slice(0, 120)}`);
-                }
+                const { stdout: png, stderr } = await exec('ffmpeg', [
+                    '-ss', t.toFixed(2), '-i', mp4, '-frames:v', '1', '-vf', 'scale=640:-2',
+                    '-f', 'image2pipe', '-vcodec', 'png', '-',
+                ], { timeout: 25000, encoding: 'buffer' }).catch((err: any) => {
+                    throw new Error(`ffmpeg frame extraction failed (source: ${source}): ${String(err?.stderr || err?.message || err).trim().slice(0, 140)}`);
+                });
+                const b = Buffer.from(png as any);
+                if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
             }
             return out;
-        } catch (err: any) {
-            // Re-throw AXios network / CDN / extraction errors with context; a
-            // missing binary spikes as ENOENT from execFile.
-            throw new Error(String(err?.response?.status ? `clip download HTTP ${err.response.status}` : (err?.message || err)).slice(0, 200));
         } finally {
             try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
         }
