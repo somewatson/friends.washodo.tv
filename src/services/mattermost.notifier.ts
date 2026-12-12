@@ -137,15 +137,22 @@ export class MattermostNotifier {
     replyAttachments?: object[],
     mgmt?: Record<string, any>,
     files?: Array<{ name: string, buffer: Buffer, contentType: string }>,
-  ): Promise<{ sent: number, replies: number, roots: Array<{ server_url: string, channel_id: string, post_id: string }> }> {
+  ): Promise<{ sent: number, replies: number, roots: Array<{ server_url: string, channel_id: string, post_id: string }>, uploads: { attempted: number, ok: number, error?: string } }> {
     const rows = await this.actionChannelRows(action);
     const targets = await this.resolveActionTargets(rows);
-    if (!targets.length) return { sent: 0, replies: 0, roots: [] };
+    if (!targets.length) return { sent: 0, replies: 0, roots: [], uploads: { attempted: 0, ok: 0 } };
     let sent = 0;
     let replies = 0;
     const roots: Array<{ server_url: string, channel_id: string, post_id: string }> = [];
+    const uploads: { attempted: number, ok: number, error?: string } = { attempted: files && files.length ? files.length : 0, ok: 0 };
     for (const t of targets) {
-      const fileIds = (files && files.length) ? await this.uploadFiles(t.server, t.channelId, files) : [];
+      let fileIds: string[] = [];
+      if (files && files.length) {
+        const up = await this.uploadFiles(t.server, t.channelId, files);
+        fileIds = up.ids;
+        uploads.ok += up.ids.length;
+        if (!uploads.error && up.error) uploads.error = up.error;
+      }
       const main = await this.postRawId(t.server, t.channelId, message, attachments, undefined, mgmt, fileIds);
       if (!main) continue;
       sent += 1;
@@ -153,7 +160,7 @@ export class MattermostNotifier {
       const rep = await this.postRawId(t.server, t.channelId, replyMessage, replyAttachments, main.id);
       if (rep) replies += 1;
     }
-    return { sent, replies, roots };
+    return { sent, replies, roots, uploads };
   }
 
   /** Reply inside an existing thread (root_id) on a specific server + channel —
@@ -172,9 +179,10 @@ export class MattermostNotifier {
   /** Upload image files to a channel's file store and return their file ids
    *  (MM REST POST /api/v4/files?channel_id=…). The card then references them
    *  via file_ids so they render as real inline images. Best-effort: on
-   *  failure returns [] and the post simply goes out without the images. */
-  private async uploadFiles(server: ServerConfig, channelId: string, files: Array<{ name: string, buffer: Buffer, contentType: string }>): Promise<string[]> {
-    if (!server?.botToken || !files || !files.length) return [];
+   *  failure returns ids:[] + the error so callers can surface it (thread
+   *  note + the errors channel) instead of silently dropping the images. */
+  private async uploadFiles(server: ServerConfig, channelId: string, files: Array<{ name: string, buffer: Buffer, contentType: string }>): Promise<{ ids: string[], error?: string }> {
+    if (!server?.botToken || !files || !files.length) return { ids: [] };
     try {
       const form = new FormData();
       for (const f of files.slice(0, 3)) {
@@ -200,17 +208,18 @@ export class MattermostNotifier {
         (err, attempt) => Logger.info('MattermostNotifier', `File upload retry ${attempt} for ${server.label || server.serverUrl}: ${err.message}`),
       );
       const infos = (res?.data && Array.isArray(res.data.file_infos)) ? res.data.file_infos : [];
-      return infos.map((fi: any) => String(fi?.id || '')).filter(Boolean);
+      return { ids: infos.map((fi: any) => String(fi?.id || '')).filter(Boolean) };
     } catch (error: any) {
       const logKey = `mm_upload_${server.serverUrl}_${channelId}`;
+      const status = error?.response?.status;
+      const hint = status === 403
+        ? ' — the bot token lacks file-upload permission or isn\'t a member of this channel (System Console → Bot accounts / channel membership). The card posts without the images (they stay in the Saved-frames UI).'
+        : '';
+      const detail = `${error?.response?.data?.message || error.message}${hint}`;
       if (LogThrottler.shouldLog(logKey)) {
-        const status = error?.response?.status;
-        const hint = status === 403
-          ? ' — the bot token lacks file-upload permission or isn\'t a member of this channel (System Console → Bot accounts / channel membership). The card posts without the images (they stay in the Saved-frames UI).'
-          : '';
-        Logger.error('MattermostNotifier', `File upload to ${server.label || server.serverUrl} (${channelId}) failed:`, `${error?.response?.data?.message || error.message}${hint}`);
+        Logger.error('MattermostNotifier', `File upload to ${server.label || server.serverUrl} (${channelId}) failed:`, detail);
       }
-      return [];
+      return { ids: [], error: `${status ? `HTTP ${status} — ` : ''}${detail}`.slice(0, 400) };
     }
   }
 

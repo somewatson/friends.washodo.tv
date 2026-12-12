@@ -14,9 +14,12 @@ export async function withRetry<T>(
     } catch (error: any) {
       lastError = error;
       
-      // Don't retry if it's a 4xx error (except 429)
-      if (error instanceof AxiosError && error.response && error.response.status >= 400 && error.response.status < 500 && error.response.status !== 429) {
-        throw error;
+      // Don't retry if it's a 4xx error (except 429). Match on the response if
+      // the error isn't a real AxiosError (mocked/proxied errors still carry
+      // response); network-level rejections with no response fall through.
+      if (error && (error instanceof AxiosError || error.response) && (error?.response as any)?.status) {
+        const status = Number((error?.response as any)?.status) || 0;
+        if (status >= 400 && status < 500 && status !== 429) throw error;
       }
 
       if (attempt === maxRetries - 1) break;

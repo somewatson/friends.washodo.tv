@@ -74,12 +74,47 @@ describe('MattermostNotifier.broadcast', () => {
             sent: 1,
             replies: 1,
             roots: [{ server_url: 'https://a.example', channel_id: 'on', post_id: 'main-post-1' }],
+            uploads: { attempted: 0, ok: 0 }, // no files were given
         });
         const calls = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
         expect(calls).toHaveLength(2);
         expect((calls[0]![1] as any).root_id).toBeUndefined();       // main post
         expect((calls[1]![1] as any).root_id).toBe('main-post-1');   // threaded reply
         expect(Array.isArray((calls[1]![1] as any).props?.attachments)).toBe(true);
+    });
+
+    it('postToActionThreaded aggregates file-upload results (success + failure)', async () => {
+        const stateRepo = buildStateRepo(
+            [
+                { id: 1, server_url: 'https://a.example', channel_id: 'on', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' },
+            ],
+            [{ action: 'clips', server_url: 'https://a.example', channel_id: 'on' }],
+        );
+        const files = [
+            { name: 'frame-1.png', buffer: Buffer.from('png1'), contentType: 'image/png' },
+            { name: 'frame-2.png', buffer: Buffer.from('png2'), contentType: 'image/png' },
+            { name: 'frame-3.png', buffer: Buffer.from('png3'), contentType: 'image/png' },
+        ];
+        const notifier = new MattermostNotifier(stateRepo);
+
+        // Success: upload → [f1,f2], then main + reply posts.
+        mockedAxios.post
+            .mockResolvedValueOnce({ data: { file_infos: [{ id: 'f1' }, { id: 'f2' }] } })
+            .mockResolvedValueOnce({ data: { id: 'main-post-1' } })
+            .mockResolvedValueOnce({ data: { id: 'reply-post-1' } });
+        const ok = await notifier.postToActionThreaded('clips', '✂️ main', [{ title: 'T' }], 'reply', [], { kind: 'clip' }, files);
+        expect(ok.uploads).toEqual({ attempted: 3, ok: 2, error: undefined });
+
+        // Failure: upload rejects with 403, expect attempted>0, ok 0, error set.
+        mockedAxios.post
+            .mockRejectedValueOnce(Object.assign(new Error('request failed'), { response: { status: 403, data: { message: 'You do not have the appropriate permissions.' } } }))
+            .mockResolvedValueOnce({ data: { id: 'main-post-2' } })
+            .mockResolvedValueOnce({ data: { id: 'reply-post-2' } });
+        const bad = await notifier.postToActionThreaded('clips', '✂️ main', [{ title: 'T' }], 'reply', [], undefined, files);
+        expect(bad.uploads.attempted).toBe(3);
+        expect(bad.uploads.ok).toBe(0);
+        expect(bad.uploads.error).toContain('403');
+        expect(bad.uploads.error).toContain('permissions');
     });
 
     it('sends to no one when no channels are selected for the announcement', async () => {

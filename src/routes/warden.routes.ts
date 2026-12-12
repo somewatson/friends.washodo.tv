@@ -652,7 +652,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
         const editors = await ((mainApp as any)?.chatIntelligence?.editorStatus?.().catch(() => null)) || null;
-        const crawls = (await ((mainApp as any)?.chatIntelligence?.recentCrawls?.(8).catch(() => [])) || []) as any[];
+        let crawls: any[];
+        try { crawls = (mainApp as any)?.chatIntelligence?.recentCrawls?.(8) || []; } catch { crawls = []; }
         const clipsConnectUrl = new TwitchClipsService(stateRepo).authorizeUrl();
         const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
         res.render('admin/clips', {
@@ -828,6 +829,45 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ ok: true });
         } catch (error: any) {
             res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
+
+    // Probe whether a Mattermost config's bot can upload FILES to the given
+    // channel (the clip screen-grab attachments need the bot in the channel +
+    // upload_file). '⬆ test upload' on the Where-messages-go picks.
+    router.post('/api/admin/mattermost/upload-test', async (req, res) => {
+        try {
+            const serverUrl = String((req.body || {}).server_url || '').trim().replace(/\/$/, '');
+            const channelId = String((req.body || {}).channel_id || '').trim();
+            const configs = (await stateRepo.getMattermostConfigs().catch(() => [])) || [];
+            const cfg = configs.find((c: any) => String(c.server_url || '').trim().replace(/\/$/, '') === serverUrl && String(c.channel_id || '').trim() === channelId)
+                || configs.find((c: any) => String(c.server_url || '').trim().replace(/\/$/, '') === serverUrl);
+            if (!serverUrl || !channelId || !cfg?.bot_token) {
+                return res.status(400).json({ ok: false, detail: 'No Mattermost config with a bot token for that server/channel' });
+            }
+            // 1×1 PNG — tiny but exercises the exact upload path the frames use.
+            const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+            const form = new FormData();
+            const bytes = new Uint8Array(PNG_1PX.byteLength);
+            bytes.set(PNG_1PX);
+            form.append('files', new Blob([bytes], { type: 'image/png' }), 'upload-test.png');
+            const r = await axios.post(
+                `${serverUrl}/api/v4/files?channel_id=${encodeURIComponent(channelId)}`,
+                form,
+                { headers: { Authorization: `Bearer ${cfg.bot_token}` }, timeout: 15000, maxBodyLength: 4 * 1024 * 1024 },
+            ).catch((e: any) => e);
+            const status = r?.response?.status ?? r?.status ?? 0;
+            if (status >= 200 && status < 300) {
+                const n = Array.isArray(r?.data?.file_infos) ? r.data.file_infos.length : 0;
+                return res.json({ ok: n > 0, status, detail: n > 0 ? `Upload OK — the bot can attach files here (${n} file accepted)` : 'Upload responded but returned no file_infos' });
+            }
+            const msg = String((r?.response?.data?.message) || r?.message || `no response (${r?.code || '?'})`).slice(0, 200);
+            const hint = status === 403
+                ? ' — add the bot as a channel member (Invite People → the bot) and/or allow Upload files in Channel Permissions.'
+                : '';
+            return res.json({ ok: false, status, detail: `HTTP ${status} — ${msg}${hint}` });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, detail: error?.message || String(error) });
         }
     });
 

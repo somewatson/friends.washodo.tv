@@ -141,6 +141,8 @@ export class ChatIntelligenceService {
     /** Twitch-CDN thumbnail scrape limiter (sliding windows, see THUMB_MAX_*). */
     private thumbCalls: Array<number> = [];
     private thumbDenied = false;
+    /** Per-target throttle for the 'file upload blocked' errors-channel alert. */
+    private uploadWarnedAt = new Map<string, number>();
 
     constructor(
         private stateRepo: any,
@@ -537,6 +539,24 @@ export class ChatIntelligenceService {
             } catch { /* best-effort */ }
         }
         return { ok: true };
+    }
+
+    /** Throttled alert to the 'errors' channel when the bot's file uploads are
+     *  blocked (e.g. 403 — bot not a channel member / upload_file missing). */
+    private async warnUploadBlocked(roots: Array<{ server_url: string, channel_id: string, post_id: string }>, detail: string): Promise<void> {
+        try {
+            const root = Array.isArray(roots) && roots[0] ? roots[0] : null;
+            const key = root ? `${root.server_url}:${root.channel_id}` : 'upload';
+            const last = this.uploadWarnedAt.get(key) || 0;
+            if (Date.now() - last < 60 * 60 * 1000) return; // once per hour per target
+            this.uploadWarnedAt.set(key, Date.now());
+            const label = root ? String(root.server_url).replace(/^https?:\/\//, '') : 'mattermost';
+            await this.notifier.postToAction('errors', `${getEnvPrefix()}🖼 Mattermost file upload blocked (${label})`, mmAttachments({
+                color: mmColor('red'),
+                title: 'Bot cannot upload files',
+                text: `Clip screen grabs couldn't be attached to the caption card.\n\n${String(detail).slice(0, 400)}\n\nFix: add the bot account as a **channel member** (Invite People → the bot) and/or allow **Upload files** in the channel's permissions — then a re-caption attaches them automatically.`,
+            })).catch(() => null);
+        } catch { /* best-effort */ }
     }
 
     /** Deterministic daily stats ("counting in SQL/code, never in the model"). */
@@ -1313,7 +1333,7 @@ export class ChatIntelligenceService {
                         buffer: Buffer.from(String(f.base64), 'base64'),
                     };
                 });
-            const { sent, roots } = await this.notifier.postToActionThreaded(
+            const { sent, roots, uploads } = await this.notifier.postToActionThreaded(
                 'clips',
                 `${getEnvPrefix()}✂️ New clip caption — #${channel}`,
                 mainAttachments,
@@ -1324,6 +1344,17 @@ export class ChatIntelligenceService {
             );
             if (sent === 0) {
                 Logger.warn('ChatIntelligence', `Clip caption (${row.clip_id}) posted to NO channels — assign 'clips' in Mattermost → Where messages go → Clip captions, or check the server_url matches a Mattermost config.`);
+            }
+            // Screen grabs couldn't attach → tell the operator where they can
+            // see it (thread note) and alarm the errors channel (throttled).
+            if (uploads && uploads.attempted > 0 && uploads.ok === 0 && uploads.error) {
+                for (const root of roots || []) {
+                    await this.notifier.postThreadReply(
+                        { server_url: root.server_url, channel_id: root.channel_id, post_id: root.post_id },
+                        '🖼 The screen grabs couldn\'t attach — the bot isn\'t allowed to upload files in this channel. Add the bot as a **channel member** (Invite People) and/or allow **Upload files** in Channel Permissions. The frames are still in the warden Saved-frames panel.',
+                    ).catch(() => null);
+                }
+                await this.warnUploadBlocked(roots || [], String(uploads.error).slice(0, 300));
             }
             // The LAST message in the thread is always the action hint — a neat
             // little card explaining how to re-caption, posted after the

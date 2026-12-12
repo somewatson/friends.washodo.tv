@@ -113,10 +113,14 @@
                     <% if (chans.length) { %>
                         <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
                             <% chans.forEach(function (p) { %>
-                                <span class="status-pill" style="--pill-color:#a970ff;">
-                                    <%= p.server_label || p.server_url %> · …<%= String(p.channel_id).slice(-6) %>
-                                    <button type="button" data-remove-pick data-server='<%= p.server_url %>' data-channel='<%= p.channel_id %>' style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700;margin-left:6px;" aria-label="Remove">&times;</button>
-                                </span>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <span class="status-pill" style="--pill-color:#a970ff;">
+                                        <%= p.server_label || p.server_url %> · …<%= String(p.channel_id).slice(-6) %>
+                                        <button type="button" data-remove-pick data-server='<%= p.server_url %>' data-channel='<%= p.channel_id %>' style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700;margin-left:6px;" aria-label="Remove">&times;</button>
+                                    </span>
+                                    <button type="button" data-upload-test data-server='<%= p.server_url %>' data-channel='<%= p.channel_id %>' style="font-size:0.76em; padding:2px 8px; background:transparent; border:1px solid var(--border-color); border-radius:999px; cursor:pointer;" title="Test whether the bot can upload files to this channel (clip screen grabs need upload_file + bot channel membership)">⬆ test upload</button>
+                                    <span data-upload-result style="font-size:0.76em; color:#6b7280;"></span>
+                                </div>
                             <% }) %>
                         </div>
                     <% } %>
@@ -348,6 +352,30 @@
                 }
             });
         })();
+    </script>
+
+    <script>
+    // '↑ test upload' on a "Where messages go" pick: probe whether this config's
+    // bot can upload files to that channel (the clip screen-grab attachments).
+    document.addEventListener('click', async function (e) {
+        var btn = e.target.closest ? e.target.closest('button[data-upload-test]') : null;
+        if (!btn) return;
+        e.preventDefault();
+        var row = btn.closest('div');
+        var out = row ? row.querySelector('[data-upload-result]') : null;
+        btn.disabled = true;
+        if (out) { out.textContent = 'testing…'; out.style.color = '#6b7280'; }
+        try {
+            var r = await fetch('/api/admin/mattermost/upload-test', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ server_url: btn.getAttribute('data-server'), channel_id: btn.getAttribute('data-channel') }) });
+            var d = await r.json().catch(function () { return {}; });
+            var ok = Boolean(d && d.ok);
+            if (out) { out.textContent = (d && d.detail) || (ok ? 'upload OK' : 'upload failed'); out.style.color = ok ? '#16a34a' : '#b45309'; }
+        } catch (err) {
+            if (out) { out.textContent = (err && err.message) || 'test failed'; out.style.color = '#b45309'; }
+        } finally {
+            btn.disabled = false;
+        }
+    });
     </script>
 
     <%- include('partials/footer') %>

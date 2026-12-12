@@ -118,3 +118,27 @@
         }
     });
 </script>
+<script>
+// Localize any [data-utc] timestamp on the page: show the visitor's local time
+// (their browser zone) while keeping the UTC anchor visible alongside it and
+// in the hover title — dual context, no server-side timezone guessing.
+(function () {
+    function pad(n) { return String(n).padStart(2, '0'); }
+    document.querySelectorAll('[data-utc]').forEach(function (el) {
+        var iso = el.getAttribute('data-utc');
+        if (!iso) return;
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return;
+        var utc = d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' +
+            pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
+        var local = d.toLocaleString();
+        var sep = document.createElement('span');
+        sep.textContent = ' · ' + utc;
+        sep.style.opacity = '0.6';
+        sep.style.fontSize = '0.92em';
+        el.textContent = local + ' ';
+        el.appendChild(sep);
+        el.title = 'Local: ' + local + ' — ' + utc;
+    });
+})();
+</script>
