@@ -15,6 +15,76 @@
                 grid-column: auto !important;
             }
         }
+
+        /* Endpoint rows render as stacked cards with an action footer instead
+           of a 10-column table, so nothing needs horizontal scrolling. */
+        .endpoint-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .endpoint-row {
+            border: 1px solid var(--border-color);
+            background: var(--card-bg);
+            border-radius: 12px;
+            padding: 14px 16px;
+        }
+
+        .endpoint-row-top {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .endpoint-name {
+            font-size: 1rem;
+            margin-right: auto;
+            color: var(--text-color);
+        }
+
+        .endpoint-row-meta {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+            gap: 6px 18px;
+            margin: 12px 0 14px;
+        }
+
+        .endpoint-row-meta > div {
+            min-width: 0;
+        }
+
+        .endpoint-row-meta dt {
+            font-size: 0.68rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--muted-color);
+            margin-bottom: 2px;
+        }
+
+        .endpoint-row-meta dd {
+            margin: 0;
+            font-size: 0.88rem;
+            color: var(--text-color);
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .endpoint-row-meta code {
+            font-size: 0.82em;
+            word-break: break-all;
+        }
+
+        .endpoint-row-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border-color);
+        }
     </style>
 </head>
 <body data-loaded="true" data-route="warden-llm">
@@ -143,38 +213,39 @@
                 <% if (!endpoints.length) { %>
                     <div class="empty-state" style="margin-top:18px;"><div class="icon">🔌</div><h3>No endpoints yet</h3><p>Add a <code>primary</code> endpoint above to switch the LLM features on.</p></div>
                 <% } else { %>
-                    <div class="table-responsive" style="margin-top:16px;">
-                        <table>
-                            <thead><tr><th>Name</th><th>Engine</th><th>Base URL</th><th>Model</th><th>Key env</th><th>Max out / temp</th><th>Images</th><th>Status</th><th>Last test</th><th></th></tr></thead>
-                            <tbody>
-                                <% endpoints.forEach(function (e) { %>
-                                    <tr>
-                                        <td><strong><%= e.name %></strong></td>
-                                        <td><span class="status-pill" style="--pill-color:#38bdf8;"><%= e.engine || 'llama.cpp' %></span></td>
-                                        <td style="font-family:monospace; font-size:0.85em;"><%= e.base_url %></td>
-                                        <td><%= e.model || '—' %></td>
-                                        <td><%= e.api_key_env || 'any' %><% if (e.api_key_env) { %> <span class="status-pill" style="--pill-color:<%= llmApiKeySet ? '#16a34a' : '#b60076' %>;"><%= llmApiKeySet ? '✓' : 'env missing' %></span><% } %></td>
-                                        <td><%= e.max_output_tokens %> / <%= e.temperature %></td>
-                                        <td><%= Number(e.supports_images) ? '✓' : '—' %></td>
-                                        <td><span class="status-pill" style="--pill-color:<%= Number(e.enabled) ? '#16a34a' : '#6b7280' %>;"><%= Number(e.enabled) ? 'enabled' : 'disabled' %></span></td>
-                                        <td>
-                                            <% var lc = (typeof latestChecks !== 'undefined' && latestChecks && latestChecks[e.name]) ? latestChecks[e.name] : null; %>
-                                            <% if (lc) { %>
-                                                <span class="status-pill" title="<%= lc.detail || '' %>" style="--pill-color:<%= Number(lc.ok) ? '#16a34a' : '#b60076' %>;"><%= Number(lc.ok) ? '✓' : '✗' %> <%= lc.detail || (Number(lc.ok) ? 'ok' : 'unreachable') %><% if (lc.ms != null) { %> · <%= lc.ms %>ms<% } %></span>
-                                            <% } else { %>
-                                                <span style="color:#9ca3af; font-size:0.85em;">never tested</span>
-                                            <% } %>
-                                        </td>
-                                        <td style="white-space:nowrap;">
-                                            <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Health: {ok} — {detail} ({ms}ms)" title="Liveness check: GET /health" data-redirect="">Test</button>
-                                            <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "completion" }) %>' data-flash="Prompt test: {ok} — {detail} ({ms}ms)" title="Full-chain test: auth + model + JSON-schema completion" data-redirect="">Prompt test</button>
-                                            <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "models" }) %>' data-flash="Models: {ok} — {detail} ({ms}ms)" title="What this provider is serving: GET /models" data-redirect="">Models</button>
-                                            <button class="btn-danger" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
-                                        </td>
-                                    </tr>
-                                <% }) %>
-                            </tbody>
-                        </table>
+                    <div class="endpoint-list" style="margin-top:16px;">
+                        <% endpoints.forEach(function (e) { %>
+                            <% var lc = (typeof latestChecks !== 'undefined' && latestChecks && latestChecks[e.name]) ? latestChecks[e.name] : null; %>
+                            <div class="endpoint-row">
+                                <div class="endpoint-row-top">
+                                    <strong class="endpoint-name"><%= e.name %></strong>
+                                    <span class="status-pill" style="--pill-color:#38bdf8;"><%= e.engine || 'llama.cpp' %></span>
+                                    <span class="status-pill" style="--pill-color:<%= Number(e.enabled) ? '#16a34a' : '#6b7280' %>;"><%= Number(e.enabled) ? 'enabled' : 'disabled' %></span>
+                                    <% if (lc) { %>
+                                        <span class="status-pill" title="<%= lc.detail || '' %>" style="--pill-color:<%= Number(lc.ok) ? '#16a34a' : '#b60076' %>;"><%= Number(lc.ok) ? '✓' : '✗' %> <%= lc.detail || (Number(lc.ok) ? 'ok' : 'unreachable') %><% if (lc.ms != null) { %> · <%= lc.ms %>ms<% } %></span>
+                                    <% } else { %>
+                                        <span style="color:#9ca3af; font-size:0.85em;">never tested</span>
+                                    <% } %>
+                                </div>
+                                <dl class="endpoint-row-meta">
+                                    <div><dt>Base URL</dt><dd><code><%= e.base_url %></code></dd></div>
+                                    <div><dt>Model</dt><dd><%= e.model || '—' %></dd></div>
+                                    <div>
+                                        <dt>Key env</dt>
+                                        <dd><%= e.api_key_env || 'any' %><% if (e.api_key_env) { %> <span class="status-pill" style="--pill-color:<%= llmApiKeySet ? '#16a34a' : '#b60076' %>;"><%= llmApiKeySet ? '✓' : 'env missing' %></span><% } %></dd>
+                                    </div>
+                                    <div><dt>Max out / temp</dt><dd><%= e.max_output_tokens %> / <%= e.temperature %></dd></div>
+                                    <div><dt>Images</dt><dd><%= Number(e.supports_images) ? '✓' : '—' %></dd></div>
+                                </dl>
+                                <div class="endpoint-row-actions">
+                                    <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Health: {ok} — {detail} ({ms}ms)" title="Liveness check: GET /health" data-redirect="">Test</button>
+                                    <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "completion" }) %>' data-flash="Prompt test: {ok} — {detail} ({ms}ms)" title="Full-chain test: auth + model + JSON-schema completion" data-redirect="">Prompt test</button>
+                                    <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "models" }) %>' data-flash="Models: {ok} — {detail} ({ms}ms)" title="What this provider is serving: GET /models" data-redirect="">Models</button>
+                                    <span style="flex:1;"></span>
+                                    <button class="btn-danger" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
+                                </div>
+                            </div>
+                        <% }) %>
                     </div>
                 <% } %>
             </div>
