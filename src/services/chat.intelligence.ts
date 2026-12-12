@@ -925,30 +925,46 @@ export class ChatIntelligenceService {
                 parts.push('poster frame (fetch failed)');
             }
         }
-        if (spiked) {
-            if (String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1') {
-                let frames: Array<{ mime: string, base64: string }> = [];
-                let failMsg = '';
+        // Frame sampling ALWAYS runs (3 frames at 25/50/75%, regardless of chat
+        // traffic) unless the clip_frame_sampling toggle is off. Attempt order:
+        // browserless canvas frame-grab → browserless screencast+ffmpeg → direct
+        // download+ffmpeg. Every attempt's outcome lands in the summary.
+        if (String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1') {
+            let frames: Array<{ mime: string, base64: string }> = [];
+            let source = '';
+            let failMsg = '';
+            let blNotes: string[] = [];
+            if (!frames.length) {
+                const grab = await this.browserlessFrames(row);
+                frames = grab.frames;
+                if (frames.length) source = 'browserless';
+                else if (grab.note && !grab.note.startsWith('skipped')) blNotes.push(grab.note);
+            }
+            if (!frames.length) {
+                const rec = await this.browserlessScreencast(row);
+                frames = rec.frames;
+                if (frames.length) source = 'browserless screen rec';
+                else if (rec.note && !rec.note.startsWith('skipped')) blNotes.push(rec.note);
+            }
+            if (!frames.length) {
                 try {
                     frames = await this.sampleClipFrames(row);
+                    if (frames.length) source = 'ffmpeg';
                 } catch (err: any) {
                     failMsg = String(err?.message || err).slice(0, 140);
                 }
-                // Browserless fallback: Twitch's own player in a headless
-                // browser — no download, no CDN token juggling. Its result is
-                // surfaced in the summary so a failed attempt is never invisible.
-                const browser = frames.length ? { frames: [] as Array<{ mime: string, base64: string }>, note: 'skipped (ffmpeg ok)' } : await this.browserlessFrames(row);
-                images.push(...frames, ...browser.frames);
-                if (frames.length) parts.push(`${frames.length} sampled frame(s) (35%, 70%)`);
-                else if (browser.frames.length) parts.push(`${browser.frames.length} browserless frame(s) (35%, 70%)`);
-                else parts.push(`frame sampling failed: ${failMsg || 'no frames extracted'}${browser.note ? ` · browserless: ${browser.note}` : ''}${/ENOENT/i.test(failMsg) ? ' — ffmpeg binary not found?' : ''}`);
+            }
+            images.push(...frames);
+            if (frames.length) {
+                parts.push(`${frames.length} ${source} frame(s) (25%, 50%, 75%)`);
             } else {
-                parts.push('frame sampling disabled (clip_frame_sampling=0)');
+                parts.push(`frame sampling failed: ${failMsg || 'no frames extracted'}${blNotes.length ? ` · browserless: ${blNotes.join(' / ')}` : ''}${/ENOENT/i.test(failMsg) ? ' — ffmpeg binary not found?' : ''}`);
             }
         } else {
-            parts.push('no frame sampling — chat not spiked (<10 msgs in the window)');
+            parts.push('frame sampling disabled (clip_frame_sampling=0)');
         }
-        return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 3) };
+
+        return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 4) };
     }
 
     private async fetchImage(url: string): Promise<Buffer | null> {
@@ -982,10 +998,11 @@ export class ChatIntelligenceService {
      *  x-browserless-token header, then ?token=, then Basic browserless:<token>,
      *  and finally unauthenticated. Returns the first non-auth-rejected
      *  response, or the last auth error when all reject. */
-    private async blRequest(opts: { method: 'get' | 'post', base: string, path: string, body?: Record<string, any>, timeoutMs: number }): Promise<{ status: number, data: any }> {
+    private async blRequest(opts: { method: 'get' | 'post', base: string, path: string, body?: Record<string, any>, timeoutMs: number, responseType?: 'json' | 'arraybuffer' }): Promise<{ status: number, data: any }> {
         const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
         const url0 = `${opts.base.replace(/\/+$/, '')}/${opts.path}`;
         const common = { 'Content-Type': 'application/json' } as Record<string, string>;
+        const respType = (opts.responseType === 'arraybuffer' ? 'arraybuffer' : 'json') as any;
         const attempts: Array<{ url: string, headers: Record<string, string> }> = [];
         if (token) {
             // This instance's proven scheme (visual-loop verify-connection):
@@ -1001,8 +1018,8 @@ export class ChatIntelligenceService {
         for (const a of attempts) {
             try {
                 const res = opts.method === 'get'
-                    ? await axios.get(a.url, { headers: a.headers, timeout: opts.timeoutMs })
-                    : await axios.post(a.url, opts.body || {}, { headers: a.headers, timeout: opts.timeoutMs });
+                    ? await axios.get(a.url, { headers: a.headers, timeout: opts.timeoutMs, responseType: respType as any })
+                    : await axios.post(a.url, opts.body || {}, { headers: a.headers, timeout: opts.timeoutMs, responseType: respType as any });
                 return { status: res.status, data: res.data };
             } catch (err: any) {
                 last = err;
@@ -1028,21 +1045,24 @@ export class ChatIntelligenceService {
         const code = [
             'async ({ page }) => {',
             `  await page.goto(${JSON.stringify(clipUrl)}, { waitUntil: 'domcontentloaded', timeout: 45000 });`,
-            "  await page.waitForFunction(() => !!document.querySelector('video'), { timeout: 20000 }).catch(function () {});",
+            "  await page.waitForFunction(function () { return !!document.querySelector('video'); }, { timeout: 20000 }).catch(function () {});",
             "  await page.evaluate(function () { var v = document.querySelector('video'); if (v) { v.muted = true; v.playsInline = true; try { v.play(); } catch (e) {} } });",
-            '  await new Promise(function (r) { setTimeout(r, 2500); });',
             '  var result = await page.evaluate(async function () {',
             "    var v = document.querySelector('video');",
             "    if (!v) return { error: 'no video element' };",
-            "    await new Promise(function (res) { if (v.duration && isFinite(v.duration)) { res(); } else { v.addEventListener('loadedmetadata', res, { once: true }); } setTimeout(res, 15000); });",
+            '    var ready = await new Promise(function (res) {',
+            '      var tries = setInterval(function () { if (v.readyState >= 2 || v.duration > 0) { clearInterval(tries); res(true); } }, 200);',
+            '      setTimeout(function () { clearInterval(tries); res(false); }, 15000);',
+            '    });',
+            "    if (!ready) return { error: 'video never became ready' };",
             '    var dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;',
             '    var out = [];',
-            '    var fracs = [0.35, 0.7];',
+            '    var fracs = [0.25, 0.5, 0.75];',
             '    for (var i = 0; i < fracs.length; i++) {',
             '      var t = Math.max(0, Math.min(dur, dur * fracs[i]));',
             '      v.currentTime = t;',
             '      await new Promise(function (res) { var done = function () { res(); }; v.addEventListener("seeked", done, { once: true }); setTimeout(done, 5000); });',
-            '      await new Promise(function (r) { setTimeout(r, 400); });',
+            '      await new Promise(function (r) { setTimeout(r, 500); });',
             '      try {',
             '        var c = document.createElement("canvas");',
             '        c.width = Math.min(1280, v.videoWidth || 640);',
@@ -1060,7 +1080,7 @@ export class ChatIntelligenceService {
             const res = await this.blRequest({ method: 'post', base, path: 'function', body: { code }, timeoutMs: 90000 });
             const frames = Array.isArray(res.data?.frames) ? res.data.frames : [];
             const out: Array<{ mime: string, base64: string }> = [];
-            for (const f of frames.slice(0, 2)) {
+            for (const f of frames.slice(0, 3)) {
                 const comma = String(f).indexOf(',');
                 if (comma > 0) out.push({ mime: 'image/png', base64: String(f).slice(comma + 1) });
             }
@@ -1074,6 +1094,71 @@ export class ChatIntelligenceService {
             }
             return { frames: [], note: isAuth ? 'auth rejected (401)' : `request failed: ${String(err?.message || err).slice(0, 60)}` };
         }
+    }
+
+    /**
+     * Browserless screen-recording path: record the clip PLAYING in the headless
+     * browser (browserless /screencast), then feed that WebM/TS to our ffmpeg
+     * for the 3 frames. Covers cases where a single canvas drawImage comes back
+     * blank while real playback is fine. Returns [] + note when unavailable.
+     */
+    private async browserlessScreencast(row: Record<string, any>): Promise<{ frames: Array<{ mime: string, base64: string }>, note: string }> {
+        const base = String(process.env.BROWSERLESS_URL || '').trim();
+        if (!base) return { frames: [], note: 'not configured' };
+        const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
+        const code = [
+            'async ({ page }) => {',
+            `  await page.goto(${JSON.stringify(clipUrl)}, { waitUntil: 'domcontentloaded', timeout: 45000 });`,
+            "  await page.waitForFunction(function () { return !!document.querySelector('video'); }, { timeout: 20000 }).catch(function () {});",
+            "  await page.evaluate(function () { var v = document.querySelector('video'); if (v) { v.muted = true; v.playsInline = true; try { v.play(); } catch (e) {} } });",
+            // let the player decode + play for a few seconds so any tab-level
+            // compositing has content to record
+            '  await new Promise(function (r) { setTimeout(r, 7000); });',
+            '  return { played: true };',
+            '}',
+        ].join('\n');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'washodo-screen-'));
+        try {
+            const res = await this.blRequest({ method: 'post', base, path: 'screencast', body: { code }, timeoutMs: 60000, responseType: 'arraybuffer' });
+            if (res.status < 200 || res.status >= 300) {
+                return { frames: [], note: `screencast HTTP ${res.status}` };
+            }
+            const buf = Buffer.isBuffer(res.data) ? res.data : Buffer.from(res.data || []);
+            if (!buf.length) return { frames: [], note: 'screencast empty' };
+            const ext = buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) ? '.webm' : '.ts';
+            const file = path.join(dir, `clip${ext}`);
+            fs.writeFileSync(file, buf);
+            const frames = await this.framesFromVideoFile(file, 'screencast');
+            return { frames, note: frames.length ? '' : 'screencast produced video but no frames' };
+        } catch (err: any) {
+            return { frames: [], note: `screencast failed: ${String(err?.message || err).slice(0, 80)}` };
+        } finally {
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+        }
+    }
+
+    /** ffprobe duration + ffmpeg PNG frames at 25/50/75% of a local video file. */
+    private async framesFromVideoFile(file: string, label: string): Promise<Array<{ mime: string, base64: string }>> {
+        const exec = promisify(execFile);
+        let duration = 0;
+        try {
+            const { stdout } = await exec('ffprobe', ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { timeout: 10000 });
+            duration = Number(String(stdout || '').trim());
+        } catch { /* duration optional */ }
+        const out: Array<{ mime: string, base64: string }> = [];
+        for (const frac of [0.25, 0.5, 0.75]) {
+            if (out.length >= 3) break;
+            const t = duration > 0 ? Math.max(0, Math.min(duration, duration * frac)) : 0;
+            const { stdout: png, stderr } = await exec('ffmpeg', [
+                '-ss', t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2',
+                '-f', 'image2pipe', '-vcodec', 'png', '-',
+            ], { timeout: 25000, encoding: 'buffer' }).catch((err: any) => {
+                throw new Error(`ffmpeg (${label}) frame extraction failed: ${String(err?.stderr || err?.message || err).trim().slice(0, 140)}`);
+            });
+            const b = Buffer.from(png as any);
+            if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
+        }
+        return out;
     }
 
     /**
@@ -1142,37 +1227,15 @@ export class ChatIntelligenceService {
         throw new Error(`Twitch did not serve an extractable video — tried [${seen.join(', ')}]`);
     }
 
-    /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately).
-     *  Hard failures (download denied, bad container, extraction error) THROW
-     *  with the real reason so caption_images can say exactly what broke. */
+    /** Direct-download path: fetch the video, then feed it to the shared
+     *  ffmpeg frame extractor (3 frames at 25/50/75%). */
     private async sampleClipFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
-        const exec = promisify(execFile);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'washodo-clip-'));
         try {
             const { buffer, source } = await this.fetchClipVideo(row);
             const mp4 = path.join(dir, 'clip.mp4');
             fs.writeFileSync(mp4, buffer);
-            let duration = 0;
-            try {
-                const { stdout } = await exec('ffprobe', ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp4], { timeout: 10000 });
-                duration = Number(String(stdout || '').trim());
-            } catch (err: any) {
-                Logger.debug('ChatIntelligence', `ffprobe failed (${row.clip_id}) | Context: ${err?.stderr || err?.message || err}`);
-            }
-            const out: Array<{ mime: string, base64: string }> = [];
-            for (const frac of [0.35, 0.7]) {
-                if (out.length >= 2) break;
-                const t = duration > 0 ? Math.max(0, Math.min(duration, duration * frac)) : 0;
-                const { stdout: png, stderr } = await exec('ffmpeg', [
-                    '-ss', t.toFixed(2), '-i', mp4, '-frames:v', '1', '-vf', 'scale=640:-2',
-                    '-f', 'image2pipe', '-vcodec', 'png', '-',
-                ], { timeout: 25000, encoding: 'buffer' }).catch((err: any) => {
-                    throw new Error(`ffmpeg frame extraction failed (source: ${source}): ${String(err?.stderr || err?.message || err).trim().slice(0, 140)}`);
-                });
-                const b = Buffer.from(png as any);
-                if (b.length) out.push({ mime: 'image/png', base64: b.toString('base64') });
-            }
-            return out;
+            return await this.framesFromVideoFile(mp4, `download/${source}`);
         } finally {
             try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
         }

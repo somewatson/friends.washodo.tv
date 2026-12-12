@@ -646,7 +646,7 @@ export class LlmRepository {
             e.captionPrompt ? String(e.captionPrompt).slice(0, 3000) : null,
             e.captionOutput ? String(e.captionOutput).slice(0, 1000) : null,
             e.captionModel ? String(e.captionModel).slice(0, 120) : null,
-            e.captionImages ? String(e.captionImages).slice(0, 200) : null,
+            e.captionImages ? String(e.captionImages).slice(0, 4000) : null,
             num(e.captionTokensIn),
             num(e.captionTokensOut),
             num(e.captionPromptPerS),
