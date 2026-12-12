@@ -157,14 +157,15 @@ export class MattermostNotifier {
   }
 
   /** Reply inside an existing thread (root_id) on a specific server + channel —
-   *  used to reflect flag verdicts in their card's thread from the warden UI. */
-  async postThreadReply(target: { server_url: string, channel_id: string, post_id: string }, message: string): Promise<boolean> {
+   *  used to reflect flag verdicts in their card's thread from the warden UI,
+   *  and the trailing "how to act" card on caption threads. */
+  async postThreadReply(target: { server_url: string, channel_id: string, post_id: string }, message: string, attachments?: object[]): Promise<boolean> {
     await this.initializeServers();
     const srv = String(target?.server_url || '').trim();
     const server = this.servers.find((s) => String(s.serverUrl).trim() === srv && s.isActive)
       || this.servers.find((s) => String(s.serverUrl).trim() === srv);
     if (!server || !target?.channel_id || !target?.post_id) return false;
-    const rep = await this.postRawId(server, String(target.channel_id), String(message).slice(0, 3800), [], String(target.post_id));
+    const rep = await this.postRawId(server, String(target.channel_id), String(message).slice(0, 3800), attachments && attachments.length ? attachments : undefined, String(target.post_id));
     return rep != null;
   }
 

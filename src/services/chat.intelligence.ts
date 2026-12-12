@@ -419,9 +419,8 @@ export class ChatIntelligenceService {
 
     /** Command footer appended to every flag/recap/clip MM post, so the reader
      *  knows they can reply in the thread to act. */
-    private static readonly MGMT_FOOTER_FLAG = 'Reply in this thread: `!safe [reason]` mark OK · `!dismiss [reason]` false positive · `!review [reason]` needs a look · `!rescan` re-analyze the channel.\n*(Plain replies need these as trigger words on the outgoing webhook — otherwise mention the bot, e.g. `@wardbot !safe`.)*';
-    private static readonly MGMT_FOOTER_RECAP = 'Reply in this thread: `!rescan` re-analyze the channel.\n*(Works as a plain reply once `!rescan` is a webhook trigger word — otherwise mention the bot.)*';
-    private static readonly MGMT_FOOTER_CLIP = 'Reply in this thread: `!retry` re-caption this clip.\n*(Works as a plain reply once `!retry` is a webhook trigger word — otherwise mention the bot.)*';
+    private static readonly MGMT_FOOTER_FLAG = 'Act in this thread with the bot mentioned: `@wardbot !safe [reason]` mark OK · `@wardbot !dismiss [reason]` false positive · `@wardbot !review [reason]` needs a look · `@wardbot !rescan` re-analyze the channel.';
+    private static readonly MGMT_FOOTER_RECAP = 'Re-run the channel by replying `@wardbot !rescan`.';
 
     /** Post one moderation-flag card (= the moderation log card) to the shared
      *  'moderation' channel, threaded, with the commands footer + mgmt props. */
@@ -1218,7 +1217,6 @@ export class ChatIntelligenceService {
                     thumb ? `[![](${thumb})](${String(row.url || '')})` : '',
                     `**Generated caption:** ${caption}`,
                     description ? `**Description:** ${description}` : '',
-                    `\`\`\`${ChatIntelligenceService.MGMT_FOOTER_CLIP}\`\`\``,
                 ].filter(Boolean).join('\n\n'),
                 fields: [
                     mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
@@ -1263,7 +1261,7 @@ export class ChatIntelligenceService {
                         buffer: Buffer.from(String(f.base64), 'base64'),
                     };
                 });
-            const { sent } = await this.notifier.postToActionThreaded(
+            const { sent, roots } = await this.notifier.postToActionThreaded(
                 'clips',
                 `${getEnvPrefix()}✂️ New clip caption — #${channel}`,
                 mainAttachments,
@@ -1274,6 +1272,25 @@ export class ChatIntelligenceService {
             );
             if (sent === 0) {
                 Logger.warn('ChatIntelligence', `Clip caption (${row.clip_id}) posted to NO channels — assign 'clips' in Mattermost → Where messages go → Clip captions, or check the server_url matches a Mattermost config.`);
+            }
+            // The LAST message in the thread is always the action hint — a neat
+            // little card explaining how to re-caption, posted after the
+            // internals reply so it stays on top (newest) and never buries the
+            // caption or its details.
+            for (const root of roots || []) {
+                const hint = mmAttachments([{
+                    color: mmColor('amber'),
+                    title: '🔄 Re-caption this clip',
+                    text: [
+                        'Reply **in this thread** with `` `@wardbot !retry` `` to re-caption this clip.',
+                        'The fresh caption (screen grabs included) will post right here when it\'s done.',
+                    ].join('  \n'),
+                }]);
+                await this.notifier.postThreadReply(
+                    { server_url: root.server_url, channel_id: root.channel_id, post_id: root.post_id },
+                    'Re-caption this clip — reply in this thread with `@wardbot !retry`',
+                    hint,
+                ).catch(() => null);
             }
         } catch (err: any) {
             Logger.warn('ChatIntelligence', `Clip caption post failed (${row.clip_id}) | Context: ${err?.message || err}`);
