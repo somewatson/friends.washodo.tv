@@ -527,13 +527,14 @@ export class ChatIntelligenceService {
         }));
     }
 
-    /** The 'clips' MM card: caption + clip facts + the chat around the clip. */
+    /** The 'clips' MM card: thumbnail (when available) + caption + clip facts + chat. */
     private async postClipCaption(row: Record<string, any>, channel: string, caption: string, spikeHour: number | null, retries: number, chatChrono: Array<Record<string, any>>): Promise<void> {
+        const thumb = String(row.thumbnail || '').trim();
         const attachments: object[] = mmAttachments([
             {
                 color: mmColor('teal'),
                 title: `✂️ #${channel} — clip caption`,
-                text: caption,
+                text: thumb ? `[![](${thumb})](${String(row.url || '')})\n\n${caption}` : caption,
                 fields: [
                     mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
                     mmField('Creator', String(row.creator || '?').slice(0, 60)),
