@@ -5,6 +5,8 @@ import { DiscordCommandHandler } from './command.handler';
 import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
 import { getEnvPrefix } from '../../utils/env';
 import { Logger } from '../../services/logger.service';
+import { MattermostNotifier } from '../mattermost.notifier';
+import { ErrorReporter } from '../error.reporter';
 import { DiscordConfig } from './types';
 import { StreamerStateRepository } from '../../streamerStateRepository';
 import { TwitchClient } from '../../clients/twitch.client';
@@ -250,6 +252,14 @@ async function bootstrap() {
 
     try {
         await stateRepo.init();
+        // Surface this process's errors to the Mattermost 'errors' channel
+        // (throttled): every ERROR-level log line. The process already has its
+        // own uncaught-exception → safe-exit handler, so we only forward logs.
+        ErrorReporter.init(new MattermostNotifier(stateRepo));
+        Logger.forwardErrorsTo((type, message) => {
+            if (type === 'MattermostNotifier' || type === 'ErrorReporter') return;
+            ErrorReporter.report(type, message);
+        });
         const integrations = await stateRepo.getDiscordIntegrations();
         const configs: DiscordConfig[] = integrations.map((i: any) => ({
             token: i.bot_token || process.env.DISCORD_BOT_TOKEN,

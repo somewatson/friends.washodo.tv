@@ -86,8 +86,11 @@
                         <a class="btn-primary" href="/api/twitch-chatbot/authorize" style="text-decoration:none; display:inline-flex; align-items:center; padding:10px 20px;">Re-authorize</a>
                         <button class="btn-danger" data-action="post" data-url="/api/admin/twitch-chatbot/disconnect" data-confirm="Disconnect the Twitch chatbot? It will fall back to anonymous read-only capture (no chat-back, no broadcasts)." data-redirect="/warden/bot">Disconnect</button>
                     <% } else { %>
-                        <div style="color:#6b7280;"><%= chatbotInfo.reason || 'No chatbot connected' %></div>
+                        <div style="color:#6b7280;"><%= chatbotInfo.reason || 'No chatbot connected' %>
+                            <% if (chatbotInfo.reason && String(chatbotInfo.reason).indexOf('No chatbot connected') !== 0) { %><div style="font-size:0.85em; margin-top:4px;">Chat capture still runs (anonymous read-only); the bot just can't send — chat-back, 24/7 welcomes and broadcasts are paused until it's reconnected.</div><% } %>
+                        </div>
                         <a class="btn-primary" href="/api/twitch-chatbot/authorize" style="text-decoration:none; display:inline-flex; align-items:center; padding:10px 20px;">Connect Twitch Chatbot</a>
+                        <button class="btn-danger" data-action="post" data-url="/api/admin/twitch-chatbot/disconnect" data-confirm="Clear the stored chatbot tokens? The bot drops to clean anonymous read-only (capture only, nothing sends) until you connect again — use this to stop retrying a stale token (e.g. a banned account)." data-redirect="/warden/bot">Disconnect / clear stale connection</button>
                     <% } %>
                 </div>
 

@@ -62,6 +62,13 @@ function record(level: string, type: string, message: string) {
     if (logHistory.length > LOG_HISTORY_LIMIT) logHistory.shift();
 }
 
+/**
+ * Optional sink for ERROR-level lines (used by the long-running runner
+ * processes so their errors also reach the Mattermost errors channel).
+ * Hooked once per process via forwardErrorsTo(); never awaited, must not throw.
+ */
+let errorForward: ((type: string, message: string) => void) | null = null;
+
 
 
 export class Logger {
@@ -90,6 +97,12 @@ export class Logger {
         const prefix = isProd ? '' : `[${getEnvPrefix()}] `;
         record('ERROR', type, `${prefix}${message}`);
         pinoLogger.error({ type, err }, `${prefix}${message}`);
+        try { if (errorForward) errorForward(type, message); } catch { /* never let the sink break logging */ }
+    }
+
+    /** Route every ERROR-level line to a sink as well (runner processes). */
+    static forwardErrorsTo(fn: (type: string, message: string) => void): void {
+        errorForward = fn;
     }
 
     static debug(type: string, message: string) {

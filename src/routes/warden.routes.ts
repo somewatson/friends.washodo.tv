@@ -446,14 +446,36 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             emoteGlossary: (await g('channel_emote_glossary')).trim(),
             rulesText: (await g('channel_rules_default')).trim(),
         };
+        // Chatbot + runner status so the page can say what runs and what can't.
+        const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
+        const runner = await (mainApp?.twitchChatClient?.getStatus?.().catch(() => ({})) || Promise.resolve({}));
+        const errorsCount = ((await stateRepo.getActionChannels('errors').catch(() => [])) || []).length;
         res.render('admin/llm', {
             env: getEnv(), active: 'llm', pageTitle: 'Chat LLM | Washodo Ward',
             endpoints, requests, configured, analysisSettings,
-            healthLog, latestChecks,
+            healthLog, latestChecks, chatbot, runner, errorsCount,
             endpointSuggestions: ENDPOINT_ROLE_SUGGESTIONS,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
         });
     }));
+
+    // Push a test line through the exact 'errors' channel path (diagnostics).
+    router.post('/api/admin/llm/test-alert', async (req, res) => {
+        try {
+            const notifier = (mainApp as any)?.mattermostNotifier;
+            if (!notifier?.postToAction) return res.status(503).json({ ok: false, detail: 'Mattermost notifier is not initialized' });
+            const sent = await notifier.postToAction('errors', '🧪 Test alert — the error channel is wired correctly.');
+            res.json({
+                ok: sent > 0,
+                sent,
+                detail: sent > 0
+                    ? `delivered to ${sent} channel(s)`
+                    : 'no errors channel assigned — set one in Mattermost → Where messages go → Error alerts',
+            });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, detail: error?.message || String(error) });
+        }
+    });
 
     // One global analysis config (window / max messages / categories / emote
     // glossary / rules) — nothing is per-channel anymore.
@@ -495,7 +517,10 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 name,
                 base_url: baseUrl,
                 model: b.model ? String(b.model).trim() : null,
-                api_key_env: b.api_key_env ? String(b.api_key_env).trim() : null,
+                // The primary endpoint always authenticates with LLM_API_KEY;
+                // a blank box still becomes 'LLM_API_KEY' so the key is actually
+                // sent (a gateway that sees no header rejects with 401).
+                api_key_env: (b.api_key_env ? String(b.api_key_env).trim() : null) ?? (name === 'primary' ? 'LLM_API_KEY' : null),
                 max_concurrency: Number(b.max_concurrency),
                 context_tokens: Number(b.context_tokens),
                 max_output_tokens: Number(b.max_output_tokens),

@@ -41,6 +41,9 @@ const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
 export class ChatIntelligenceService {
     private lastModAlertAt = 0;
+    /** Endpoint → time when it may be tried again after a failed health check. */
+    private healthFailAt = new Map<string, number>();
+    private readonly healthCooldownMs = 5 * 60 * 1000;
 
     constructor(
         private stateRepo: any,
@@ -97,6 +100,23 @@ export class ChatIntelligenceService {
             return { disabled: true, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0 };
         }
         const primary = this.llm.endpoint('primary')!;
+        const primaryKey = String(primary.name || 'primary');
+        // Health gate + circuit breaker: a single cheap GET /health decides
+        // whether a run happens at all, and an unreachable endpoint pauses the
+        // job for a few minutes — instead of every channel writing a near-
+        // instant error row (the storm we saw in the request log).
+        const cooldownUntil = this.healthFailAt.get(primaryKey) || 0;
+        if (Date.now() < cooldownUntil) {
+            Logger.info('ChatIntelligence', `Analysis skipped: ${primaryKey} still cooling down after a failed health check.`);
+            return { disabled: false, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0 };
+        }
+        const health = await this.llm.healthCheck(primary);
+        if (!health.ok) {
+            this.healthFailAt.set(primaryKey, Date.now() + this.healthCooldownMs);
+            Logger.warn('ChatIntelligence', `Analysis skipped: ${primaryKey} unreachable (${health.detail}). Paused ${Math.round(this.healthCooldownMs / 60000)} min.`);
+            return { disabled: false, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0 };
+        }
+
         const channels = await this.eligibleChannels();
         const perChannelFlags = new Map<string, number>();
         let recapsAdded = 0;
@@ -138,8 +158,8 @@ export class ChatIntelligenceService {
                     });
                 } catch (err: any) {
                     this.llmRepo.logLlmRequest({
-                        endpoint: String(primary.name || 'primary'), channel, windowStart, windowEnd,
-                        status: 'error', durationMs: Date.now() - started,
+                        endpoint: primaryKey, channel, windowStart, windowEnd,
+                        status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
                     });
                     Logger.warn('ChatIntelligence', `Analysis failed in #${channel} | Context: ${err?.message || err}`);
                     continue;
@@ -326,7 +346,7 @@ export class ChatIntelligenceService {
         } catch (err: any) {
             this.llmRepo.logLlmRequest({
                 endpoint: String(primary.name || 'primary'), channel,
-                status: 'error', durationMs: Date.now() - started,
+                status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
             });
             Logger.debug('ChatIntelligence', `Clip caption failed (${clipId}) | Context: ${err?.message || err}`);
             return false;

@@ -33,6 +33,35 @@
             <% } %>
 
             <div class="card">
+                <%
+                    var chatStatus = (typeof chatbot !== 'undefined' && chatbot) ? chatbot : { connected: false, reason: null };
+                    var twRunn = (typeof runner !== 'undefined' && runner) ? runner : {};
+                    var botOk = Boolean(chatStatus.connected);
+                    var errChans = (typeof errorsCount !== 'undefined') ? Number(errorsCount) : 0;
+                %>
+                <h3 style="margin:0 0 8px;">🤖 Chatbot status</h3>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                    <span class="status-pill" style="--pill-color:<%= botOk ? '#16a34a' : (twRunn.connected ? '#b45309' : '#b60076') %>;">
+                        <%= botOk ? ('chatbot connected as @' + (chatStatus.login || '?')) : (twRunn.connected ? 'chatbot anonymous (not connected)' : 'chatbot disconnected / IRC offline') %>
+                    </span>
+                    <span style="font-size:0.88em; color:#6b7280;"><%= (twRunn.connected ? 'IRC connected' : 'IRC offline') %> · bot can <%= botOk ? 'send' : 'NOT send' %> in chat</span>
+                    <span class="status-pill" style="--pill-color:#38bdf8;">errors channel: <%= errChans ? errChans + ' assigned' : 'not assigned' %></span>
+                    <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/test-alert" data-flash="Test alert: {detail} (sent {sent})" data-redirect="">Send test alert</button>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px;">
+                    <div style="font-size:0.85em; line-height:1.6;">
+                        <strong style="color:#16a34a;">Runs now</strong> (needs capture + Twitch app or LLM, not the bot account):<br>
+                        chat capture · LLM analysis + recaps · moderation flags + MM alert · daily stats · clip crawl · follower/metrics
+                    </div>
+                    <div style="font-size:0.85em; line-height:1.6;">
+                        <strong style="color:<%= botOk ? '#b45309' : '#b60076' %>;">Paused while the chat bot can't send</strong>:<br>
+                        chat-back · <strong>24/7 first-timer welcomes</strong> · broadcasts
+                        <% if (!botOk) { %><div style="margin-top:4px; color:#6b7280;">Reconnect on <a href="/warden/bot">/warden/bot</a> (or clear a stale token there) to resume sending.</div><% } %>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
                 <h3 style="margin:0 0 4px;">🔌 Model endpoints</h3>
                 <p style="color:#6b7280; margin:0 0 14px;">Two fixed roles — <code>primary</code> is used automatically by analysis; <code>verifier</code> is reserved for a future on-demand second-opinion flow (not wired yet).</p>
 
@@ -96,7 +125,7 @@
                                         <td><strong><%= e.name %></strong></td>
                                         <td style="font-family:monospace; font-size:0.85em;"><%= e.base_url %></td>
                                         <td><%= e.model || '—' %></td>
-                                        <td><%= e.api_key_env || 'any' %></td>
+                                        <td><%= e.api_key_env || 'any' %><% if (e.api_key_env) { %> <span class="status-pill" style="--pill-color:<%= llmApiKeySet ? '#16a34a' : '#b60076' %>;"><%= llmApiKeySet ? '✓' : 'env missing' %></span><% } %></td>
                                         <td><%= e.max_output_tokens %> / <%= e.temperature %></td>
                                         <td><%= Number(e.supports_images) ? '✓' : '—' %></td>
                                         <td><span class="status-pill" style="--pill-color:<%= Number(e.enabled) ? '#16a34a' : '#6b7280' %>;"><%= Number(e.enabled) ? 'enabled' : 'disabled' %></span></td>
@@ -211,7 +240,7 @@
                                         <td><%= r.prompt_tokens != null ? r.prompt_tokens : '?' %> / <%= r.completion_tokens != null ? r.completion_tokens : '?' %></td>
                                         <td><%= r.prompt_per_second != null ? r.prompt_per_second : '—' %> · <%= r.predicted_per_second != null ? r.predicted_per_second : '—' %></td>
                                         <td><%= r.duration_ms || '—' %></td>
-                                        <td><span class="status-pill" style="--pill-color:<%= r.status === 'ok' ? '#16a34a' : '#b60076' %>;"><%= r.status %></span></td>
+                                        <td><span class="status-pill" title="<%= r.error || '' %>" style="--pill-color:<%= r.status === 'ok' ? '#16a34a' : '#b60076' %>;"><%= r.status %></span></td>
                                     </tr>
                                 <% }) %>
                             </tbody>

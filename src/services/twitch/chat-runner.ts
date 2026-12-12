@@ -12,6 +12,8 @@ import { isCommandAllowed, respondToCommand } from '../command.responder';
 import { stripBotMention, twitchPlainText } from '../../utils/twitchChat';
 import { loadWelcome247Config, buildWelcomeMessage } from '../../utils/twitchWelcome';
 import { LlmRepository } from '../../repositories/llmRepository';
+import { MattermostNotifier } from '../mattermost.notifier';
+import { ErrorReporter } from '../error.reporter';
 import { UmamiAnalytics } from '../umami.service';
 
 /**
@@ -589,6 +591,15 @@ async function bootstrap() {
         await stateRepo.init();
         await grantRepo.init();
         await llmRepo.init();
+        // Surface this process's errors to the Mattermost 'errors' channel too
+        // (throttled): process hooks + every ERROR-level log line. Our own
+        // posting failures are excluded so a broken channel can't loop.
+        const errMm = new MattermostNotifier(stateRepo);
+        ErrorReporter.init(errMm).installProcessHooks();
+        Logger.forwardErrorsTo((type, message) => {
+            if (type === 'MattermostNotifier' || type === 'ErrorReporter') return;
+            ErrorReporter.report(type, message);
+        });
         await connectClient();
         // Populate per-channel mod state at boot (manual overrides + API, if
         // the scope is present) so chat-back/broadcast gating works immediately.

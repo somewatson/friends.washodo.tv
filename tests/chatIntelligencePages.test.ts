@@ -42,10 +42,17 @@ describe('chat-intelligence admin pages', () => {
                 { id: 2, endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3, created_at: '2026-01-01T00:01:00.000Z' },
             ],
             latestChecks: { primary: { endpoint: 'primary', ok: 1, detail: 'ok', ms: 12 }, verifier: { endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3 } },
-            requests: [{ id: 1, endpoint: 'primary', channel: 'alice', prompt_tokens: 10, completion_tokens: 2, prompt_per_second: 1500, predicted_per_second: 48, duration_ms: 90, status: 'ok', created_at: '2026-01-01T00:00:00.000Z' }],
+            chatbot: { connected: false, reason: 'Token refresh failed — anonymous' },
+            runner: { connected: true, channelCount: 5 },
+            errorsCount: 1,
+            requests: [{ id: 1, endpoint: 'primary', channel: 'alice', prompt_tokens: 10, completion_tokens: 2, prompt_per_second: 1500, predicted_per_second: 48, duration_ms: 90, status: 'ok', error: null, created_at: '2026-01-01T00:00:00.000Z' }],
         });
         expect(html).toContain('Chat LLM');
         expect(html).toContain('primary');
+        // Chatbot status banner + error-channel test button render.
+        expect(html).toContain('Chatbot status');
+        expect(html).toContain('Send test alert');
+        expect(html).toContain('24/7 first-timer welcomes');
         // One global analysis-settings card (no per-channel table).
         expect(html).toContain('Analysis settings');
         expect(html).not.toContain('Per-channel analysis config');

@@ -16,6 +16,8 @@ const TWITCH_API = 'https://api.twitch.tv/helix';
 
 export class TwitchChatbotService {
     constructor(private stateRepo: any) {}
+    /** Consecutive invalid-token (400) refresh rejections — drives the auto-clear. */
+    private consecutiveRefreshFailures = 0;
 
     get clientId(): string { return process.env.TWITCH_CLIENT_ID || ''; }
     get clientSecret(): string { return process.env.TWITCH_CLIENT_SECRET || ''; }
@@ -95,6 +97,7 @@ export class TwitchChatbotService {
                 timeout: 10000,
             });
             const t = res.data;
+            this.consecutiveRefreshFailures = 0; // the token is alive again
             await this.stateRepo.saveChatbot({
                 user_id: String(bot.user_id || ''),
                 login: String(bot.login),
@@ -108,6 +111,19 @@ export class TwitchChatbotService {
             return { login: String(bot.login), userId: bot.user_id ? String(bot.user_id) : null, accessToken: String(t.access_token) };
         } catch (error: any) {
             Logger.error('TwitchChatbot', `Token refresh failed | Context: ${error?.message}`);
+            // A 400 from Twitch means the refresh/access token was rejected
+            // outright (invalid_grant). Don't keep hammering a dead token:
+            // after a few rejections, forget the stored bot so the runner drops
+            // to clean anonymous read-only and stops retrying. Network blips
+            // (5xx/timeouts — non-400) never count towards the clear.
+            if (Number(error?.response?.status) === 400) {
+                this.consecutiveRefreshFailures += 1;
+                if (this.consecutiveRefreshFailures >= 3) {
+                    this.consecutiveRefreshFailures = 0;
+                    Logger.warn('TwitchChatbot', 'Stored chatbot token rejected 3× in a row — clearing it. Reconnect on /warden/bot to chat again.');
+                    await this.stateRepo.clearChatbot().catch(() => { /* best-effort */ });
+                }
+            }
             return null;
         }
     }

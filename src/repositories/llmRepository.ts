@@ -125,9 +125,17 @@ export class LlmRepository {
                 predicted_per_second REAL,
                 duration_ms INTEGER,
                 status TEXT,
+                error TEXT,
                 created_at TEXT
             )
         `);
+        // Older DBs created the table before the error column existed.
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(llm_requests)').all() as any[];
+            if (!cols.some((c: any) => c && c.name === 'error')) {
+                this.db.exec('ALTER TABLE llm_requests ADD COLUMN error TEXT');
+            }
+        } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_llm_requests_created ON llm_requests (created_at)');
 
         // Endpoint health-check history — every time "Test" is pressed, the
@@ -302,13 +310,14 @@ export class LlmRepository {
         predictedPerSecond?: number | null;
         durationMs?: number | null;
         status: string;
+        error?: string | null;
     }): void {
         if (!this.db) return;
         const num = (v: any) => { const x = Number(v); return Number.isFinite(x) && x >= 0 ? x : null; };
         this.db.prepare(`
             INSERT INTO llm_requests
-                (endpoint, channel, window_start, window_end, prompt_tokens, completion_tokens, prompt_per_second, predicted_per_second, duration_ms, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (endpoint, channel, window_start, window_end, prompt_tokens, completion_tokens, prompt_per_second, predicted_per_second, duration_ms, status, error, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             String(e.endpoint || ''),
             e.channel ? String(e.channel).toLowerCase().replace(/^#/, '') : null,
@@ -320,6 +329,7 @@ export class LlmRepository {
             num(e.predictedPerSecond),
             num(e.durationMs),
             String(e.status || 'ok'),
+            e.error ? String(e.error).slice(0, 300) : null,
             new Date().toISOString(),
         );
     }

@@ -115,12 +115,15 @@ describe('clip_entries + chat reads', () => {
         expect(llm.listMessagesSince('nobody', null)).toHaveLength(0);
     });
 
-    it('logs LLM request telemetry', async () => {
+    it('logs LLM request telemetry incl. the error text', async () => {
         const { llm } = await freshRepos();
         llm.logLlmRequest({ endpoint: 'primary', channel: 'alice', status: 'ok', promptTokens: 10, completionTokens: 2, durationMs: 50 });
+        llm.logLlmRequest({ endpoint: 'primary', channel: 'bob', status: 'error', error: 'ECONNREFUSED from 192.168.1.71:8090', durationMs: 8 });
         const rows = llm.listLlmRequests({ limit: 10, endpoint: 'primary' });
-        expect(rows).toHaveLength(1);
-        expect(rows[0]!.status).toBe('ok');
+        expect(rows).toHaveLength(2);
+        expect(rows[0]!.status).toBe('error');
+        expect(rows[0]!.error).toContain('ECONNREFUSED');
+        expect(rows[1]!.status).toBe('ok');
     });
 
     it('logs and lists endpoint health checks newest-first (health + prompt-test kinds)', async () => {
