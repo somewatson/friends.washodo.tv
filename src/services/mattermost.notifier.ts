@@ -203,7 +203,11 @@ export class MattermostNotifier {
     } catch (error: any) {
       const logKey = `mm_upload_${server.serverUrl}_${channelId}`;
       if (LogThrottler.shouldLog(logKey)) {
-        Logger.error('MattermostNotifier', `File upload to ${server.label || server.serverUrl} (${channelId}) failed:`, error.response?.data || error.message);
+        const status = error?.response?.status;
+        const hint = status === 403
+          ? ' — the bot token lacks file-upload permission or isn\'t a member of this channel (System Console → Bot accounts / channel membership). The card posts without the images (they stay in the Saved-frames UI).'
+          : '';
+        Logger.error('MattermostNotifier', `File upload to ${server.label || server.serverUrl} (${channelId}) failed:`, `${error?.response?.data?.message || error.message}${hint}`);
       }
       return [];
     }

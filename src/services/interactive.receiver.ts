@@ -273,15 +273,18 @@ export class InteractiveReceiver {
     if (keyword === 'rescan') {
       const ch = String(reason || mgmt.channel || '').replace(/^#/, '');
       if (!ch) return 'No channel on this thread — reply `!rescan <channel>` instead.';
-      const out = await this.chatIntelligence.rerunChannel(ch);
-      if (!out || !out.ok) return `❌ Rescan failed: ${(out && out.reason) || 'unknown channel'}`;
-      return `Re-scanned #${ch}: ${out.recapsAdded} recap(s), ${out.flagsAdded} flag(s) — new cards are being posted.`;
+      // Acknowledge immediately; the (slow) LLM pass runs in the background and
+      // posts fresh recap/flag cards when it finishes.
+      void this.chatIntelligence.rerunChannel(ch)
+        .then((out: any) => Logger.info('Receiver', `Thread !rescan for #${ch} done | Context: ${JSON.stringify(out)}`))
+        .catch((err: any) => Logger.warn('Receiver', `Thread !rescan for #${ch} failed | Context: ${err?.message || err}`));
+      return `⏳ **Queued** — rescanning #${ch}. Fresh recap + flag cards will post here when it’s done (give it a minute or two).`;
     }
     if (keyword === 'retry') {
       if (mgmt.kind !== 'clip' || !mgmt.clipId) return 'This thread is not a clip caption.';
       const out = await this.chatIntelligence.startRecaptionJob(String(mgmt.clipId));
       if (!out || !out.ok) return `❌ ${(out && out.error) || 'could not start the re-caption'}`;
-      return 'Re-caption started — the new caption will post to the clips channel when it’s done.';
+      return '⏳ **Queued** — re-caption started. The new caption (with screen grabs, when the bot can upload them) will post to the clips channel when it’s done.';
     }
     return null;
   }

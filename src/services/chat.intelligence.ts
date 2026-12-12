@@ -419,9 +419,9 @@ export class ChatIntelligenceService {
 
     /** Command footer appended to every flag/recap/clip MM post, so the reader
      *  knows they can reply in the thread to act. */
-    private static readonly MGMT_FOOTER_FLAG = 'Reply in this thread: `!safe [reason]` mark OK · `!dismiss [reason]` false positive · `!review [reason]` needs a look · `!rescan` re-analyze the channel';
-    private static readonly MGMT_FOOTER_RECAP = 'Reply in this thread: `!rescan` re-analyze the channel';
-    private static readonly MGMT_FOOTER_CLIP = 'Reply in this thread: `!retry` re-caption this clip';
+    private static readonly MGMT_FOOTER_FLAG = 'Reply in this thread: `!safe [reason]` mark OK · `!dismiss [reason]` false positive · `!review [reason]` needs a look · `!rescan` re-analyze the channel.\n*(Plain replies need these as trigger words on the outgoing webhook — otherwise mention the bot, e.g. `@wardbot !safe`.)*';
+    private static readonly MGMT_FOOTER_RECAP = 'Reply in this thread: `!rescan` re-analyze the channel.\n*(Works as a plain reply once `!rescan` is a webhook trigger word — otherwise mention the bot.)*';
+    private static readonly MGMT_FOOTER_CLIP = 'Reply in this thread: `!retry` re-caption this clip.\n*(Works as a plain reply once `!retry` is a webhook trigger word — otherwise mention the bot.)*';
 
     /** Post one moderation-flag card (= the moderation log card) to the shared
      *  'moderation' channel, threaded, with the commands footer + mgmt props. */
