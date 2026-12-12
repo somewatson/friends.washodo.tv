@@ -123,6 +123,8 @@ describe('chat-intelligence admin pages', () => {
             ],
             clipsCount: 1,
             ffmpegOk: true,
+            browserlessUrlSet: true,
+            browserlessTokenSet: true,
         });
         expect(html).toContain('hype moment');
         expect(html).toContain('the chat exploded when things went wild in game');
@@ -130,6 +132,9 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('poster frame + 2 sampled frames (35%, 70%)');
         expect(html).toContain('clips channel: 1 assigned');
         expect(html).toContain('ffmpeg ✔');
+        expect(html).toContain('browserless URL ✔');
+        expect(html).toContain('browserless token ✔');
+        expect(html).toContain('Test browserless');
         expect(html).toContain('Send test post');
         expect(html).toContain('↻ re-caption #1');
         expect(html).toContain('Chat around the clip');

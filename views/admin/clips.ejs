@@ -14,9 +14,12 @@
                 <p>Recent Twitch clips crawled per channel. Captions summarize the moment from the real chat (plus the poster frame / sampled frames for spike clips); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip. Every caption is posted to the <code>clips</code> Mattermost channel when assigned.</p>
             </div>
 
-            <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; %>
+            <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; var brUrl = (typeof browserlessUrlSet !== 'undefined') ? Boolean(browserlessUrlSet) : false; var brTok = (typeof browserlessTokenSet !== 'undefined') ? Boolean(browserlessTokenSet) : false; %>
                 <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
                     <span class="status-pill" style="--pill-color:<%= ffOk ? '#16a34a' : '#b60076' %>;" title="Runtime probe of the app container"><%= ffOk ? 'ffmpeg ✔' : 'ffmpeg ✗' %> <%= ffOk ? '' : '(frame sampling unavailable)' %></span>
+                    <span class="status-pill" style="--pill-color:<%= brUrl ? '#16a34a' : '#b60076' %>;" title="BROWSERLESS_URL in .env — the headless-browser frame fallback"><%= brUrl ? 'browserless URL ✔' : 'browserless URL ✗' %></span>
+                    <span class="status-pill" style="--pill-color:<%= brTok ? '#16a34a' : '#b45309' %>;" title="BROWSERLESS_TOKEN in .env (only needed if browseless requires one)"><%= brTok ? 'browserless token ✔' : 'browserless token ✗' %></span>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/browserless-test" data-flash="Browserless test: {detail} ({ms}ms)" data-redirect="">Test browserless</button>
                     <span class="status-pill" style="--pill-color:<%= clipsAssigned > 0 ? '#16a34a' : '#b60076' %>;">
                         <%= clipsAssigned > 0 ? ('clips channel: ' + clipsAssigned + ' assigned') : 'clips channel: not assigned' %>
                     </span>

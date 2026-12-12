@@ -648,8 +648,24 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const clips = llmRepo?.listClips?.({ limit: 200 }) || [];
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
-        res.render('admin/clips', { env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward', clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok) });
+        const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
+        res.render('admin/clips', {
+            env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
+            clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
+            browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
+        });
     }));
+
+    // Probe the Browserless connection (header pill 'Test connection' button).
+    router.post('/api/admin/llm/browserless-test', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            const out = await (im?.testBrowserless ? im.testBrowserless() : Promise.resolve({ ok: false, detail: 'Chat intelligence not initialized', ms: 0 }));
+            res.json(out);
+        } catch (error: any) {
+            res.status(500).json({ ok: false, detail: error?.message || String(error), ms: 0 });
+        }
+    });
 
     // Push a sample caption through the exact 'clips' channel path (diagnostics).
     router.post('/api/admin/llm/clips/test', async (req, res) => {

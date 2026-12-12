@@ -128,6 +128,37 @@ export class ChatIntelligenceService {
     private ffmpegCache: { at: number, ok: boolean } | null = null;
     private channelIdCache = new Map<string, string>();
 
+    /** Environment config of the Browserless fallback (for the clips page). */
+    async browserlessStatus(): Promise<{ urlSet: boolean, tokenSet: boolean }> {
+        return {
+            urlSet: Boolean(String(process.env.BROWSERLESS_URL || '').trim()),
+            tokenSet: Boolean(String(process.env.BROWSERLESS_TOKEN || '').trim()),
+        };
+    }
+
+    /** Connection probe against Browserless (any HTTP response = reachable). */
+    async testBrowserless(): Promise<{ ok: boolean, detail: string, ms: number }> {
+        const base = String(process.env.BROWSERLESS_URL || '').trim();
+        if (!base) return { ok: false, detail: 'BROWSERLESS_URL is not set', ms: 0 };
+        const headers: Record<string, string> = {};
+        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
+        if (token) headers['x-browserless-token'] = token;
+        const started = Date.now();
+        try {
+            const res = await axios.get(`${base.replace(/\/+$/, '')}/json/version`, { headers, timeout: 8000 });
+            const ms = Date.now() - started;
+            const ver = res.data && (res.data.Browser || res.data.browser || res.data.browser_id);
+            return { ok: true, detail: `reachable (HTTP ${res.status})${ver ? ` · ${String(ver).slice(0, 60)}` : ''}`, ms };
+        } catch (err: any) {
+            const ms = Date.now() - started;
+            const status = err?.response?.status;
+            if (status) {
+                return { ok: true, detail: `server responded HTTP ${status} (env/client ok)`, ms };
+            }
+            return { ok: false, detail: String(err?.code || err?.message || err).slice(0, 120), ms };
+        }
+    }
+
     /** Runtime probe (cached 5 min): is ffmpeg available for frame sampling? */
     async ffmpegStatus(): Promise<{ ok: boolean, checked: boolean }> {
         const now = Date.now();
