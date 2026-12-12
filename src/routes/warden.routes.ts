@@ -525,18 +525,24 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             const llmRepo = (mainApp as any)?.llmRepo;
             const llmClient = (mainApp as any)?.llmClient;
-            const name = String((req.body || {}).name || ''); 
+            const name = String((req.body || {}).name || '');
+            // mode 'completion' = full prompt test (auth + model + JSON schema);
+            // anything else = plain GET /health liveness probe.
+            const mode = String((req.body || {}).mode || 'health') === 'completion' ? 'completion' : 'health';
             const row = name ? llmRepo?.getEndpoint?.(name) : (llmClient?.isConfigured?.() ? llmRepo?.getEnabledEndpoint?.('primary') || llmRepo?.getEndpoint?.('primary') : null);
             if (!row) return res.status(404).json({ ok: false, detail: 'Endpoint not found or disabled' });
-            const health = await llmClient.healthCheck(row);
+            const result = mode === 'completion'
+                ? await llmClient.promptProbe(row)
+                : await llmClient.healthCheck(row);
             // Persist the result so the row + the log below keep history.
             llmRepo?.logHealthCheck?.({
                 endpoint: String(row.name || name || 'primary'),
-                ok: Boolean(health.ok),
-                detail: health.detail,
-                ms: health.ms,
+                ok: Boolean(result.ok),
+                detail: result.detail,
+                ms: result.ms,
+                kind: mode,
             });
-            res.json(health);
+            res.json(result);
         } catch (error: any) {
             res.status(500).json({ error: 'Test failed', details: error.message });
         }

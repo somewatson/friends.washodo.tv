@@ -82,6 +82,41 @@ export class LlmClient {
         }
     }
 
+    /**
+     * Full-chain self-test: one tiny real completion (auth + model + JSON-schema
+     * structured output) against the endpoint. Probes what GET /health cannot:
+     * the API key, the model name, OpenAI-compatibility and response_format.
+     */
+    async promptProbe(row: LlmEndpointRow): Promise<{ ok: boolean, detail: string, ms: number }> {
+        const started = Date.now();
+        try {
+            const res = await this.complete(row, {
+                systemPrompt: 'You are a self-test. Respond with JSON matching the schema.',
+                userContent: 'Say hello in the note field.',
+                jsonSchema: {
+                    name: 'self_test',
+                    schema: {
+                        type: 'object',
+                        properties: { note: { type: 'string' } },
+                        required: ['note'],
+                    },
+                },
+                maxTokens: 32,
+            });
+            const inRate = Number.isFinite(Number(res.promptPerSecond)) ? `${Number(res.promptPerSecond).toFixed(0)} tok/s in` : '— in';
+            const outRate = Number.isFinite(Number(res.predictedPerSecond)) ? `${Number(res.predictedPerSecond).toFixed(0)} tok/s out` : '— out';
+            return {
+                ok: res.data !== null,
+                detail: res.data !== null
+                    ? `completion ok — ${res.completionTokens} tok out · ${inRate} · ${outRate}`
+                    : `server replied but output did not parse as JSON: ${String(res.content || '').slice(0, 120)}`,
+                ms: res.durationMs,
+            };
+        } catch (err: any) {
+            return { ok: false, detail: String(err?.message || err).slice(0, 300), ms: Date.now() - started };
+        }
+    }
+
     /** Serial-queue per endpoint so we never exceed one concurrent request. */
     private enqueue<T = unknown>(endpointName: string, fn: () => Promise<T>): Promise<T> {
         const prev = this.queues.get(endpointName) || Promise.resolve();

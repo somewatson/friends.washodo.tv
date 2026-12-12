@@ -49,9 +49,9 @@ describe('chat-intelligence admin pages', () => {
         // One global analysis-settings card (no per-channel table).
         expect(html).toContain('Analysis settings');
         expect(html).not.toContain('Per-channel analysis config');
-        // Inline last-test column + the persistent health log render without error.
+        // Inline last-test column + the persistent health/prompt-test log render without error.
         expect(html).toContain('Last test');
-        expect(html).toContain('Health-check log');
+        expect(html).toContain('Health &amp; test log');
         expect(html).toContain('ECONNREFUSED');
         // Role-aware hint spans + the updater script render without error.
         expect(html).toContain('data-hint-for="max_output_tokens"');

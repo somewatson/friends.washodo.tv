@@ -123,15 +123,18 @@ describe('clip_entries + chat reads', () => {
         expect(rows[0]!.status).toBe('ok');
     });
 
-    it('logs and lists endpoint health checks newest-first', async () => {
+    it('logs and lists endpoint health checks newest-first (health + prompt-test kinds)', async () => {
         const { llm } = await freshRepos();
-        llm.logHealthCheck({ endpoint: 'primary', ok: true, detail: 'ok', ms: 12 });
-        llm.logHealthCheck({ endpoint: 'primary', ok: false, detail: 'ECONNREFUSED', ms: 3 });
+        llm.logHealthCheck({ endpoint: 'primary', ok: true, detail: 'ok', ms: 12, kind: 'health' });
+        llm.logHealthCheck({ endpoint: 'primary', ok: false, detail: 'ECONNREFUSED', ms: 3, kind: 'health' });
+        llm.logHealthCheck({ endpoint: 'primary', ok: true, detail: 'completion ok', ms: 90, kind: 'completion' });
         llm.logHealthCheck({ endpoint: 'verifier', ok: true, detail: 'ok', ms: 40 });
         const all = llm.listHealthChecks({ limit: 10 });
-        expect(all).toHaveLength(3);
-        expect(all[0]!.detail).toBe('ok'); // newest first (verifier)
-        expect(all[1]!.detail).toBe('ECONNREFUSED');
-        expect(llm.listHealthChecks({ limit: 10, endpoint: 'primary' })).toHaveLength(2);
+        expect(all).toHaveLength(4);
+        expect(all[0]!.detail).toBe('ok'); // newest first (verifier, kind defaults health)
+        expect(all[0]!.kind).toBe('health');
+        const withKind = llm.listHealthChecks({ limit: 10, endpoint: 'primary' });
+        expect(withKind).toHaveLength(3);
+        expect(withKind.find((h) => h.detail === 'completion ok')!.kind).toBe('completion');
     });
 });

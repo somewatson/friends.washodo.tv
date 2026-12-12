@@ -88,6 +88,40 @@ describe('LlmClient completion', () => {
         process.env.LLM_API_KEY = oldKey;
     });
 
+    it('promptProbe runs a real completion and reports parses', async () => {
+        const { llm, client } = await freshClient();
+        const oldKey = process.env.LLM_API_KEY;
+        process.env.LLM_API_KEY = 'secret123';
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host:8090/v1', model: 'qwen', api_key_env: 'LLM_API_KEY' });
+        mockedAxios.post.mockClear();
+        mockedAxios.post.mockResolvedValueOnce({
+            data: {
+                choices: [{ message: { content: '{"note":"hi"}' } }],
+                usage: { prompt_tokens: 20, completion_tokens: 2 },
+                timings: { prompt_per_second: 1200, predicted_per_second: 40 },
+            },
+        });
+        const res = await client.promptProbe(llm.getEndpoint('primary')!);
+        expect(res.ok).toBe(true);
+        expect(res.detail).toContain('completion ok — 2 tok out');
+        expect(res.detail).toContain('tok/s out');
+        // It went through the JSON-schema completion path.
+        const body = (mockedAxios.post.mock.calls[0] as any[])[1];
+        expect(body.response_format.type).toBe('json_schema');
+        if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
+    });
+
+    it('promptProbe reports failure (missing key / bad model) instead of throwing', async () => {
+        const { llm, client } = await freshClient();
+        const oldKey = process.env.LLM_API_KEY;
+        delete process.env.LLM_API_KEY;
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY' });
+        const res = await client.promptProbe(llm.getEndpoint('primary')!);
+        expect(res.ok).toBe(false);
+        expect(res.detail).toMatch(/LLM_API_KEY/);
+        if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
+    });
+
     it('fails clearly when the named env key is missing and never calls the server', async () => {
         const { llm, client } = await freshClient();
         const oldKey = process.env.LLM_API_KEY;

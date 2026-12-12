@@ -109,7 +109,8 @@
                                             <% } %>
                                         </td>
                                         <td style="white-space:nowrap;">
-                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Test: {ok} — {detail} ({ms}ms)" data-redirect="">Test</button>
+                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Health: {ok} — {detail} ({ms}ms)" title="Liveness check: GET /health" data-redirect="">Test</button>
+                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "completion" }) %>' data-flash="Prompt test: {ok} — {detail} ({ms}ms)" title="Full-chain test: auth + model + JSON-schema completion" data-redirect="">Prompt test</button>
                                             <button class="btn-danger" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
                                         </td>
                                     </tr>
@@ -167,19 +168,20 @@
             </div>
 
             <div class="card">
-                <h3 style="margin:0 0 4px;">💓 Health-check log</h3>
-                <p style="color:#6b7280; margin:0 0 14px;">Every &ldquo;Test&rdquo; result, newest first — so you can see connectivity over time (not just the latest).</p>
+                <h3 style="margin:0 0 4px;">💓 Health &amp; test log</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Every &ldquo;Test&rdquo; (liveness) and &ldquo;Prompt test&rdquo; (full completion) result, newest first — so you can see connectivity and model health over time.</p>
                 <% if (typeof healthLog === 'undefined' || !healthLog.length) { %>
                     <div class="empty-state"><div class="icon">💓</div><h3>No tests yet</h3><p>Hit <strong>Test</strong> on any endpoint row and the result (and every future one) lands here.</p></div>
                 <% } else { %>
                     <div class="table-responsive">
                         <table>
-                            <thead><tr><th>When (UTC)</th><th>Endpoint</th><th>Result</th><th>Detail</th><th>ms</th></tr></thead>
+                            <thead><tr><th>When (UTC)</th><th>Endpoint</th><th>Kind</th><th>Result</th><th>Detail</th><th>ms</th></tr></thead>
                             <tbody>
                                 <% healthLog.forEach(function (h) { %>
                                     <tr>
                                         <td style="font-family:monospace; font-size:0.8em;"><%= h.created_at ? (function () { var d = new Date(h.created_at); return isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 19).replace('T', ' '); })() : '—' %></td>
                                         <td><%= h.endpoint || '—' %></td>
+                                        <td><span class="status-pill" style="--pill-color:<%= h.kind === 'completion' ? '#a970ff' : '#38bdf8' %>;"><%= h.kind === 'completion' ? 'prompt test' : 'health' %></span></td>
                                         <td><span class="status-pill" style="--pill-color:<%= Number(h.ok) ? '#16a34a' : '#b60076' %>;"><%= Number(h.ok) ? 'ok' : 'error' %></span></td>
                                         <td style="max-width:380px; word-break:break-word;"><%= h.detail || '—' %></td>
                                         <td><%= h.ms != null ? h.ms : '—' %></td>

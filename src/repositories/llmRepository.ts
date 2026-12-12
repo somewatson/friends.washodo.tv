@@ -139,9 +139,17 @@ export class LlmRepository {
                 ok INTEGER DEFAULT 0,
                 detail TEXT,
                 ms INTEGER,
+                kind TEXT DEFAULT 'health',
                 created_at TEXT
             )
         `);
+        // Older DBs created the table before the kind column existed.
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(llm_health_checks)').all() as any[];
+            if (!cols.some((c: any) => c && c.name === 'kind')) {
+                this.db.exec('ALTER TABLE llm_health_checks ADD COLUMN kind TEXT DEFAULT \'health\'');
+            }
+        } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_llm_health_checks_created ON llm_health_checks (endpoint, created_at)');
 
         this.db.exec(`
@@ -331,16 +339,17 @@ export class LlmRepository {
     // ----- llm_health_checks ---------------------------------------------------
 
     /** Record one endpoint health-check result (the admin "Test" button). */
-    logHealthCheck(e: { endpoint: string; ok: boolean; detail?: string | null; ms?: number }): void {
+    logHealthCheck(e: { endpoint: string; ok: boolean; detail?: string | null; ms?: number; kind?: 'health' | 'completion' }): void {
         if (!this.db) return;
         this.db.prepare(`
-            INSERT INTO llm_health_checks (endpoint, ok, detail, ms, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO llm_health_checks (endpoint, ok, detail, ms, kind, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
         `).run(
             String(e.endpoint || ''),
             e.ok ? 1 : 0,
             e.detail ? String(e.detail).slice(0, 400) : null,
             Number.isFinite(Number(e.ms)) ? Number(e.ms) : null,
+            e.kind || 'health',
             new Date().toISOString(),
         );
     }
