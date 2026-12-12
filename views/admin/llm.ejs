@@ -347,7 +347,7 @@
                                         <td><%= r.endpoint %></td>
                                         <td><%= r.channel || '—' %></td>
                                         <td><%= r.prompt_tokens != null ? r.prompt_tokens : '?' %> / <%= r.completion_tokens != null ? r.completion_tokens : '?' %></td>
-                                        <td><%= r.prompt_per_second != null ? r.prompt_per_second : '—' %> · <%= r.predicted_per_second != null ? r.predicted_per_second : '—' %></td>
+                                        <td><%= r.prompt_per_second != null ? Number(r.prompt_per_second).toFixed(2) : '—' %> · <%= r.predicted_per_second != null ? Number(r.predicted_per_second).toFixed(2) : '—' %></td>
                                         <td><%= r.duration_ms || '—' %></td>
                                         <td><span class="status-pill" title="<%= r.error || '' %>" style="--pill-color:<%= r.status === 'ok' ? '#16a34a' : '#b60076' %>;"><%= r.status %></span></td>
                                     </tr>

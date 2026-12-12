@@ -607,7 +607,8 @@ export class ChatIntelligenceService {
                 captionImages,
                 captionTokensIn: result.promptTokens,
                 captionTokensOut: result.completionTokens,
-                captionPromptPerS: Number.isFinite(Number(result.promptPerSecond)) ? result.promptPerSecond : null,
+                captionPromptPerS: (result.promptPerSecond != null && Number.isFinite(Number(result.promptPerSecond))) ? Number(result.promptPerSecond) : null,
+                captionPredictedPerS: (result.predictedPerSecond != null && Number.isFinite(Number(result.predictedPerSecond))) ? Number(result.predictedPerSecond) : null,
                 captionMs: result.durationMs,
                 captionRetries: retries,
             });
@@ -768,8 +769,8 @@ export class ChatIntelligenceService {
                     captionModel: String(primary.model || ''),
                     captionImages,
                     captionTokensIn: result.promptTokens, captionTokensOut: result.completionTokens,
-                    captionPromptPerS: Number.isFinite(Number(result.promptPerSecond)) ? result.promptPerSecond : null,
-                    captionPredictedPerS: Number.isFinite(Number(result.predictedPerSecond)) ? result.predictedPerSecond : null,
+                    captionPromptPerS: (result.promptPerSecond != null && Number.isFinite(Number(result.promptPerSecond))) ? Number(result.promptPerSecond) : null,
+                    captionPredictedPerS: (result.predictedPerSecond != null && Number.isFinite(Number(result.predictedPerSecond))) ? Number(result.predictedPerSecond) : null,
                     captionMs: result.durationMs, captionRetries: retries,
                 });
                 this.llmRepo.logLlmRequest({
@@ -923,12 +924,13 @@ export class ChatIntelligenceService {
                     failMsg = String(err?.message || err).slice(0, 140);
                 }
                 // Browserless fallback: Twitch's own player in a headless
-                // browser — no download, no CDN token juggling.
-                const browser = frames.length ? [] : await this.browserlessFrames(row);
-                images.push(...frames, ...browser);
+                // browser — no download, no CDN token juggling. Its result is
+                // surfaced in the summary so a failed attempt is never invisible.
+                const browser = frames.length ? { frames: [] as Array<{ mime: string, base64: string }>, note: 'skipped (ffmpeg ok)' } : await this.browserlessFrames(row);
+                images.push(...frames, ...browser.frames);
                 if (frames.length) parts.push(`${frames.length} sampled frame(s) (35%, 70%)`);
-                else if (browser.length) parts.push(`${browser.length} browserless frame(s) (35%, 70%)`);
-                else parts.push(`frame sampling failed: ${failMsg || 'no frames extracted'}${/ENOENT/i.test(failMsg) ? ' — ffmpeg binary not found?' : ''}`);
+                else if (browser.frames.length) parts.push(`${browser.frames.length} browserless frame(s) (35%, 70%)`);
+                else parts.push(`frame sampling failed: ${failMsg || 'no frames extracted'}${browser.note ? ` · browserless: ${browser.note}` : ''}${/ENOENT/i.test(failMsg) ? ' — ffmpeg binary not found?' : ''}`);
             }
         }
         return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 3) };
@@ -1002,9 +1004,9 @@ export class ChatIntelligenceService {
      * the <video> element — no video download, no playback token. Returns []
      * when Browserless is not configured or the page can't deliver frames.
      */
-    private async browserlessFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
+    private async browserlessFrames(row: Record<string, any>): Promise<{ frames: Array<{ mime: string, base64: string }>, note: string }> {
         const base = String(process.env.BROWSERLESS_URL || '').trim();
-        if (!base) return [];
+        if (!base) return { frames: [], note: 'not configured' };
         const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
         const code = [
             'async ({ page }) => {',
@@ -1045,14 +1047,15 @@ export class ChatIntelligenceService {
                 const comma = String(f).indexOf(',');
                 if (comma > 0) out.push({ mime: 'image/png', base64: String(f).slice(comma + 1) });
             }
-            return out;
+            return { frames: out, note: out.length ? '' : 'no frames extracted (page loaded, video empty)' };
         } catch (err: any) {
-            if (err?.response?.status === 401) {
-                Logger.warn('ChatIntelligence', `Browserless auth rejected (401) — check BROWSERLESS_TOKEN (x-browserless-token header or ?token=): ${row.clip_id}`);
+            const isAuth = err?.response?.status === 401;
+            if (isAuth) {
+                Logger.warn(`ChatIntelligence`, `Browserless auth rejected (401) — check BROWSERLESS_TOKEN (x-browserless-token header or ?token=): ${row.clip_id}`);
             } else {
-                Logger.debug('ChatIntelligence', `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
+                Logger.debug(`ChatIntelligence`, `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
             }
-            return [];
+            return { frames: [], note: isAuth ? 'auth rejected (401)' : `request failed: ${String(err?.message || err).slice(0, 60)}` };
         }
     }
 
@@ -1084,12 +1087,19 @@ export class ChatIntelligenceService {
                 }
             } catch { /* official optional */ }
         }
-        // 2) thumbnail-derived (-preview-… → .mp4 / -source.mp4).
+        // 2) thumbnail-derived (the classic trick, various modern shapes):
+        //    -preview-<w>x<h>.jpg / -<w>x<h>.jpg / just a final .jpg.
         const thumb = String(row.thumbnail || '').trim();
-        if (thumb && thumb.includes('-preview-')) {
-            const base = thumb.split('-preview-')[0];
-            candidates.push({ url: `${base}.mp4`, label: 'thumbnail .mp4' });
-            candidates.push({ url: `${base}-source.mp4`, label: 'thumbnail -source.mp4' });
+        if (thumb) {
+            const base0 = thumb.includes('-preview-') ? thumb.split('-preview-')[0] : '';
+            if (base0) {
+                candidates.push({ url: `${base0}.mp4`, label: 'thumbnail .mp4' });
+                candidates.push({ url: `${base0}-source.mp4`, label: 'thumbnail -source.mp4' });
+            }
+            const stripped = thumb.replace(/-\d+x\d+(\.\w+)?$/i, '');
+            if (stripped !== thumb) candidates.push({ url: `${stripped}.mp4`, label: 'thumbnail sized→.mp4' });
+            const naive = thumb.replace(/\.\w+$/i, '.mp4');
+            if (naive !== thumb) candidates.push({ url: naive, label: 'thumbnail naive .mp4' });
         }
         // 3) legacy ?source=1.
         const url = String(row.url || '').trim();

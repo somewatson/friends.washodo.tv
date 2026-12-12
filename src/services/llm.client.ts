@@ -138,12 +138,26 @@ export class LlmClient {
                 maxTokens: 256,
             });
             const output = String(res.content || '').trim().slice(0, 800);
-            const inRate = Number.isFinite(Number(res.promptPerSecond)) ? `${Number(res.promptPerSecond).toFixed(0)} tok/s in` : '— in';
-            const outRate = Number.isFinite(Number(res.predictedPerSecond)) ? `${Number(res.predictedPerSecond).toFixed(0)} tok/s out` : '— out';
+            // Rate reporting: real llama.cpp timings when present; otherwise a
+            // measured gen tok/s from tokens÷duration; never fake 0s (vLLM has
+            // no timings field — Number(null) used to render as 0).
+            const inRate = res.promptPerSecond != null && Number.isFinite(Number(res.promptPerSecond))
+                ? `${Number(res.promptPerSecond).toFixed(0)} tok/s in`
+                : null;
+            const predicted = res.predictedPerSecond != null && Number.isFinite(Number(res.predictedPerSecond))
+                ? Number(res.predictedPerSecond)
+                : null;
+            const measured = res.durationMs > 0 && res.completionTokens > 0
+                ? res.completionTokens / (res.durationMs / 1000)
+                : null;
+            const outRate = predicted != null
+                ? `${predicted.toFixed(0)} tok/s out`
+                : (measured != null ? `~${measured.toFixed(0)} tok/s out` : null);
+            const ratePart = [inRate, outRate].filter(Boolean).join(' · ');
             return {
                 ok: res.data !== null && Boolean(output.trim()),
                 detail: res.data !== null && Boolean(output.trim())
-                    ? `completion ok — ${res.completionTokens} tok out · ${inRate} · ${outRate}`
+                    ? `completion ok — ${res.completionTokens} tok out${ratePart ? ` · ${ratePart}` : ''}`
                     : this.emptyReplyDetail(res),
                 ms: res.durationMs,
                 prompt,
