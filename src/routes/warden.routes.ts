@@ -17,6 +17,7 @@ import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { createUmamiRouter } from './umami.routes';
 import { loadChatConfig, resetChatConfigCache, GIF_TYPES, GifType } from '../utils/smalltalk';
 import { loadWelcome247Config, resetWelcome247Cache, WELCOME_MAX_CHARS, DEFAULT_WELCOME_247_MESSAGE } from '../utils/twitchWelcome';
+import { ENDPOINT_ROLE_SUGGESTIONS } from '../repositories/llmRepository';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
 import { sendEmail, inviteEmailHtml, testEmail } from '../services/email.service';
@@ -435,6 +436,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/llm', {
             env: getEnv(), active: 'llm', pageTitle: 'Chat LLM | Washodo Ward',
             endpoints, channelConfigs, requests, configured, eligible, globalRules,
+            endpointSuggestions: ENDPOINT_ROLE_SUGGESTIONS,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
         });
     }));

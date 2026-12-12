@@ -15,6 +15,10 @@ describe('chat-intelligence admin pages', () => {
             ...base,
             configured: false,
             llmApiKeySet: false,
+            endpointSuggestions: {
+                primary: { max_output_tokens: 2048, temperature: 0.2, timeout_seconds: 600, note: 'slow output' },
+                verifier: { max_output_tokens: 2048, temperature: 0.2, timeout_seconds: 600, note: 'short replies' },
+            },
             endpoints: [
                 { name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY', max_output_tokens: 2048, temperature: 0.2, supports_images: 1, enabled: 1 },
             ],
@@ -24,8 +28,12 @@ describe('chat-intelligence admin pages', () => {
             eligible: ['alice', 'dave'],
             requests: [{ id: 1, endpoint: 'primary', channel: 'alice', prompt_tokens: 10, completion_tokens: 2, prompt_per_second: 1500, predicted_per_second: 48, duration_ms: 90, status: 'ok', created_at: '2026-01-01T00:00:00.000Z' }],
         });
-        expect(html).toContain('Chat Intelligence');
+        expect(html).toContain('Chat LLM');
         expect(html).toContain('primary');
+        // Role-aware hint spans + the updater script render without error.
+        expect(html).toContain('data-hint-for="max_output_tokens"');
+        expect(html).toContain('llm-endpoint-name');
+        expect(html).toContain('Suggested (');
     });
 
     it('renders admin/llm in the fully-empty (never configured) state', async () => {

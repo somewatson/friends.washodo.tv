@@ -74,6 +74,32 @@ export const DEFAULT_CHANNEL_RULES = [
     'Not allowed: spam or repeating the same message; harassment, insults, or attacks on anyone (streamer, mods, or other viewers); mass-advertising — including repeatedly dropping commission prices, waiting-list promos, or store links across many messages; links to shops, gambling, or crypto; scams, phishing, or "free drops" offers.',
 ].join('\n');
 
+/**
+ * Recommended endpoint settings per role — shown as guidance in the admin form
+ * (Warden → Chat LLM) and never enforced. Values reflect the measured setup:
+ * qwen4-35b-a3b outputs ~48 tok/s, so the output ceiling stays modest and the
+ * verifier only ever receives short structured calls (on-demand, not wired yet).
+ */
+export const ENDPOINT_ROLE_SUGGESTIONS: Record<string, {
+    max_output_tokens: number;
+    temperature: number;
+    timeout_seconds: number;
+    note: string;
+}> = {
+    primary: {
+        max_output_tokens: 2048,
+        temperature: 0.2,
+        timeout_seconds: 600,
+        note: 'output is the slow part (~48 tok/s on qwen4-35b) — keep the ceiling modest; analysis replies are capped at 256 tokens by the job',
+    },
+    verifier: {
+        max_output_tokens: 2048,
+        temperature: 0.2,
+        timeout_seconds: 600,
+        note: 'short structured second-opinion replies only (on-demand, not wired yet) — 2048 is plenty',
+    },
+};
+
 export class LlmRepository {
     private db: DatabaseSync | null = null;
     private dbPath = process.env.DATABASE_PATH || './data/streamers.db';
