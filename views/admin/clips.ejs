@@ -32,7 +32,7 @@
                             <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
                                 <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %></div>
                                 <div style="font-size:0.95em; color:#374151;"><%= c.title || '(untitled clip)' %></div>
-                                <% if (c.caption) { %><div style="font-size:0.9em; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %></div><% } %>
+                                <% if (c.caption) { %><div style="font-size:0.9em; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %><% if (c.description) { %><div style="margin-top:6px; font-size:0.88em; color:#374151;"><%= c.description %></div><% } %></div><% } %>
                                 <% if (c.tags) { var tg = (function () { try { return JSON.parse(c.tags) || []; } catch (_e) { return []; } })(); if (tg.length) { %>
                                     <div style="display:flex; gap:6px; flex-wrap:wrap;"><% tg.forEach(function (t) { %><span class="status-pill" style="--pill-color:#a970ff;"><%= t %></span><% }); %></div>
                                 <% } } %>

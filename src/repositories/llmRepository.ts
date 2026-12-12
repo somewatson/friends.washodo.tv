@@ -236,6 +236,7 @@ export class LlmRepository {
                 views INTEGER DEFAULT 0,
                 clipped_at TEXT,
                 caption TEXT,
+                description TEXT,
                 tags TEXT,
                 spike_hour INTEGER,
                 caption_prompt TEXT,
@@ -255,6 +256,7 @@ export class LlmRepository {
             const cols = this.db.prepare('PRAGMA table_info(clip_entries)').all() as any[];
             const have = new Set((cols || []).map((c: any) => c && c.name));
             const add: Array<[string, string]> = [
+                ['description', 'TEXT'],
                 ['caption_prompt', 'TEXT'],
                 ['caption_output', 'TEXT'],
                 ['caption_model', 'TEXT'],
@@ -579,6 +581,7 @@ export class LlmRepository {
         views?: number;
         clippedAt?: string | null;
         caption?: string | null;
+        description?: string | null;
         tags?: string[] | null;
         spikeHour?: number | null;
         captionPrompt?: string | null;
@@ -597,10 +600,10 @@ export class LlmRepository {
         const num = (v: any): number | null => (Number.isFinite(Number(v)) ? Number(v) : null);
         this.db.prepare(`
             INSERT INTO clip_entries
-                (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, tags, spike_hour,
+                (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, description, tags, spike_hour,
                  caption_prompt, caption_output, caption_model, caption_tokens_in, caption_tokens_out,
                  caption_prompt_per_s, caption_predicted_per_s, caption_ms, caption_retries, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(clip_id) DO UPDATE SET
                 -- Metadata (title/thumbnail/creator/url/views) is only replaced
                 -- when the caller actually provides it; a caption-only update
@@ -611,6 +614,7 @@ export class LlmRepository {
                 creator = COALESCE(excluded.creator, creator),
                 views = COALESCE(excluded.views, views),
                 caption = COALESCE(excluded.caption, caption),
+                description = COALESCE(excluded.description, description),
                 tags = COALESCE(excluded.tags, tags),
                 spike_hour = COALESCE(excluded.spike_hour, spike_hour),
                 caption_prompt = COALESCE(excluded.caption_prompt, caption_prompt),
@@ -632,6 +636,7 @@ export class LlmRepository {
             num(e.views),
             e.clippedAt || null,
             e.caption || null,
+            e.description || null,
             Array.isArray(e.tags) && e.tags.length ? JSON.stringify(e.tags) : null,
             e.spikeHour ?? null,
             e.captionPrompt ? String(e.captionPrompt).slice(0, 3000) : null,

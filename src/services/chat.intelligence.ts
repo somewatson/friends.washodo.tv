@@ -426,11 +426,13 @@ export class ChatIntelligenceService {
                 keepDistinct,
             ].filter(Boolean).join('\n');
             const systemPrompt = [
-                'You write ONE short, fun caption + 1-3 plain tag words for a Twitch clip from a cozy anime/gaming community channel.',
+                'You write ONE short, fun caption + a longer description + 1-3 plain tag words for a Twitch clip from a cozy anime/gaming community channel.',
                 'The clip title is the clip-maker\'s framing — do not trust it to describe what happens; use the chat context.',
                 "NAMES ARE PEOPLE: a name in the title (e.g. 'Will') is a person's name, never a modal verb or idiom. Never reinterpret it.",
-                'Only describe what the chat context + clip support. No fake events. If context is thin, keep the caption generic about the moment.',
-                'Keep the caption under 140 characters. Return caption + 1-3 hashtag-free tags.',
+                'Only describe what the chat context + clip support. No fake events. If context is thin, keep both generic about the moment.',
+                'caption: the short punchy hook (under 140 characters).',
+                'description: a fuller 2-3 sentence expanded description (under 600 characters) of what happened and why it is a moment — written so it works on its own without the hook.',
+                'Return caption + description + 1-3 hashtag-free tags.',
             ].join('\n');
 
             const promptFor = (different: string[]): string => {
@@ -445,9 +447,10 @@ export class ChatIntelligenceService {
                     type: 'object',
                     properties: {
                         caption: { type: 'string' },
+                        description: { type: 'string' },
                         tags: { type: 'array', items: { type: 'string' } },
                     },
-                    required: ['caption', 'tags'],
+                    required: ['caption', 'description', 'tags'],
                 },
             };
 
@@ -459,6 +462,7 @@ export class ChatIntelligenceService {
                 maxTokens: 96,
             });
             let caption = String(result.data?.caption || '').trim();
+            let description = String(result.data?.description || '').trim();
             // Cross-clip dedupe: gave the same caption as its stream-mates? One
             // regeneration pass with 'keep distinct' pushed into the prompt.
             const seen = new Set(differentFrom.map((c) => String(c).trim().toLowerCase()));
@@ -466,6 +470,7 @@ export class ChatIntelligenceService {
                 const again = await this.llm.complete(primary, { systemPrompt, userContent: promptFor([caption]), jsonSchema: schema, images, maxTokens: 96 });
                 result = again;
                 caption = String(again.data?.caption || '').trim();
+                description = String(again.data?.description || '').trim();
             }
             this.llmRepo.logLlmRequest({
                 endpoint: String(primary.name || 'primary'), channel,
@@ -489,6 +494,7 @@ export class ChatIntelligenceService {
                 views: Number(row.views) || 0,
                 clippedAt: row.clipped_at || null,
                 caption: caption || null,
+                description: description || null,
                 tags: Array.isArray(result.data?.tags) ? result.data.tags.map((t: any) => String(t)).filter(Boolean).slice(0, 5) : null,
                 spikeHour,
                 captionPrompt: `${systemPrompt}\n\n${promptFor([])}`,
@@ -567,13 +573,18 @@ export class ChatIntelligenceService {
         const ps = num(freshRow?.caption_prompt_per_s);
         const os = num(freshRow?.caption_predicted_per_s);
         const model = String(freshRow?.caption_model || '');
+        const description = String(freshRow?.description || '').trim();
         const fmt = (v: number | null): string => (v == null ? '?' : `${Math.round(v)}`);
 
         const mainAttachments: object[] = mmAttachments([
             {
                 color: mmColor('teal'),
                 title: `✂️ #${channel} — clip caption`,
-                text: `${thumb ? `[![](${thumb})](${String(row.url || '')})\n\n` : ''}**Generated caption:** ${caption}`,
+                text: [
+                    thumb ? `[![](${thumb})](${String(row.url || '')})` : '',
+                    `**Generated caption:** ${caption}`,
+                    description ? `**Description:** ${description}` : '',
+                ].filter(Boolean).join('\n\n'),
                 fields: [
                     mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
                     mmField('Creator', String(row.creator || '?').slice(0, 60)),

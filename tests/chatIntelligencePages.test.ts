@@ -115,6 +115,7 @@ describe('chat-intelligence admin pages', () => {
             env: 'development', active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
             clips: [
                 { clip_id: 'c1', channel: 'alice', title: 'Banger', thumbnail: 'https://example.test/t.png', caption: 'hype moment',
+                  description: 'the chat exploded when things went wild in game',
                   tags: JSON.stringify(['pog']), views: 120, creator: 'carol', clipped_at: '2026-01-01T00:00:00.000Z', spike_hour: 4,
                   caption_prompt: 'system\nuser', caption_output: '{"caption":"hype moment"}', caption_model: 'qwen4-35b-a3b',
                   caption_tokens_in: 120, caption_tokens_out: 9, caption_prompt_per_s: 1500, caption_predicted_per_s: 37, caption_ms: 370,
@@ -122,6 +123,7 @@ describe('chat-intelligence admin pages', () => {
             ],
         });
         expect(html).toContain('hype moment');
+        expect(html).toContain('the chat exploded when things went wild in game');
         expect(html).toContain('spike ~4:00');
         expect(html).toContain('↻ re-caption #1');
         expect(html).toContain('Chat around the clip');
