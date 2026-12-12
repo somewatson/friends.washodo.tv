@@ -187,6 +187,117 @@ export class LlmClient {
         }
     }
 
+    /**
+     * Streaming variant of `complete`: request `stream: true` and push each
+     * delta of the reply to `onProgress` as it arrives, then return the
+     * assembled result (usage + finish_reason land in the final SSE chunk).
+     * Same per-endpoint serial queue. Used by the manual re-caption job so the
+     * admin panel can show a live token/character counter.
+     */
+    async completeStream(
+        row: LlmEndpointRow,
+        opts: LlmCompletionOptions,
+        onProgress?: (info: { deltaChars: number, cumulativeChars: number }) => void,
+    ): Promise<LlmCompletionResult> {
+        return this.enqueue<LlmCompletionResult>(String(row.name || 'primary'), () => this.callStream(row, opts, onProgress));
+    }
+
+    private async callStream(
+        row: LlmEndpointRow,
+        opts: LlmCompletionOptions,
+        onProgress?: (info: { deltaChars: number, cumulativeChars: number }) => void,
+    ): Promise<LlmCompletionResult> {
+        const base = String(row.base_url || '').replace(/\/+$/, '');
+        const apiKey = this.effectiveApiKey(row);
+        if (String(row.api_key_env || '').trim() && !apiKey) {
+            throw new Error(`LLM endpoint "${row.name}": env var ${row.api_key_env} is not set — set it in .env (or clear api_key_env to accept any key).`);
+        }
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+        const body: Record<string, any> = {
+            model: String(row.model || ''),
+            temperature: Number(row.temperature) || 0.2,
+            max_tokens: Number(opts.maxTokens) || Number(row.max_output_tokens) || 1024,
+            stream: true,
+            messages: [{ role: 'system', content: String(opts.systemPrompt || '') }],
+        };
+        if (opts.jsonSchema) body.response_format = { type: 'json_schema', json_schema: opts.jsonSchema };
+        const engine = String(row.engine || 'llama.cpp').toLowerCase();
+        if (engine === 'llama.cpp') body.chat_template_kwargs = { enable_thinking: opts.thinking === true };
+        if (Number(row.supports_images) === 1 && Array.isArray(opts.images) && opts.images.length) {
+            const parts: any[] = [{ type: 'text', text: String(opts.userContent || '') }];
+            for (const img of opts.images) {
+                parts.push({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } });
+            }
+            body.messages.push({ role: 'user', content: parts });
+        } else {
+            body.messages.push({ role: 'user', content: String(opts.userContent || '') });
+        }
+
+        const started = Date.now();
+        const res = await axios.post(`${base}/chat/completions`, body, {
+            headers,
+            responseType: 'stream' as any,
+            // Streaming holds the connection open for the whole generation —
+            // allow the full endpoint timeout, with a generous floor.
+            timeout: Math.max(30000, (Number(row.timeout_seconds) || 300) * 1000),
+        });
+
+        let content = '';
+        let usage: Record<string, any> = {};
+        let finishReason: string | null = null;
+        let cumulativeChars = 0;
+        const stream = res.data as NodeJS.ReadableStream;
+        await new Promise<void>((resolve, reject) => {
+            let buffer = '';
+            let settled = false;
+            const finish = () => { if (!settled) { settled = true; resolve(); } };
+            (stream as any).on('data', (buf: Buffer) => {
+                buffer += buf.toString('utf8');
+                let idx: number;
+                while ((idx = buffer.indexOf('\n')) >= 0) {
+                    const line = buffer.slice(0, idx).trim();
+                    buffer = buffer.slice(idx + 1);
+                    if (!line.startsWith('data:')) continue;
+                    const payload = line.slice(5).trim();
+                    if (!payload || payload === '[DONE]') { finish(); continue; }
+                    try {
+                        const obj = JSON.parse(payload);
+                        const delta = obj?.choices?.[0]?.delta?.content;
+                        if (typeof delta === 'string' && delta) {
+                            content += delta;
+                            cumulativeChars += delta.length;
+                            if (onProgress) onProgress({ deltaChars: delta.length, cumulativeChars });
+                        }
+                        if (obj?.choices?.[0]?.finish_reason) finishReason = String(obj.choices[0].finish_reason);
+                        if (obj?.usage) usage = obj.usage;
+                    } catch { /* skip fragmented lines */ }
+                }
+            });
+            (stream as any).on('end', finish);
+            (stream as any).on('close', finish);
+            (stream as any).on('error', (err: any) => { if (!settled) { settled = true; reject(err); } });
+        });
+
+        // Usage usually arrives in the final chunk; fall back to a length
+        // estimate so the progress/counter UI has something sane.
+        const completion = Number(usage?.completion_tokens) || 0;
+        Logger.debug('LlmClient', `streamed ${row.name} | Context: { chars: ${cumulativeChars}, finish: ${finishReason || '?'}, ms: ${Date.now() - started} }`);
+        return {
+            content,
+            data: parseMaybeJson(content),
+            promptTokens: Number(usage?.prompt_tokens) || 0,
+            completionTokens: completion || Math.round(cumulativeChars / 3.5),
+            promptPerSecond: null,
+            predictedPerSecond: null,
+            durationMs: Date.now() - started,
+            status: 200,
+            reasoning: null,
+            finishReason,
+        };
+    }
+
     /** Serial-queue per endpoint so we never exceed one concurrent request. */
     private enqueue<T = unknown>(endpointName: string, fn: () => Promise<T>): Promise<T> {
         const prev = this.queues.get(endpointName) || Promise.resolve();

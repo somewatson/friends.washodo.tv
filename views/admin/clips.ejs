@@ -58,8 +58,9 @@
                                         <% if (c.caption_output) { %><div><strong>Output</strong><pre style="white-space:pre-wrap; word-break:break-word; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; padding:8px; margin:4px 0; max-height:220px; overflow:auto;"><%= c.caption_output %></pre></div><% } %>
                                     </details>
                                 <% } %>
-                                <div style="display:flex; gap:8px; margin-top:10px;">
-                                    <button class="btn-primary" style="flex:1; padding:6px 10px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/clips/<%= c.clip_id %>/caption" data-flash="Captioned ✓" data-redirect="">Re-caption</button>
+                                <div style="display:flex; gap:8px; margin-top:10px; flex-direction:column;">
+                                    <button class="btn-primary btn-recap" style="padding:6px 10px; font-size:0.85rem;" data-recap="<%= c.clip_id %>">Re-caption</button>
+                                    <div class="recap-progress" data-recap-progress="<%= c.clip_id %>" hidden></div>
                                 </div>
                             </div>
                         </div>
@@ -101,6 +102,72 @@
             })
             .catch(function (err) { if (host) host.textContent = (err && err.message) || 'failed to load chat'; });
     });
+
+    // Manual re-caption: async + streaming. Kick it off, then poll the job
+    // endpoint and show a progress bar + live character/token count.
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('button[data-recap]') : null;
+        if (!btn) return;
+        var clipId = btn.getAttribute('data-recap');
+        var box = document.querySelector('[data-recap-progress="' + clipId + '"]');
+        if (!box || btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Generating…';
+        box.hidden = false;
+        box.innerHTML = '<div style="height:8px; background:rgba(0,0,0,0.08); border-radius:4px; overflow:hidden;"><div class="recap-bar" style="height:100%; width:0%; background:#a970ff; transition:width .4s;"></div></div>' +
+                        '<div class="recap-status" style="font-size:0.8em; color:#6b7280; margin-top:4px;">queued…</div>';
+        var bar = box.querySelector('.recap-bar');
+        var status = box.querySelector('.recap-status');
+
+        fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/caption', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok || !r.d.jobId) throw new Error((r.d && r.d.error) || 'could not start');
+                return r.d.jobId;
+            })
+            .then(function (jobId) { return pollCaptionJob(jobId, bar, status); })
+            .then(function () { box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">✓ done — reloading…</div>'; setTimeout(function () { window.location.reload(); }, 700); })
+            .catch(function (err) {
+                btn.disabled = false;
+                btn.textContent = 'Re-caption';
+                status.textContent = (err && err.message) || 'failed to start';
+            });
+    });
+
+    function pollCaptionJob(jobId, bar, status) {
+        return new Promise(function (resolve, reject) {
+            var attempts = 0;
+            (function tick() {
+                fetch('/api/admin/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) {
+                        var job = d && d.job;
+                        if (!job) { attempts += 1; return schedule(); }
+                        var tok = job.streamChars > 0 ? Math.max(1, Math.round(job.streamChars / 3.5)) : 0;
+                        var stage = job.stage === 'llm' ? 'generating' : 'preparing';
+                        if (job.status === 'running') {
+                            if (job.stage === 'llm') {
+                                bar.style.width = Math.min(90, 8 + (tok / 200) * 80).toFixed(1) + '%';
+                                status.textContent = stage + ' · ~' + tok + ' tokens';
+                            } else {
+                                bar.style.width = '8%';
+                                status.textContent = stage + '…';
+                            }
+                            return schedule();
+                        }
+                        if (job.status === 'error') { bar.style.width = '100%'; bar.style.background = '#b60076'; return reject(new Error(job.error || 'failed')); }
+                        bar.style.width = '100%';
+                        status.textContent = 'done · ~' + tok + ' tokens';
+                        resolve();
+                    })
+                    .catch(function (err) { attempts += 1; if (attempts > 15) { return reject(err); } schedule(); });
+                function schedule() {
+                    if (attempts > 600) { reject(new Error('timed out waiting for the caption job')); return; }
+                    setTimeout(tick, 700);
+                }
+            })();
+        });
+    }
     </script>
 
     <%- include('partials/footer') %>

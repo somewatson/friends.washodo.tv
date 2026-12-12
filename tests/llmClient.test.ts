@@ -204,6 +204,32 @@ describe('LlmClient completion', () => {
         expect(res.output).toContain('thinking');
     });
 
+    it('streams SSE deltas and counts characters', async () => {
+        const { llm, client } = await freshClient();
+        llm.saveEndpoint({ name: 'primary', base_url: 'http://a:8090/v1', model: 'qwen', engine: 'llama.cpp' });
+        const { PassThrough } = require('stream') as typeof import('stream');
+        const stream = new PassThrough();
+        mockedAxios.post.mockReset();
+        mockedAxios.post.mockResolvedValueOnce({ data: stream, status: 200 });
+
+        const progress: number[] = [];
+        const promise = client.completeStream(llm.getEndpoint('primary')!, { systemPrompt: 's', userContent: 'u' }, (info) => progress.push(info.cumulativeChars));
+        stream.write('data: {"choices":[{"delta":{"content":"{\\"n"}}]}\n');
+        stream.write('data: {"choices":[{"delta":{"content":"ote\\":\\"he"}}]}\n');
+        stream.write('data: {"choices":[{"delta":{"content":"llo\\"}"},"finish_reason":"stop"}]}\n');
+        stream.write('data: {"usage":{"prompt_tokens":10,"completion_tokens":3}}\n');
+        stream.write('data: [DONE]\n');
+        stream.end();
+
+        const res = await promise;
+        expect(res.content).toBe('{"note":"hello"}');
+        expect(res.data).toEqual({ note: 'hello' });
+        expect(res.finishReason).toBe('stop');
+        expect(res.completionTokens).toBe(3);
+        expect(progress.length).toBeGreaterThan(0);
+        expect(progress[progress.length - 1]).toBe(res.content.length);
+    });
+
     it('fails clearly when the named env key is missing and never calls the server', async () => {
         const { llm, client } = await freshClient();
         const oldKey = process.env.LLM_API_KEY;

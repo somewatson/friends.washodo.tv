@@ -696,15 +696,29 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     });
 
-    // Re-caption one clip (the per-card button on /warden/clips).
+    // Re-caption one clip, as an async streaming job (the per-card button on
+    // /warden/clips) — returns a jobId to poll for progress (+ live token count).
     router.post('/api/admin/llm/clips/:id/caption', async (req, res) => {
         try {
             const im = (mainApp as any)?.chatIntelligence;
-            if (!im?.recaptionClip) return res.status(503).json({ error: 'Chat intelligence not initialized' });
-            const out = await im.recaptionClip(String((req.params || {}).id || ''));
-            res.json({ ok: Boolean(out?.ok), caption: out?.caption || null, message: out?.ok ? `Captioned: ${out.caption}` : (out?.error || 're-caption failed') });
+            if (!im?.startRecaptionJob) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const out = await im.startRecaptionJob(String((req.params || {}).id || ''));
+            if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start re-caption' });
+            res.status(202).json({ ok: true, jobId: out.jobId });
         } catch (error: any) {
-            res.status(500).json({ error: 'Re-caption failed', details: error.message });
+            res.status(500).json({ ok: false, error: 'Re-caption failed', details: error.message });
+        }
+    });
+
+    // Progress for an in-flight re-caption (status/stage + live character count).
+    router.get('/api/admin/llm/jobs/:runId', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            const job = im?.getCaptionJob ? im.getCaptionJob(String((req.params || {}).runId || '')) : null;
+            if (!job) return res.status(404).json({ error: 'job not found', job: null });
+            res.json({ ok: true, job });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
         }
     });
 

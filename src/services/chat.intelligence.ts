@@ -55,6 +55,19 @@ const CLIP_SPIKE_MIN = 10;
  *  queue (32,768 tokens ≈ 12 min even at a crawl; normal jobs finish in
  *  seconds). Used by caption jobs and the channel analysis recap. */
 const LLM_MAX_OUTPUT_TOKENS = 32768;
+
+/** In-memory progress for manual re-caption runs (streaming token counter). */
+interface CaptionJob {
+    runId: string;
+    status: 'running' | 'done' | 'error';
+    stage: 'prep' | 'llm';
+    streamChars: number;
+    startedAt: number;
+    updatedAt: number;
+    caption?: string;
+    error?: string;
+}
+const captionJobs = new Map<string, CaptionJob>();
 /** Throttle for the moderation channel alert (per run, min gap). */
 const MOD_ALERT_MIN_GAP_MS = 5 * 60 * 1000;
 
@@ -578,6 +591,157 @@ export class ChatIntelligenceService {
         const out = await this.runCaption(primary, row, { retry: true, differentFrom: [String(row.caption || '')].filter(Boolean) });
         if (!out) return { ok: false, error: 'caption job returned nothing (no prior attempt)' };
         return { ok: out.ok, ...(out.caption ? { caption: out.caption } : {}) };
+    }
+
+    /** Kick off an async, streaming re-caption so the UI can show live progress. */
+    async startRecaptionJob(clipId: string): Promise<{ ok: boolean, jobId: string, error?: string }> {
+        const row = this.llmRepo.getClip(String(clipId || ''));
+        if (!row) return { ok: false, jobId: '', error: 'clip not found' };
+        if (!this.llm.isConfigured()) return { ok: false, jobId: '', error: 'LLM not configured' };
+        const runId = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const job: CaptionJob = {
+            runId, status: 'running', stage: 'prep', streamChars: 0,
+            startedAt: Date.now(), updatedAt: Date.now(),
+        };
+        captionJobs.set(runId, job);
+        const primary = this.llm.endpoint('primary')!;
+        // Fire-and-forget background run: stream + progress → persist → MM post.
+        (async () => {
+            try {
+                // Healing: refill any metadata that is missing.
+                if (!row.title || !row.thumbnail || !row.url || !row.creator) {
+                    try {
+                        if (this.twitch?.getClipsById) {
+                            const meta = (await this.twitch.getClipsById([String(row.clip_id || '')])).find((c: any) => String(c.id || '') === String(row.clip_id || ''));
+                            if (meta) {
+                                row.title = row.title || meta.title || null;
+                                row.thumbnail = row.thumbnail || meta.thumbnail_url || null;
+                                row.url = row.url || meta.url || null;
+                                row.creator = row.creator || String(meta.creator_name || '').trim() || null;
+                                row.views = Number(row.views) || Number(meta.view_count) || 0;
+                                row.clipped_at = row.clipped_at || meta.created_at || null;
+                            }
+                        }
+                    } catch { /* metadata optional */ }
+                }
+                const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
+                const clippedMs = new Date(String(row.clipped_at || '')).getTime() || Date.now();
+                const fromIso = new Date(clippedMs - CLIP_CHAT_WINDOW_MS).toISOString();
+                const toIso = new Date(clippedMs).toISOString();
+                const chatRows = this.llmRepo.listMessagesBetween(channel, fromIso, toIso, CLIP_CHAT_LINES);
+                const chatChrono = chatRows.slice().reverse();
+                const spike = this.llmRepo.countMessagesBetween(channel, fromIso, toIso);
+                const spikeHour = spike >= CLIP_SPIKE_MIN ? new Date(clippedMs).getUTCHours() : null;
+                let images: Array<{ mime: string, base64: string }> = [];
+                if (Number(primary.supports_images) === 1) {
+                    images = await this.buildClipImages(row, spike >= CLIP_SPIKE_MIN);
+                }
+                const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
+                const differentFrom = [String(row.caption || '')].filter(Boolean).slice(-3);
+                const keepDistinct = differentFrom.length
+                    ? `\nPreviously captioned clips in this stream: ${differentFrom.map((c) => `"${c.slice(0, 80)}"`).join(', ')}. If this clip shows a DIFFERENT moment, write a clearly different caption.`
+                    : '';
+                const userContent = [
+                    `Channel: #${channel}`,
+                    `Clip title (the clip-maker's framing — NOT a reliable description of what's on screen): ${String(row.title || '(untitled)').slice(0, 200)}`,
+                    ...(row.url ? [`Clip link: ${row.url}`] : []),
+                    `Creator: ${row.creator || '?'} · Views: ${Number(row.views) || 0}`,
+                    `Chat in the ~10 min before this clip (${spike} messages):`,
+                    ...(chatLines.length ? chatLines : ['(no captured chat in this window)']),
+                    keepDistinct,
+                ].filter(Boolean).join('\n');
+                const systemPrompt = [
+                    'You write ONE short, fun caption + a longer description + 1-3 plain tag words for a Twitch clip from a cozy anime/gaming community channel.',
+                    'The clip title is the clip-maker\'s framing — do not trust it to describe what happens; use the chat context.',
+                    "NAMES ARE PEOPLE: a name in the title (e.g. 'Will') is a person's name, never a modal verb or idiom. Never reinterpret it.",
+                    'Only describe what the chat context + clip support. No fake events. If context is thin, keep both generic about the moment.',
+                    'caption: the short punchy hook (under 140 characters).',
+                    'description: a fuller 2-3 sentence expanded description (under 600 characters) of what happened and why it is a moment — written so it works on its own without the hook.',
+                    'Return caption + description + 1-3 hashtag-free tags.',
+                ].join('\n');
+                const schema = {
+                    name: 'clip_caption',
+                    schema: {
+                        type: 'object',
+                        properties: {
+                            caption: { type: 'string' },
+                            description: { type: 'string' },
+                            tags: { type: 'array', items: { type: 'string' } },
+                        },
+                        required: ['caption', 'tags'],
+                    },
+                };
+                const promptFor = (different: string[]): string => {
+                    const extra = different.length ? `\nDifferentiate from: ${different.map((c) => `"${c.slice(0, 80)}"`).join(', ')}.` : '';
+                    return userContent + extra;
+                };
+
+                job.stage = 'llm';
+                let result = await this.llm.completeStream(
+                    primary,
+                    { systemPrompt, userContent: promptFor([]), jsonSchema: schema, images, maxTokens: LLM_MAX_OUTPUT_TOKENS },
+                    (info) => { job.streamChars = info.cumulativeChars; job.updatedAt = Date.now(); },
+                );
+                let caption = String(result.data?.caption || '').trim();
+                let description = String(result.data?.description || '').trim();
+                const fromContent = ChatIntelligenceService.extractTextFields(result.content);
+                if (!caption && fromContent.caption) caption = fromContent.caption;
+                if (!description && fromContent.description) description = fromContent.description;
+                const seen = new Set(differentFrom.map((c) => String(c).trim().toLowerCase()));
+                if (caption && seen.size && seen.has(String(caption).trim().toLowerCase())) {
+                    result = await this.llm.completeStream(
+                        primary,
+                        { systemPrompt, userContent: promptFor([caption]), jsonSchema: schema, images, maxTokens: LLM_MAX_OUTPUT_TOKENS },
+                        (info) => { job.streamChars = info.cumulativeChars; job.updatedAt = Date.now(); },
+                    );
+                    caption = String(result.data?.caption || '').trim();
+                    description = String(result.data?.description || '').trim();
+                    const againContent = ChatIntelligenceService.extractTextFields(result.content);
+                    if (!caption && againContent.caption) caption = againContent.caption;
+                    if (!description && againContent.description) description = againContent.description;
+                }
+                const truncated = result.finishReason === 'length';
+                const retries = ((row.caption || row.caption_prompt) ? (Number(row.caption_retries) || 0) + 1 : 0);
+                this.llmRepo.upsertClip({
+                    clip_id: String(row.clip_id || ''), channel,
+                    title: row.title || null, url: row.url || null, thumbnail: row.thumbnail || null,
+                    creator: row.creator || null, views: Number(row.views) || 0, clippedAt: row.clipped_at || null,
+                    caption: caption || null, description: description || null,
+                    tags: Array.isArray(result.data?.tags) ? result.data.tags.map((t: any) => String(t)).filter(Boolean).slice(0, 5) : null,
+                    spikeHour,
+                    captionPrompt: `${systemPrompt}\n\n${promptFor([])}`,
+                    captionOutput: (truncated ? '⚠ TRUNCATED (finish_reason=length — the raw output below is cut off).\n\n' : '') + String(result.content || '').slice(0, 1000),
+                    captionModel: String(primary.model || ''),
+                    captionTokensIn: result.promptTokens, captionTokensOut: result.completionTokens,
+                    captionPromptPerS: Number.isFinite(Number(result.promptPerSecond)) ? result.promptPerSecond : null,
+                    captionPredictedPerS: Number.isFinite(Number(result.predictedPerSecond)) ? result.predictedPerSecond : null,
+                    captionMs: result.durationMs, captionRetries: retries,
+                });
+                this.llmRepo.logLlmRequest({
+                    endpoint: String(primary.name || 'primary'), channel,
+                    promptTokens: result.promptTokens, completionTokens: result.completionTokens,
+                    durationMs: result.durationMs, status: 'ok', error: truncated ? 'finish_reason=length' : null,
+                });
+                if (caption) await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, this.llmRepo.getClip(String(row.clip_id || '')) || row);
+                job.status = 'done';
+                if (caption) job.caption = caption;
+                if (truncated) Logger.warn('ChatIntelligence', `Clip caption hit the output cap (${row.clip_id}) — finish_reason=length.`);
+            } catch (err: any) {
+                job.status = 'error';
+                job.error = String(err?.message || err).slice(0, 300);
+                Logger.warn('ChatIntelligence', `Recaption job failed (${runId}) for ${String(row.clip_id || '')} | Context: ${job.error}`);
+            } finally {
+                job.updatedAt = Date.now();
+            }
+        })();
+        return { ok: true, jobId: runId };
+    }
+
+    /** Progress snapshot for the re-caption UI. */
+    getCaptionJob(runId: string): CaptionJob | null {
+        const job = captionJobs.get(String(runId || ''));
+        if (!job) return null;
+        return { ...job };
     }
 
     /** Re-caption clips that still lack a caption (the bulk button). */
