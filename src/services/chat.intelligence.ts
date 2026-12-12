@@ -1208,10 +1208,10 @@ export class ChatIntelligenceService {
         const samplingOn = String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1';
         if (samplingOn) {
             const grab = await this.browserlessFrames(row);
-            if (grab.frames.length) {
+            if (frames.length) {
                 frames = grab.frames;
                 source = 'browserless';
-                log.push({ step: 'browserless frames', ok: true, detail: `${grab.frames.length} PNG frame(s) at 25/50/75%` });
+                log.push({ step: 'browserless frames', ok: true, detail: `${grab.frames.length} frame(s) at 25/50/75%${grab.tier ? ` (${grab.tier})` : ''}` });
             } else {
                 log.push({ step: 'browserless frames', ok: false, detail: grab.note || 'no frames' });
             }
@@ -1247,11 +1247,12 @@ export class ChatIntelligenceService {
      * Browserless frame grab via REAL Playwright over CDP (the mechanism the
      * visual loop + the clip probe proved): connect, open the clip page, click
      * the player with the mouse, mute+autoplay, let the video decode, then
-     * seek to 25/50/75% and capture PNG frames off the <video> element via
-     * canvas. No /function code-strings, no CDN fighting. Returns [] + a note
+     * capture frames at 25/50/75% — element screenshots first, a viewport
+     * crop fallback, then a CDP screencast "recording" (real composited
+     * pixels; no canvas, so no cross-origin taint). Returns [] + a note
      * (with diagnostics) when the page can't deliver frames.
      */
-    private async browserlessFrames(row: Record<string, any>): Promise<{ frames: Array<{ mime: string, base64: string }>, note: string }> {
+    private async browserlessFrames(row: Record<string, any>): Promise<{ frames: Array<{ mime: string, base64: string }>, note: string, tier?: string }> {
         const ws = this.browserlessWs();
         if (!ws) return { frames: [], note: 'not configured (BROWSERLESS_URL/TOKEN)' };
         const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
@@ -1314,43 +1315,106 @@ export class ChatIntelligenceService {
                 return { frames: [], note: `video never became ready | ${JSON.stringify(diag).slice(0, 220)}` };
             }
 
-            // Seek 25/50/75% + canvas-draw the decoded frames, inside the page.
-            const frames = await page.evaluate(async () => {
-                const v = document.querySelector('video') as any;
-                if (!v) return { frames: [] };
-                const dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;
-                const out: string[] = [];
-                for (const frac of [0.25, 0.5, 0.75]) {
-                    const t = Math.max(0, Math.min(dur, dur * frac));
-                    v.currentTime = t;
-                    await new Promise<void>((res) => {
-                        const done = () => res();
-                        v.addEventListener('seeked', done, { once: true });
-                        setTimeout(done, 5000);
-                    });
-                    await new Promise((r) => setTimeout(r, 600));
-                    try {
-                        const c = document.createElement('canvas');
-                        c.width = Math.min(1280, v.videoWidth || 640);
-                        c.height = v.videoHeight ? Math.round((c.width * v.videoHeight) / (v.videoWidth || 1)) : 360;
-                        c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height);
-                        out.push(c.toDataURL('image/png'));
-                    } catch { /* blank frame skipped */ }
-                }
-                return { frames: out.filter((x) => x && x.length) };
-            }).catch((err: any) => ({ frames: [], error: String(err?.message || err) }));
-
-            const list: string[] = Array.isArray((frames as any)?.frames) ? (frames as any).frames : [];
-            const out: Array<{ mime: string, base64: string }> = [];
-            for (const f of list.slice(0, 3)) {
-                const comma = String(f).indexOf(',');
-                if (comma > 0) out.push({ mime: 'image/png', base64: String(f).slice(comma + 1) });
+            // Capture at 25/50/75%: two screenshot tiers, then a CDP screencast
+            // "recording" fallback — everything inside playwright/browserless.
+            const shoots = await this.seekAndShotTiers(page);
+            let frames = shoots.frames;
+            let tier = shoots.tier;
+            let recNote = '';
+            if (frames.length < 3) {
+                const rec = await this.captureScreencast(page, cdp);
+                recNote = rec.note;
+                if (rec.frames.length) { frames = rec.frames; tier = rec.tier; }
             }
-            return { frames: out, note: out.length ? '' : `no frames extracted (player played but canvas draw gave nothing${(frames as any)?.error ? ` — ${String((frames as any).error).slice(0, 80)}` : ''})` };
+            return {
+                frames,
+                tier,
+                note: frames.length ? '' : `no frames extracted (playback ok, capture empty${shoots.note ? ` — ${shoots.note}` : ''}${recNote ? ` · ${recNote}` : ''})`,
+            };
         } catch (err: any) {
             return { frames: [], note: `request failed: ${String(err?.message || err).slice(0, 120)}` };
         } finally {
             if (browser) browser.close().catch(() => { /* best-effort */ });
+        }
+    }
+
+    /** Tier A+B: seek to 25/50/75% and screenshot the video element (then, if
+     *  that fails, the same pixels via a viewport-crop). Real compositor
+     *  pixels — no canvas, so no cross-origin taint. */
+    private async seekAndShotTiers(page: any): Promise<{ frames: Array<{ mime: string, base64: string }>, tier: string, note: string }> {
+        const FRACS = [0.25, 0.5, 0.75];
+        const video = page.locator('video');
+        let tier = 'screenshots';
+        const out: Array<{ mime: string, base64: string }> = [];
+        for (const frac of FRACS) {
+            await page.evaluate((f: number) => {
+                const v = document.querySelector('video') as any;
+                if (!v) return;
+                const dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;
+                v.currentTime = Math.max(0, Math.min(dur, dur * f));
+            }, frac).catch(() => { /* keep going */ });
+            await new Promise((r) => setTimeout(r, 900)); // let the seeked frame decode
+            let buf: Buffer | null = null;
+            try {
+                const b = await video.screenshot();
+                if (b && b.length) buf = Buffer.from(b);
+            } catch { /* fall through */ }
+            if (!buf) {
+                tier = 'viewport crop';
+                try {
+                    const box = await video.boundingBox();
+                    if (box && box.width > 20) {
+                        const b = await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: box.height } });
+                        if (b && b.length) buf = Buffer.from(b);
+                    }
+                } catch { /* tier C covers it */ }
+            }
+            if (buf && buf.length > 1000) out.push({ mime: 'image/png', base64: buf.toString('base64') });
+        }
+        return { frames: out, tier: out.length ? tier : '', note: out.length < FRACS.length ? `${out.length}/${FRACS.length} element screenshots` : '' };
+    }
+
+    /** Tier C: CDP screencast "recording" — stream composited JPEG frames from
+     *  the live page while driving 25/50/75, and keep the frame captured at
+     *  each seek hold. Same session, no browserless extension needed. */
+    private async captureScreencast(page: any, cdp: any): Promise<{ frames: Array<{ mime: string, base64: string }>, tier: string, note: string }> {
+        if (!cdp) return { frames: [], tier: '', note: 'no CDP session' };
+        const FRACS = [0.25, 0.5, 0.75];
+        const cap: string[] = [];
+        const endIndexes: number[] = [];
+        const onFrame = (msg: any) => {
+            if (msg && msg.data) cap.push(String(msg.data));
+            if (msg && msg.sessionId) cdp.send('Page.screencastFrameAck', { sessionId: msg.sessionId }).catch(() => { /* keep streaming */ });
+        };
+        cdp.on('Page.screencastFrame', onFrame);
+        let started: boolean;
+        try {
+            await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1 });
+            started = true;
+        } catch {
+            return { frames: [], tier: '', note: 'startScreencast failed' };
+        }
+        try {
+            for (const frac of FRACS) {
+                await page.evaluate((f: number) => {
+                    const v = document.querySelector('video') as any;
+                    if (!v) return;
+                    const dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;
+                    v.currentTime = Math.max(0, Math.min(dur, dur * f));
+                }, frac).catch(() => { });
+                await new Promise((r) => setTimeout(r, 1500));
+                endIndexes.push(cap.length);
+            }
+            await new Promise((r) => setTimeout(r, 400));
+            const out: Array<{ mime: string, base64: string }> = [];
+            for (const end of endIndexes) {
+                const jpeg = cap[end - 1];
+                if (jpeg) out.push({ mime: 'image/jpeg', base64: jpeg });
+            }
+            return { frames: out, tier: out.length ? 'screencast recording' : '', note: out.length ? '' : `screencast captured ${cap.length} frame(s) but none matched a seek hold` };
+        } finally {
+            if (started) cdp.send('Page.stopScreencast').catch(() => { /* best-effort */ });
+            cdp.removeListener('Page.screencastFrame', onFrame);
         }
     }
 }
