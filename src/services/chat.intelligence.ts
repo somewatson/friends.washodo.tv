@@ -884,14 +884,20 @@ export class ChatIntelligenceService {
         }
         if (spiked) {
             if (String((await this.stateRepo?.getBotSetting?.('clip_frame_sampling').catch(() => null))?.value || '1') === '1') {
+                let frames: Array<{ mime: string, base64: string }> = [];
+                let failMsg = '';
                 try {
-                    const frames = await this.sampleClipFrames(row);
-                    images.push(...frames);
-                    parts.push(frames.length ? `${frames.length} sampled frame(s) (35%, 70%)` : 'frame sampling attempted (no frames extracted)');
+                    frames = await this.sampleClipFrames(row);
                 } catch (err: any) {
-                    const why = String(err?.message || err).slice(0, 130);
-                    parts.push(`frame sampling failed: ${why}${/ENOENT/i.test(why) ? ' — ffmpeg binary not found?' : ''}`);
+                    failMsg = String(err?.message || err).slice(0, 140);
                 }
+                // Browserless fallback: Twitch's own player in a headless
+                // browser — no download, no CDN token juggling.
+                const browser = frames.length ? [] : await this.browserlessFrames(row);
+                images.push(...frames, ...browser);
+                if (frames.length) parts.push(`${frames.length} sampled frame(s) (35%, 70%)`);
+                else if (browser.length) parts.push(`${browser.length} browserless frame(s) (35%, 70%)`);
+                else parts.push(`frame sampling failed: ${failMsg || 'no frames extracted'}${/ENOENT/i.test(failMsg) ? ' — ffmpeg binary not found?' : ''}`);
             }
         }
         return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 3) };
@@ -917,6 +923,65 @@ export class ChatIntelligenceService {
         if (head.includes('ftyp')) return true;
         if (buf.length > 1024 && buf.subarray(0, 4096).toString('latin1').includes('moov')) return true;
         return head.startsWith('....') && /mp4|isom|dash/i.test(head.slice(8, 16));
+    }
+
+    /**
+     * Browserless fallback: let Twitch's own player (headless Chromium) do the
+     * CDN auth/handshake, seek to 35%/70% of the clip and capture PNG frames off
+     * the <video> element — no video download, no playback token. Returns []
+     * when Browserless is not configured or the page can't deliver frames.
+     */
+    private async browserlessFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
+        const base = String(process.env.BROWSERLESS_URL || '').trim();
+        if (!base) return [];
+        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
+        const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
+        const code = [
+            'async ({ page }) => {',
+            `  await page.goto(${JSON.stringify(clipUrl)}, { waitUntil: 'domcontentloaded', timeout: 45000 });`,
+            "  await page.waitForFunction(() => !!document.querySelector('video'), { timeout: 20000 }).catch(function () {});",
+            "  await page.evaluate(function () { var v = document.querySelector('video'); if (v) { v.muted = true; v.playsInline = true; try { v.play(); } catch (e) {} } });",
+            '  await new Promise(function (r) { setTimeout(r, 2500); });',
+            '  var result = await page.evaluate(async function () {',
+            "    var v = document.querySelector('video');",
+            "    if (!v) return { error: 'no video element' };",
+            "    await new Promise(function (res) { if (v.duration && isFinite(v.duration)) { res(); } else { v.addEventListener('loadedmetadata', res, { once: true }); } setTimeout(res, 15000); });",
+            '    var dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;',
+            '    var out = [];',
+            '    var fracs = [0.35, 0.7];',
+            '    for (var i = 0; i < fracs.length; i++) {',
+            '      var t = Math.max(0, Math.min(dur, dur * fracs[i]));',
+            '      v.currentTime = t;',
+            '      await new Promise(function (res) { var done = function () { res(); }; v.addEventListener("seeked", done, { once: true }); setTimeout(done, 5000); });',
+            '      await new Promise(function (r) { setTimeout(r, 400); });',
+            '      try {',
+            '        var c = document.createElement("canvas");',
+            '        c.width = Math.min(1280, v.videoWidth || 640);',
+            '        c.height = v.videoHeight ? Math.round(c.width * v.videoHeight / (v.videoWidth || 1)) : 360;',
+            '        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);',
+            '        out.push(c.toDataURL("image/png"));',
+            '      } catch (e) { out.push(""); }',
+            '    }',
+            '    return { duration: dur, frames: out.filter(function (x) { return x && x.length; }) };',
+            '  });',
+            '  return result;',
+            '}',
+        ].join('\n');
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers['x-browserless-token'] = token;
+        try {
+            const res = await axios.post(`${base.replace(/\/+$/, '')}/function`, { code }, { headers, timeout: 90000 });
+            const frames = Array.isArray(res.data?.frames) ? res.data.frames : [];
+            const out: Array<{ mime: string, base64: string }> = [];
+            for (const f of frames.slice(0, 2)) {
+                const comma = String(f).indexOf(',');
+                if (comma > 0) out.push({ mime: 'image/png', base64: String(f).slice(comma + 1) });
+            }
+            return out;
+        } catch (err: any) {
+            Logger.debug('ChatIntelligence', `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
+            return [];
+        }
     }
 
     /**
