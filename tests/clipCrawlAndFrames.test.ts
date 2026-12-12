@@ -35,12 +35,17 @@ describe('clip crawl + frame-grab jobs', () => {
         } as any;
     }
 
-    it('runClipCrawl: in-window miss falls back to each channel\'s latest clip', async () => {
+    it('runClipCrawl: in-window miss falls back to the MOST RECENT clip', async () => {
         const optsLog: any[] = [];
         const twitch = makeTwitch((_bid, opts) => {
             optsLog.push(opts);
-            // Windowed lookups return nothing → the crawl must try latest.
-            return opts.startedAt ? [] : [{ id: 'c-latest', title: 'Old gem', url: 'https://clips.twitch.tv/x', thumbnail_url: null, creator_name: 'alice', view_count: 5, created_at: '2025-01-01T00:00:00.000Z' }];
+            if (opts.startedAt) return [];
+            // Deliberately NOT chronological in the response: the newest clip is
+            // second in the list — the fallback must pick it by created_at.
+            return [
+                { id: 'c-old', title: 'Old gem', url: 'https://clips.twitch.tv/old', thumbnail_url: null, creator_name: 'alice', view_count: 5, created_at: '2025-01-01T00:00:00.000Z' },
+                { id: 'c-new', title: 'New moment', url: 'https://clips.twitch.tv/new', thumbnail_url: null, creator_name: 'alice', view_count: 9, created_at: '2026-11-20T00:00:00.000Z' },
+            ];
         });
         const upsert = jest.fn();
         const state = makeStateRepo();
@@ -48,13 +53,14 @@ describe('clip crawl + frame-grab jobs', () => {
         const progress: any[] = [];
         const out = await svc.runClipCrawl({ hours: 48, perChannel: 10, captions: false, onProgress: (p) => progress.push(p) });
 
-        expect(twitch.getClips).toHaveBeenCalledTimes(2); // windowed then latest
+        expect(twitch.getClips).toHaveBeenCalledTimes(2); // windowed then fallback
         expect(optsLog[1].startedAt).toBeUndefined();
-        expect(optsLog[1].first).toBe(1);
+        // The fallback pulls a real batch so it can sort for the newest.
+        expect(optsLog[1].first).toBe(50);
         expect(out.fallbackLatest).toBe(1);
         expect(out.entries).toBe(1);
         expect(out.channels).toBe(1); // the youtube row is not eligible
-        expect(upsert.mock.calls[0][0].clip_id).toBe('c-latest');
+        expect(upsert.mock.calls[0][0].clip_id).toBe('c-new');
         expect(upsert.mock.calls[0][0].channel).toBe('alice');
         // An explicit window is persisted so the cron uses the same one.
         expect(state.setBotSetting).toHaveBeenCalledWith('clip_crawl_window_hours', '48');
@@ -88,6 +94,11 @@ describe('clip crawl + frame-grab jobs', () => {
         expect(job).not.toBeNull();
         expect(job!.status).toBe('done');
         expect(job!.detail).toContain('channel(s)');
+        // The job shows up in the surfaced crawl queue, newest first.
+        const listed = svc.recentCrawls();
+        expect(listed.length).toBeGreaterThan(0);
+        expect(listed[0].runId).toBe(jobId);
+        expect(listed[0].source).toBe('manual');
     });
 
     it('startFramesJob: logs every attempted path + outcome, persists nothing', async () => {

@@ -45,6 +45,37 @@
                 </div>
             <% } %>
 
+            <% if (typeof crawls !== 'undefined' && Array.isArray(crawls) && crawls.length) { %>
+                <div class="card" style="margin-bottom:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px;">
+                        <h3 style="margin:0;">🗂️ Clip crawl queue</h3>
+                        <a class="btn-primary" href="/warden/llm" style="text-decoration:none; padding:6px 12px; font-size:0.85rem;">Crawl clips</a>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+                        <% crawls.forEach(function (c) { %>
+                            <div style="border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; font-size:0.88em;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                                    <span>
+                                        <span class="status-pill" style="--pill-color:<%= c.status === 'running' ? '#f59e0b' : c.status === 'error' ? '#b60076' : '#16a34a' %>;"><%= c.status %></span>
+                                        <span class="status-pill" style="--pill-color:#38bdf8;"><%= c.source || 'manual' %></span>
+                                        <span style="color:#9ca3af; font-size:0.78em; font-family:monospace;"><%= c.runId || '' %></span>
+                                        <% if (c.hours) { %><span style="color:#6b7280; font-size:0.85em;"><%= c.hours %>h window</span><% } %>
+                                        <span style="color:#6b7280; font-size:0.85em;">started <%= (function () { var d = new Date(c.startedAt); return isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; })() %></span>
+                                    </span>
+                                    <span style="color:#6b7280; font-size:0.85em;"><%= Math.min(Number(c.channelIndex) || 0, Number(c.totalChannels) || 0) %>/<%= c.totalChannels || 0 %> channels<% if (c.currentChannel) { %> · #<%= c.currentChannel %><% } %></span>
+                                </div>
+                                <div style="margin-top:6px; color:#374151;">
+                                    <%= Number(c.entries || 0) %> new · <%= Number(c.captions || 0) %> captioned<% if (Number(c.fallbackLatest) > 0) { %> · <%= c.fallbackLatest %> via latest-clip fallback<% } %>
+                                    <% if (c.errors && c.errors.length) { %> · <span style="color:#b60076;"><%= c.errors.length %> channel error(s)</span><% } %>
+                                </div>
+                                <% if (c.error) { %><div style="margin-top:4px; color:#b60076;">❌ <%= c.error %></div><% } %>
+                                <% if (c.status === 'done' && c.detail) { %><div style="margin-top:4px; color:#6b7280;"><%= c.detail %></div><% } %>
+                            </div>
+                        <% }) %>
+                    </div>
+                </div>
+            <% } %>
+
             <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; var brUrl = (typeof browserlessUrlSet !== 'undefined') ? Boolean(browserlessUrlSet) : false; var brTok = (typeof browserlessTokenSet !== 'undefined') ? Boolean(browserlessTokenSet) : false; %>
                 <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
                     <span class="status-pill" style="--pill-color:<%= ffOk ? '#16a34a' : '#6b7280' %>;" title="Runtime probe of the app container — frame sampling no longer needs ffmpeg (browserless handles it)"><%= ffOk ? 'ffmpeg ✔' : 'ffmpeg ✗ (unused — frames are browserless)' %></span>

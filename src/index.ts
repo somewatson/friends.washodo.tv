@@ -730,7 +730,7 @@ export class WashodoWardApp {
                     .catch((err: any) => Logger.error('ChatIntelligence', `Daily stats failed | Context: ${err?.message || err}`));
             });
             cron.schedule('30 3 * * *', () => {
-                chatIntelligence.runClipCrawl({ perChannel: 10, captions: true })
+                chatIntelligence.startClipCrawlJob({ perChannel: 10, captions: true, source: 'cron' })
                     .catch((err: any) => Logger.error('ChatIntelligence', `Clip crawl failed | Context: ${err?.message || err}`));
             });
 

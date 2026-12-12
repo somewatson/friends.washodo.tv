@@ -134,6 +134,10 @@ describe('chat-intelligence admin pages', () => {
                 connected: true, login: 'wardo', missingScope: false, scopes: ['clips:edit'],
                 editor: ['alice'], notEditor: ['bob'], unchecked: [], checkedAt: 1735689600000,
             },
+            crawls: [
+                { runId: 'cc_1', status: 'running', source: 'manual', hours: 48, totalChannels: 3, channelIndex: 2, currentChannel: 'alice', entries: 4, captions: 2, fallbackLatest: 0, errors: [], startedAt: 1735689600000, updatedAt: 1735689600000 },
+                { runId: 'cc_0', status: 'done', source: 'cron', hours: 48, totalChannels: 3, channelIndex: 3, currentChannel: '', entries: 12, captions: 5, fallbackLatest: 1, errors: [], startedAt: 1735603200000, updatedAt: 1735603200000, detail: '12 new clip(s), 5 captioned (3 channel(s))' },
+            ],
             clipsConnectUrl: 'https://id.twitch.tv/oauth2/authorize?client_id=x&scope=clips%3Aedit',
         });
         expect(html).toContain('hype moment');
@@ -154,6 +158,10 @@ describe('chat-intelligence admin pages', () => {
         // The standalone frame-grab step + its log UI render on each card.
         expect(html).toContain('data-frames="c1"');
         expect(html).toContain('🖼 Grab frames');
+        // The crawl queue card surfaces running + recent crawls.
+        expect(html).toContain('Clip crawl queue');
+        expect(html).toContain('cc_1');
+        expect(html).toContain('1 via latest-clip fallback');
         // The official-download / editor card renders the probe result.
         expect(html).toContain('Clip-download access');
         expect(html).toContain('alice · ✏️ editor access');

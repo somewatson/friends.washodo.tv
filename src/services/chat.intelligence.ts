@@ -48,6 +48,14 @@ const CLIP_CHAT_WINDOW_MS = 10 * 60 * 1000;
 const CLIP_CHAT_LINES = 10;
 /** Chat-message count that marks a "spike" (triggers frame sampling). */
 const CLIP_SPIKE_MIN = 10;
+/** How many clips to pull when the window comes up empty, so the fallback can
+ *  pick the MOST RECENT one by created_at (the API's default order isn't
+ *  guaranteed chronological). */
+const CLIP_FALLBACK_FETCH = 50;
+/** Thumbnail (Twitch CDN) scrape caps — global sliding windows so crawls and
+ *  re-captions don't hammer Twitch's image CDN and get us flagged. */
+const THUMB_MAX_PER_MINUTE = 20;
+const THUMB_MAX_PER_HOUR = 200;
 /** Shared output budget: effectively "let the LLM talk". Structured output
  *  self-terminates at the JSON close + EOS and there is no per-token cost; the
  *  cap exists ONLY as a runaway circuit-breaker for the serial completion
@@ -73,6 +81,9 @@ interface CrawlJob {
     runId: string;
     status: 'running' | 'done' | 'error';
     stage: 'channels' | 'captions' | 'done';
+    source: 'manual' | 'cron' | 'bulk';
+    /** Crawl window in hours (shown in the queue UI). */
+    hours?: number;
     totalChannels: number;
     channelIndex: number;
     currentChannel: string;
@@ -127,6 +138,9 @@ export class ChatIntelligenceService {
     /** Endpoint → time when it may be tried again after a failed health check. */
     private healthFailAt = new Map<string, number>();
     private readonly healthCooldownMs = 5 * 60 * 1000;
+    /** Twitch-CDN thumbnail scrape limiter (sliding windows, see THUMB_MAX_*). */
+    private thumbCalls: Array<number> = [];
+    private thumbDenied = false;
 
     constructor(
         private stateRepo: any,
@@ -233,6 +247,26 @@ export class ChatIntelligenceService {
         } finally {
             if (browser) browser.close().catch(() => { /* best-effort */ });
         }
+    }
+
+    /** Sliding-window gate for Twitch-CDN thumbnail scrapes: allow the request
+     *  only when we're under both the per-minute and per-hour caps. Marks
+     *  thumbDenied when a cap is hit so the poster log says why it was skipped. */
+    private canFetchThumb(): boolean {
+        const now = Date.now();
+        this.thumbCalls = this.thumbCalls.filter((t) => now - t < 3600_000);
+        if (this.thumbCalls.length >= THUMB_MAX_PER_HOUR) {
+            this.thumbDenied = true;
+            return false;
+        }
+        const thisMinute = this.thumbCalls.filter((t) => now - t < 60_000).length;
+        if (thisMinute >= THUMB_MAX_PER_MINUTE) {
+            this.thumbDenied = true;
+            return false;
+        }
+        this.thumbCalls.push(now);
+        this.thumbDenied = false;
+        return true;
     }
 
     /** Runtime probe (cached 5 min): is ffmpeg available for frame sampling? */
@@ -570,11 +604,17 @@ export class ChatIntelligenceService {
                 let clips = await this.twitch?.getClips?.(broadcasterId, { first: perChannel, startedAt }).catch(() => []) || [];
                 let viaFallback = false;
                 if (!clips.length) {
-                    // Nothing in the window → grab the latest clip regardless of
-                    // age (Twitch serves the newest first when started_at is out).
-                    clips = await this.twitch?.getClips?.(broadcasterId, { first: 1 }).catch(() => []) || [];
-                    viaFallback = clips.length > 0;
-                    if (viaFallback) fallbackLatest += 1;
+                    // Nothing in the window → the MOST RECENT clip regardless of
+                    // age. Pull a batch and pick the newest by created_at — the
+                    // API's default ordering is not guaranteed chronological.
+                    const recent = await this.twitch?.getClips?.(broadcasterId, { first: CLIP_FALLBACK_FETCH }).catch(() => []) || [];
+                    if (recent.length) {
+                        clips = [...recent]
+                            .sort((a: any, b: any) => new Date(String(b?.created_at || '')).getTime() - new Date(String(a?.created_at || '')).getTime())
+                            .slice(0, 1);
+                        viaFallback = true;
+                        fallbackLatest += 1;
+                    }
                 }
                 for (const c of clips || []) {
                     const clipId = String(c.id || '');
@@ -614,11 +654,15 @@ export class ChatIntelligenceService {
     }
 
     /** Kick off the crawl as a background job so the UI can show progress
-     *  (per-channel tally — the caption pass is the slow part). */
-    async startClipCrawlJob(opts: { hours?: number, perChannel?: number, captions?: boolean } = {}): Promise<{ ok: boolean, jobId: string, error?: string }> {
+     *  (per-channel tally — the caption pass is the slow part). The job lands
+     *  in the crawl queue (surfaced on /warden/clips) whether it was started
+     *  by the button, the cron, or a bulk re-caption. */
+    async startClipCrawlJob(opts: { hours?: number, perChannel?: number, captions?: boolean, source?: 'manual' | 'cron' | 'bulk' } = {}): Promise<{ ok: boolean, jobId: string, error?: string }> {
         const runId = `cc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const job: CrawlJob = {
             runId, status: 'running', stage: 'channels',
+            source: opts.source === 'cron' ? 'cron' : opts.source === 'bulk' ? 'bulk' : 'manual',
+            ...(opts.hours ? { hours: Number(opts.hours) } : {}),
             totalChannels: 0, channelIndex: 0, currentChannel: '',
             entries: 0, captions: 0, fallbackLatest: 0, errors: [],
             startedAt: Date.now(), updatedAt: Date.now(),
@@ -638,6 +682,14 @@ export class ChatIntelligenceService {
             }
         })();
         return { ok: true, jobId: runId };
+    }
+
+    /** Recent + running clip crawls, newest first (surfaced on /warden/clips). */
+    recentCrawls(limit = 8): Array<Record<string, any>> {
+        return [...crawlJobs.values()]
+            .sort((a, b) => b.startedAt - a.startedAt)
+            .slice(0, Math.max(1, Math.min(20, Number(limit) || 8)))
+            .map((j) => ({ ...j, errors: [...(j.errors || [])] }));
     }
 
     // --- Official download access ("which streamers can we jump MP4s for?") ---
@@ -1311,11 +1363,17 @@ export class ChatIntelligenceService {
         const parts: string[] = [];
         const log: FrameAttempt[] = [];
         if (row.thumbnail) {
-            const buf = await this.fetchImage(String(row.thumbnail));
+            // Rate-capped: never bombard Twitch's image CDN (crawls + re-captions
+            // add up fast) — when a cap is hit the poster is skipped, the log
+            // says exactly that, and the sampled frames still ride along.
+            const buf = this.canFetchThumb() ? await this.fetchImage(String(row.thumbnail)) : null;
             if (buf) {
                 images.push({ mime: 'image/jpeg', base64: buf.toString('base64') });
                 parts.push('poster frame');
                 log.push({ step: 'poster frame', ok: true, detail: `${buf.length} bytes (thumbnail)` });
+            } else if (this.thumbDenied) {
+                parts.push('poster frame (throttled)');
+                log.push({ step: 'poster frame', ok: false, detail: `throttled — Twitch CDN scrape cap (${THUMB_MAX_PER_MINUTE}/min, ${THUMB_MAX_PER_HOUR}/h) — retried on a later run` });
             } else {
                 parts.push('poster frame (fetch failed)');
                 log.push({ step: 'poster frame', ok: false, detail: 'thumbnail fetch failed' });

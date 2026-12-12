@@ -652,13 +652,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
         const editors = await ((mainApp as any)?.chatIntelligence?.editorStatus?.().catch(() => null)) || null;
+        const crawls = (await ((mainApp as any)?.chatIntelligence?.recentCrawls?.(8).catch(() => [])) || []) as any[];
         const clipsConnectUrl = new TwitchClipsService(stateRepo).authorizeUrl();
         const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
             clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
-            editors, clipsConnectUrl, clipsRedirectUri,
+            editors, clipsConnectUrl, clipsRedirectUri, crawls,
         });
     }));
 
