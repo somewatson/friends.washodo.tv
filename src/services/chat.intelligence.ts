@@ -140,18 +140,18 @@ export class ChatIntelligenceService {
     async testBrowserless(): Promise<{ ok: boolean, detail: string, ms: number }> {
         const base = String(process.env.BROWSERLESS_URL || '').trim();
         if (!base) return { ok: false, detail: 'BROWSERLESS_URL is not set', ms: 0 };
-        const headers: Record<string, string> = {};
-        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
-        if (token) headers['x-browserless-token'] = token;
         const started = Date.now();
         try {
-            const res = await axios.get(`${base.replace(/\/+$/, '')}/json/version`, { headers, timeout: 8000 });
+            const res = await this.blGet(base, 'json/version');
             const ms = Date.now() - started;
             const ver = res.data && (res.data.Browser || res.data.browser || res.data.browser_id);
             return { ok: true, detail: `reachable (HTTP ${res.status})${ver ? ` · ${String(ver).slice(0, 60)}` : ''}`, ms };
         } catch (err: any) {
             const ms = Date.now() - started;
             const status = err?.response?.status;
+            if (status === 401) {
+                return { ok: true, detail: 'reachable — auth rejected (HTTP 401): check BROWSERLESS_TOKEN (x-browserless-token header or ?token=)', ms };
+            }
             if (status) {
                 return { ok: true, detail: `server responded HTTP ${status} (env/client ok)`, ms };
             }
@@ -947,13 +947,53 @@ export class ChatIntelligenceService {
         }
     }
 
-    /** Cheap MP4 sniff: a container starting with an ftyp box (or containing moov). */
-    private static isLikelyMp4(buf: Buffer): boolean {
-        if (!buf || buf.length < 12) return false;
-        const head = buf.subarray(0, 16).toString('latin1');
-        if (head.includes('ftyp')) return true;
-        if (buf.length > 1024 && buf.subarray(0, 4096).toString('latin1').includes('moov')) return true;
-        return head.startsWith('....') && /mp4|isom|dash/i.test(head.slice(8, 16));
+    /** Relaxed video sniff: reject bodies Twitch serves that are clearly NOT
+     *  video (HTML error pages / JSON), accept anything else — a short clip MP4
+     *  may well place its moov atom past the first few KB. ffmpeg is the real
+     *  validator; its stderr is surfaced when it fails. */
+    private static isLikelyVideoContent(buf: Buffer): boolean {
+        if (!buf || buf.length < 32) return false;
+        const head = buf.subarray(0, 512).toString('latin1').trimStart();
+        if (!head) return false;
+        const first = head[0];
+        // '<' html / '{' '[' json error pages are never extractable.
+        if (first === '<' || first === '{' || first === '[') return false;
+        return true;
+    }
+
+    /** Browserless auth: the x-browserless-token header first; on an auth
+     *  rejection the fallback retries with ?token=<token> (both are supported). */
+    private blHeaders(): { headers: Record<string, string>, token: string } {
+        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers['x-browserless-token'] = token;
+        return { headers, token };
+    }
+
+    private async blGet(base: string, path: string): Promise<any> {
+        const { headers, token } = this.blHeaders();
+        const url = `${base.replace(/\/+$/, '')}/${path}`;
+        try {
+            return await axios.get(url, { headers, timeout: 8000 });
+        } catch (err: any) {
+            if (err?.response?.status === 401 && token) {
+                return axios.get(`${url}?token=${encodeURIComponent(token)}`, { timeout: 8000 });
+            }
+            throw err;
+        }
+    }
+
+    private async blPost(base: string, path: string, body: Record<string, any>, timeoutMs: number): Promise<any> {
+        const { headers, token } = this.blHeaders();
+        const url = `${base.replace(/\/+$/, '')}/${path}`;
+        try {
+            return await axios.post(url, body, { headers, timeout: timeoutMs });
+        } catch (err: any) {
+            if (err?.response?.status === 401 && token) {
+                return axios.post(`${url}?token=${encodeURIComponent(token)}`, body, { timeout: timeoutMs });
+            }
+            throw err;
+        }
     }
 
     /**
@@ -965,7 +1005,6 @@ export class ChatIntelligenceService {
     private async browserlessFrames(row: Record<string, any>): Promise<Array<{ mime: string, base64: string }>> {
         const base = String(process.env.BROWSERLESS_URL || '').trim();
         if (!base) return [];
-        const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
         const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
         const code = [
             'async ({ page }) => {',
@@ -998,10 +1037,8 @@ export class ChatIntelligenceService {
             '  return result;',
             '}',
         ].join('\n');
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) headers['x-browserless-token'] = token;
         try {
-            const res = await axios.post(`${base.replace(/\/+$/, '')}/function`, { code }, { headers, timeout: 90000 });
+            const res = await this.blPost(base, 'function', { code }, 90000);
             const frames = Array.isArray(res.data?.frames) ? res.data.frames : [];
             const out: Array<{ mime: string, base64: string }> = [];
             for (const f of frames.slice(0, 2)) {
@@ -1010,7 +1047,11 @@ export class ChatIntelligenceService {
             }
             return out;
         } catch (err: any) {
-            Logger.debug('ChatIntelligence', `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
+            if (err?.response?.status === 401) {
+                Logger.warn('ChatIntelligence', `Browserless auth rejected (401) — check BROWSERLESS_TOKEN (x-browserless-token header or ?token=): ${row.clip_id}`);
+            } else {
+                Logger.debug('ChatIntelligence', `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
+            }
             return [];
         }
     }
@@ -1062,15 +1103,16 @@ export class ChatIntelligenceService {
                     headers: { 'User-Agent': 'WashodoWard-Bot/1.0 (https://friends.washodo.tv)' },
                 });
                 const buf = Buffer.from(res.data);
-                seen.push(`${c.label}:${res.status}(${buf.length}B)`);
-                if (buf.length && ChatIntelligenceService.isLikelyMp4(buf)) {
+                const hex = buf.length ? buf.subarray(0, 8).toString('hex') : 'empty';
+                seen.push(`${c.label}:${res.status}(${buf.length}B 0x${hex})`);
+                if (buf.length && ChatIntelligenceService.isLikelyVideoContent(buf)) {
                     return { buffer: buf, source: c.label };
                 }
             } catch (err: any) {
                 seen.push(`${c.label}:ERR ${err?.response?.status || err?.code || 'x'}`);
             }
         }
-        throw new Error(`Twitch did not serve an extractable MP4 — tried [${seen.join(', ')}]`);
+        throw new Error(`Twitch did not serve an extractable video — tried [${seen.join(', ')}]`);
     }
 
     /** ffprobe/ffmpeg frame extraction (temp video, deleted immediately).
