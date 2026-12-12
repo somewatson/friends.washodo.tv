@@ -1521,6 +1521,13 @@ img {
     margin: 0 auto var(--spacing-lg);
 }
 
+/* Intermittent 10px layout-viewport widening on the feed (a latent min-content
+   force, page otherwise renders correctly). Contain the bleed; no horizontal
+   scrollbar. */
+body[data-route="feed"] {
+    overflow-x: clip;
+}
+
 .feed-section-title {
     font-size: var(--fs-headline-md);
     margin-bottom: var(--spacing-md);
@@ -1528,7 +1535,7 @@ img {
 
 .live-strip-scroll {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
     gap: var(--spacing-md);
 }
 

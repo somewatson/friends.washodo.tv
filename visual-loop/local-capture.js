@@ -54,6 +54,12 @@ const CORE_ROUTES = [
   { name: 'pricing', path: '/pricing', dataRoute: 'pricing' },
   { name: 'digest', path: '/digest', dataRoute: 'digest' },
   { name: 'account', path: '/account', dataRoute: 'account' },
+  // Auth/standalone pages render without the data-loaded/data-route handshake
+  // (bodyAttrs is empty): wait for the auth card instead.
+  { name: 'auth-login', path: '/login', dataRoute: null, noHandshake: true, waitSel: '.auth-card' },
+  { name: 'auth-signup', path: '/signup', dataRoute: null, noHandshake: true, waitSel: '.auth-card' },
+  { name: 'auth-reset', path: '/reset-password', dataRoute: null, noHandshake: true, waitSel: '.auth-card' },
+  { name: 'auth-verify-email', path: '/verify-email', dataRoute: null, noHandshake: true, waitSel: '.auth-card' },
 ];
 
 // Discover all publicly-tracked streamer profiles (members + friends + 247s)
@@ -272,7 +278,13 @@ function pruneSessions() {
   async function captureAttempt(route, vp) {
     const page = pages.get(vp.name);
     await page.goto(`${APP_URL}${route.path}`, { waitUntil: 'domcontentloaded' });
-    await ensureLoaded(page, route.dataRoute);
+    if (route.noHandshake) {
+      // Auth/standalone pages render no data-loaded/data-route handshake.
+      await page.waitForSelector(route.waitSel || 'form', { timeout: 8000 })
+        .catch(() => page.waitForTimeout(800));
+    } else {
+      await ensureLoaded(page, route.dataRoute);
+    }
     const file = await saveArtifacts(baseDir, route.name, vp.name, page);
     mirrorLatest(baseDir, route.name, vp.name);
     captured += 1;

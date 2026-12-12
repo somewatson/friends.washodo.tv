@@ -2,6 +2,20 @@
 <html lang="en">
 <head>
     <%- include('partials/head', { pageTitle }) %>
+    <style>
+        /* The endpoint form's auto-fit grid squeezes into 3 narrow columns on
+           tablet (some selects are intrinsically wide and end up overlapping
+           their neighbours). Below ~900px stack it into one column. */
+        @media (width <= 900px) {
+            #llm-endpoint-form {
+                grid-template-columns: 1fr !important;
+            }
+
+            #llm-endpoint-form .input-wrapper {
+                grid-column: auto !important;
+            }
+        }
+    </style>
 </head>
 <body data-loaded="true" data-route="warden-llm">
     <%- include('../partials/env-banner', { env }) %>
@@ -46,7 +60,7 @@
                     </span>
                     <span style="font-size:0.88em; color:#6b7280;"><%= (twRunn.connected ? 'IRC connected' : 'IRC offline') %> · bot can <%= botOk ? 'send' : 'NOT send' %> in chat</span>
                     <span class="status-pill" style="--pill-color:#38bdf8;">errors channel: <%= errChans ? errChans + ' assigned' : 'not assigned' %></span>
-                    <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/test-alert" data-flash="Test alert: {detail} (sent {sent})" data-redirect="">Send test alert</button>
+                    <button class="btn-primary" style="padding:8px 14px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/test-alert" data-flash="Test alert: {detail} (sent {sent})" data-redirect="">Send test alert</button>
                 </div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px;">
                     <div style="font-size:0.85em; line-height:1.6;">
@@ -65,7 +79,7 @@
                 <h3 style="margin:0 0 4px;">🔌 Model endpoints</h3>
                 <p style="color:#6b7280; margin:0 0 14px;">Two fixed roles — <code>primary</code> is used automatically by analysis; <code>verifier</code> is reserved for a future on-demand second-opinion flow (not wired yet).</p>
 
-                <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/endpoints" method="post" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
+                <form id="llm-endpoint-form" class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/endpoints" method="post" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
                     <div class="input-wrapper">
                         <label for="llm-endpoint-name" style="font-weight:600;">Name</label>
                         <select id="llm-endpoint-name" name="name" required>
@@ -152,10 +166,10 @@
                                             <% } %>
                                         </td>
                                         <td style="white-space:nowrap;">
-                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Health: {ok} — {detail} ({ms}ms)" title="Liveness check: GET /health" data-redirect="">Test</button>
-                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "completion" }) %>' data-flash="Prompt test: {ok} — {detail} ({ms}ms)" title="Full-chain test: auth + model + JSON-schema completion" data-redirect="">Prompt test</button>
-                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "models" }) %>' data-flash="Models: {ok} — {detail} ({ms}ms)" title="What this provider is serving: GET /models" data-redirect="">Models</button>
-                                            <button class="btn-danger" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
+                                            <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Health: {ok} — {detail} ({ms}ms)" title="Liveness check: GET /health" data-redirect="">Test</button>
+                                            <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "completion" }) %>' data-flash="Prompt test: {ok} — {detail} ({ms}ms)" title="Full-chain test: auth + model + JSON-schema completion" data-redirect="">Prompt test</button>
+                                            <button class="btn-primary" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name, mode: "models" }) %>' data-flash="Models: {ok} — {detail} ({ms}ms)" title="What this provider is serving: GET /models" data-redirect="">Models</button>
+                                            <button class="btn-danger" style="padding:8px 12px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
                                         </td>
                                     </tr>
                                 <% }) %>
