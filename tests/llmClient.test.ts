@@ -184,6 +184,26 @@ describe('LlmClient completion', () => {
         if (oldKey === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = oldKey;
     });
 
+    it('reports the reasoning-model case instead of a bare empty reply', async () => {
+        const { llm, client } = await freshClient();
+        llm.saveEndpoint({ name: 'verifier', base_url: 'http://b:8000/v1', model: 'deepseek', engine: 'vllm' });
+        const body = {
+            choices: [{ message: { content: '', reasoning_content: 'Hmm, let me think about this deeply... and keep thinking until the budget runs out.' }, finish_reason: 'length' }],
+            usage: { prompt_tokens: 20, completion_tokens: 32 },
+            timings: {},
+        };
+        mockedAxios.post.mockClear();
+        // The schemac call → empty; the plain fallback retry → still empty.
+        mockedAxios.post.mockResolvedValueOnce({ data: body, status: 200 }).mockResolvedValueOnce({ data: body, status: 200 });
+
+        const res = await client.promptProbe(llm.getEndpoint('verifier')!);
+        expect(res.ok).toBe(false);
+        expect(res.detail).toContain('thinking');
+        expect(res.detail).toContain('finish_reason=length');
+        // The stored output shows why (the reasoning text), not nothing.
+        expect(res.output).toContain('thinking');
+    });
+
     it('fails clearly when the named env key is missing and never calls the server', async () => {
         const { llm, client } = await freshClient();
         const oldKey = process.env.LLM_API_KEY;

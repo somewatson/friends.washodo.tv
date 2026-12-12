@@ -43,6 +43,10 @@ export interface LlmCompletionResult {
     durationMs: number;
     /** HTTP status of the completion response. */
     status: number;
+    /** Reasoning/thinking text when the model produces it (DeepSeek/Qwen). */
+    reasoning: string | null;
+    /** finish_reason from the provider (e.g. 'length', 'stop'). */
+    finishReason: string | null;
 }
 
 function parseMaybeJson(content: string): Record<string, any> | null {
@@ -131,23 +135,35 @@ export class LlmClient {
                         required: ['note'],
                     },
                 },
-                maxTokens: 32,
+                maxTokens: 256,
             });
             const output = String(res.content || '').trim().slice(0, 800);
             const inRate = Number.isFinite(Number(res.promptPerSecond)) ? `${Number(res.promptPerSecond).toFixed(0)} tok/s in` : '— in';
             const outRate = Number.isFinite(Number(res.predictedPerSecond)) ? `${Number(res.predictedPerSecond).toFixed(0)} tok/s out` : '— out';
             return {
-                ok: res.data !== null,
-                detail: res.data !== null
+                ok: res.data !== null && Boolean(output.trim()),
+                detail: res.data !== null && Boolean(output.trim())
                     ? `completion ok — ${res.completionTokens} tok out · ${inRate} · ${outRate}`
-                    : `server replied (HTTP ${res.status}) but output did not parse as JSON${output ? `: ${output.slice(0, 120)}` : ' — the completion content was empty (check the model name / server)'}`,
+                    : this.emptyReplyDetail(res),
                 ms: res.durationMs,
                 prompt,
-                output,
+                output: output || String(res.reasoning || '').slice(0, 400) || '',
             };
         } catch (err: any) {
             return { ok: false, detail: String(err?.message || err).slice(0, 300), ms: Date.now() - started, prompt, output: '' };
         }
+    }
+
+    /** Explain an HTTP-200-but-empty reply (the reasoning-model case). */
+    private emptyReplyDetail(res: LlmCompletionResult): string {
+        const reasonChars = String(res.reasoning || '').length;
+        if (reasonChars > 0) {
+            return `reply came back empty (HTTP ${res.status}) — the model spent its budget on thinking (${reasonChars} chars of reasoning${res.finishReason ? `, finish_reason=${res.finishReason}` : ''}). This is a reasoning model on a server that controls thinking at launch: serve the verifier with thinking OFF, or raise max_tokens.`;
+        }
+        if (res.finishReason === 'length') {
+            return `reply empty (HTTP ${res.status}) — hit finish_reason=length (max_tokens too low) — raise max_tokens or check the model.`;
+        }
+        return `server replied (HTTP ${res.status}) but the completion content was empty — check the model name / that chat completions are enabled on this engine`;
     }
 
     /**
@@ -270,6 +286,9 @@ export class LlmClient {
         const usage = res.data?.usage || {};
         const timings = res.data?.timings || {};
         const parsed = parseMaybeJson(content);
+        const choice0 = res.data?.choices && res.data.choices[0] ? res.data.choices[0] : null;
+        const reasoning = choice0?.message?.reasoning_content != null ? String(choice0.message.reasoning_content) : null;
+        const finishReason = choice0?.finish_reason != null ? String(choice0.finish_reason) : null;
 
         Logger.debug('LlmClient', `completed ${row.name} | Context: { tokens_in: ${usage.prompt_tokens ?? '?'}, tokens_out: ${usage.completion_tokens ?? '?'}, ms: ${durationMs} }`);
 
@@ -282,6 +301,8 @@ export class LlmClient {
             predictedPerSecond: Number.isFinite(Number(timings.predicted_per_second)) ? Number(timings.predicted_per_second) : null,
             durationMs,
             status: res.status,
+            reasoning,
+            finishReason,
         };
     }
 }
