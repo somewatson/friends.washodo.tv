@@ -1258,7 +1258,7 @@ export class ApiServer {
             }).replace(/</g, '\\u003c');
             res.render('pricing', {
                 title: 'Pricing — Support the community | Washodo Friends',
-                description: 'Free to follow streamers and get live alerts. Supporter and VIP unlock featured posts and priority on the feed.',
+                description: 'Follow streamers and get live alerts for free. Supporting us on Ko-fi unlocks featured posts, next-day digests, and more perks.',
                 env: this.getEnv(),
                 ...this.umamiLocals(),
                 bodyAttrs: ' data-loaded="true" data-route="pricing"',
