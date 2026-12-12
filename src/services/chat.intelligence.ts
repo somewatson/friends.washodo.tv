@@ -942,7 +942,11 @@ export class ChatIntelligenceService {
                 if (frames.length) parts.push(`${frames.length} sampled frame(s) (35%, 70%)`);
                 else if (browser.frames.length) parts.push(`${browser.frames.length} browserless frame(s) (35%, 70%)`);
                 else parts.push(`frame sampling failed: ${failMsg || 'no frames extracted'}${browser.note ? ` · browserless: ${browser.note}` : ''}${/ENOENT/i.test(failMsg) ? ' — ffmpeg binary not found?' : ''}`);
+            } else {
+                parts.push('frame sampling disabled (clip_frame_sampling=0)');
             }
+        } else {
+            parts.push('no frame sampling — chat not spiked (<10 msgs in the window)');
         }
         return { summary: parts.length ? parts.join(' + ') : '(no images)', images: images.slice(0, 3) };
     }
