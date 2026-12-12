@@ -155,8 +155,8 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('data-frames="c1"');
         expect(html).toContain('🖼 Grab frames');
         // The official-download / editor card renders the probe result.
-        expect(html).toContain('Official clip downloads');
-        expect(html).toContain('alice · editor — official download ✓');
+        expect(html).toContain('Clip-download access');
+        expect(html).toContain('alice · ✏️ editor access');
         expect(html).toContain('bob · not an editor');
         expect(html).toContain('scopes: <code>clips:edit</code>');
     });

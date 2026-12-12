@@ -18,7 +18,7 @@
                 <div class="card" style="margin-bottom:16px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
                         <div>
-                            <h3 style="margin:0 0 4px;">⬇️ Official clip downloads</h3>
+                            <h3 style="margin:0 0 4px;">⬇️ Clip-download access <span style="font-weight:400; font-size:0.8em; color:#6b7280;">(clips:edit · informational — frames come from browserless)</span></h3>
                             <% if (!editors.connected) { %>
                                 <p style="color:#6b7280; margin:0; font-size:0.9em;">No clip-download account connected. Official download URLs (the reliable no-browser path) need a Twitch user token with <code>clips:edit</code> — <a href="<%= clipsConnectUrl %>">connect one now</a>.</p>
                                 <% if (editors.error) { %><p style="margin:4px 0 0; font-size:0.85em; color:#b45309;"><%= editors.error %></p><% } %>
@@ -36,7 +36,7 @@
                     </div>
                     <% if (editors.connected && !editors.missingScope) { %>
                         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
-                            <% [['editor', 'editor — official download ✓', '#16a34a'], ['notEditor', 'not an editor — browserless only', '#6b7280'], ['unchecked', 'unchecked', '#b45309']].forEach(function (k) { (editors[k[0]] || []).forEach(function (ch) { %>
+                            <% [['editor', '✏️ editor access', '#16a34a'], ['notEditor', 'not an editor — browserless only', '#6b7280'], ['unchecked', 'unchecked', '#b45309']].forEach(function (k) { (editors[k[0]] || []).forEach(function (ch) { %>
                                 <span class="status-pill" style="--pill-color:<%= k[2] %>;"><%= ch %> · <%= k[1] %></span>
                             <% }); }); %>
                             <% if (!editors.editor.length && !editors.notEditor.length && !editors.unchecked.length) { %><span style="color:#6b7280; font-size:0.9em;">no eligible channels to probe yet (run a crawl first to populate clips)</span><% } %>
@@ -47,7 +47,7 @@
 
             <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; var brUrl = (typeof browserlessUrlSet !== 'undefined') ? Boolean(browserlessUrlSet) : false; var brTok = (typeof browserlessTokenSet !== 'undefined') ? Boolean(browserlessTokenSet) : false; %>
                 <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
-                    <span class="status-pill" style="--pill-color:<%= ffOk ? '#16a34a' : '#b60076' %>;" title="Runtime probe of the app container"><%= ffOk ? 'ffmpeg ✔' : 'ffmpeg ✗' %> <%= ffOk ? '' : '(frame sampling unavailable)' %></span>
+                    <span class="status-pill" style="--pill-color:<%= ffOk ? '#16a34a' : '#6b7280' %>;" title="Runtime probe of the app container — frame sampling no longer needs ffmpeg (browserless handles it)"><%= ffOk ? 'ffmpeg ✔' : 'ffmpeg ✗ (unused — frames are browserless)' %></span>
                     <span class="status-pill" style="--pill-color:<%= brUrl ? '#16a34a' : '#b60076' %>;" title="BROWSERLESS_URL in .env — the headless-browser frame fallback"><%= brUrl ? 'browserless URL ✔' : 'browserless URL ✗' %></span>
                     <span class="status-pill" style="--pill-color:<%= brTok ? '#16a34a' : '#b45309' %>;" title="BROWSERLESS_TOKEN in .env (only needed if browseless requires one)"><%= brTok ? 'browserless token ✔' : 'browserless token ✗' %></span>
                     <button class="btn-primary" data-action="post" data-url="/api/admin/llm/browserless-test" data-flash="Browserless test: {detail} ({ms}ms)" data-redirect="">Test browserless</button>
@@ -68,7 +68,7 @@
                 <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px;">
                     <% clips.forEach(function (c) { %>
                         <div class="card" style="margin:0; display:flex; flex-direction:column;">
-                            <% if (c.thumbnail) { %><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover;"><% } %>
+                            <% if (c.thumbnail) { %><a href="<%= c.url || '#' %>" target="_blank" rel="noopener" title="Open the clip on Twitch"><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover; display:block; cursor:pointer;"></a><% } %>
                             <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
                                 <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %>
                                     <% if (c.url) { %> <a href="<%= c.url %>" target="_blank" rel="noopener" style="font-size:0.8em; font-weight:500; text-decoration:none;" title="Open the clip on Twitch">▶ Watch</a><% } %></div>
@@ -283,7 +283,7 @@
                         if (imgs.length) {
                             html += '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">';
                             imgs.slice(0, 4).forEach(function (im) {
-                                html += '<img src="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" alt="grabbed frame" style="width:120px; border-radius:6px; border:1px solid var(--border-color);">';
+                                html += '<a href="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" target="_blank" rel="noopener" title="Open frame in a new tab (zoom)" style="text-decoration:none;"><img src="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" alt="grabbed frame" style="width:150px; border-radius:6px; border:1px solid var(--border-color); cursor:zoom-in; display:block; background:#000;"></a>';
                             });
                             html += '</div>';
                         }
