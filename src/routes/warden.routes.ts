@@ -771,8 +771,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     });
 
     // "Grab frames" step: run ONLY the frame pipeline (poster + sampled frames
-    // via browserless / direct-download+ffmpeg) with a full attempt log — no
-    // LLM call, nothing persisted. Lets the operator test frames first.
+    // via browserless) with a full attempt log — no LLM call. Lets the
+    // operator test frames first; successful frames are persisted to disk.
     router.post('/api/admin/llm/clips/:id/frames', async (req, res) => {
         try {
             const im = (mainApp as any)?.chatIntelligence;
@@ -782,6 +782,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.status(202).json({ ok: true, jobId: out.jobId });
         } catch (error: any) {
             res.status(500).json({ ok: false, error: 'Frame grab failed', details: error.message });
+        }
+    });
+
+    // Frames persisted for one clip (data/clip-frames/<clipId>/*) — the clips
+    // card's "📸 Saved frames" lazy-loader reads these as base64.
+    router.get('/api/admin/llm/clips/:id/frames', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.getSavedClipFrames) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized', frames: [] });
+            const frames = im.getSavedClipFrames(String((req.params || {}).id || ''));
+            res.json({ ok: true, frames });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error), frames: [] });
         }
     });
 

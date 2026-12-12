@@ -1,5 +1,7 @@
 import { Logger } from './logger.service';
 import axios from 'axios';
+import fs from 'fs';
+import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../repositories/llmRepository';
@@ -791,15 +793,19 @@ export class ChatIntelligenceService {
             const spikeHour = spike >= CLIP_SPIKE_MIN ? new Date(clippedMs).getUTCHours() : null;
 
             // Images: the poster frame always (when the endpoint supports images),
-            // plus best-effort sampled frames for spike clips (opt-in via
-            // bot_settings clip_frame_sampling — default on when the binary exists).
-            // The summary records exactly what was sent (UI + MM thread reply).
+            // plus sampled frames at 25/50/75% via the browserless grab. The
+            // summary records exactly what was sent (UI + MM thread reply); the
+            // sampled frames are ALSO persisted to disk (data/clip-frames) so
+            // the clips card can show them and the MM card can upload them.
             let captionImages = 'endpoint does not accept images';
             let images: Array<{ mime: string, base64: string }> = [];
+            let clipFrames: Array<{ mime: string, base64: string }> = [];
             if (Number(primary.supports_images) === 1) {
                 const built = await this.buildClipImages(row);
                 images = built.images;
                 captionImages = built.summary;
+                clipFrames = built.frames || [];
+                if (clipFrames.length) this.saveClipFrames(clipId, clipFrames);
             }
 
             const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
@@ -919,7 +925,7 @@ export class ChatIntelligenceService {
             });
             if (caption) {
                 const fresh = this.llmRepo.getClip(clipId) || row;
-                await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, fresh);
+                await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, fresh, clipFrames);
             }
             return caption ? { ok: true, caption } : { ok: false };
         } catch (err: any) {
@@ -992,10 +998,13 @@ export class ChatIntelligenceService {
                 const spikeHour = spike >= CLIP_SPIKE_MIN ? new Date(clippedMs).getUTCHours() : null;
                 let captionImages = 'endpoint does not accept images';
                 let images: Array<{ mime: string, base64: string }> = [];
+                let clipFrames: Array<{ mime: string, base64: string }> = [];
                 if (Number(primary.supports_images) === 1) {
                     const built = await this.buildClipImages(row);
                     images = built.images;
                     captionImages = built.summary;
+                    clipFrames = built.frames || [];
+                    if (clipFrames.length) this.saveClipFrames(String(row.clip_id || ''), clipFrames);
                 }
                 const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
                 const differentFrom = [String(row.caption || '')].filter(Boolean).slice(-3);
@@ -1084,7 +1093,7 @@ export class ChatIntelligenceService {
                     promptTokens: result.promptTokens, completionTokens: result.completionTokens,
                     durationMs: result.durationMs, status: 'ok', error: truncated ? 'finish_reason=length' : null,
                 });
-                if (caption) await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, this.llmRepo.getClip(String(row.clip_id || '')) || row);
+                if (caption) await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, this.llmRepo.getClip(String(row.clip_id || '')) || row, clipFrames);
                 job.status = 'done';
                 if (caption) job.caption = caption;
                 if (truncated) Logger.warn('ChatIntelligence', `Clip caption hit the output cap (${row.clip_id}) — finish_reason=length.`);
@@ -1120,9 +1129,10 @@ export class ChatIntelligenceService {
     }
 
     /** "Grab frames" step: run ONLY the frame pipeline (poster + sampled frames
-     *  at 25/50/75% via browserless / direct-download+ffmpeg) with a full
-     *  per-attempt log — no LLM call, nothing persisted. Lets the operator test
-     *  frame extraction first, before spending a caption run. */
+     *  at 25/50/75%) with a full per-attempt log — no LLM call. Lets the
+     *  operator test frame extraction first, before spending a caption run;
+     *  successful frames are persisted to disk so the card + MM can reuse them.
+     */
     async startFramesJob(clipId: string): Promise<{ ok: boolean, jobId: string, error?: string }> {
         const row = this.llmRepo.getClip(String(clipId || ''));
         if (!row) return { ok: false, jobId: '', error: 'clip not found' };
@@ -1141,6 +1151,7 @@ export class ChatIntelligenceService {
                 job.images = built.images;
                 job.summary = built.summary;
                 job.summaryOk = built.summaryOk;
+                if (built.frames && built.frames.length) this.saveClipFrames(String(row.clip_id || ''), built.frames);
                 job.stage = 'done';
                 job.status = 'done';
             } catch (err: any) {
@@ -1181,10 +1192,13 @@ export class ChatIntelligenceService {
     }
 
     /** The 'clips' MM card: thumbnail + "Generated caption:" + clip facts + an
-     *  LLM-details line, then a threaded reply carrying the exact prompt/output. */
+     *  LLM-details line, then a threaded reply carrying the exact prompt/output.
+     *  When `frameImages` (the sampled 25/50/75% frames) are provided, they are
+     *  uploaded to each target channel and attached to the card as real images. */
     private async postClipCaption(
         row: Record<string, any>, channel: string, caption: string, spikeHour: number | null,
         retries: number, chatChrono: Array<Record<string, any>>, freshRow: Record<string, any> | null,
+        frameImages: Array<{ mime: string, base64: string }> = [],
     ): Promise<void> {
         const thumb = String(row.thumbnail || '').trim();
         const num = (v: any): number | null => (Number.isFinite(Number(v)) ? Number(v) : null);
@@ -1236,6 +1250,19 @@ export class ChatIntelligenceService {
         ]);
 
         try {
+            // The grabbed frames ride along as REAL MM file uploads so the card
+            // shows the actual moment (not just the poster thumbnail link).
+            const files = (frameImages || [])
+                .filter((f) => f && String(f.base64 || '').length > 0)
+                .slice(0, 3)
+                .map((f, i) => {
+                    const isJpeg = String(f.mime || '').includes('jpeg');
+                    return {
+                        name: `clip-frame-${i + 1}.${isJpeg ? 'jpg' : 'png'}`,
+                        contentType: isJpeg ? 'image/jpeg' : 'image/png',
+                        buffer: Buffer.from(String(f.base64), 'base64'),
+                    };
+                });
             const { sent } = await this.notifier.postToActionThreaded(
                 'clips',
                 `${getEnvPrefix()}✂️ New clip caption — #${channel}`,
@@ -1243,6 +1270,7 @@ export class ChatIntelligenceService {
                 `${getEnvPrefix()}Caption internals — #${channel}`,
                 replyAttachment,
                 { kind: 'clip', clipId: String(row.clip_id || ''), channel },
+                files.length ? files : undefined,
             );
             if (sent === 0) {
                 Logger.warn('ChatIntelligence', `Clip caption (${row.clip_id}) posted to NO channels — assign 'clips' in Mattermost → Where messages go → Clip captions, or check the server_url matches a Mattermost config.`);
@@ -1254,12 +1282,14 @@ export class ChatIntelligenceService {
 
     /**
      * Best-effort images for the caption request: the poster frame (thumbnail)
-     * always, plus sampled frames (25/50/75%) via browserless first and the
-     * direct-download+ffmpeg fallback. Returns a human summary of EXACTLY what
-     * was sent (surfaced in the UI and in the MM thread reply) PLUS the
-     * per-attempt log (the clips card's "Grab frames" step renders it).
+     * always, plus sampled frames (25/50/75%) via browserless (the ONLY working
+     * grab path — the download/CDN routes are dead). Returns a human summary of
+     * EXACTLY what was sent (surfaced in the UI and in the MM thread reply),
+     * the split sample `frames` (for disk persistence + MM uploads), the full
+     * per-attempt log (the clips card's "Grab frames" step renders it) and the
+     * LLM-bound `images` (poster + frames, capped at 4).
      */
-    private async buildClipImages(row: Record<string, any>): Promise<{ summary: string, summaryOk: boolean, images: Array<{ mime: string, base64: string }>, log: FrameAttempt[] }> {
+    private async buildClipImages(row: Record<string, any>): Promise<{ summary: string, summaryOk: boolean, images: Array<{ mime: string, base64: string }>, frames: Array<{ mime: string, base64: string }>, log: FrameAttempt[] }> {
         const images: Array<{ mime: string, base64: string }> = [];
         const parts: string[] = [];
         const log: FrameAttempt[] = [];
@@ -1302,7 +1332,49 @@ export class ChatIntelligenceService {
             log.push({ step: 'frame sampling', ok: false, detail: 'disabled (clip_frame_sampling=0)' });
         }
 
-        return { summary: parts.length ? parts.join(' + ') : '(no images)', summaryOk: frames.length > 0, images: images.slice(0, 4), log };
+        return { summary: parts.length ? parts.join(' + ') : '(no images)', summaryOk: frames.length > 0, images: images.slice(0, 4), frames: frames.slice(0, 3), log };
+    }
+
+    /** Persist a successful grab's sampled frames to disk so the clips card and
+     *  the MM card can reuse them without re-running browserless. Frames land
+     *  under data/clip-frames/<clipId>/ (gitignored). Best-effort: any write
+     *  error is logged (debug) and never fails the caller. */
+    private saveClipFrames(clipId: string, frameImages: Array<{ mime: string, base64: string }>): string[] {
+        const id = String(clipId || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+        if (!id || !frameImages?.length) return [];
+        const dir = path.join(process.cwd(), 'data', 'clip-frames', id);
+        const saved: string[] = [];
+        try {
+            fs.mkdirSync(dir, { recursive: true });
+            frameImages.slice(0, 3).forEach((f, i) => {
+                if (!f || !String(f.base64 || '').length) return;
+                const ext = String(f.mime || '').includes('jpeg') ? 'jpg' : 'png';
+                const name = `frame-${i + 1}.${ext}`;
+                fs.writeFileSync(path.join(dir, name), Buffer.from(String(f.base64), 'base64'));
+                saved.push(name);
+            });
+        } catch (err: any) {
+            Logger.debug('ChatIntelligence', `saveClipFrames(${clipId}) failed | Context: ${err?.message || err}`);
+        }
+        return saved;
+    }
+
+    /** Read back the frames saved for one clip (the clips card's 📸 Saved
+     *  frames lazy-loader). Empty when nothing was grabbed yet. */
+    getSavedClipFrames(clipId: string): Array<{ mime: string, base64: string, bytes: number, label: string }> {
+        const id = String(clipId || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+        const dir = path.join(process.cwd(), 'data', 'clip-frames', id);
+        let names: string[];
+        try { names = fs.readdirSync(dir).filter((n) => /^frame-\d+\.(png|jpg)$/i.test(n)).sort(); } catch { return []; }
+        const out: Array<{ mime: string, base64: string, bytes: number, label: string }> = [];
+        for (const name of names) {
+            try {
+                const buf = fs.readFileSync(path.join(dir, name));
+                const isJpg = /\.jpg$/i.test(name);
+                out.push({ mime: isJpg ? 'image/jpeg' : 'image/png', base64: buf.toString('base64'), bytes: buf.length, label: name });
+            } catch { /* skip corrupt/unreadable file */ }
+        }
+        return out;
     }
 
     private async fetchImage(url: string): Promise<Buffer | null> {

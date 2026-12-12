@@ -126,6 +126,8 @@ export class MattermostNotifier {
    * Post a main message to every target of an action, THEN reply to each inside
    * its thread (root_id = the created post) with a second message (the MM
    * threading contract: POST /api/v4/posts + root_id "the post ID to comment on").
+   * When `files` are given, each is uploaded to the target channel and attached
+   * to the MAIN post via file_ids (renders as real inline images).
    */
   async postToActionThreaded(
     action: string,
@@ -134,6 +136,7 @@ export class MattermostNotifier {
     replyMessage: string,
     replyAttachments?: object[],
     mgmt?: Record<string, any>,
+    files?: Array<{ name: string, buffer: Buffer, contentType: string }>,
   ): Promise<{ sent: number, replies: number, roots: Array<{ server_url: string, channel_id: string, post_id: string }> }> {
     const rows = await this.actionChannelRows(action);
     const targets = await this.resolveActionTargets(rows);
@@ -142,7 +145,8 @@ export class MattermostNotifier {
     let replies = 0;
     const roots: Array<{ server_url: string, channel_id: string, post_id: string }> = [];
     for (const t of targets) {
-      const main = await this.postRawId(t.server, t.channelId, message, attachments, undefined, mgmt);
+      const fileIds = (files && files.length) ? await this.uploadFiles(t.server, t.channelId, files) : [];
+      const main = await this.postRawId(t.server, t.channelId, message, attachments, undefined, mgmt, fileIds);
       if (!main) continue;
       sent += 1;
       roots.push({ server_url: String(t.server.serverUrl || ''), channel_id: String(t.channelId || ''), post_id: String(main.id || '') });
@@ -164,12 +168,55 @@ export class MattermostNotifier {
     return rep != null;
   }
 
-  /** Like postRaw but returns the created post id (needed for threaded replies). */
-  private async postRawId(server: ServerConfig, channelId: string, message: string, attachments?: any[], rootId?: string, mgmt?: Record<string, any>): Promise<{ id: string } | null> {
+  /** Upload image files to a channel's file store and return their file ids
+   *  (MM REST POST /api/v4/files?channel_id=…). The card then references them
+   *  via file_ids so they render as real inline images. Best-effort: on
+   *  failure returns [] and the post simply goes out without the images. */
+  private async uploadFiles(server: ServerConfig, channelId: string, files: Array<{ name: string, buffer: Buffer, contentType: string }>): Promise<string[]> {
+    if (!server?.botToken || !files || !files.length) return [];
+    try {
+      const form = new FormData();
+      for (const f of files.slice(0, 3)) {
+        if (!f || !f.buffer || !f.buffer.length) continue;
+        // Copy into a clean Uint8Array<ArrayBuffer> (Blob rejects Buffer's
+        // ArrayBufferLike directly under modern TS lib types).
+        const bytes = new Uint8Array(f.buffer.byteLength);
+        bytes.set(f.buffer);
+        form.append('files', new Blob([bytes], { type: f.contentType || 'image/png' }), String(f.name || 'frame.png'));
+      }
+      const res = await withRetry(
+        () => axios.post(
+          `${String(server.serverUrl).replace(/\/$/, '')}/api/v4/files?channel_id=${encodeURIComponent(channelId)}`,
+          form,
+          {
+            headers: { 'Authorization': `Bearer ${server.botToken}` },
+            timeout: 20000,
+            maxBodyLength: 20 * 1024 * 1024,
+          },
+        ),
+        2,
+        1000,
+        (err, attempt) => Logger.info('MattermostNotifier', `File upload retry ${attempt} for ${server.label || server.serverUrl}: ${err.message}`),
+      );
+      const infos = (res?.data && Array.isArray(res.data.file_infos)) ? res.data.file_infos : [];
+      return infos.map((fi: any) => String(fi?.id || '')).filter(Boolean);
+    } catch (error: any) {
+      const logKey = `mm_upload_${server.serverUrl}_${channelId}`;
+      if (LogThrottler.shouldLog(logKey)) {
+        Logger.error('MattermostNotifier', `File upload to ${server.label || server.serverUrl} (${channelId}) failed:`, error.response?.data || error.message);
+      }
+      return [];
+    }
+  }
+
+  /** Like postRaw but returns the created post id (needed for threaded replies).
+   *  `fileIds` attaches previously-uploaded files to the post (renders inline). */
+  private async postRawId(server: ServerConfig, channelId: string, message: string, attachments?: any[], rootId?: string, mgmt?: Record<string, any>, fileIds?: string[]): Promise<{ id: string } | null> {
     try {
       const payload: any = { channel_id: channelId, message: String(message).slice(0, 4000) };
       if (attachments && attachments.length) payload.props = { attachments };
       if (mgmt) payload.props = { ...(payload.props || {}), mgmt };
+      if (fileIds && fileIds.length) payload.file_ids = fileIds;
       if (rootId) payload.root_id = String(rootId); // thread reply contract
       const res = await withRetry(
         () => axios.post(`${String(server.serverUrl).replace(/\/$/, '')}/api/v4/posts`, payload, {
