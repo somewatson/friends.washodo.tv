@@ -10,13 +10,13 @@
     <div class="main-content">
         <div class="container">
             <div class="page-header">
-                <h2>🛡️ Moderation queue</h2>
-                <p>Everything the LLM flagged. <strong>Nothing is ever acted on automatically</strong> — review here or in the assigned Mattermost channel with <code>!mod</code>. <code>!mod verify</code> / the Verify button asks the verifier LLM for a 2nd opinion on one flag.</p>
+                <h2>🛡️ Moderation flags</h2>
+                <p>Everything the Chat LLM analysis flagged — a <strong>read-only log</strong>. Nothing is ever acted on automatically and no action workflow is wired up yet: new flags land here <em>and</em> a batched alert is posted to the assigned <strong>moderation</strong> Mattermost channel. Acting on flags (accept / dismiss / verifier 2nd opinion) can be added later.</p>
             </div>
 
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
-                    <h3 style="margin:0;">Flags</h3>
+                    <h3 style="margin:0;">Flag log</h3>
                     <form method="get" action="/warden/moderation" style="display:flex; gap:8px; align-items:center;">
                         <select name="verdict" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                             <% ['pending', 'review', 'verified', 'dismissed'].forEach(function (v) { %>
@@ -53,11 +53,6 @@
                                         🔍 Verifier (<%= op.endpoint || 'verifier' %>): <strong><%= op.category %></strong> · violation <%= op.rule_violation ? 'yes' : 'no' %> · conf <strong><%= Number(op.confidence || 0).toFixed(2) %></strong><% if (op.reason) { %> — <%= op.reason %><% } %>
                                     </div>
                                 <% } %>
-                                <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
-                                    <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/flags/<%= f.id %>" data-params='{"action":"accept"}' data-confirm="Mark flag #<%= f.id %> as verified (real violation/notable)?" data-redirect="/warden/moderation?verdict=<%= verdict %>">Accept</button>
-                                    <button class="btn-danger" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/flags/<%= f.id %>" data-params='{"action":"dismiss"}' data-confirm="Dismiss flag #<%= f.id %> as a false positive?" data-redirect="/warden/moderation?verdict=<%= verdict %>">Dismiss</button>
-                                    <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/flags/<%= f.id %>" data-params='{"action":"verify"}' data-redirect="/warden/moderation?verdict=<%= verdict %>">Ask verifier</button>
-                                </div>
                             </div>
                         <% }) %>
                     </div>

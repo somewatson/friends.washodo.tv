@@ -72,12 +72,15 @@ export class ChatIntelligenceService {
         let recapsAdded = 0;
         let flagsAdded = 0;
         let droppedFlags = 0;
+        // Global rule override (bot_settings) replaces the built-in default
+        // when seeding brand-new channel_config rows; per-channel rules win.
+        const globalRules = String((await this.stateRepo?.getBotSetting?.('channel_rules_default').catch(() => null))?.value || '').trim() || null;
 
         for (const s of channels) {
             const channel = String(s.username || '').toLowerCase().replace(/^#/, '').trim();
             if (!channel) continue;
             try {
-                const cfg = this.llmRepo.upsertChannelConfig({ channel });
+                const cfg = this.llmRepo.upsertChannelConfig({ channel }, globalRules);
                 if (Number(cfg.enabled) === 0) continue;
 
                 // Window: the newest N messages within window_minutes.
@@ -165,7 +168,7 @@ export class ChatIntelligenceService {
             return 0;
         }
         const parts = [...perChannelFlags.entries()].map(([ch, n]) => `#${ch} (${n})`).join(', ');
-        const message = `${getEnvPrefix()}⚠️ ${perChannelFlags.size} channel(s) just produced ${[...perChannelFlags.values()].reduce((a, b) => a + b, 0)} chat flag(s): ${parts} — reply with \`!mod list\` here or review at /warden/moderation.`;
+        const message = `${getEnvPrefix()}⚠️ ${perChannelFlags.size} channel(s) just produced ${[...perChannelFlags.values()].reduce((a, b) => a + b, 0)} chat flag(s): ${parts} — full log at /warden/moderation.`;
         try {
             const sent = await this.notifier.postToAction('moderation', message);
             this.lastModAlertAt = now;

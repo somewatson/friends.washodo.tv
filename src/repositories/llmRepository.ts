@@ -63,6 +63,17 @@ export const DEFAULT_CATEGORIES = ['on_topic', 'question_to_streamer', 'off_topi
 export const DEFAULT_WINDOW_MINUTES = 60;
 export const DEFAULT_MAX_MESSAGES = 150;
 
+/**
+ * Seeded channel rules for every new channel_config row — so nobody has to
+ * write per-channel rules. A global override (bot_settings channel_rules_default)
+ * can replace this everywhere; an explicit per-channel rules_text always wins.
+ */
+export const DEFAULT_CHANNEL_RULES = [
+    'Washodo community channel — friends hang out to talk about the stream, VODs, games, anime, and life. Be kind and welcoming; this is a 24/7 VOD replay channel when nobody is live.',
+    'Allowed and welcome: on-topic talk, questions for the streamer or bot, small talk, sharing hype — and showing off your art: sketches, screenshots, or sharing your commissions is fine and encouraged.',
+    'Not allowed: spam or repeating the same message; harassment, insults, or attacks on anyone (streamer, mods, or other viewers); mass-advertising — including repeatedly dropping commission prices, waiting-list promos, or store links across many messages; links to shops, gambling, or crypto; scams, phishing, or "free drops" offers.',
+].join('\n');
+
 export class LlmRepository {
     private db: DatabaseSync | null = null;
     private dbPath = process.env.DATABASE_PATH || './data/streamers.db';
@@ -285,13 +296,19 @@ export class LlmRepository {
         emote_glossary?: Record<string, string> | null;
         categories?: string[] | null;
         enabled?: boolean;
-    }): ChannelConfigRow {
+    }, defaultRules?: string | null): ChannelConfigRow {
         if (!this.db) throw new Error('Database not initialized');
         const ch = String(cfg.channel || '').toLowerCase().replace(/^#/, '').trim();
         const n = (v: any, def: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x) : def; };
         const existing = this.getChannelConfig(ch) || ({} as ChannelConfigRow);
+        const isNew = !(existing as any).channel;
         const categories = cfg.categories !== undefined && cfg.categories !== null ? JSON.stringify(Array.isArray(cfg.categories) ? cfg.categories : DEFAULT_CATEGORIES) : (existing.categories || JSON.stringify(DEFAULT_CATEGORIES));
         const glossary = cfg.emote_glossary !== undefined && cfg.emote_glossary !== null ? JSON.stringify(cfg.emote_glossary) : (existing.emote_glossary || null);
+        // New rows get the default rules (built-in or the global override from
+        // bot_settings); existing rows keep what they already have.
+        const rules = cfg.rules_text !== undefined && cfg.rules_text !== null
+            ? String(cfg.rules_text)
+            : String(existing.rules_text || (isNew ? (defaultRules || DEFAULT_CHANNEL_RULES) : ''));
         this.db.prepare(`
             INSERT INTO channel_config
                 (channel, window_minutes, max_messages, rules_text, emote_glossary, categories, enabled, updated_at)
@@ -304,7 +321,7 @@ export class LlmRepository {
             ch,
             n(cfg.window_minutes ?? existing.window_minutes, DEFAULT_WINDOW_MINUTES),
             n(cfg.max_messages ?? existing.max_messages, DEFAULT_MAX_MESSAGES),
-            String(cfg.rules_text ?? existing.rules_text ?? ''),
+            rules,
             glossary,
             categories,
             cfg.enabled === undefined ? (Number(existing.enabled) !== 0 ? 1 : 1) : (cfg.enabled ? 1 : 0),

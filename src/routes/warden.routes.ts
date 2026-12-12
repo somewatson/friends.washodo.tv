@@ -431,12 +431,24 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const eligible = ((await stateRepo.getStreamers().catch(() => [])) || [])
             .filter((s: any) => s && String(s.platform || 'twitch') !== 'youtube' && Number(s.is_active) !== 0 && Number(s.show_on_page) !== 0)
             .map((s: any) => String(s.username || '').toLowerCase());
+        const globalRules = String((await stateRepo.getBotSetting('channel_rules_default').catch(() => null))?.value || '').trim();
         res.render('admin/llm', {
-            env: getEnv(), active: 'llm', pageTitle: 'Chat Intelligence | Washodo Ward',
-            endpoints, channelConfigs, requests, configured, eligible,
+            env: getEnv(), active: 'llm', pageTitle: 'Chat LLM | Washodo Ward',
+            endpoints, channelConfigs, requests, configured, eligible, globalRules,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
         });
     }));
+
+    router.post('/api/admin/llm/default-rules', async (req, res) => {
+        try {
+            const rules = String((req.body || {}).rules_text || '').trim();
+            if (rules.length > 4000) return res.status(400).json({ error: 'Default rules are limited to 4,000 characters' });
+            await stateRepo.setBotSetting('channel_rules_default', rules);
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save default rules', details: error.message });
+        }
+    });
 
     router.post('/api/admin/llm/endpoints', async (req, res) => {
         try {
@@ -502,7 +514,9 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 channel,
                 window_minutes: Number(b.window_minutes),
                 max_messages: Number(b.max_messages),
-                rules_text: String(b.rules_text || ''),
+                // Blank rules_text = "use the default" (never wipe the seeded
+                // rules with an empty string when the editor is untouched).
+                rules_text: String(b.rules_text || '').trim() ? String(b.rules_text).trim() : undefined,
                 emote_glossary: typeof b.emote_glossary === 'string' && b.emote_glossary.trim() ? JSON.parse(b.emote_glossary) : undefined,
                 categories: Array.isArray(b.categories) ? b.categories.map((c: any) => String(c)).filter(Boolean) : undefined,
                 enabled: b.enabled === undefined ? true : Boolean(b.enabled),
@@ -533,21 +547,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const flags = llmRepo?.listFlags?.({ limit: 200, verdict }) || [];
         res.render('admin/moderation', { env: getEnv(), active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward', flags, verdict });
     }));
-
-    router.post('/api/admin/llm/flags/:id', async (req, res) => {
-        try {
-            const llmRepo = (mainApp as any)?.llmRepo;
-            const moderation = (mainApp as any)?.moderation;
-            if (!llmRepo || !moderation) return res.status(503).json({ error: 'Moderation service not initialized' });
-            const id = String((req.params || {}).id || '');
-            const action = String((req.body || {}).action || '');
-            if (!['accept', 'dismiss', 'verify'].includes(action)) return res.status(400).json({ error: 'action must be accept | dismiss | verify' });
-            const reply = await moderation.handle(['!mod', action, id]);
-            res.json({ ok: true, message: reply || 'done' });
-        } catch (error: any) {
-            res.status(500).json({ error: 'Failed to update flag', details: error.message });
-        }
-    });
 
     router.post('/api/admin/llm/trigger', async (req, res) => {
         try {

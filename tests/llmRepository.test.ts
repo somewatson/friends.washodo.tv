@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { LlmRepository, DEFAULT_CATEGORIES } from '../src/repositories/llmRepository';
+import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../src/repositories/llmRepository';
 import { StreamerStateRepository } from '../src/streamerStateRepository';
 
 const created: string[] = [];
@@ -53,13 +53,29 @@ describe('llm_endpoints', () => {
 });
 
 describe('channel_config', () => {
-    it('auto-seeds defaults on first upsert and preserves them', async () => {
+    it('auto-seeds defaults (incl. rules) on first upsert and preserves them', async () => {
         const { llm } = await freshRepos();
         const cfg = llm.upsertChannelConfig({ channel: '#Alice' });
         expect(cfg.channel).toBe('alice');
         expect(Number(cfg.window_minutes)).toBe(60);
         expect(JSON.parse(cfg.categories!).map((c: any) => c)).toEqual(DEFAULT_CATEGORIES);
+        expect(cfg.rules_text).toBe(DEFAULT_CHANNEL_RULES);
+    });
 
+    it('a global rules override replaces the built-in default only for new rows', async () => {
+        const { llm } = await freshRepos();
+        const withGlobal = llm.upsertChannelConfig({ channel: 'bob' }, 'Global crew rules');
+        expect(withGlobal.rules_text).toBe('Global crew rules');
+        // A later run with no override leaves an existing row untouched.
+        const again = llm.upsertChannelConfig({ channel: 'bob' });
+        expect(again.rules_text).toBe('Global crew rules');
+        // An explicit per-channel rules_text always wins.
+        const custom = llm.upsertChannelConfig({ channel: 'bob', rules_text: 'Bespoke rules' });
+        expect(custom.rules_text).toBe('Bespoke rules');
+    });
+
+    it('keeps untouched settings on partial edits', async () => {
+        const { llm } = await freshRepos();
         const edited = llm.upsertChannelConfig({ channel: 'alice', rules_text: 'be nice', enabled: false });
         expect(edited.rules_text).toBe('be nice');
         expect(Number(edited.enabled)).toBe(0);

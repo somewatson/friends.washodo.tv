@@ -10,7 +10,7 @@
     <div class="main-content">
         <div class="container">
             <div class="page-header">
-                <h2>🧠 Chat Intelligence</h2>
+                <h2>🧠 Chat LLM</h2>
                 <p>Local-LLM chat analysis. Everything here is DB-driven — the only secret (<code>LLM_API_KEY</code>) lives in <code>.env</code>. When no enabled endpoint is configured, every LLM-backed feature is disabled automatically.</p>
             </div>
 
@@ -26,7 +26,7 @@
                 <div class="card" style="border-left:4px solid #b45309;">
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <span class="status-pill" style="--pill-color:#b45309;">LLM not configured</span>
-                        <span style="font-size:0.9em; color:#374151;"><strong>LLM-based features are disabled.</strong> Add an enabled <code>primary</code> endpoint with a base URL + model (and set <code>LLM_API_KEY</code> in <code>.env</code> when the endpoint uses one). Chat capture, <code>!mod</code> lists and review still work.</span>
+                        <span style="font-size:0.9em; color:#374151;"><strong>LLM-based features are disabled.</strong> Add an enabled <code>primary</code> endpoint with a base URL + model (and set <code>LLM_API_KEY</code> in <code>.env</code> when the endpoint uses one). Chat capture, flagged-message logging and the moderation MM alert still work.</span>
                         <span class="status-pill" style="--pill-color:<%= llmApiKeySet ? '#16a34a' : '#b60076' %>;"><%= llmApiKeySet ? 'LLM_API_KEY set' : 'LLM_API_KEY missing (only needed if api_key_env is used)' %></span>
                     </div>
                 </div>
@@ -34,12 +34,15 @@
 
             <div class="card">
                 <h3 style="margin:0 0 4px;">🔌 Model endpoints</h3>
-                <p style="color:#6b7280; margin:0 0 14px;">One row per model server. <code>primary</code> is used automatically by analysis; <code>verifier</code> is only ever called on demand (<code>!mod verify</code> / the review inbox).</p>
+                <p style="color:#6b7280; margin:0 0 14px;">Two fixed roles — <code>primary</code> is used automatically by analysis; <code>verifier</code> is reserved for a future on-demand second-opinion flow (not wired yet).</p>
 
                 <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/endpoints" method="post" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
                     <div class="input-wrapper">
-                        <label style="font-weight:600;">Name (<code>primary</code>/<code>verifier</code>)</label>
-                        <input name="name" placeholder="primary" required>
+                        <label for="llm-endpoint-name" style="font-weight:600;">Name</label>
+                        <select id="llm-endpoint-name" name="name" required>
+                            <option value="primary" selected>primary (used automatically)</option>
+                            <option value="verifier">verifier (on-demand only)</option>
+                        </select>
                     </div>
                     <div class="input-wrapper" style="grid-column:span 2;">
                         <label style="font-weight:600;">Base URL</label>
@@ -107,6 +110,17 @@
             </div>
 
             <div class="card">
+                <h3 style="margin:0 0 4px;">📜 Default channel rules</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Seeded into every <strong>new</strong> channel row so you never have to write per-channel rules — the analysis prompt reads these to decide what&rsquo;s notable. A per-channel override always wins. Leave blank to use the built-in default (which explicitly allows one-off art shares and treats repeated commission-pitch spam as self-promotion).</p>
+                <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/default-rules" method="post">
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <textarea name="rules_text" rows="6" style="width:100%; resize:vertical;"><%= typeof globalRules !== 'undefined' ? globalRules : '' %></textarea>
+                    </div>
+                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save default rules</button>
+                </form>
+            </div>
+
+            <div class="card">
                 <h3 style="margin:0 0 4px;">📰 Per-channel analysis config</h3>
                 <p style="color:#6b7280; margin:0 0 14px;">Only tracked channels that are <strong>active and shown</strong> are analyzed. Missing rows are auto-created with defaults on the first run.</p>
                 <div class="table-responsive">
@@ -115,7 +129,7 @@
                         <tbody>
                             <% [].concat(
                                 channelConfigs.map(function (c) { return { _has: true, channel: c.channel, window_minutes: c.window_minutes, max_messages: c.max_messages, categories: c.categories, rules_text: c.rules_text, emote_glossary: c.emote_glossary, enabled: c.enabled }; }),
-                                eligible.filter(function (u) { return !channelConfigs.some(function (c) { return c.channel === u; }); }).map(function (u) { return { _has: false, channel: u, window_minutes: 60, max_messages: 150, categories: null, rules_text: '', emote_glossary: null, enabled: 1 }; })
+                                eligible.filter(function (u) { return !channelConfigs.some(function (c) { return c.channel === u; }); }).map(function (u) { return { _has: false, channel: u, window_minutes: 60, max_messages: 150, categories: null, rules_text: (typeof globalRules !== 'undefined' && globalRules) ? globalRules : '', emote_glossary: null, enabled: 1 }; })
                             ).forEach(function (c) { %>
                                 <tr>
                                     <td><strong>#<%= c.channel %></strong><% if (!c._has) { %> <span class="status-pill" style="--pill-color:#b45309;">auto</span><% } %></td>

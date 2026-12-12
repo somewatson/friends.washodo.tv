@@ -11,7 +11,6 @@ import { FeedRepository } from './feedRepository';
 import { LlmRepository } from './repositories/llmRepository';
 import { LlmClient } from './services/llm.client';
 import { ChatIntelligenceService } from './services/chat.intelligence';
-import { ModerationService } from './services/moderation.service';
 import { ErrorReporter } from './services/error.reporter';
 import { ApiServer } from './server';
 import { AnnouncementAssembler } from './services/announcement.assembler';
@@ -642,16 +641,14 @@ class WashodoWardApp {
             await llmRepo.init().catch(err => Logger.error('BOOT', `LlmRepository init failed: ${err}`));
             const llmClient = new LlmClient(llmRepo);
             const chatIntelligence = new ChatIntelligenceService(stateRepo, llmRepo, llmClient, mattermostNotifier, twitchClient);
-            const moderation = new ModerationService(llmRepo, llmClient);
+            const errorReporter = ErrorReporter.init(mattermostNotifier);
+            errorReporter.installProcessHooks();
             (this as any).llmRepo = llmRepo;
             (this as any).llmClient = llmClient;
             (this as any).chatIntelligence = chatIntelligence;
-            (this as any).moderation = moderation;
-            const errorReporter = ErrorReporter.init(mattermostNotifier);
-            errorReporter.installProcessHooks();
             (this as any).errorReporter = errorReporter;
 
-            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch, moderation);
+            const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch);
             // Exposed for admin endpoints (e.g. the crew-test button arms a
             // simulated crew check through the same process).
             (this as any).interactiveReceiver = receiver;
