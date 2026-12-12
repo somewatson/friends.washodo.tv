@@ -198,28 +198,30 @@
 
     <script>
     // Role-aware suggested settings: each hint under max_output_tokens /
-    // temperature / timeout shows the recommended value + why, switching as the
-    // endpoint name select changes. Fallbacks keep partial renders safe.
+    // temperature / timeout shows the recommended value + a per-field reason,
+    // switching as the endpoint name select changes. Fallbacks keep partial
+    // renders safe.
     (function () {
-        var fields = {
-            max_output_tokens: 'max output tokens',
-            temperature: 'temperature',
-            timeout_seconds: 'timeout',
-        };
         var suggestions = (typeof endpointSuggestions !== 'undefined' && endpointSuggestions)
             ? endpointSuggestions
             : {
-                primary: { max_output_tokens: 2048, temperature: 0.2, timeout_seconds: 600, note: 'output is the slow part (~48 tok/s on qwen4-35b) — keep the ceiling modest; analysis replies are capped at 256 tokens by the job' },
-                verifier: { max_output_tokens: 2048, temperature: 0.2, timeout_seconds: 600, note: 'short structured second-opinion replies only (on-demand, not wired yet) — 2048 is plenty' },
+                primary: {
+                    max_output_tokens: { value: 2048, note: 'the analysis job caps replies at 256 tokens; this ceiling only matters for future on-demand text' },
+                    temperature: { value: 0.2, note: 'low + consistent temperature keeps classification and summaries factual, not creative' },
+                    timeout_seconds: { value: 600, note: 'local llama.cpp queues behind other agents — ten minutes covers cold loads and busy windows' },
+                },
+                verifier: {
+                    max_output_tokens: { value: 2048, note: 'only short structured second opinions flow here, on demand — 2048 is plenty' },
+                    temperature: { value: 0.2, note: 'deterministic by design: the verifier judges, it does not riff' },
+                    timeout_seconds: { value: 600, note: 'same batch-friendly ceiling; verifier calls are rare, so a generous cap is free' },
+                },
             };
         function renderHints(role) {
             var r = suggestions[role] || suggestions.primary || {};
             document.querySelectorAll('[data-hint-for]').forEach(function (el) {
                 var key = el.getAttribute('data-hint-for');
-                var label = fields[key] || key;
-                var value = (r[key] !== undefined ? r[key] : '—');
-                el.textContent = 'Suggested (' + role + '): ' + value + ' — ' + (r.note || '');
-                el.title = label;
+                var entry = r[key] || {};
+                el.textContent = 'Suggested (' + role + '): ' + (entry.value !== undefined ? entry.value : '—') + ' — ' + (entry.note || '');
             });
         }
         var sel = document.getElementById('llm-endpoint-name');

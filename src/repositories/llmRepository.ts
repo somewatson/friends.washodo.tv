@@ -76,27 +76,19 @@ export const DEFAULT_CHANNEL_RULES = [
 
 /**
  * Recommended endpoint settings per role — shown as guidance in the admin form
- * (Warden → Chat LLM) and never enforced. Values reflect the measured setup:
- * qwen4-35b-a3b outputs ~48 tok/s, so the output ceiling stays modest and the
- * verifier only ever receives short structured calls (on-demand, not wired yet).
+ * (Warden → Chat LLM) and never enforced. Each field gets its own one-line
+ * reason so the hints read distinctly instead of repeating a role blurb.
  */
-export const ENDPOINT_ROLE_SUGGESTIONS: Record<string, {
-    max_output_tokens: number;
-    temperature: number;
-    timeout_seconds: number;
-    note: string;
-}> = {
+export const ENDPOINT_ROLE_SUGGESTIONS: Record<string, Record<string, { value: number, note: string }>> = {
     primary: {
-        max_output_tokens: 2048,
-        temperature: 0.2,
-        timeout_seconds: 600,
-        note: 'output is the slow part (~48 tok/s on qwen4-35b) — keep the ceiling modest; analysis replies are capped at 256 tokens by the job',
+        max_output_tokens: { value: 2048, note: 'the analysis job caps replies at 256 tokens; this ceiling only matters for future on-demand text' },
+        temperature: { value: 0.2, note: 'low + consistent temperature keeps classification and summaries factual, not creative' },
+        timeout_seconds: { value: 600, note: 'local llama.cpp queues behind other agents — ten minutes covers cold loads and busy windows' },
     },
     verifier: {
-        max_output_tokens: 2048,
-        temperature: 0.2,
-        timeout_seconds: 600,
-        note: 'short structured second-opinion replies only (on-demand, not wired yet) — 2048 is plenty',
+        max_output_tokens: { value: 2048, note: 'only short structured second opinions flow here, on demand — 2048 is plenty' },
+        temperature: { value: 0.2, note: 'deterministic by design: the verifier judges, it does not riff' },
+        timeout_seconds: { value: 600, note: 'same batch-friendly ceiling; verifier calls are rare, so a generous cap is free' },
     },
 };
 

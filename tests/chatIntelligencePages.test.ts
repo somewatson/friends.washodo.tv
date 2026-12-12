@@ -16,8 +16,16 @@ describe('chat-intelligence admin pages', () => {
             configured: false,
             llmApiKeySet: false,
             endpointSuggestions: {
-                primary: { max_output_tokens: 2048, temperature: 0.2, timeout_seconds: 600, note: 'slow output' },
-                verifier: { max_output_tokens: 2048, temperature: 0.2, timeout_seconds: 600, note: 'short replies' },
+                primary: {
+                    max_output_tokens: { value: 2048, note: 'analysis caps replies at 256' },
+                    temperature: { value: 0.2, note: 'keeps classification factual' },
+                    timeout_seconds: { value: 600, note: 'covers cold loads and busy windows' },
+                },
+                verifier: {
+                    max_output_tokens: { value: 2048, note: 'short structured second opinions' },
+                    temperature: { value: 0.2, note: 'deterministic judging' },
+                    timeout_seconds: { value: 600, note: 'generous cap is free' },
+                },
             },
             endpoints: [
                 { name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY', max_output_tokens: 2048, temperature: 0.2, supports_images: 1, enabled: 1 },
