@@ -230,6 +230,22 @@ describe('LlmClient completion', () => {
         expect(progress[progress.length - 1]).toBe(res.content.length);
     });
 
+    it('drops images (with a warning) for endpoints that do not support vision', async () => {
+        const { llm, client } = await freshClient();
+        llm.saveEndpoint({ name: 'verifier', base_url: 'http://b:8000/v1', model: 'deepseek', engine: 'vllm' }); // supports_images defaults off
+        mockedAxios.post.mockReset();
+        mockedAxios.post.mockResolvedValueOnce({ data: { choices: [{ message: { content: '{"note":"ok"}' } }], usage: {}, timings: {} }, status: 200 });
+        await client.complete(llm.getEndpoint('verifier')!, {
+            systemPrompt: 's',
+            userContent: 'whats in the frame',
+            images: [{ mime: 'image/png', base64: 'iVBORw0KGgo=' }],
+        });
+        const body = (mockedAxios.post.mock.calls[0] as any[])[1];
+        // The user message is a plain string — no image_url content parts.
+        expect(body.messages[1].content).toBe('whats in the frame');
+        expect(Array.isArray(body.messages[1].content)).toBe(false);
+    });
+
     it('fails clearly when the named env key is missing and never calls the server', async () => {
         const { llm, client } = await freshClient();
         const oldKey = process.env.LLM_API_KEY;

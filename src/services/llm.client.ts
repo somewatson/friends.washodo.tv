@@ -232,6 +232,12 @@ export class LlmClient {
             }
             body.messages.push({ role: 'user', content: parts });
         } else {
+            if (Array.isArray(opts.images) && opts.images.length && Number(row.supports_images) !== 1) {
+                // A caller asked for images but this model can't see them — never
+                // silently degrade (a verifier/thin model would misread a
+                // text-only prompt with image references).
+                Logger.warn(`LlmClient(${row.name})`, `Dropped ${opts.images.length} image(s): endpoint ${row.name} does not support images (supports_images=0).`);
+            }
             body.messages.push({ role: 'user', content: String(opts.userContent || '') });
         }
 
@@ -346,6 +352,12 @@ export class LlmClient {
             }
             body.messages.push({ role: 'user', content: parts });
         } else {
+            if (Array.isArray(opts.images) && opts.images.length && Number(row.supports_images) !== 1) {
+                // A caller asked for images but this model can't see them — never
+                // silently degrade (a verifier/thin model would misread a
+                // text-only prompt with image references).
+                Logger.warn(`LlmClient(${row.name})`, `Dropped ${opts.images.length} image(s): endpoint ${row.name} does not support images (supports_images=0).`);
+            }
             body.messages.push({ role: 'user', content: String(opts.userContent || '') });
         }
 
