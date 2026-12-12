@@ -153,4 +153,16 @@ describe('clip_entries + chat reads', () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]!.status).toBe('ok');
     });
+
+    it('logs and lists endpoint health checks newest-first', async () => {
+        const { llm } = await freshRepos();
+        llm.logHealthCheck({ endpoint: 'primary', ok: true, detail: 'ok', ms: 12 });
+        llm.logHealthCheck({ endpoint: 'primary', ok: false, detail: 'ECONNREFUSED', ms: 3 });
+        llm.logHealthCheck({ endpoint: 'verifier', ok: true, detail: 'ok', ms: 40 });
+        const all = llm.listHealthChecks({ limit: 10 });
+        expect(all).toHaveLength(3);
+        expect(all[0]!.detail).toBe('ok'); // newest first (verifier)
+        expect(all[1]!.detail).toBe('ECONNREFUSED');
+        expect(llm.listHealthChecks({ limit: 10, endpoint: 'primary' })).toHaveLength(2);
+    });
 });

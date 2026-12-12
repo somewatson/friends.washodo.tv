@@ -1,5 +1,5 @@
 import { Logger } from './logger.service';
-import { LlmRepository, DEFAULT_CATEGORIES } from '../repositories/llmRepository';
+import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../repositories/llmRepository';
 import { LlmClient } from './llm.client';
 import { MattermostNotifier } from './mattermost.notifier';
 import { getEnvPrefix } from '../utils/env';
@@ -60,6 +60,24 @@ export class ChatIntelligenceService {
             && String(s.username || '').trim());
     }
 
+    /**
+     * Persist the built-in default channel rules into bot_settings the first
+     * time (so nobody has to write them). Idempotent: once a value exists —
+     * whether the auto-seeded default or a crew override — it stays.
+     */
+    async ensureDefaultRules(): Promise<string> {
+        try {
+            const existing = String((await this.stateRepo?.getBotSetting?.('channel_rules_default').catch(() => null))?.value || '').trim();
+            if (existing) return existing;
+            await this.stateRepo?.setBotSetting?.('channel_rules_default', DEFAULT_CHANNEL_RULES);
+            Logger.info('ChatIntelligence', 'Seeded default channel rules (channel_rules_default).');
+            return DEFAULT_CHANNEL_RULES;
+        } catch (err: any) {
+            Logger.warn('ChatIntelligence', `Failed to seed default rules | Context: ${err?.message || err}`);
+            return DEFAULT_CHANNEL_RULES;
+        }
+    }
+
     /** The full analysis pass: windows → primary LLM → validated recaps + flags + alert. */
     async runAnalysis(): Promise<AnalysisRunSummary> {
         if (!this.llm.isConfigured()) {
@@ -74,7 +92,8 @@ export class ChatIntelligenceService {
         let droppedFlags = 0;
         // Global rule override (bot_settings) replaces the built-in default
         // when seeding brand-new channel_config rows; per-channel rules win.
-        const globalRules = String((await this.stateRepo?.getBotSetting?.('channel_rules_default').catch(() => null))?.value || '').trim() || null;
+        // Seed the default on first run so the admin always has text.
+        const globalRules = await this.ensureDefaultRules();
 
         for (const s of channels) {
             const channel = String(s.username || '').toLowerCase().replace(/^#/, '').trim();

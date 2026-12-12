@@ -34,10 +34,19 @@ describe('chat-intelligence admin pages', () => {
                 { channel: 'alice', window_minutes: 60, max_messages: 150, categories: JSON.stringify(['on_topic']), rules_text: '', emote_glossary: null, enabled: 1 },
             ],
             eligible: ['alice', 'dave'],
+            healthLog: [
+                { id: 1, endpoint: 'primary', ok: 1, detail: 'ok', ms: 12, created_at: '2026-01-01T00:00:00.000Z' },
+                { id: 2, endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3, created_at: '2026-01-01T00:01:00.000Z' },
+            ],
+            latestChecks: { primary: { endpoint: 'primary', ok: 1, detail: 'ok', ms: 12 }, verifier: { endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3 } },
             requests: [{ id: 1, endpoint: 'primary', channel: 'alice', prompt_tokens: 10, completion_tokens: 2, prompt_per_second: 1500, predicted_per_second: 48, duration_ms: 90, status: 'ok', created_at: '2026-01-01T00:00:00.000Z' }],
         });
         expect(html).toContain('Chat LLM');
         expect(html).toContain('primary');
+        // Inline last-test column + the persistent health log render without error.
+        expect(html).toContain('Last test');
+        expect(html).toContain('Health-check log');
+        expect(html).toContain('ECONNREFUSED');
         // Role-aware hint spans + the updater script render without error.
         expect(html).toContain('data-hint-for="max_output_tokens"');
         expect(html).toContain('llm-endpoint-name');

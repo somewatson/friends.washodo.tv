@@ -428,14 +428,24 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const endpoints = llmRepo?.getEndpoints?.() || [];
         const channelConfigs = llmRepo?.getChannelConfigs?.() || [];
         const requests = llmRepo?.listLlmRequests?.({ limit: 20 }) || [];
+        const healthLog = llmRepo?.listHealthChecks?.({ limit: 20 }) || [];
+        // Latest check per endpoint (first occurrence in the newest-first list).
+        const latestChecks: Record<string, any> = {};
+        for (const h of healthLog) {
+            if (h && h.endpoint && latestChecks[h.endpoint] === undefined) latestChecks[h.endpoint] = h;
+        }
         const configured = Boolean(llmClient?.isConfigured?.());
         const eligible = ((await stateRepo.getStreamers().catch(() => [])) || [])
             .filter((s: any) => s && String(s.platform || 'twitch') !== 'youtube' && Number(s.is_active) !== 0 && Number(s.show_on_page) !== 0)
             .map((s: any) => String(s.username || '').toLowerCase());
+        // First visit seeds the built-in default rules so the editor is never
+        // empty and no one has to write them by hand.
+        await (mainApp as any)?.chatIntelligence?.ensureDefaultRules?.().catch(() => null);
         const globalRules = String((await stateRepo.getBotSetting('channel_rules_default').catch(() => null))?.value || '').trim();
         res.render('admin/llm', {
             env: getEnv(), active: 'llm', pageTitle: 'Chat LLM | Washodo Ward',
             endpoints, channelConfigs, requests, configured, eligible, globalRules,
+            healthLog, latestChecks,
             endpointSuggestions: ENDPOINT_ROLE_SUGGESTIONS,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
         });
@@ -499,6 +509,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const row = name ? llmRepo?.getEndpoint?.(name) : (llmClient?.isConfigured?.() ? llmRepo?.getEnabledEndpoint?.('primary') || llmRepo?.getEndpoint?.('primary') : null);
             if (!row) return res.status(404).json({ ok: false, detail: 'Endpoint not found or disabled' });
             const health = await llmClient.healthCheck(row);
+            // Persist the result so the row + the log below keep history.
+            llmRepo?.logHealthCheck?.({
+                endpoint: String(row.name || name || 'primary'),
+                ok: Boolean(health.ok),
+                detail: health.detail,
+                ms: health.ms,
+            });
             res.json(health);
         } catch (error: any) {
             res.status(500).json({ error: 'Test failed', details: error.message });

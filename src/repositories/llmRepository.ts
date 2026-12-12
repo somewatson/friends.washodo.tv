@@ -155,6 +155,20 @@ export class LlmRepository {
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_llm_requests_created ON llm_requests (created_at)');
 
+        // Endpoint health-check history — every time "Test" is pressed, the
+        // result lands here so the current row and the history stay visible.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS llm_health_checks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                endpoint TEXT,
+                ok INTEGER DEFAULT 0,
+                detail TEXT,
+                ms INTEGER,
+                created_at TEXT
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_llm_health_checks_created ON llm_health_checks (endpoint, created_at)');
+
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS chat_recaps (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -392,6 +406,35 @@ export class LlmRepository {
         if (opts.endpoint) { where.push('endpoint = ?'); params.push(String(opts.endpoint)); }
         if (opts.channel) { where.push('channel = ?'); params.push(String(opts.channel).toLowerCase().replace(/^#/, '')); }
         const sql = `SELECT * FROM llm_requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`;
+        params.push(limit);
+        return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    // ----- llm_health_checks ---------------------------------------------------
+
+    /** Record one endpoint health-check result (the admin "Test" button). */
+    logHealthCheck(e: { endpoint: string; ok: boolean; detail?: string | null; ms?: number }): void {
+        if (!this.db) return;
+        this.db.prepare(`
+            INSERT INTO llm_health_checks (endpoint, ok, detail, ms, created_at)
+            VALUES (?, ?, ?, ?, ?)
+        `).run(
+            String(e.endpoint || ''),
+            e.ok ? 1 : 0,
+            e.detail ? String(e.detail).slice(0, 400) : null,
+            Number.isFinite(Number(e.ms)) ? Number(e.ms) : null,
+            new Date().toISOString(),
+        );
+    }
+
+    /** Recent health checks, newest first. */
+    listHealthChecks(opts: { limit?: number; endpoint?: string | null } = {}): Array<Record<string, any>> {
+        if (!this.db) return [];
+        const limit = Math.min(200, Math.max(1, Number(opts.limit) || 20));
+        const where: string[] = [];
+        const params: any[] = [];
+        if (opts.endpoint) { where.push('endpoint = ?'); params.push(String(opts.endpoint)); }
+        const sql = `SELECT * FROM llm_health_checks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`;
         params.push(limit);
         return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
     }

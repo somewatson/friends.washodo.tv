@@ -89,7 +89,7 @@
                 <% } else { %>
                     <div class="table-responsive" style="margin-top:16px;">
                         <table>
-                            <thead><tr><th>Name</th><th>Base URL</th><th>Model</th><th>Key env</th><th>Max out / temp</th><th>Images</th><th>Status</th><th></th></tr></thead>
+                            <thead><tr><th>Name</th><th>Base URL</th><th>Model</th><th>Key env</th><th>Max out / temp</th><th>Images</th><th>Status</th><th>Last test</th><th></th></tr></thead>
                             <tbody>
                                 <% endpoints.forEach(function (e) { %>
                                     <tr>
@@ -100,8 +100,16 @@
                                         <td><%= e.max_output_tokens %> / <%= e.temperature %></td>
                                         <td><%= Number(e.supports_images) ? '✓' : '—' %></td>
                                         <td><span class="status-pill" style="--pill-color:<%= Number(e.enabled) ? '#16a34a' : '#6b7280' %>;"><%= Number(e.enabled) ? 'enabled' : 'disabled' %></span></td>
+                                        <td>
+                                            <% var lc = (typeof latestChecks !== 'undefined' && latestChecks && latestChecks[e.name]) ? latestChecks[e.name] : null; %>
+                                            <% if (lc) { %>
+                                                <span class="status-pill" title="<%= lc.detail || '' %>" style="--pill-color:<%= Number(lc.ok) ? '#16a34a' : '#b60076' %>;"><%= Number(lc.ok) ? '✓' : '✗' %> <%= lc.detail || (Number(lc.ok) ? 'ok' : 'unreachable') %><% if (lc.ms != null) { %> · <%= lc.ms %>ms<% } %></span>
+                                            <% } else { %>
+                                                <span style="color:#9ca3af; font-size:0.85em;">never tested</span>
+                                            <% } %>
+                                        </td>
                                         <td style="white-space:nowrap;">
-                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-redirect=""><%= e.name === 'primary' && configured ? 'Test' : 'Test' %></button>
+                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/test" data-params='<%- JSON.stringify({ name: e.name }) %>' data-flash="Test: {ok} — {detail} ({ms}ms)" data-redirect="">Test</button>
                                             <button class="btn-danger" style="padding:6px 10px; font-size:0.8rem;" data-action="post" data-url="/api/admin/llm/endpoints/remove" data-params='<%- JSON.stringify({ name: e.name }) %>' data-confirm="Remove this endpoint?" data-redirect="/warden/llm">Remove</button>
                                         </td>
                                     </tr>
@@ -158,13 +166,38 @@
                 <h3 style="margin:0 0 4px;">▶️ Run a job</h3>
                 <p style="color:#6b7280; margin:0 0 14px;">Handy for testing once you point an endpoint at a real server. Each button fires the same code the cron uses.</p>
                 <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"analysis"}' data-redirect="">Run analysis</button>
-                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"stats"}' data-redirect="">Run daily stats</button>
-                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"clips"}' data-redirect="">Crawl clips</button>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"analysis"}' data-flash="Analysis: {recapsAdded} recap(s), {flagsAdded} flag(s) across {channelsAnalyzed} channel(s)" data-redirect="">Run analysis</button>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"stats"}' data-flash="Stats written for {channels} channel(s)" data-redirect="">Run daily stats</button>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/trigger" data-params='{"job":"clips"}' data-flash="Clips: {entries} new, {captions} captioned" data-redirect="">Crawl clips</button>
                     <a class="btn-primary" href="/warden/recaps" style="text-decoration:none;">Recaps</a>
                     <a class="btn-primary" href="/warden/clips" style="text-decoration:none;">Clips</a>
                 </div>
                 <% if (!configured) { %><p style="font-size:0.85em; color:#b45309; margin-top:10px;">Analysis &amp; clip captions no-op until an enabled <code>primary</code> endpoint exists; daily stats still run (they never touch the LLM).</p><% } %>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">💓 Health-check log</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">Every &ldquo;Test&rdquo; result, newest first — so you can see connectivity over time (not just the latest).</p>
+                <% if (typeof healthLog === 'undefined' || !healthLog.length) { %>
+                    <div class="empty-state"><div class="icon">💓</div><h3>No tests yet</h3><p>Hit <strong>Test</strong> on any endpoint row and the result (and every future one) lands here.</p></div>
+                <% } else { %>
+                    <div class="table-responsive">
+                        <table>
+                            <thead><tr><th>When (UTC)</th><th>Endpoint</th><th>Result</th><th>Detail</th><th>ms</th></tr></thead>
+                            <tbody>
+                                <% healthLog.forEach(function (h) { %>
+                                    <tr>
+                                        <td style="font-family:monospace; font-size:0.8em;"><%= h.created_at ? (function () { var d = new Date(h.created_at); return isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 19).replace('T', ' '); })() : '—' %></td>
+                                        <td><%= h.endpoint || '—' %></td>
+                                        <td><span class="status-pill" style="--pill-color:<%= Number(h.ok) ? '#16a34a' : '#b60076' %>;"><%= Number(h.ok) ? 'ok' : 'error' %></span></td>
+                                        <td style="max-width:380px; word-break:break-word;"><%= h.detail || '—' %></td>
+                                        <td><%= h.ms != null ? h.ms : '—' %></td>
+                                    </tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                <% } %>
             </div>
 
             <div class="card">
