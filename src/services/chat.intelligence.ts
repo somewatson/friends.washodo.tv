@@ -374,6 +374,23 @@ export class ChatIntelligenceService {
         const clipId = String(row.clip_id || '');
         const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
         if (!clipId || !channel) return null;
+        // Heal rows that lost metadata (the pre-COALESCE re-caption wipe, or
+        // thin crawls): refetch the clip from Helix and fill the gaps.
+        if (!row.title || !row.thumbnail || !row.url || !row.creator) {
+            try {
+                if (this.twitch?.getClipsById) {
+                    const meta = (await this.twitch.getClipsById([clipId])).find((c: any) => String(c.id || '') === clipId);
+                    if (meta) {
+                        row.title = row.title || meta.title || null;
+                        row.thumbnail = row.thumbnail || meta.thumbnail_url || null;
+                        row.url = row.url || meta.url || null;
+                        row.creator = row.creator || String(meta.creator_name || '').trim() || null;
+                        row.views = Number(row.views) || Number(meta.view_count) || 0;
+                        row.clipped_at = row.clipped_at || meta.created_at || null;
+                    }
+                }
+            } catch { /* metadata is best-effort */ }
+        }
         const started = Date.now();
         try {
             const clippedAt = String(row.clipped_at || new Date().toISOString());
@@ -465,6 +482,12 @@ export class ChatIntelligenceService {
 
             this.llmRepo.upsertClip({
                 clip_id: clipId, channel,
+                title: row.title || null,
+                url: row.url || null,
+                thumbnail: row.thumbnail || null,
+                creator: row.creator || null,
+                views: Number(row.views) || 0,
+                clippedAt: row.clipped_at || null,
                 caption: caption || null,
                 tags: Array.isArray(result.data?.tags) ? result.data.tags.map((t: any) => String(t)).filter(Boolean).slice(0, 5) : null,
                 spikeHour,

@@ -193,6 +193,25 @@ export class TwitchClient {
     }
   }
 
+  /**
+   * Clip metadata for specific clip ids (GET /helix/clips?id=…). Used to heal
+   * clip rows that lost their title/thumbnail/etc. Returns [] on API failure.
+   */
+  async getClipsById(ids: string[]): Promise<any[]> {
+    const filtered = [...new Set((ids || []).map((id: any) => String(id || '').trim()).filter(Boolean))];
+    if (!filtered.length) return [];
+    try {
+      const data = await this.request('https://api.twitch.tv/helix/clips', {
+        params: { id: filtered.slice(0, 100) },
+        timeout: 10000,
+      });
+      return data?.data || [];
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `getClipsById failed | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
+      return [];
+    }
+  }
+
   async searchUsers(query: string): Promise<any[]> {
     if (!query) {
       if (process.env.DEBUG === 'true') {

@@ -115,7 +115,7 @@ describe('clip_entries + chat reads', () => {
     it('stores the full caption telemetry (prompt/output/model/stats/retries)', async () => {
         const { llm } = await freshRepos();
         llm.upsertClip({
-            clip_id: 'c1', channel: 'alice', title: 'GTA VI', clippedAt: '2026-01-01T00:00:00Z',
+            clip_id: 'c1', channel: 'alice', title: 'GTA VI', thumbnail: 'https://cdn.example/t1.jpg', views: 99, clippedAt: '2026-01-01T00:00:00Z',
             caption: 'the moment', captionPrompt: 'system…\nuser…', captionOutput: '{"caption":"the moment"}',
             captionModel: 'qwen4-35b-a3b', captionTokensIn: 120, captionTokensOut: 9,
             captionPromptPerS: 1500, captionPredictedPerS: 37, captionMs: 370, captionRetries: 1,
@@ -125,12 +125,21 @@ describe('clip_entries + chat reads', () => {
         expect(row.caption_model).toBe('qwen4-35b-a3b');
         expect(Number(row.caption_retries)).toBe(1);
         expect(Number(row.caption_tokens_in)).toBe(120);
-        // A re-caption overwrites + bumps retries.
+        // A caption-only re-caption must NOT wipe the metadata (the bug that
+        // made cards lose their thumbnail/title).
         llm.upsertClip({ clip_id: 'c1', channel: 'alice', caption: 'v2', captionRetries: 2, captionMs: 400 });
         const again = llm.getClip('c1')!;
         expect(again.caption).toBe('v2');
         expect(Number(again.caption_retries)).toBe(2);
         expect(Number(again.caption_ms)).toBe(400);
+        expect(again.title).toBe('GTA VI');
+        expect(again.thumbnail).toBe('https://cdn.example/t1.jpg');
+        expect(Number(again.views)).toBe(99);
+        // And an explicit metadata update still wins (COALESCE with real values).
+        llm.upsertClip({ clip_id: 'c1', channel: 'alice', title: 'GTA VI v2', views: 120 });
+        const healed = llm.getClip('c1')!;
+        expect(healed.title).toBe('GTA VI v2');
+        expect(Number(healed.views)).toBe(120);
     });
 
     it('reads messages between two timestamps and dedupes pending flags', async () => {

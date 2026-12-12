@@ -592,6 +592,9 @@ export class LlmRepository {
         captionRetries?: number | null;
     }): void {
         if (!this.db) return;
+        // Optional numerics: absent → NULL (so ON CONFLICT COALESCE keeps the
+        // stored value); provided → the real number.
+        const num = (v: any): number | null => (Number.isFinite(Number(v)) ? Number(v) : null);
         this.db.prepare(`
             INSERT INTO clip_entries
                 (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, tags, spike_hour,
@@ -599,12 +602,26 @@ export class LlmRepository {
                  caption_prompt_per_s, caption_predicted_per_s, caption_ms, caption_retries, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(clip_id) DO UPDATE SET
-                views = excluded.views, caption = excluded.caption, tags = excluded.tags, spike_hour = excluded.spike_hour,
-                title = excluded.title, thumbnail = excluded.thumbnail, creator = excluded.creator,
-                caption_prompt = excluded.caption_prompt, caption_output = excluded.caption_output, caption_model = excluded.caption_model,
-                caption_tokens_in = excluded.caption_tokens_in, caption_tokens_out = excluded.caption_tokens_out,
-                caption_prompt_per_s = excluded.caption_prompt_per_s, caption_predicted_per_s = excluded.caption_predicted_per_s,
-                caption_ms = excluded.caption_ms, caption_retries = excluded.caption_retries
+                -- Metadata (title/thumbnail/creator/url/views) is only replaced
+                -- when the caller actually provides it; a caption-only update
+                -- (re-caption) must never wipe them.
+                title = COALESCE(excluded.title, title),
+                url = COALESCE(excluded.url, url),
+                thumbnail = COALESCE(excluded.thumbnail, thumbnail),
+                creator = COALESCE(excluded.creator, creator),
+                views = COALESCE(excluded.views, views),
+                caption = COALESCE(excluded.caption, caption),
+                tags = COALESCE(excluded.tags, tags),
+                spike_hour = COALESCE(excluded.spike_hour, spike_hour),
+                caption_prompt = COALESCE(excluded.caption_prompt, caption_prompt),
+                caption_output = COALESCE(excluded.caption_output, caption_output),
+                caption_model = COALESCE(excluded.caption_model, caption_model),
+                caption_tokens_in = COALESCE(excluded.caption_tokens_in, caption_tokens_in),
+                caption_tokens_out = COALESCE(excluded.caption_tokens_out, caption_tokens_out),
+                caption_prompt_per_s = COALESCE(excluded.caption_prompt_per_s, caption_prompt_per_s),
+                caption_predicted_per_s = COALESCE(excluded.caption_predicted_per_s, caption_predicted_per_s),
+                caption_ms = COALESCE(excluded.caption_ms, caption_ms),
+                caption_retries = COALESCE(excluded.caption_retries, caption_retries)
         `).run(
             String(e.clip_id || ''),
             String(e.channel || '').toLowerCase().replace(/^#/, ''),
@@ -612,7 +629,7 @@ export class LlmRepository {
             e.url || null,
             e.thumbnail || null,
             e.creator || null,
-            Number(e.views) || 0,
+            num(e.views),
             e.clippedAt || null,
             e.caption || null,
             Array.isArray(e.tags) && e.tags.length ? JSON.stringify(e.tags) : null,
@@ -620,12 +637,12 @@ export class LlmRepository {
             e.captionPrompt ? String(e.captionPrompt).slice(0, 3000) : null,
             e.captionOutput ? String(e.captionOutput).slice(0, 1000) : null,
             e.captionModel ? String(e.captionModel).slice(0, 120) : null,
-            Number.isFinite(Number(e.captionTokensIn)) ? Number(e.captionTokensIn) : null,
-            Number.isFinite(Number(e.captionTokensOut)) ? Number(e.captionTokensOut) : null,
-            Number.isFinite(Number(e.captionPromptPerS)) ? Number(e.captionPromptPerS) : null,
-            Number.isFinite(Number(e.captionPredictedPerS)) ? Number(e.captionPredictedPerS) : null,
-            Number.isFinite(Number(e.captionMs)) ? Number(e.captionMs) : null,
-            Number.isFinite(Number(e.captionRetries)) ? Number(e.captionRetries) : null,
+            num(e.captionTokensIn),
+            num(e.captionTokensOut),
+            num(e.captionPromptPerS),
+            num(e.captionPredictedPerS),
+            num(e.captionMs),
+            num(e.captionRetries),
             new Date().toISOString(),
         );
     }
