@@ -646,8 +646,34 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden/clips', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
         const clips = llmRepo?.listClips?.({ limit: 200 }) || [];
-        res.render('admin/clips', { env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward', clips });
+        const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
+        res.render('admin/clips', { env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward', clips, clipsCount });
     }));
+
+    // Push a sample caption through the exact 'clips' channel path (diagnostics).
+    router.post('/api/admin/llm/clips/test', async (req, res) => {
+        try {
+            const notifier = (mainApp as any)?.mattermostNotifier;
+            if (!notifier?.postToActionThreaded) return res.status(503).json({ ok: false, detail: 'Mattermost notifier is not initialized', sent: 0, replies: 0 });
+            const out = await notifier.postToActionThreaded(
+                'clips',
+                '🧪 Test — clips caption post',
+                [{ color: '#0d9488', title: 'Clips channel test', text: '**Generated caption:** a test caption\n\n**Description:** This is a diagnostic post sent from Warden → Clips to verify the channel is wired.' }],
+                '🧪 Clips post internals',
+                [{ color: '#0d9488', title: 'Caption prompt', text: 'system…\nuser…' }],
+            );
+            res.json({
+                ok: out?.sent > 0,
+                sent: out?.sent || 0,
+                replies: out?.replies || 0,
+                detail: out?.sent > 0
+                    ? `delivered to ${out.sent} channel(s) + ${out.replies} thread reply/replies`
+                    : 'no clips channel assigned — set one in Mattermost → Where messages go → Clip captions',
+            });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, sent: 0, replies: 0, detail: error?.message || String(error) });
+        }
+    });
 
     router.get('/warden/moderation', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;

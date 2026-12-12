@@ -14,8 +14,13 @@
                 <p>Recent Twitch clips crawled per channel. Captions summarize the moment from the real chat (plus the poster frame / sampled frames for spike clips); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip. Every caption is posted to the <code>clips</code> Mattermost channel when assigned.</p>
             </div>
 
-            <% if (clips.length) { %>
-                <div style="display:flex; justify-content:flex-end; margin-bottom:12px; gap:8px;">
+            <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; %>
+                <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+                    <span class="status-pill" style="--pill-color:<%= clipsAssigned > 0 ? '#16a34a' : '#b60076' %>;">
+                        <%= clipsAssigned > 0 ? ('clips channel: ' + clipsAssigned + ' assigned') : 'clips channel: not assigned' %>
+                    </span>
+                    <% if (clipsAssigned === 0) { %><a class="btn-primary" href="/warden/mattermost#mm-where" style="text-decoration:none; padding:8px 14px; font-size:0.9rem;">Assign it</a><% } %>
+                    <button class="btn-primary" data-action="post" data-url="/api/admin/llm/clips/test" data-flash="Clips test: {detail}" data-redirect="">Send test post</button>
                     <button class="btn-primary" data-action="post" data-url="/api/admin/llm/clips/re-caption-all" data-params='{"limit":20}' data-flash="Re-captioned: {updated}" data-redirect="">Re-caption all missing</button>
                 </div>
             <% } %>

@@ -450,7 +450,10 @@ export class ChatIntelligenceService {
                         description: { type: 'string' },
                         tags: { type: 'array', items: { type: 'string' } },
                     },
-                    required: ['caption', 'description', 'tags'],
+                    // caption is the one we always need; description is a
+                    // best-effort extra (a strict requirement here would make
+                    // the whole completion fail on models that skip it).
+                    required: ['caption', 'tags'],
                 },
             };
 
@@ -517,7 +520,14 @@ export class ChatIntelligenceService {
                 endpoint: String(primary.name || 'primary'), channel,
                 status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
             });
-            Logger.debug('ChatIntelligence', `Clip caption failed (${clipId}) | Context: ${err?.message || err}`);
+            // Persist the failure onto the clip row so /warden/clips
+            // 'Inspect prompt & output' explains WHY (empty caption, model
+            // error, auth…) instead of silently keeping the old caption.
+            this.llmRepo.upsertClip({
+                clip_id: clipId, channel,
+                captionOutput: `ERROR: ${String(err?.message || err).slice(0, 800)}`,
+            });
+            Logger.warn('ChatIntelligence', `Clip caption failed (${clipId}) | Context: ${err?.message || err}`);
             return { ok: false };
         }
     }
@@ -621,7 +631,9 @@ export class ChatIntelligenceService {
                 `${getEnvPrefix()}Caption internals — #${channel}`,
                 replyAttachment,
             );
-            if (sent === 0) Logger.debug('ChatIntelligence', `Clip caption (${row.clip_id}) posted to no channels (clips action unassigned).`);
+            if (sent === 0) {
+                Logger.warn('ChatIntelligence', `Clip caption (${row.clip_id}) posted to NO channels — assign 'clips' in Mattermost → Where messages go → Clip captions, or check the server_url matches a Mattermost config.`);
+            }
         } catch (err: any) {
             Logger.warn('ChatIntelligence', `Clip caption post failed (${row.clip_id}) | Context: ${err?.message || err}`);
         }

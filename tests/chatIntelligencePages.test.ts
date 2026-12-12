@@ -121,10 +121,13 @@ describe('chat-intelligence admin pages', () => {
                   caption_tokens_in: 120, caption_tokens_out: 9, caption_prompt_per_s: 1500, caption_predicted_per_s: 37, caption_ms: 370,
                   caption_retries: 1 },
             ],
+            clipsCount: 1,
         });
         expect(html).toContain('hype moment');
         expect(html).toContain('the chat exploded when things went wild in game');
         expect(html).toContain('spike ~4:00');
+        expect(html).toContain('clips channel: 1 assigned');
+        expect(html).toContain('Send test post');
         expect(html).toContain('↻ re-caption #1');
         expect(html).toContain('Chat around the clip');
         expect(html).toContain('Inspect prompt &amp; output');
