@@ -78,6 +78,18 @@ export class ChatIntelligenceService {
         }
     }
 
+    /** One shared analysis config (bot_settings) — no per-channel tuning. */
+    private async analysisSettings(): Promise<{ windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null }> {
+        const g = async (key: string): Promise<string> =>
+            String((await this.stateRepo?.getBotSetting?.(key).catch(() => null))?.value || '');
+        const windowMinutes = Math.min(1440, Math.max(5, Number(await g('llm_window_minutes')) || 60));
+        const maxMessages = Math.min(500, Math.max(10, Number(await g('llm_max_messages')) || 150));
+        const rulesText = await this.ensureDefaultRules();
+        const categoriesJson = (await g('channel_categories')).trim() || JSON.stringify(DEFAULT_CATEGORIES);
+        const glossaryJson = (await g('channel_emote_glossary')).trim() || null;
+        return { windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson };
+    }
+
     /** The full analysis pass: windows → primary LLM → validated recaps + flags + alert. */
     async runAnalysis(): Promise<AnalysisRunSummary> {
         if (!this.llm.isConfigured()) {
@@ -90,28 +102,28 @@ export class ChatIntelligenceService {
         let recapsAdded = 0;
         let flagsAdded = 0;
         let droppedFlags = 0;
-        // Global rule override (bot_settings) replaces the built-in default
-        // when seeding brand-new channel_config rows; per-channel rules win.
-        // Seed the default on first run so the admin always has text.
-        const globalRules = await this.ensureDefaultRules();
+        // One shared analysis config (bot_settings) — seeded on first use so
+        // nobody writes rules; nothing is per-channel anymore.
+        const settings = await this.analysisSettings();
 
         for (const s of channels) {
             const channel = String(s.username || '').toLowerCase().replace(/^#/, '').trim();
             if (!channel) continue;
             try {
-                const cfg = this.llmRepo.upsertChannelConfig({ channel }, globalRules);
-                if (Number(cfg.enabled) === 0) continue;
-
                 // Window: the newest N messages within window_minutes.
-                const cutoffIso = new Date(Date.now() - Number(cfg.window_minutes) * 60000).toISOString();
-                const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, Number(cfg.max_messages) || 150);
+                const cutoffIso = new Date(Date.now() - settings.windowMinutes * 60000).toISOString();
+                const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, settings.maxMessages);
                 if (!rows.length || rows.length < MIN_WINDOW_MESSAGES) continue;
                 // Chronological (oldest → newest) for a readable window.
                 const msgs: WindowMessage[] = rows.slice().reverse();
 
                 const windowStart = new Date(Number(msgs[0]?.tmi_sent_ts) || Date.now()).toISOString();
                 const windowEnd = new Date(Number(msgs[msgs.length - 1]?.tmi_sent_ts) || Date.now()).toISOString();
-                const systemPrompt = buildSystemPrompt(channel, cfg);
+                const systemPrompt = buildSystemPrompt(channel, {
+                    rules_text: settings.rulesText,
+                    emote_glossary: settings.glossaryJson,
+                    categories: settings.categoriesJson,
+                });
                 const { lines, byId } = buildNumberedWindow(msgs);
                 const userPrompt = buildUserPrompt(lines);
 

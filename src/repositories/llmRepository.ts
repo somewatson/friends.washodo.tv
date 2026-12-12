@@ -9,8 +9,8 @@ import { Logger } from '../services/logger.service';
  *
  * Tables:
  *  - llm_endpoints      one row per model endpoint (primary / verifier, admin CRUD)
- *  - channel_config     per-channel analysis settings (window, rules, glossary, categories)
  *  - llm_requests       telemetry per LLM request (usage + llama.cpp timings)
+ *  - llm_health_checks  endpoint Test history (inline "Last test" + the log)      
  *  - chat_recaps        LLM window summaries (drive !recap / welcome flavor)
  *  - chat_flags         flagged messages awaiting human review (verdict state machine)
  *  - chat_channel_stats daily deterministic aggregates ("counting in SQL, never in the model")
@@ -32,16 +32,6 @@ export interface LlmEndpointRow {
     updated_at: string | null;
 }
 
-export interface ChannelConfigRow {
-    channel: string;
-    window_minutes: number;
-    max_messages: number;
-    rules_text: string;
-    emote_glossary: string | null;   // JSON {}
-    categories: string | null;       // JSON []
-    enabled: number;
-}
-
 export interface ChatFlagRow {
     id: number;
     channel: string;
@@ -60,13 +50,11 @@ export interface ChatFlagRow {
 }
 
 export const DEFAULT_CATEGORIES = ['on_topic', 'question_to_streamer', 'off_topic', 'self_promotion', 'spam_or_scam', 'harassment'];
-export const DEFAULT_WINDOW_MINUTES = 60;
-export const DEFAULT_MAX_MESSAGES = 150;
 
 /**
- * Seeded channel rules for every new channel_config row — so nobody has to
- * write per-channel rules. A global override (bot_settings channel_rules_default)
- * can replace this everywhere; an explicit per-channel rules_text always wins.
+ * Built-in default channel rules — auto-saved to bot_settings
+ * (channel_rules_default) on first use, so nobody has to write rules by hand.
+ * A crew override there replaces this everywhere.
  */
 export const DEFAULT_CHANNEL_RULES = [
     'Washodo community channel — friends hang out to talk about the stream, VODs, games, anime, and life. Be kind and welcoming; this is a 24/7 VOD replay channel when nobody is live.',
@@ -119,19 +107,6 @@ export class LlmRepository {
                 temperature REAL DEFAULT 0.2,
                 timeout_seconds INTEGER DEFAULT 300,
                 supports_images INTEGER DEFAULT 0,
-                enabled INTEGER DEFAULT 1,
-                updated_at TEXT
-            )
-        `);
-
-        this.db.exec(`
-            CREATE TABLE IF NOT EXISTS channel_config (
-                channel TEXT PRIMARY KEY,
-                window_minutes INTEGER DEFAULT 60,
-                max_messages INTEGER DEFAULT 150,
-                rules_text TEXT DEFAULT '',
-                emote_glossary TEXT,
-                categories TEXT,
                 enabled INTEGER DEFAULT 1,
                 updated_at TEXT
             )
@@ -304,63 +279,6 @@ export class LlmRepository {
         if (!this.db) return;
         this.db.prepare('UPDATE llm_endpoints SET enabled = ?, updated_at = ? WHERE name = ?')
             .run(enabled ? 1 : 0, new Date().toISOString(), String(name || '').trim());
-    }
-
-    // ----- channel_config -----------------------------------------------------
-
-    getChannelConfigs(): ChannelConfigRow[] {
-        if (!this.db) return [];
-        return (this.db.prepare('SELECT * FROM channel_config ORDER BY channel').all() as unknown as ChannelConfigRow[]) || [];
-    }
-
-    getChannelConfig(channel: string): ChannelConfigRow | null {
-        if (!this.db) return null;
-        const row = this.db.prepare('SELECT * FROM channel_config WHERE channel = ?')
-            .get(String(channel || '').toLowerCase().replace(/^#/, '')) as ChannelConfigRow | undefined;
-        return row || null;
-    }
-
-    upsertChannelConfig(cfg: {
-        channel: string;
-        window_minutes?: number;
-        max_messages?: number;
-        rules_text?: string;
-        emote_glossary?: Record<string, string> | null;
-        categories?: string[] | null;
-        enabled?: boolean;
-    }, defaultRules?: string | null): ChannelConfigRow {
-        if (!this.db) throw new Error('Database not initialized');
-        const ch = String(cfg.channel || '').toLowerCase().replace(/^#/, '').trim();
-        const n = (v: any, def: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x) : def; };
-        const existing = this.getChannelConfig(ch) || ({} as ChannelConfigRow);
-        const isNew = !(existing as any).channel;
-        const categories = cfg.categories !== undefined && cfg.categories !== null ? JSON.stringify(Array.isArray(cfg.categories) ? cfg.categories : DEFAULT_CATEGORIES) : (existing.categories || JSON.stringify(DEFAULT_CATEGORIES));
-        const glossary = cfg.emote_glossary !== undefined && cfg.emote_glossary !== null ? JSON.stringify(cfg.emote_glossary) : (existing.emote_glossary || null);
-        // New rows get the default rules (built-in or the global override from
-        // bot_settings); existing rows keep what they already have.
-        const rules = cfg.rules_text !== undefined && cfg.rules_text !== null
-            ? String(cfg.rules_text)
-            : String(existing.rules_text || (isNew ? (defaultRules || DEFAULT_CHANNEL_RULES) : ''));
-        this.db.prepare(`
-            INSERT INTO channel_config
-                (channel, window_minutes, max_messages, rules_text, emote_glossary, categories, enabled, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(channel) DO UPDATE SET
-                window_minutes = excluded.window_minutes, max_messages = excluded.max_messages,
-                rules_text = excluded.rules_text, emote_glossary = excluded.emote_glossary,
-                categories = excluded.categories, enabled = excluded.enabled, updated_at = excluded.updated_at
-        `).run(
-            ch,
-            n(cfg.window_minutes ?? existing.window_minutes, DEFAULT_WINDOW_MINUTES),
-            n(cfg.max_messages ?? existing.max_messages, DEFAULT_MAX_MESSAGES),
-            rules,
-            glossary,
-            categories,
-            cfg.enabled === undefined ? (Number(existing.enabled) !== 0 ? 1 : 1) : (cfg.enabled ? 1 : 0),
-            new Date().toISOString(),
-        );
-        const row = this.getChannelConfig(ch) as ChannelConfigRow;
-        return row;
     }
 
     // ----- llm_requests -------------------------------------------------------

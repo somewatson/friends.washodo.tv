@@ -30,10 +30,13 @@ describe('chat-intelligence admin pages', () => {
             endpoints: [
                 { name: 'primary', base_url: 'http://host/v1', model: 'qwen', api_key_env: 'LLM_API_KEY', max_output_tokens: 2048, temperature: 0.2, supports_images: 1, enabled: 1 },
             ],
-            channelConfigs: [
-                { channel: 'alice', window_minutes: 60, max_messages: 150, categories: JSON.stringify(['on_topic']), rules_text: '', emote_glossary: null, enabled: 1 },
-            ],
-            eligible: ['alice', 'dave'],
+            analysisSettings: {
+                windowMinutes: 60,
+                maxMessages: 150,
+                categories: JSON.stringify(['on_topic', 'question_to_streamer']),
+                emoteGlossary: '{"Pog":"hype moment"}',
+                rulesText: 'Default crew rules',
+            },
             healthLog: [
                 { id: 1, endpoint: 'primary', ok: 1, detail: 'ok', ms: 12, created_at: '2026-01-01T00:00:00.000Z' },
                 { id: 2, endpoint: 'verifier', ok: 0, detail: 'ECONNREFUSED', ms: 3, created_at: '2026-01-01T00:01:00.000Z' },
@@ -43,6 +46,9 @@ describe('chat-intelligence admin pages', () => {
         });
         expect(html).toContain('Chat LLM');
         expect(html).toContain('primary');
+        // One global analysis-settings card (no per-channel table).
+        expect(html).toContain('Analysis settings');
+        expect(html).not.toContain('Per-channel analysis config');
         // Inline last-test column + the persistent health log render without error.
         expect(html).toContain('Last test');
         expect(html).toContain('Health-check log');
@@ -55,7 +61,8 @@ describe('chat-intelligence admin pages', () => {
 
     it('renders admin/llm in the fully-empty (never configured) state', async () => {
         const html = await render('admin/llm.ejs', {
-            ...base, configured: false, llmApiKeySet: false, endpoints: [], channelConfigs: [], eligible: [], requests: [],
+            ...base, configured: false, llmApiKeySet: false, endpoints: [], requests: [], healthLog: [],
+            analysisSettings: { windowMinutes: 60, maxMessages: 150, categories: '[]', emoteGlossary: '', rulesText: '' },
         });
         expect(html).toContain('LLM not configured');
         expect(html).toContain('No endpoints yet');

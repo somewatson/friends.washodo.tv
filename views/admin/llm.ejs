@@ -121,45 +121,36 @@
             </div>
 
             <div class="card">
-                <h3 style="margin:0 0 4px;">📜 Default channel rules</h3>
-                <p style="color:#6b7280; margin:0 0 14px;">Seeded into every <strong>new</strong> channel row so you never have to write per-channel rules — the analysis prompt reads these to decide what&rsquo;s notable. A per-channel override always wins. Leave blank to use the built-in default (which explicitly allows one-off art shares and treats repeated commission-pitch spam as self-promotion).</p>
-                <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/default-rules" method="post">
+                <h3 style="margin:0 0 4px;">⚙️ Analysis settings</h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">One shared config for <strong>every</strong> analyzed channel (all tracked Twitch channels that are <strong>active and shown</strong> — no per-channel settings). The default rules are written automatically the first time; edit here if you ever want a different tone.</p>
+                <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/settings" method="post">
                     <div class="input-wrapper" style="grid-column:1/-1;">
-                        <textarea name="rules_text" rows="6" style="width:100%; resize:vertical;"><%= typeof globalRules !== 'undefined' ? globalRules : '' %></textarea>
+                        <label for="analysis-rules" style="font-weight:600;">Channel rules</label>
+                        <textarea id="analysis-rules" name="rules_text" rows="6" style="width:100%; resize:vertical;"><%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.rulesText || '') : '' %></textarea>
+                        <span style="font-size:0.82em; color:#6b7280;">The analysis prompt reads these to decide what&rsquo;s notable. The built-in default explicitly allows one-off art/commission shares and treats repeated commission-pitch spam as self-promotion.</span>
                     </div>
-                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save default rules</button>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Window (minutes)</label>
+                        <input name="window_minutes" type="number" min="5" max="1440" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? analysisSettings.windowMinutes : 60 %>">
+                        <span style="font-size:0.82em; color:#6b7280;">How far back each analysis window looks.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Max messages / window</label>
+                        <input name="max_messages" type="number" min="10" max="500" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? analysisSettings.maxMessages : 150 %>">
+                        <span style="font-size:0.82em; color:#6b7280;">Newest N messages per channel per run.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Categories (comma-separated)</label>
+                        <input name="categories" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (function () { try { var a = JSON.parse(analysisSettings.categories || '[]'); return Array.isArray(a) ? a.join(', ') : ''; } catch (_e) { return analysisSettings.categories || ''; } })() : 'on_topic, question_to_streamer, off_topic, self_promotion, spam_or_scam, harassment' %>">
+                        <span style="font-size:0.82em; color:#6b7280;">The category set the model may flag into.</span>
+                    </div>
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <label style="font-weight:600;">Emote glossary (JSON, optional)</label>
+                        <textarea name="emote_glossary" rows="2" style="width:100%; resize:vertical;" placeholder='{"Pog":"hype moment","FeelsGoodMan":"all good"}'> <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.emoteGlossary || '') : '' %></textarea>
+                        <span style="font-size:0.82em; color:#6b7280;">Emote → meaning pairs the analysis prompt can use. Leave empty for none.</span>
+                    </div>
+                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save analysis settings</button>
                 </form>
-            </div>
-
-            <div class="card">
-                <h3 style="margin:0 0 4px;">📰 Per-channel analysis config</h3>
-                <p style="color:#6b7280; margin:0 0 14px;">Only tracked channels that are <strong>active and shown</strong> are analyzed. Missing rows are auto-created with defaults on the first run.</p>
-                <div class="table-responsive">
-                    <table>
-                        <thead><tr><th>Channel</th><th>Window (min)</th><th>Max msgs</th><th>Categories</th><th>Rules / glossary</th><th>Enabled</th><th></th></tr></thead>
-                        <tbody>
-                            <% [].concat(
-                                channelConfigs.map(function (c) { return { _has: true, channel: c.channel, window_minutes: c.window_minutes, max_messages: c.max_messages, categories: c.categories, rules_text: c.rules_text, emote_glossary: c.emote_glossary, enabled: c.enabled }; }),
-                                eligible.filter(function (u) { return !channelConfigs.some(function (c) { return c.channel === u; }); }).map(function (u) { return { _has: false, channel: u, window_minutes: 60, max_messages: 150, categories: null, rules_text: (typeof globalRules !== 'undefined' && globalRules) ? globalRules : '', emote_glossary: null, enabled: 1 }; })
-                            ).forEach(function (c) { %>
-                                <tr>
-                                    <td><strong>#<%= c.channel %></strong><% if (!c._has) { %> <span class="status-pill" style="--pill-color:#b45309;">auto</span><% } %></td>
-                                    <td><input form="cfg-<%= c.channel %>" name="window_minutes" type="number" min="5" value="<%= c.window_minutes %>" style="width:70px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);"></td>
-                                    <td><input form="cfg-<%= c.channel %>" name="max_messages" type="number" min="10" max="500" value="<%= c.max_messages %>" style="width:70px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);"></td>
-                                    <td style="max-width:260px;"><textarea form="cfg-<%= c.channel %>" name="categories" rows="2" style="width:100%;"><%= (function () { try { var a = JSON.parse(c.categories); return Array.isArray(a) ? a.join(', ') : ''; } catch (_e) { return ''; } })() %></textarea></td>
-                                    <td style="max-width:240px;"><textarea form="cfg-<%= c.channel %>" name="rules_text" rows="2" placeholder="channel rules" style="width:100%;"><%= c.rules_text || '' %></textarea><textarea form="cfg-<%= c.channel %>" name="emote_glossary" rows="1" placeholder='emote glossary JSON, e.g. {"Pog":"hype moment"}' style="width:100%; margin-top:4px;"><%= c.emote_glossary || '' %></textarea></td>
-                                    <td class="text-center"><input form="cfg-<%= c.channel %>" type="checkbox" name="enabled" value="1" <%= Number(c.enabled) ? 'checked' : '' %> style="transform:scale(1.2);"></td>
-                                    <td>
-                                        <form id="cfg-<%= c.channel %>" action="/api/admin/llm/channel-config" method="post" data-form="record" data-redirect="/warden/llm" style="display:none;">
-                                            <input type="hidden" name="channel" value="<%= c.channel %>">
-                                        </form>
-                                        <button class="btn-primary" type="submit" form="cfg-<%= c.channel %>" style="padding:6px 10px; font-size:0.8rem;">Save</button>
-                                    </td>
-                                </tr>
-                            <% }); %>
-                        </tbody>
-                    </table>
-                </div>
             </div>
 
             <div class="card">

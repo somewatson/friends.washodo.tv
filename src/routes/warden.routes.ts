@@ -419,14 +419,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/twitch-logs', { env: getEnv(), active: 'twitch-logs', pageTitle: 'Twitch Bot Interactions | Washodo Ward', logs, channel, kind });
     }));
 
-    // --- Chat intelligence: LLM endpoints + per-channel analysis config -------
-    // Everything is DB-driven (llm_endpoints / channel_config) and read at the
-    // start of every run; the secret (LLM_API_KEY) only ever lives in .env.
+    // --- Chat intelligence: LLM endpoints + one global analysis config -------
+    // Everything is DB-driven (llm_endpoints + bot_settings analysis keys) and
+    // read at the start of every run; the secret (LLM_API_KEY) only lives in .env.
     router.get('/warden/llm', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
         const llmClient = (mainApp as any)?.llmClient;
         const endpoints = llmRepo?.getEndpoints?.() || [];
-        const channelConfigs = llmRepo?.getChannelConfigs?.() || [];
         const requests = llmRepo?.listLlmRequests?.({ limit: 20 }) || [];
         const healthLog = llmRepo?.listHealthChecks?.({ limit: 20 }) || [];
         // Latest check per endpoint (first occurrence in the newest-first list).
@@ -435,30 +434,51 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             if (h && h.endpoint && latestChecks[h.endpoint] === undefined) latestChecks[h.endpoint] = h;
         }
         const configured = Boolean(llmClient?.isConfigured?.());
-        const eligible = ((await stateRepo.getStreamers().catch(() => [])) || [])
-            .filter((s: any) => s && String(s.platform || 'twitch') !== 'youtube' && Number(s.is_active) !== 0 && Number(s.show_on_page) !== 0)
-            .map((s: any) => String(s.username || '').toLowerCase());
         // First visit seeds the built-in default rules so the editor is never
-        // empty and no one has to write them by hand.
+        // empty and no one has to write rules by hand.
         await (mainApp as any)?.chatIntelligence?.ensureDefaultRules?.().catch(() => null);
-        const globalRules = String((await stateRepo.getBotSetting('channel_rules_default').catch(() => null))?.value || '').trim();
+        const g = async (key: string): Promise<string> =>
+            String((await stateRepo.getBotSetting(key).catch(() => null))?.value || '');
+        const analysisSettings = {
+            windowMinutes: Number(await g('llm_window_minutes')) || 60,
+            maxMessages: Number(await g('llm_max_messages')) || 150,
+            categories: (await g('channel_categories')).trim() || JSON.stringify(['on_topic', 'question_to_streamer', 'off_topic', 'self_promotion', 'spam_or_scam', 'harassment']),
+            emoteGlossary: (await g('channel_emote_glossary')).trim(),
+            rulesText: (await g('channel_rules_default')).trim(),
+        };
         res.render('admin/llm', {
             env: getEnv(), active: 'llm', pageTitle: 'Chat LLM | Washodo Ward',
-            endpoints, channelConfigs, requests, configured, eligible, globalRules,
+            endpoints, requests, configured, analysisSettings,
             healthLog, latestChecks,
             endpointSuggestions: ENDPOINT_ROLE_SUGGESTIONS,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
         });
     }));
 
-    router.post('/api/admin/llm/default-rules', async (req, res) => {
+    // One global analysis config (window / max messages / categories / emote
+    // glossary / rules) — nothing is per-channel anymore.
+    router.post('/api/admin/llm/settings', async (req, res) => {
         try {
-            const rules = String((req.body || {}).rules_text || '').trim();
-            if (rules.length > 4000) return res.status(400).json({ error: 'Default rules are limited to 4,000 characters' });
+            const b = req.body || {};
+            const rules = String(b.rules_text || '').trim();
+            if (rules.length > 4000) return res.status(400).json({ error: 'Rules are limited to 4,000 characters' });
             await stateRepo.setBotSetting('channel_rules_default', rules);
+            const windowMinutes = Math.min(1440, Math.max(5, Math.round(Number(b.window_minutes)) || 60));
+            const maxMessages = Math.min(500, Math.max(10, Math.round(Number(b.max_messages)) || 150));
+            await stateRepo.setBotSetting('llm_window_minutes', String(windowMinutes));
+            await stateRepo.setBotSetting('llm_max_messages', String(maxMessages));
+            const categories = Array.isArray(b.categories)
+                ? b.categories.map((c: any) => String(c)).filter(Boolean)
+                : String(b.categories || '').split(',').map((c: any) => String(c).trim()).filter(Boolean);
+            await stateRepo.setBotSetting('channel_categories', categories.length ? JSON.stringify(categories) : JSON.stringify(['on_topic', 'question_to_streamer', 'off_topic', 'self_promotion', 'spam_or_scam', 'harassment']));
+            const glossary = String(b.emote_glossary || '').trim();
+            if (glossary && glossary !== '{}') {
+                try { JSON.parse(glossary); } catch { return res.status(400).json({ error: 'Emote glossary must be valid JSON, e.g. {"Pog": "hype moment"}' }); }
+            }
+            await stateRepo.setBotSetting('channel_emote_glossary', glossary && glossary !== '{}' ? glossary : '');
             res.json({ ok: true });
         } catch (error: any) {
-            res.status(500).json({ error: 'Failed to save default rules', details: error.message });
+            res.status(500).json({ error: 'Failed to save analysis settings', details: error.message });
         }
     });
 
@@ -519,30 +539,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json(health);
         } catch (error: any) {
             res.status(500).json({ error: 'Test failed', details: error.message });
-        }
-    });
-
-    router.post('/api/admin/llm/channel-config', async (req, res) => {
-        try {
-            const llmRepo = (mainApp as any)?.llmRepo;
-            if (!llmRepo) return res.status(503).json({ error: 'LLM repository not initialized' });
-            const b = req.body || {};
-            const channel = String(b.channel || '').toLowerCase().trim();
-            if (!channel) return res.status(400).json({ error: 'channel is required' });
-            llmRepo.upsertChannelConfig({
-                channel,
-                window_minutes: Number(b.window_minutes),
-                max_messages: Number(b.max_messages),
-                // Blank rules_text = "use the default" (never wipe the seeded
-                // rules with an empty string when the editor is untouched).
-                rules_text: String(b.rules_text || '').trim() ? String(b.rules_text).trim() : undefined,
-                emote_glossary: typeof b.emote_glossary === 'string' && b.emote_glossary.trim() ? JSON.parse(b.emote_glossary) : undefined,
-                categories: Array.isArray(b.categories) ? b.categories.map((c: any) => String(c)).filter(Boolean) : undefined,
-                enabled: b.enabled === undefined ? true : Boolean(b.enabled),
-            });
-            res.json({ ok: true });
-        } catch (error: any) {
-            res.status(500).json({ error: 'Failed to save channel config', details: error.message });
         }
     });
 
