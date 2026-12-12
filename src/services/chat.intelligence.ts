@@ -136,26 +136,26 @@ export class ChatIntelligenceService {
         };
     }
 
-    /** Connection probe against Browserless (any HTTP response = reachable). */
+    /** Connection probe against Browserless. Probes the REAL /function path
+     *  (the endpoint frame sampling uses) so a green result means the fallback
+     *  can actually run, and reports the auth scheme that succeeded. */
     async testBrowserless(): Promise<{ ok: boolean, detail: string, ms: number }> {
         const base = String(process.env.BROWSERLESS_URL || '').trim();
         if (!base) return { ok: false, detail: 'BROWSERLESS_URL is not set', ms: 0 };
         const started = Date.now();
+        const heartbeat = 'async ({ page }) => ({ ok: true })';
         try {
-            const res = await this.blGet(base, 'json/version');
+            const res = await this.blRequest({ method: 'post', base, path: 'function', body: { code: heartbeat }, timeoutMs: 20000 });
             const ms = Date.now() - started;
-            const ver = res.data && (res.data.Browser || res.data.browser || res.data.browser_id);
-            return { ok: true, detail: `reachable (HTTP ${res.status})${ver ? ` · ${String(ver).slice(0, 60)}` : ''}`, ms };
+            if (res.status >= 200 && res.status < 300) {
+                return { ok: true, detail: `function OK (HTTP ${res.status}) · ${res.data && res.data.ok === true ? 'pong' : 'responded'}`, ms };
+            }
+            if (res.status === 401 || res.status === 403) {
+                return { ok: true, detail: `reachable — auth rejected (HTTP ${res.status}): check BROWSERLESS_TOKEN (tried header / ?token= / Basic browserless:TOKEN)`, ms };
+            }
+            return { ok: true, detail: `server responded HTTP ${res.status}`, ms };
         } catch (err: any) {
-            const ms = Date.now() - started;
-            const status = err?.response?.status;
-            if (status === 401) {
-                return { ok: true, detail: 'reachable — auth rejected (HTTP 401): check BROWSERLESS_TOKEN (x-browserless-token header or ?token=)', ms };
-            }
-            if (status) {
-                return { ok: true, detail: `server responded HTTP ${status} (env/client ok)`, ms };
-            }
-            return { ok: false, detail: String(err?.code || err?.message || err).slice(0, 120), ms };
+            return { ok: false, detail: String(err?.code || err?.message || err).slice(0, 120), ms: Date.now() - started };
         }
     }
 
@@ -963,39 +963,41 @@ export class ChatIntelligenceService {
         return true;
     }
 
-    /** Browserless auth: the x-browserless-token header first; on an auth
-     *  rejection the fallback retries with ?token=<token> (both are supported). */
-    private blHeaders(): { headers: Record<string, string>, token: string } {
+    /** Browserless auth: try the schemes the instances accept — the
+     *  x-browserless-token header, then ?token=, then Basic browserless:<token>,
+     *  and finally unauthenticated. Returns the first non-auth-rejected
+     *  response, or the last auth error when all reject. */
+    private async blRequest(opts: { method: 'get' | 'post', base: string, path: string, body?: Record<string, any>, timeoutMs: number }): Promise<{ status: number, data: any }> {
         const token = String(process.env.BROWSERLESS_TOKEN || '').trim();
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) headers['x-browserless-token'] = token;
-        return { headers, token };
-    }
-
-    private async blGet(base: string, path: string): Promise<any> {
-        const { headers, token } = this.blHeaders();
-        const url = `${base.replace(/\/+$/, '')}/${path}`;
-        try {
-            return await axios.get(url, { headers, timeout: 8000 });
-        } catch (err: any) {
-            if (err?.response?.status === 401 && token) {
-                return axios.get(`${url}?token=${encodeURIComponent(token)}`, { timeout: 8000 });
-            }
-            throw err;
+        const url0 = `${opts.base.replace(/\/+$/, '')}/${opts.path}`;
+        const common = { 'Content-Type': 'application/json' } as Record<string, string>;
+        const attempts: Array<{ url: string, headers: Record<string, string> }> = [];
+        if (token) {
+            // This instance's proven scheme (visual-loop verify-connection):
+            // Authorization: Bearer <token> on the HTTP API, ?token= on WS/CDP.
+            attempts.push({ url: url0, headers: { ...common, Authorization: `Bearer ${token}` } });
+            attempts.push({ url: url0, headers: { ...common, 'x-browserless-token': token } });
+            attempts.push({ url: `${url0}?token=${encodeURIComponent(token)}`, headers: common });
+            attempts.push({ url: url0, headers: { ...common, Authorization: `Basic ${Buffer.from(`browserless:${token}`).toString('base64')}` } });
+        } else {
+            attempts.push({ url: url0, headers: common });
         }
-    }
-
-    private async blPost(base: string, path: string, body: Record<string, any>, timeoutMs: number): Promise<any> {
-        const { headers, token } = this.blHeaders();
-        const url = `${base.replace(/\/+$/, '')}/${path}`;
-        try {
-            return await axios.post(url, body, { headers, timeout: timeoutMs });
-        } catch (err: any) {
-            if (err?.response?.status === 401 && token) {
-                return axios.post(`${url}?token=${encodeURIComponent(token)}`, body, { timeout: timeoutMs });
+        let last: any = null;
+        for (const a of attempts) {
+            try {
+                const res = opts.method === 'get'
+                    ? await axios.get(a.url, { headers: a.headers, timeout: opts.timeoutMs })
+                    : await axios.post(a.url, opts.body || {}, { headers: a.headers, timeout: opts.timeoutMs });
+                return { status: res.status, data: res.data };
+            } catch (err: any) {
+                last = err;
+                const s = err?.response?.status;
+                if (s && s !== 401 && s !== 403) break; // non-auth errors: stop trying
             }
-            throw err;
         }
+        const status = last?.response?.status;
+        if (status) return { status, data: last?.response?.data };
+        throw last;
     }
 
     /**
@@ -1040,7 +1042,7 @@ export class ChatIntelligenceService {
             '}',
         ].join('\n');
         try {
-            const res = await this.blPost(base, 'function', { code }, 90000);
+            const res = await this.blRequest({ method: 'post', base, path: 'function', body: { code }, timeoutMs: 90000 });
             const frames = Array.isArray(res.data?.frames) ? res.data.frames : [];
             const out: Array<{ mime: string, base64: string }> = [];
             for (const f of frames.slice(0, 2)) {
@@ -1051,9 +1053,9 @@ export class ChatIntelligenceService {
         } catch (err: any) {
             const isAuth = err?.response?.status === 401;
             if (isAuth) {
-                Logger.warn(`ChatIntelligence`, `Browserless auth rejected (401) — check BROWSERLESS_TOKEN (x-browserless-token header or ?token=): ${row.clip_id}`);
+                Logger.warn('ChatIntelligence', `Browserless auth rejected (401) — check BROWSERLESS_TOKEN (Bearer header / ?token=): ${row.clip_id}`);
             } else {
-                Logger.debug(`ChatIntelligence`, `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
+                Logger.debug('ChatIntelligence', `Browserless frames unavailable (${row.clip_id}) | Context: ${err?.message || err}`);
             }
             return { frames: [], note: isAuth ? 'auth rejected (401)' : `request failed: ${String(err?.message || err).slice(0, 60)}` };
         }
