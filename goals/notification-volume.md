@@ -70,9 +70,11 @@ crew-check card thumbs the first member's **profile picture** (stable CDN URL)
 - Notifiers: `liveBatch(streamers)` on Discord + Mattermost (one combined
   message per target, record each streamer); `notify(...)` accepts an optional
   cooldown override.
-- `runCheck` (index.ts): justWentLive → batch enqueue (user notifications +
-  feed stay instant); flush → `liveBatch` for Discord/Mattermost + per-streamer
-  chat; batching off = current instant path.
+- `runCheck` (index.ts): justWentLive → batch enqueue (user notifications + feed
+  stay instant); flush → `liveBatch` for Discord/Mattermost + per-streamer
+  chat; **batching off (or a flush that missed a streamer's record) = instant
+  per-streamer "now LIVE!" ping**; the grouped recap only ever carries
+  recurring reminders (never a first ping).
 - Mattermost `InteractiveReceiver`: crew-reply handling when a pending check
   exists (falls through otherwise).
 - Warden `/warden/bot` card + `POST /api/admin/notifications/volume`.

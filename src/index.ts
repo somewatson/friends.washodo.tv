@@ -47,7 +47,7 @@ import path from 'path';
 
 dotenv.config();
 
-class WashodoWardApp {
+export class WashodoWardApp {
     private stateRepo!: StreamerStateRepository;
     private broadcastJobs: Map<number, any> = new Map();
     private youtubeDigestJob: any = null;
@@ -279,6 +279,18 @@ class WashodoWardApp {
             const liveCandidates: any[] = [];
             const assembled = await AnnouncementAssembler.assemble(await stateRepo.getAnnouncements(), liveUsernames.length);
 
+            // Which streamers already have a notification record per platform
+            // (notification_log). Loaded ONCE per cycle (two cheap queries),
+            // then used to tell an owed "now LIVE!" first ping from a recurring
+            // "still live" recap — without an N×platform lookup per streamer.
+            const notifiedByPlatform: Record<'discord' | 'mattermost', Set<string>> = { discord: new Set<string>(), mattermost: new Set<string>() };
+            try {
+                notifiedByPlatform.discord = new Set(await stateRepo.getNotifiedUsernames?.('discord'));
+                notifiedByPlatform.mattermost = new Set(await stateRepo.getNotifiedUsernames?.('mattermost'));
+            } catch (err: any) {
+                Logger.debug('STREAMER_CHECK', `Notification-record lookup failed | Context: ${err?.message || err}`);
+            }
+
             for (const entity of entities) {
                 const username = entity.username;
                 const currentlyLive = liveUsernames.includes(username);
@@ -387,16 +399,38 @@ class WashodoWardApp {
                 if (currentlyLive && entity.notify_enabled) {
                     // While a streamer awaits its batch flush, suppress the
                     // per-server live pings (the combined roundup is the ping).
-                    // Otherwise it joins the grouped recurring recap below.
+                    // Otherwise: a streamer whose FIRST ping is still owed — a
+                    // fresh go-live, or one with no notification record yet on a
+                    // platform (e.g. a batch-flush send that failed before
+                    // recording) — gets a proper "is now LIVE!" ping right now.
+                    // "Still live" recaps stay recurring reminders: only
+                    // already-notified streamers join the grouped recap below,
+                    // so a recap is never a streamer's first ping.
                     const batchPending = Boolean(liveBatch && tuning.batchingEnabled && liveBatch.isPending(username));
                     if (!batchPending) {
-                        liveCandidates.push({
-                            user_name: String(streamData?.displayName || streamData?.user_login || username),
-                            user_login: username,
-                            title: String(streamData?.title || ''),
-                            url: `https://twitch.tv/${username}`,
-                            category: entity.category || null,
-                        });
+                        const lower = username.toLowerCase();
+                        const discordKnown = notifiedByPlatform.discord.has(lower);
+                        const mattermostKnown = notifiedByPlatform.mattermost.has(lower);
+                        const owesFirstPing = Boolean(streamData) && (justWentLive || !discordKnown || !mattermostKnown);
+                        if (owesFirstPing) {
+                            const firstPings: Array<Promise<unknown>> = [];
+                            if (justWentLive || !discordKnown) {
+                                firstPings.push(discordNotifier.notify(streamData, false, assembled?.discord || '', 'TWITCH_LIVE', entity.category || null, 0));
+                            }
+                            if (justWentLive || !mattermostKnown) {
+                                firstPings.push(mattermostNotifier.notify(streamData, false, assembled?.mattermost || '', 'TWITCH_LIVE', entity.category || null, 0));
+                            }
+                            await Promise.allSettled(firstPings);
+                            Logger.info('STREAMER_CHECK', `First-ping "now LIVE!" sent for ${username} | Context: { justWentLive: ${justWentLive}, discordRecorded: ${discordKnown}, mattermostRecorded: ${mattermostKnown} }`);
+                        } else {
+                            liveCandidates.push({
+                                user_name: String(streamData?.displayName || streamData?.user_login || username),
+                                user_login: username,
+                                title: String(streamData?.title || ''),
+                                url: `https://twitch.tv/${username}`,
+                                category: entity.category || null,
+                            });
+                        }
                         // Say hello in the streamer's chat ONCE when their
                         // stream starts. Broadly-applied announcement text used
                         // to ride along here and got re-sent every check cycle —
@@ -421,8 +455,11 @@ class WashodoWardApp {
                 await stateManager.setLive(username, currentlyLive);
             }
 
-            // Grouped "still live" recap (covers first pings when batching is
-            // off — any new streamer has no record, so it is always due).
+            // Grouped "still live" recap (recurring reminders only). Fresh
+            // go-lives and never-recorded streamers were already dispatched as
+            // first pings above — every candidate here carries a notification
+            // record, so the per-target due-check (recurringMinutes / 24/7 cap)
+            // decides cadence and a recap can never be someone's first ping.
             if (liveCandidates.length) {
                 await Promise.allSettled([
                     mattermostNotifier.remindStillLive(liveCandidates, assembled?.mattermost || '', tuning),
@@ -738,4 +775,10 @@ async function startApp() {
     await app.bootstrap();
 }
 
-startApp();
+// Boot only when this file is the entrypoint (node dist/index.js / ts-node
+// src/index.ts). Guarding on require.main keeps the module importable by tests
+// and other modules without accidentally bootstrapping the whole app a second
+// time.
+if (require.main === module) {
+    startApp();
+}

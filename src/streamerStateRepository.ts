@@ -1663,6 +1663,22 @@ export class StreamerStateRepository {
     }
 
 
+    /**
+     * Every streamer that has at least one notification record on a platform
+     * (`notification_log`). Backs runCheck's first-ping detection: a live
+     * streamer with no record has never been pinged on that platform, so it
+     * deserves a proper "now LIVE!" ping rather than a "still live" recap.
+     * Two cheap DISTINCT queries per check cycle (discord + mattermost) —
+     * no per-streamer lookups. Usernames are returned lowercased.
+     */
+    async getNotifiedUsernames(platform: string): Promise<string[]> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(
+            'SELECT DISTINCT username FROM notification_log WHERE platform = ?'
+        ).all(String(platform || '')) as Array<{ username: string }>;
+        return (rows || []).map((r: any) => String(r?.username || '').toLowerCase());
+    }
+
     async shouldNotify(username: string, platform: string, targetId: string, intervalMinutes: number): Promise<boolean> {
         if (!this.db) throw new Error('Database not initialized');
         
