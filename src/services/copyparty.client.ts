@@ -62,6 +62,16 @@ function clean(url: string): string {
 /** The DB-stored (non-secret, non-derived) half of the config. */
 type StoredConfig = { serverUrl: string, share: string, publicBase: string, verifiedAt: string | null };
 
+/** Best-effort snippet of Copyparty's error body (so 4xx responses say why). */
+function bodySnippet(err: any, max = 140): string {
+    let data = err?.response?.data;
+    if (data == null) return '';
+    let txt = typeof data === 'string' ? data : String(data.content || data.message || data.error || '');
+    if (/<[a-z]/i.test(txt)) txt = txt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    txt = String(txt).trim();
+    return txt ? txt.slice(0, max) : '';
+}
+
 export class CopypartyClient {
     constructor(private stateRepo: any) {}
 
@@ -252,7 +262,8 @@ export class CopypartyClient {
             };
         } catch (err: any) {
             const status = err?.response?.status;
-            return { ok: false, note: status ? `upload HTTP ${status}` : String(err?.message || err).slice(0, 160) };
+            const detail = bodySnippet(err);
+            return { ok: false, note: status ? `upload HTTP ${status}${detail ? ` — ${detail}` : ''}` : String(err?.message || err).slice(0, 160) };
         }
     }
 
@@ -308,7 +319,8 @@ export class CopypartyClient {
             return { ok: true, detail: `verified — PUT to ${cfg.serverUrl}/${cfg.effectiveShare}/ as ${cfg.user} works` };
         } catch (err: any) {
             const status = err?.response?.status;
-            return { ok: false, detail: status ? `upload HTTP ${status}` : String(err?.message || err).slice(0, 160) };
+            const detail = bodySnippet(err);
+            return { ok: false, detail: status ? `upload HTTP ${status}${detail ? ` — ${detail}` : ''}` : String(err?.message || err).slice(0, 160) };
         }
     }
 
