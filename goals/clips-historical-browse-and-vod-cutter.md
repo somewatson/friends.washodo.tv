@@ -146,9 +146,27 @@ existing `/api/admin/llm/jobs/:runId` poller works):
 
 ## UX design (the important part)
 
+> 📐 **Full interaction spec:** `goals/clips-vod-cutter-ux-spec.md` — design principles,
+> stage-by-stage flows (Capture → Find → Configure → Run → Result → Library), the trim
+> workspace layout, keyboard map, chat-as-input, Mattermost-as-workspace buttons, empty
+> states, accessibility, the vision-pass checklist, and the priority table. This section is
+> the condensed summary; the spec wins on any UX detail.
+
+### Design spine
+
+1. **Preview before commit** — no download/cut starts before the operator has *seen* the
+   moment (free via the Twitch embed).
+2. **Time is the core unit** — VOD time / wall clock / chat message are interchangeable
+   frames the operator can switch between at any point.
+3. **The state is the URL** — every trim config lives in the query string (`?vod=&start=`
+   `&dur=&mode=&exact=`): back/forward, restore, shareable, no lost work.
+4. **Visible, explained, never hidden** — tradeoffs in plain text, not tooltips.
+5. **Fail forward** — every failure hands off to the best alternative instead of dead-ending.
+
 ### One box, smart routing — the "⚡ Capture a moment" input
 
-Header input on both `/warden/clips` and `/warden/vod-clips`. Routes by shape:
+Sticky input on both `/warden/clips` and `/warden/vod-clips`, with a live parse-hint line
+under it (updates per keystroke; ambiguity is never guessed):
 
 | Input | Routes to |
 |---|---|
@@ -156,63 +174,70 @@ Header input on both `/warden/clips` and `/warden/vod-clips`. Routes by shape:
 | `…/videos/<id>` | Feature B — cutter with the VOD loaded |
 | `…/videos/<id>?t=1h23m45s` | Feature B — cutter **pre-filled at that timestamp** (Twitch's own `?t=`; the most common real input a friend gives you) |
 | `@streamer 1:23:45` | Feature B — streamer's VOD list with the timestamp already in the start field |
+| bare `1:23:45` | resolves to last-used streamer → VOD picker |
 | `@streamer` | Feature A browse panel |
 
 Cheap (URL parser + router); collapses two admin workflows into one discoverable affordance.
+Untracked streamers → inline "add them?"; drag-&-drop of a link behaves like pasting.
 
 ### Feature A browse/import UX
 
 - Streamer picker: typeahead search (`searchUsers`, avatars) + tracked-channel chips.
-- Grid with two states: ✓ *already imported* (muted badge) / selectable; "hide imported" toggle;
-  "since <date>" filter; newest + views sorts.
+- Grid with two states: ✓ *already imported* (muted badge) / selectable; "hide imported"
+  toggle; "since <date>" filter; newest + views sorts.
 - **Preview before importing** — inline Twitch clip embed; click to watch the exact moment.
-- Batch bar: "Import N (M already in library)" → live ✓ flip + toast linking to bulk re-caption.
+- Batch bar: "Import N (M already in library)" → live ✓ flip + toast linking to bulk
+  re-caption.
 
-### Feature B cutter workspace (single working screen)
+### Feature B cutter workspace — the heart of the UX
 
-```
-┌───────────────────────────────┬────────────────────────────────┐
-│  Twitch embed player (VOD,    │  ⏱ Start   [ 1:23:45 ]        │
-│  seeks to your time)          │     ⟨⟨ −10s ⟨ −1s  +1s ⟩ +10s ⟩⟩│
-│                               │  Duration  (30s|60s|2m|5m|cust)│
-│  [scrub / ⚡ use this moment]  │  Mode      (Fast copy / Exact) │
-│                               │  Window: 01:23:45–01:24:45    │
-│                               │  ⏰ 21:14:02–21:15:02 UTC      │
-│                               │      · 19:14:02 local          │
-│                               │  💬 chat window: ~23 msgs ✓    │
-│                               │  [ ✂️ Cut internal clip ]      │
-└───────────────────────────────┴────────────────────────────────┘
-```
+Single working screen: VOD context strip (warnings: muted segments, sub-only-flag) → Twitch
+embed + **zoom strip** (window shape at ~1 s/tick; muted segments shaded so silence is
+*visible*; ad-breaks hairline-marked with "download is clean" note) → controls column.
 
-- **Preview-first**: the Twitch embed (`player.twitch.tv/?video=<id>&time=h m s&parent=…&muted=1`)
-  scrubs to the moment; **"⚡ use this moment"** copies `getCurrentTime()` into the start field;
-  our −10/+10 / −1/+1 buttons seek field **and** embed in sync (JS embed API). Arrow keys repeat
-  while the input isn't focused. Time input accepts `1:23:45` / `83m45s` / `1h23m45s`.
-- **We tell the future before the cut**: UTC **and** local window (repo's dual-context rule);
-  a 💬 chat-availability pre-check ("~23 captured messages in this window" vs "no captured chat
-  for this stream"); warnings placed inline (never popups) for end-past-VOD-length and
-  muted-segment overlap.
-- "Fast copy / Exact" mode: stream-copy is instant and keyframe-exact; re-encode is
-  frame-exact (see download research for the ±0.5 s stutter caveat).
-- Progress strip with stage copy ("Grabbing 2 min of footage from Twitch…" → "Cutting &
-  encoding…" → "✓ Ready in 0:47 · 38 MB"); errors are human with a fix, and failures hand
-  *off* (sub-only VOD → "cut it in Twitch and import the clip instead").
+Three **window modes** (switchable, preserving the window): **Start+duration**,
+**Center+width** (*"~30s around ~12:40"* — the common phrasing), **In/Out points**.
 
-### The result card (Recent internal clips)
+Micro-interactions: **±10/+10, ±1/+1** big tappable jog buttons, hold-to-repeat with
+acceleration; **▶ preview cut** (embed loops the window — watch before you pay); **⚡ use this
+moment** pulls the embed's current time; ± buttons seek field **and** embed in sync.
 
-- `<video>` with the ffmpeg **poster frame** (no black box), fully seekable; **⬇ Download .mp4**,
-  **📤 Post to Mattermost**, **⧉ copy timestamp text**, **🔗 copy warden link**.
-- In-place editable title (repo convention); status pill (queued / downloading / cutting /
-  ready / error) in repo color semantics; 💬 chat snippet as `<details>` (proven pattern);
-  **✨ Add caption** (optional, reuses `runCaption` → the caption card + frames flow);
-  **Delete** with confirm dialog.
+Keyboard: `Space` play/pause · `[`/`]` in/out · `,`/`.` frame-step · `←→` ±5s · `↑↓` ±1s
+(jogs only when the timer input isn't focused) · `Enter` cut · `Esc` cancel.
 
-### Mattermost card (the workflow object)
+Chat: **pre-check pill** ("~23 msgs in window", peek expands the actual messages = free
+moment-verification), adjustable chat window (default cut + 1 min after), **chat-message →
+clip** ("✂️ make a clip here" maps wall-clock back to VOD time and pre-fills Center+width).
 
-Auto-post to the **clips** channel when the cut finishes: `clip.mp4` attachment + streamer,
-moment title, timestamp window (UTC + local), VOD link, chat snippet, "view in warden" link.
-Captions (when run) post the existing caption card in the same channel — so an internal clip
-is a *first-class workflow object*, threadable/mentionable like crawled clips.
+Config: title (inline, drives filename) · **Fast copy / Exact re-encode** with plain one-liner
+copy · 720p default / Source ≤1080p with size estimate · inline warnings (past-VOD-end, mute
+overlap, sub-only) — never popups.
+
+Run: friendly stage copy ("Grabbing 2 min of footage from Twitch… → Cutting & encoding… →
+✓ Ready in 0:47 · 38 MB"), downloadable %, queue visibility ("2 cuts running · 1 waiting"),
+auto tier-fallback noted not hidden, toolchain health pill (canary-fed). State survives
+navigation (URL).
+
+Result card: poster frame (no black box) · seekable `<video>` · **⬇ Download** with
+title-derived filename · **⧉ copy as** (plain | window | `?t=` link | markdown link) ·
+**📤 Post to Mattermost** · **✂️ re-cut** (pre-filled) · **🗑 delete** with confirm +
+30s undo toast · **✨ Add caption** (existing pipeline).
+
+Library: streamer chips / status / search / date filters · grid + compact table ·
+**group by source VOD** ("all 4 cuts from this stream", collapsible) · future: montage stitch.
+
+### Mattermost as a workspace, not a notification
+
+Auto-posted card (mp4 + window + UTC/local + VOD link + chat snippet + warden link) is
+**interactive** via the existing `interactive.receiver`: ✂️ Take 30s/60s/2m · 💬 Chat context ·
+👀 Watch in warden — the crew cuts a clip *from the conversation*, never needing warden auth.
+
+### Empty states & first run
+
+First visit: "*No cuts yet. Paste a VOD link above — or pick a streamer — and cut your first
+moment. It takes ~40 seconds.*" with the input focused. No-VODs state hands off to clip
+browse. No-chat is an expectation-setter, not an error. **🧪 Test toolchain** button cuts a
+5-second slice of the newest VOD to prove the pipeline on a fresh install.
 
 ### Conventions honored
 
