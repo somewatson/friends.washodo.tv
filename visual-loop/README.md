@@ -129,6 +129,20 @@ Treat tunnel traffic as precious:
 6. **Cache aggressively.** `Cache-Control: no-cache` is set so pages revalidate,
    but rely on the server's ETags — don't force repeated full downloads.
 
+## 🧪 Reference screenshots (`visual-loop/reference/`)
+
+Fixed reference captures used for **comparison** checks during audits — the
+vision subagent (or a future gate-detector) can compare a live capture against
+these to confirm what a page *is* rather than guessing from its layout alone.
+
+| File | What it is | Used for |
+| --- | --- | --- |
+| `start-watching-gate.png` (694×390) | Twitch **mature-content interstitial** — "Just one second… / This content may not be appropriate for you to watch." with purple **Start watching** + gray **Go Home** buttons, solid white bg, no player/video | Clip frame-grab QA: when a captured clip frame looks like this, the grab hit the content gate instead of video — the pipeline must click **Start watching** (tick any "I'm 18+" box first) and re-poll for a playable `video`; if the gate won't dismiss, the grab should fail with a distinct `gated: mature-content warning could not be dismissed` note (never the generic "video never became ready"). |
+
+Origin: captured from channel `vimvsnano` (clip flagged "Mature-rated game,
+Sexual Themes") while proving the frame-grab behaved this way. Keep it as a
+fixture so future captures can be verified against it with the vision pass.
+
 ## Out of date (archived by history)
 
 The older docs (`OPERATIONS.md`, `CONNECTIVITY.md`, `EVOLUTION.md`, `PLAN.md`,

@@ -637,6 +637,26 @@ button {
     color: white; 
 }
 
+/* Neutral ghost button (e.g. toolbar "Reset"). */
+.btn {
+    background: transparent;
+    color: var(--text-color);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 10px 20px;
+    font-weight: 600;
+    display: inline-block;
+    cursor: pointer;
+    transition: all 0.2s;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+.btn:hover {
+    background: var(--surface-subtle, rgb(0 0 0 / 4%));
+    border-color: var(--accent-color);
+}
+
 button:hover { 
     opacity: 0.9; 
     transform: translateY(-1px);
@@ -1564,4 +1584,112 @@ a.btn-icon {
 
 #hey-gif-setting:has(input[name="gifOn"]:checked) .hey-gif-state-on {
     display: inline;
+}
+
+/* ---- Clip frame lightbox (in-page zoom) ---- */
+
+#clip-lightbox {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2200;
+}
+
+#clip-lightbox[hidden] {
+    display: none;
+}
+
+.clip-lightbox-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 78%);
+    backdrop-filter: blur(4px);
+    cursor: zoom-out;
+}
+
+.clip-lightbox-img {
+    position: relative;
+    z-index: 1;
+    max-width: min(92vw, 1200px);
+    max-height: 82vh;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 20px 60px rgb(0 0 0 / 50%);
+    background: #000;
+}
+
+.clip-lightbox-btn {
+    position: fixed;
+    z-index: 2;
+    padding: 10px 14px;
+    font-size: 1.2rem;
+    line-height: 1;
+    background: rgb(255 255 255 / 12%);
+    border: 1px solid rgb(255 255 255 / 25%);
+    color: #fff;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.clip-lightbox-btn:hover {
+    background: rgb(255 255 255 / 25%);
+    box-shadow: none;
+    transform: none;
+    opacity: 1;
+}
+
+.clip-lightbox-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.clip-lightbox-close {
+    top: 16px;
+    right: 16px;
+}
+
+.clip-lightbox-prev {
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+.clip-lightbox-next {
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+.clip-lightbox-caption {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    z-index: 2;
+    color: #fff;
+    font-size: 0.9rem;
+    background: rgb(0 0 0 / 55%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid rgb(255 255 255 / 20%);
+    max-width: 80vw;
+    text-align: center;
+}
+
+/* Clips toolbar: keep selects/inputs from blowing out grid tracks on narrow
+   screens, and let the grid's empty-state span all columns. */
+
+#clip-toolbar label {
+    margin: 0;
+}
+
+#clip-toolbar input[type="checkbox"] {
+    width: auto;
+    padding: 0;
+}
+
+.clips-grid .clips-empty {
+    grid-column: 1 / -1;
 }
