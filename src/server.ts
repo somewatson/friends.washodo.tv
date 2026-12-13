@@ -108,6 +108,75 @@ function twitchThumb(url: string | null | undefined, w = 320, h = 180): string {
     return String(url).replace(/\{width\}/g, String(w)).replace(/\{height\}/g, String(h));
 }
 
+// Go-live feed cards store Twitch's *live-preview* thumbnail URL, which only
+// exists while the stream is up — once a streamer goes offline those cards show
+// a broken image. When the actor isn't live we swap in their latest VOD
+// thumbnail (per-broadcaster cache, ~1h success / 5m negative), falling back to
+// the streamer's profile image (never broken).
+const vodThumbCache = new Map<string, { at: number, url: string | null }>();
+const VOD_THUMB_TTL = 60 * 60 * 1000;
+const VOD_THUMB_NEG_TTL = 5 * 60 * 1000;
+const LIVE_PREVIEW_RE = /previews-ttv\/live_user_/i;
+
+async function resolveStableThumb(twitch: any, opts: { broadcasterId: string | null, isLive: boolean, stored: string, profilePic: string }): Promise<string> {
+    const stored = String(opts.stored || '');
+    // Live now (or not a live-preview URL) → keep what we have.
+    if (opts.isLive || !LIVE_PREVIEW_RE.test(stored)) return twitchThumb(stored);
+    if (opts.broadcasterId) {
+        const cached = vodThumbCache.get(opts.broadcasterId);
+        const ttl = cached && cached.url ? VOD_THUMB_TTL : VOD_THUMB_NEG_TTL;
+        if (cached && Date.now() - cached.at < ttl) {
+            if (cached.url) return cached.url;
+        } else if (twitch?.getLatestVodThumbnail) {
+            const url = await twitch.getLatestVodThumbnail(opts.broadcasterId).catch(() => null) as string | null;
+            vodThumbCache.set(opts.broadcasterId, { at: Date.now(), url });
+            if (url) return url;
+        }
+    }
+    return opts.profilePic || twitchThumb(stored);
+}
+
+/** Backfill broken go-live thumbs on a set of decorated feed items (async). */
+async function enrichFeedThumbs(twitch: any, items: any[], deps: { liveLogins: Set<string>, idByLogin: Map<string, string>, profileByLogin: Map<string, string> }): Promise<void> {
+    for (const it of items) {
+        if (!it || it.type !== 'twitch_live') continue;
+        const actor = String(it.actor || '').toLowerCase();
+        it.thumb = await resolveStableThumb(twitch, {
+            broadcasterId: deps.idByLogin.get(actor) || null,
+            isLive: deps.liveLogins.has(actor),
+            stored: String(it.payload?.thumbnail || ''),
+            profilePic: deps.profileByLogin.get(actor) || String(it.profilePic || ''),
+        });
+    }
+}
+
+/** Live-state + id/profile maps for a set of feed actors (one batched lookup). */
+async function buildFeedThumbDeps(twitch: any, usernames: string[]): Promise<{ liveLogins: Set<string>, idByLogin: Map<string, string>, profileByLogin: Map<string, string> }> {
+    const liveLogins = new Set<string>();
+    const idByLogin = new Map<string, string>();
+    const profileByLogin = new Map<string, string>();
+    const uniq = [...new Set(usernames.map((s) => String(s).toLowerCase()).filter(Boolean))];
+    if (!uniq.length || !twitch) return { liveLogins, idByLogin, profileByLogin };
+    const [liveList, userList] = await Promise.all([
+        twitch.getLiveStreamers(uniq).catch(() => []),
+        twitch.getUsers(uniq).catch(() => []),
+    ]);
+    for (const s of liveList || []) {
+        const login = String(s.user_login || '').toLowerCase();
+        if (!login) continue;
+        liveLogins.add(login);
+        if (s.id) idByLogin.set(login, String(s.id));
+        if (s.profile_image_url) profileByLogin.set(login, String(s.profile_image_url));
+    }
+    for (const u of userList || []) {
+        const login = String(u.login || '').toLowerCase();
+        if (!login) continue;
+        if (u.id) idByLogin.set(login, String(u.id));
+        if (u.profile_image_url) profileByLogin.set(login, String(u.profile_image_url));
+    }
+    return { liveLogins, idByLogin, profileByLogin };
+}
+
 /** Date-group label for the feed timeline ("Today" / "Yesterday" / date). */
 function dayLabel(occurredAt: string): string {
     const d = new Date(occurredAt);
@@ -1045,10 +1114,23 @@ export class ApiServer {
                     ? await feedRepo.getFeed({ limit: 30, types: activeFilter, actors: activeActors })
                     : { items: [], nextBefore: null };
 
+                const decorated = (items as FeedEvent[]).map((raw: any) => decorateFeedItem(raw, profilePic(raw.actor)));
+                // Go-live cards use Twitch's live-preview thumb, which dies when the
+                // stream ends — swap in the VOD/profile image for offline actors.
+                const liveLogins = new Set((liveList || []).map((s: any) => String(s.user_login || '').toLowerCase()).filter(Boolean));
+                const idByLogin = new Map<string, string>();
+                const profileByLogin = new Map<string, string>();
+                for (const u of [...(userList || []), ...(liveList || [])]) {
+                    const login = String(u?.login || u?.user_login || '').toLowerCase();
+                    if (!login) continue;
+                    if (u?.id || u?.user_id) idByLogin.set(login, String(u.id || u.user_id));
+                    if (u?.profile_image_url) profileByLogin.set(login, String(u.profile_image_url));
+                }
+                await enrichFeedThumbs(this.twitch, decorated, { liveLogins, idByLogin, profileByLogin });
+
                 // Date-group the timeline ("Today" / "Yesterday" / date).
                 const groups: { label: string, items: any[] }[] = [];
-                for (const raw of items as FeedEvent[]) {
-                    const item = decorateFeedItem(raw, profilePic(raw.actor));
+                for (const item of decorated) {
                     const label = dayLabel(item.occurredAt);
                     const last = groups[groups.length - 1];
                     if (last && last.label === label) last.items.push(item);
@@ -1059,7 +1141,9 @@ export class ApiServer {
                 let pinnedItems: any[] = [];
                 if (feedRepo?.getFeed) {
                     const pinned = await feedRepo.getFeed({ types: ['admin_post', 'member_post'], pinnedOnly: true, limit: 10 });
-                    pinnedItems = pinned.items.map((raw: any) => decorateFeedItem(raw, profilePic(raw.actor)));
+                    const pinnedDec = pinned.items.map((raw: any) => decorateFeedItem(raw, profilePic(raw.actor)));
+                    await enrichFeedThumbs(this.twitch, pinnedDec, { liveLogins, idByLogin, profileByLogin });
+                    pinnedItems = pinnedDec;
                 }
 
                 // Active community broadcasts (configured on /warden/broadcasts)
@@ -1180,7 +1264,13 @@ export class ApiServer {
 
                 const { items, nextBefore } = await feedRepo.getFeed({ limit, beforeId, types, actors });
 
-                const payload: any = { items: (items as FeedEvent[]).map((i) => decorateFeedItem(i)), nextBefore };
+                const decorated = (items as FeedEvent[]).map((i) => decorateFeedItem(i));
+                const liveActors = decorated.filter((d: any) => d.type === 'twitch_live').map((d: any) => d.actor);
+                if (liveActors.length) {
+                    await enrichFeedThumbs(this.twitch, decorated, await buildFeedThumbDeps(this.twitch, liveActors));
+                }
+
+                const payload: any = { items: decorated, nextBefore };
                 if (req.query.live === '1') {
                     try {
                         const members = await this.stateRepo.getEntitiesByCategory('member');
@@ -1231,7 +1321,13 @@ export class ApiServer {
                 }) : { items: [] };
                 const base = process.env.BASE_URL || 'https://friends.washodo.tv';
 
-                const rssItems: RssFeedItem[] = (items as FeedEvent[]).map((it) => {
+                const decorated = (items as FeedEvent[]).map((it: any) => decorateFeedItem(it));
+                const liveActors = decorated.filter((d: any) => d.type === 'twitch_live').map((d: any) => d.actor);
+                if (liveActors.length) {
+                    await enrichFeedThumbs(this.twitch, decorated, await buildFeedThumbDeps(this.twitch, liveActors));
+                }
+
+                const rssItems: RssFeedItem[] = decorated.map((it: any) => {
                     const p = it.payload || {};
                     const actor = it.actor;
                     let title: string;
@@ -1243,7 +1339,7 @@ export class ApiServer {
                             title = `${actor} is live on Twitch`;
                             link = `https://twitch.tv/${actor}`;
                             desc = [String(p.title || ''), p.game ? `Playing ${p.game}` : '', Number(p.viewer_count) > 0 ? `${Number(p.viewer_count)} viewers` : ''].filter(Boolean).join(' · ');
-                            thumb = p.thumbnail ? twitchThumb(String(p.thumbnail)) : '';
+                            thumb = String(it.thumb || '');
                             break;
                         case 'twitch_offline':
                             title = `${actor} ended their stream`;

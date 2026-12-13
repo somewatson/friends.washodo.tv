@@ -311,6 +311,29 @@ export class TwitchClient {
     }
   }
 
+  /**
+   * Latest archive-VOD thumbnail for a broadcaster (Helix GET /videos), used to
+   * backfill the feed's go-live cards once the live preview (which only exists
+   * while streaming) stops resolving. Template dims are normalized to 400x225.
+   */
+  async getLatestVodThumbnail(broadcasterId: string, w = 400, h = 225): Promise<string | null> {
+    if (!broadcasterId) return null;
+    try {
+      const data = await this.request('https://api.twitch.tv/helix/videos', {
+        params: { user_id: String(broadcasterId), type: 'archive', first: 1 },
+        timeout: 10000,
+      });
+      const url = String(data?.data?.[0]?.thumbnail_url || '');
+      if (!url) return null;
+      return url
+        .replace(/[%]?\{width\}/g, String(w))
+        .replace(/[%]?\{height\}/g, String(h));
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `getLatestVodThumbnail(${broadcasterId}) failed | Context: ${error?.response?.status || error?.message}`);
+      return null;
+    }
+  }
+
   async searchUsers(query: string): Promise<any[]> {
     if (!query) {
       if (process.env.DEBUG === 'true') {

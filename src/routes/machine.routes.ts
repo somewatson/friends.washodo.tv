@@ -15,7 +15,7 @@ export function createMachineRouter(deps: { stateRepo: { getStreamers(): Promise
     // sitemap.xml: public HTML pages + every active visible streamer page.
     router.get('/sitemap.xml', async (_req: Request, res: Response) => {
         try {
-            const urls = ['/', '/feed', '/chat', '/digest', '/pricing', '/about', '/privacy', '/terms']
+            const urls = ['/', '/feed', '/chat', '/clips', '/digest', '/pricing', '/about', '/privacy', '/terms']
                 .map((p) => `${base()}${p}`);
             try {
                 const entities = await stateRepo.getStreamers();

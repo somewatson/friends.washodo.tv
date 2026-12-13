@@ -3773,3 +3773,37 @@ a.feed-actor-clear:hover {
     }
 }
 /* stylelint-enable no-descending-specificity */
+
+/* Public clip library (/clip, /clips)
+   The <video> must never overflow its card: full width up to the container,
+   a locked 16:9 box, black letterbox bars, rounded corners. Captured frames
+   render as a tidy wrapping gallery instead of raw full-size images. */
+.clip-video {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    border-radius: 8px;
+}
+
+.clip-card {
+    overflow: hidden;
+}
+
+.clip-frames {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.clip-frame {
+    width: 120px;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, #e5e7eb);
+    background: #000;
+}
