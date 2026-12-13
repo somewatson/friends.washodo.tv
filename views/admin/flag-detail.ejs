@@ -28,7 +28,7 @@
                     <h2><%= emoji %> <%= kindLabel %> #<%= flag.id %><% if (flag.channel) { %> — #<%= flag.channel %><% } %></h2>
                     <p>
                         <% if (violation) { %>A rule violation surfaced by the chat analysis, awaiting a human verdict.<% } else { %>A notable moment in chat — <strong>no rule was broken</strong>; it's surfaced because it's worth a look. Mark it safe (or dismiss / review) here or in the Mattermost thread.<% } %>
-                        Review in the card's thread is <code>!safe [reason]</code> · <code>!dismiss [reason]</code> · <code>!review [reason]</code> · <code>!rescan</code>.
+                        Review in the card's thread is <code>@wardbot !safe [reason]</code> · <code>@wardbot !dismiss [reason]</code> · <code>@wardbot !review [reason]</code> · <code>@wardbot !rescan</code>.
                     </p>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
                         <a href="/warden/moderation" style="font-size:0.9em; color:#6b7280;">← Back to Moderation</a>

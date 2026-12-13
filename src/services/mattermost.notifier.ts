@@ -21,6 +21,8 @@ interface ServerConfig {
 export class MattermostNotifier {
   private servers: ServerConfig[] = [];
   private stateRepo: any;
+  /** serverUrl|channelId → resolved team name (permalinks need it; cached 1h). */
+  private permalinkTeamCache = new Map<string, { team: string; at: number }>();
 
   constructor(stateRepo: any) {
     this.stateRepo = stateRepo;
@@ -174,6 +176,45 @@ export class MattermostNotifier {
     if (!server || !target?.channel_id || !target?.post_id) return false;
     const rep = await this.postRawId(server, String(target.channel_id), String(message).slice(0, 3800), attachments && attachments.length ? attachments : undefined, String(target.post_id));
     return rep != null;
+  }
+
+  /** Best-effort shareable permalink for a post: `{server}/{team}/pl/{post}`.
+   *  The post payload carries `id` + `channel_id` but NOT the team, so resolve
+   *  it via the Channels → Teams APIs (cached per server+channel for 1h). Used
+   *  to link fresh rescan/re-caption cards back into the thread that triggered
+   *  them, and to link the original thread from the new cards. Null when the
+   *  server isn't configured or the lookup fails — callers fall back to text. */
+  async permalinkOf(serverUrl: string, channelId: string, postId: string): Promise<string | null> {
+    const srv = String(serverUrl || '').trim().replace(/\/+$/, '');
+    const ch = String(channelId || '').trim();
+    const pid = String(postId || '').trim();
+    if (!srv || !ch || !pid) return null;
+    await this.initializeServers();
+    const server = this.servers.find((s) => String(s.serverUrl).trim() === srv && s.isActive)
+      || this.servers.find((s) => String(s.serverUrl).trim() === srv);
+    if (!server?.botToken) return null;
+    const key = `${srv}|${ch}`;
+    const hit = this.permalinkTeamCache.get(key);
+    if (hit && Date.now() - hit.at < 60 * 60 * 1000) return `${srv}/${hit.team}/pl/${pid}`;
+    try {
+      const chan = await axios.get(`${srv}/api/v4/channels/${encodeURIComponent(ch)}`, {
+        headers: { Authorization: `Bearer ${server.botToken}` },
+        timeout: 8000,
+      });
+      const teamId = String(chan?.data?.team_id || '').trim();
+      const teamRow = teamId
+        ? await axios.get(`${srv}/api/v4/teams/${encodeURIComponent(teamId)}`, {
+            headers: { Authorization: `Bearer ${server.botToken}` },
+            timeout: 8000,
+          })
+        : null;
+      const team = String(teamRow?.data?.name || '').trim();
+      if (!team) return null;
+      this.permalinkTeamCache.set(key, { team, at: Date.now() });
+      return `${srv}/${team}/pl/${pid}`;
+    } catch {
+      return null;
+    }
   }
 
   /** Upload image files to a channel's file store and return their file ids

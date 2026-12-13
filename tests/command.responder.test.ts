@@ -39,6 +39,27 @@ describe('command responder — replies', () => {
         expect(helpText('discord')).toContain('!setup');
     });
 
+    it('Mattermost commands are shown with the @wardbot mention; Discord/Twitch stay bare', async () => {
+        const mm = helpText('mattermost');
+        expect(mm).toContain('@wardbot !status');
+        expect(mm).toContain('@wardbot !safe [reason]');
+        expect(mm).toContain('@wardbot !dismiss [reason]');
+        expect(mm).toContain('@wardbot !review [reason]');
+        expect(mm).toContain('@wardbot !rescan');
+        expect(mm).toContain('@wardbot !retry');
+        // Usage hints also mention the bot on Mattermost…
+        const mmCheck = await respondToCommand('mattermost', 'check', [], { stateRepo: {}, twitch: {} });
+        expect(mmCheck).toContain('Usage: `@wardbot !check <username>`');
+        const mmUptime = await respondToCommand('mattermost', 'uptime', [], { stateRepo: {}, twitch: {} });
+        expect(mmUptime).toContain('Usage: `@wardbot !uptime <username>`');
+        // …while Discord and Twitch keep the bare `!cmd` form.
+        const dc = helpText('discord');
+        expect(dc).toContain('`!status`');
+        expect(dc).not.toContain('@wardbot');
+        const tw = helpText('twitch');
+        expect(tw).not.toContain('@wardbot');
+    });
+
     it('!help on Twitch is a compact one-liner without room-revealing commands', () => {
         const t = helpText('twitch');
         expect(t).toContain('🤖 Bot:');

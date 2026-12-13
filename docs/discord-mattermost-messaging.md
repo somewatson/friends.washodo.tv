@@ -163,3 +163,9 @@ await axios.post(`${DISCORD_BOT_URL}/send`, {
 - [ ] under the platform length limits
 - [ ] goes through the shared builders / the bot-runner single choke point
 - [ ] fire-and-forget + throttled (no new unthrottled alert path)
+- [ ] **Mattermost command hints** (Mattermost only): every command a user should
+      type is written as `@wardbot !cmd` (mention included — the outgoing webhook
+      needs the bot addressed), and card actions (`!safe` / `!dismiss` / `!review` /
+      `!rescan` / `!retry`) are mentioned **only in the card's thread reply**, never
+      on the main card. The `!help` menu gets the mention automatically via
+      `botMention('mattermost')` in `command.responder.ts`.

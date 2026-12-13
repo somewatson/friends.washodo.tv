@@ -110,10 +110,10 @@ export async function buildLiveMessage(stateRepo: any, twitchClient: TwitchClien
  * Build the `!uptime <username>` reply using the stream's `started_at`
  * timestamp (which the Twitch /streams response already includes).
  */
-export async function buildUptimeMessage(twitchClient: TwitchClient, username: string): Promise<string> {
+export async function buildUptimeMessage(twitchClient: TwitchClient, username: string, mention = ''): Promise<string> {
   const target = String(username || '').trim().toLowerCase().replace(/^@/, '');
   if (!target) {
-    return '❌ Please provide a username. Usage: `!uptime <username>`';
+    return `❌ Please provide a username. Usage: \`${mention}!uptime <username>\``;
   }
 
   const liveStreams = (await twitchClient.getStreamStatus([target])) || [];

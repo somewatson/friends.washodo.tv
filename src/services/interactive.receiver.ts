@@ -224,7 +224,7 @@ export class InteractiveReceiver {
     if (commandIndex === -1) {
       // No recognized command found, but triggered with !
       if (parts[0]?.startsWith('!')) {
-        await this.sendResponse(channelId, `I heard you mention me, but I don't recognize a command. Try \`!help\`.`, serverConfig, rootId, false);
+        await this.sendResponse(channelId, `I heard you mention me, but I don't recognize a command. Try \`@wardbot !help\`.`, serverConfig, rootId, false);
       }
       return null;
     }
@@ -240,7 +240,7 @@ export class InteractiveReceiver {
     if (MGMT_CMDS.indexOf(matchedKeyword) !== -1) {
       let reply: string | null;
       if (rootId && this.chatIntelligence) {
-        reply = await this.handleMgmtCommand(matchedKeyword, args, rootId, serverConfig, String(userName || ''));
+        reply = await this.handleMgmtCommand(matchedKeyword, args, rootId, serverConfig, channelId, String(userName || ''));
       } else if (!rootId) {
         reply = 'These commands only work as a reply to a flag / recap / clip card\'s thread — mention me there, e.g. `@wardbot !safe [reason]`.';
       } else {
@@ -268,7 +268,7 @@ export class InteractiveReceiver {
    * id / channel / clipId) that OUR cards embed, act on the record, and return
    * the text to reply into the thread. Returns null when nothing applies.
    */
-  private async handleMgmtCommand(keyword: string, args: string[], rootId: string, serverConfig: ServerConfig, reviewer: string): Promise<string | null> {
+  private async handleMgmtCommand(keyword: string, args: string[], rootId: string, serverConfig: ServerConfig, channelId: string, reviewer: string): Promise<string | null> {
     if (!this.chatIntelligence) return 'Review commands are not wired up in this instance.';
     let mgmt: any = null;
     try {
@@ -279,7 +279,7 @@ export class InteractiveReceiver {
       mgmt = res.data && res.data.props && res.data.props.mgmt ? res.data.props.mgmt : null;
     } catch { /* fall through to the "can't read" reply */ }
     if (!mgmt) {
-      return 'I can’t tell what this thread is about — reply to one of my flag / recap / clip cards (or see `!help`).';
+      return 'I can’t tell what this thread is about — reply to one of my flag / recap / clip cards (or see `@wardbot !help`).';
     }
     const reason = args.join(' ').trim() || null;
 
@@ -294,19 +294,21 @@ export class InteractiveReceiver {
     }
     if (keyword === 'rescan') {
       const ch = String(reason || mgmt.channel || '').replace(/^#/, '');
-      if (!ch) return 'No channel on this thread — reply `!rescan <channel>` instead.';
-      // Acknowledge immediately; the (slow) LLM pass runs in the background and
-      // posts fresh recap/flag cards when it finishes.
-      void this.chatIntelligence.rerunChannel(ch)
+      if (!ch) return 'No channel on this thread — reply `@wardbot !rescan <channel>` instead.';
+      // Acknowledge immediately; the (slow) LLM pass runs in the background, posts
+      // fresh recap/flag cards as new threads, then links them back here.
+      const source = { server_url: serverConfig.serverUrl, channel_id: channelId, post_id: rootId };
+      void this.chatIntelligence.rerunChannel(ch, source)
         .then((out: any) => Logger.info('Receiver', `Thread !rescan for #${ch} done | Context: ${JSON.stringify(out)}`))
         .catch((err: any) => Logger.warn('Receiver', `Thread !rescan for #${ch} failed | Context: ${err?.message || err}`));
-      return `⏳ **Queued** — rescanning #${ch}. Fresh recap + flag cards will post here when it’s done (give it a minute or two).`;
+      return `⏳ **Queued** — rescanning #${ch}. Fresh recap + flag cards post as new cards; I’ll link them here when it’s done (give it a minute or two).`;
     }
     if (keyword === 'retry') {
       if (mgmt.kind !== 'clip' || !mgmt.clipId) return 'This thread is not a clip caption.';
-      const out = await this.chatIntelligence.startRecaptionJob(String(mgmt.clipId));
+      const source = { server_url: serverConfig.serverUrl, channel_id: channelId, post_id: rootId };
+      const out = await this.chatIntelligence.startRecaptionJob(String(mgmt.clipId), source);
       if (!out || !out.ok) return `❌ ${(out && out.error) || 'could not start the re-caption'}`;
-      return '⏳ **Queued** — re-caption started. The new caption (with screen grabs, when the bot can upload them) will post to the clips channel when it’s done.';
+      return '⏳ **Queued** — re-caption started. The new caption (with screen grabs, when the bot can upload them) posts to the clips channel; I’ll link it here when it’s done.';
     }
     return null;
   }

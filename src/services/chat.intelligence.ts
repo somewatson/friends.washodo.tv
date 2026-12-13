@@ -149,6 +149,16 @@ interface VideoJob {
 }
 const videoJobs = new Map<string, VideoJob>();
 
+/** A Mattermost thread/card that triggered a bot action (rescan / re-caption) —
+ *  used to reply with permalinks to the fresh cards, and to link back from
+ *  them. `label` is the human-friendly name shown in the link list. */
+export interface MmThreadRef {
+    server_url: string;
+    channel_id: string;
+    post_id: string;
+    label?: string;
+}
+
 export class ChatIntelligenceService {
     /** Endpoint → time when it may be tried again after a failed health check. */
     private healthFailAt = new Map<string, number>();
@@ -372,12 +382,13 @@ export class ChatIntelligenceService {
         settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[] },
         primary: any,
         perChannelFlags: Map<string, number>,
-    ): Promise<{ recapsAdded: number, flagsAdded: number, droppedFlags: number }> {
+        source?: MmThreadRef,
+    ): Promise<{ recapsAdded: number, flagsAdded: number, droppedFlags: number, posted: MmThreadRef[] }> {
         // Window: the newest N messages within window_minutes.
         const cutoffIso = new Date(Date.now() - settings.windowMinutes * 60000).toISOString();
         const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, settings.maxMessages);
         if (!rows.length || rows.length < MIN_WINDOW_MESSAGES) {
-            return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0 };
+            return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, posted: [] };
         }
         // Chronological (oldest → newest) for a readable window.
         const msgs: WindowMessage[] = rows.slice().reverse();
@@ -408,7 +419,7 @@ export class ChatIntelligenceService {
                 status: 'error', error: err?.message || String(err), durationMs: Date.now() - started,
             });
             Logger.warn('ChatIntelligence', `Analysis failed in #${channel} | Context: ${err?.message || err}`);
-            return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0 };
+            return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, posted: [] };
         }
         this.llmRepo.logLlmRequest({
             endpoint: primaryKey, channel, windowStart, windowEnd,
@@ -429,12 +440,16 @@ export class ChatIntelligenceService {
 
         let recapsAdded = 0;
         let flagsAdded = 0;
+        const posted: MmThreadRef[] = [];
         if (summary) {
             this.llmRepo.insertRecap({ channel, windowStart, windowEnd, summary, highlights, model: String(primary.model || '') });
             recapsAdded += 1;
             // Post the recap card to the shared 'moderation' channel.
             const rc = this.llmRepo.getLatestRecap(channel);
-            if (rc) await this.postRecapCard(rc).catch(() => null);
+            if (rc) {
+                const rr = await this.postRecapCard(rc, source).catch(() => [] as MmThreadRef[]);
+                if (rr && rr.length) posted.push(...rr);
+            }
         }
         for (const f of flags) {
             // The "never flag" allow-list: questions (and anything else the crew
@@ -466,14 +481,19 @@ export class ChatIntelligenceService {
             // Each NEW flag posts its own card (the data, not a "go look" link).
             if (flagId != null) {
                 const row = this.llmRepo.getFlag(flagId);
-                if (row) await this.postFlagCard(row).catch(() => null);
+                if (row) {
+                    const rr = await this.postFlagCard(row, source).catch(() => [] as MmThreadRef[]);
+                    if (rr && rr.length) posted.push(...rr);
+                }
             }
         }
-        return { recapsAdded, flagsAdded, droppedFlags: dropped.length };
+        return { recapsAdded, flagsAdded, droppedFlags: dropped.length, posted };
     }
 
-    /** On-demand re-scan of one tracked channel: fresh recap + not-yet-flagged flags. */
-    async rerunChannel(channel: string): Promise<{ ok: boolean, reason?: string, recapsAdded: number, flagsAdded: number }> {
+    /** On-demand re-scan of one tracked channel: fresh recap + not-yet-flagged flags.
+     *  When `source` (the thread that triggered the rescan) is given, the fresh
+     *  cards are linked back into it via permalink once the analysis finishes. */
+    async rerunChannel(channel: string, source?: MmThreadRef): Promise<{ ok: boolean, reason?: string, recapsAdded: number, flagsAdded: number }> {
         const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
         if (!ch) return { ok: false, reason: 'no channel', recapsAdded: 0, flagsAdded: 0 };
         if (!this.llm.isConfigured()) return { ok: false, reason: 'LLM not configured', recapsAdded: 0, flagsAdded: 0 };
@@ -481,8 +501,32 @@ export class ChatIntelligenceService {
         const known = (eligible || []).some((s: any) => String((s && (s.username ?? '')) || '').toLowerCase().replace(/^#/, '').trim() === ch);
         if (!known) return { ok: false, reason: 'channel is not tracked/active/shown', recapsAdded: 0, flagsAdded: 0 };
         const primary = this.llm.endpoint('primary')!;
-        const out = await this.analyzeChannel(ch, await this.analysisSettings(), primary, new Map<string, number>());
+        const out = await this.analyzeChannel(ch, await this.analysisSettings(), primary, new Map<string, number>(), source);
+        // Link the fresh cards (or a "nothing new" note) back into the thread
+        // that asked for the re-scan — best-effort, never blocks the response.
+        if (source) {
+            if (out.posted && out.posted.length) {
+                await this.linkNewCards(source, `Rescan #${ch}`, out.posted).catch(() => null);
+            } else {
+                await this.notifier.postThreadReply(source, `🔁 Rescan of #${ch} finished — nothing new to show this time.`).catch(() => null);
+            }
+        }
         return { ok: true, recapsAdded: out.recapsAdded, flagsAdded: out.flagsAdded };
+    }
+
+    /** Reply into `source` with permalinks to the freshly posted cards (capped
+     *  list — the full set still lives in the channel). Shared by rescan and
+     *  re-caption so both flows leave a breadcrumb back to the result. */
+    private async linkNewCards(source: MmThreadRef, summary: string, posted: MmThreadRef[]): Promise<void> {
+        const shown: string[] = [];
+        for (const p of (posted || []).slice(0, 5)) {
+            const url = await this.notifier.permalinkOf(p.server_url, p.channel_id, p.post_id).catch(() => null);
+            if (url) shown.push(`- [${String(p.label || 'new card').slice(0, 80)}](${url})`);
+        }
+        if (!shown.length) return;
+        const more = posted.length > shown.length ? `\n_…and ${posted.length - shown.length} more_` : '';
+        const text = `🔁 **${summary}** — new card${posted.length === 1 ? '' : 's'}:\n${shown.join('\n')}${more}\n\n_(the full cards post as new threads in the moderation channel)_`;
+        await this.notifier.postThreadReply({ server_url: source.server_url, channel_id: source.channel_id, post_id: source.post_id }, text).catch(() => null);
     }
 
     /** One flag row by id — used by the warden UI and the MM thread replies so
@@ -494,12 +538,14 @@ export class ChatIntelligenceService {
     /** Post one moderation card (a FLAG or a NOTABLE CHAT) to the shared
      *  'moderation' channel, threaded. The reply-in-thread commands live ONLY in
      *  the thread reply; the main card carries the data + a deep link to the
-     *  per-flag warden view. Notables get positive green branding. */
-    private async postFlagCard(flag: Record<string, any>): Promise<void> {
-        if (!flag || !flag.id) return;
+     *  per-flag warden view. Notables get positive green branding. Returns the
+     *  posted card threads so a re-scan can link them back to the source. */
+    private async postFlagCard(flag: Record<string, any>, source?: MmThreadRef): Promise<MmThreadRef[]> {
+        if (!flag || !flag.id) return [];
         const violation = Number(flag.rule_violation) === 1;
         const kindLabel = violation ? 'Flag' : 'Notable Chat';
         const base = `${getEnvPrefix()}${violation ? '🛡️' : '✨'} ${kindLabel} #${flag.id} — #${String(flag.channel || '?')}`;
+        const sourceLink = source ? await this.notifier.permalinkOf(source.server_url, source.channel_id, source.post_id).catch(() => null) : null;
         const att: object[] = mmAttachments({
             color: mmColor(violation ? 'red' : 'green'),
             title: `${kindLabel} #${flag.id} · #${String(flag.channel)} · @${String(flag.username || '?')}`,
@@ -517,6 +563,7 @@ export class ChatIntelligenceService {
                 mmField('Verdict', String(flag.verdict || 'pending'), true),
                 mmField('Manage', `${this.siteBase()}/warden/moderation/flag/${flag.id}`, false),
                 mmField('Queue', `${this.siteBase()}/warden/moderation`, false),
+                ...(sourceLink ? [mmField('Re-run from', `[this review](${sourceLink})`, false)] : []),
             ],
         });
         const replyTitle = `${violation ? 'Flag' : 'Notable'} internals — #${flag.id}`;
@@ -524,31 +571,38 @@ export class ChatIntelligenceService {
             'moderation',
             base,
             att,
-            `${getEnvPrefix()}${replyTitle}\n_(reply in this thread with !safe / !dismiss / !review / !rescan)_`,
+            `${getEnvPrefix()}${replyTitle}\n_(reply in this thread with \`@wardbot !safe\` / \`@wardbot !dismiss\` / \`@wardbot !review\` / \`@wardbot !rescan\`)_`,
             [],
             { kind: violation ? 'flag' : 'notable', id: Number(flag.id), channel: String(flag.channel || '') },
         );
         // Remember the first card's thread so the warden UI can reply in-thread too.
         const r0 = roots && roots[0];
         if (r0) this.llmRepo.setFlagMmPost(Number(flag.id), r0);
+        const label = `${violation ? '🛡️' : '✨'} ${kindLabel} #${flag.id} — #${String(flag.channel || '?')}`;
+        return (roots || []).map((r) => ({ server_url: r.server_url, channel_id: r.channel_id, post_id: r.post_id, label }));
     }
 
-    /** Post one channel recap to the shared 'moderation' channel, threaded. */
-    private async postRecapCard(recap: Record<string, any>): Promise<void> {
-        if (!recap || !recap.channel) return;
+    /** Post one channel recap to the shared 'moderation' channel, threaded.
+     *  Returns the posted card threads so a re-scan can link them back. */
+    private async postRecapCard(recap: Record<string, any>, source?: MmThreadRef): Promise<MmThreadRef[]> {
+        if (!recap || !recap.channel) return [];
         const highlights = (() => {
             try { return JSON.parse(String(recap.highlights || '[]')); } catch { return []; }
         })();
         const hl = Array.isArray(highlights) && highlights.length
             ? `\n\n**Highlights:**\n${highlights.slice(0, 3).map((h: any) => `- ${String(h).slice(0, 200)}`).join('\n')}`
             : '';
+        const sourceLink = source ? await this.notifier.permalinkOf(source.server_url, source.channel_id, source.post_id).catch(() => null) : null;
         const att: object[] = [{
             color: mmColor('blue'),
             title: `💬 Chat recap — #${String(recap.channel)}`,
             text: `${String(recap.summary || '').slice(0, 900)}${hl}`,
-            fields: [mmField('Channel', `#${String(recap.channel)}`, true)],
+            fields: [
+                mmField('Channel', `#${String(recap.channel)}`, true),
+                ...(sourceLink ? [mmField('Re-run from', `[this review](${sourceLink})`, false)] : []),
+            ],
         }];
-        await this.notifier.postToActionThreaded(
+        const { roots } = await this.notifier.postToActionThreaded(
             'moderation',
             `${getEnvPrefix()}💬 Recap — #${String(recap.channel)}`,
             att,
@@ -556,6 +610,8 @@ export class ChatIntelligenceService {
             [],
             { kind: 'recap', channel: String(recap.channel || '') },
         );
+        const label = `💬 Recap — #${String(recap.channel)}`;
+        return (roots || []).map((r) => ({ server_url: r.server_url, channel_id: r.channel_id, post_id: r.post_id, label }));
     }
 
     /** Human review: update a flag's verdict (+ optional reason) and reflect it
@@ -1071,7 +1127,7 @@ export class ChatIntelligenceService {
     }
 
     /** Kick off an async, streaming re-caption so the UI can show live progress. */
-    async startRecaptionJob(clipId: string): Promise<{ ok: boolean, jobId: string, error?: string }> {
+    async startRecaptionJob(clipId: string, source?: MmThreadRef): Promise<{ ok: boolean, jobId: string, error?: string }> {
         const row = this.llmRepo.getClip(String(clipId || ''));
         if (!row) return { ok: false, jobId: '', error: 'clip not found' };
         if (!this.llm.isConfigured()) return { ok: false, jobId: '', error: 'LLM not configured' };
@@ -1207,7 +1263,13 @@ export class ChatIntelligenceService {
                     promptTokens: result.promptTokens, completionTokens: result.completionTokens,
                     durationMs: result.durationMs, status: 'ok', error: truncated ? 'finish_reason=length' : null,
                 });
-                if (caption) await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, this.llmRepo.getClip(String(row.clip_id || '')) || row, clipFrames);
+                if (caption) {
+                    const posted = await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, this.llmRepo.getClip(String(row.clip_id || '')) || row, clipFrames, source).catch(() => [] as MmThreadRef[]);
+                    // Breadcrumb back into the thread that asked for the re-caption.
+                    if (source && posted && posted.length) {
+                        await this.linkNewCards(source, `Re-caption #${channel}`, posted).catch(() => null);
+                    }
+                }
                 job.status = 'done';
                 if (caption) job.caption = caption;
                 if (truncated) Logger.warn('ChatIntelligence', `Clip caption hit the output cap (${row.clip_id}) — finish_reason=length.`);
@@ -1576,7 +1638,12 @@ export class ChatIntelligenceService {
         row: Record<string, any>, channel: string, caption: string, spikeHour: number | null,
         retries: number, chatChrono: Array<Record<string, any>>, freshRow: Record<string, any> | null,
         frameImages: Array<{ mime: string, base64: string }> = [],
-    ): Promise<void> {
+        source?: MmThreadRef,
+    ): Promise<MmThreadRef[]> {
+        // When this card is a re-caption, remember the thread that asked for it
+        // so the card can link back (and the follow-up can link forward).
+        const sourceLink = source ? await this.notifier.permalinkOf(source.server_url, source.channel_id, source.post_id).catch(() => null) : null;
+        const posted: MmThreadRef[] = [];
         const thumb = String(row.thumbnail || '').trim();
         const num = (v: any): number | null => (Number.isFinite(Number(v)) ? Number(v) : null);
         const inp = num(freshRow?.caption_tokens_in);
@@ -1606,6 +1673,7 @@ export class ChatIntelligenceService {
                     ...(spikeHour != null ? [mmField('Chat spike', `~${spikeHour}:00 UTC`)] : []),
                     ...(retries > 0 ? [mmField('Re-caption', `#${retries}`)] : []),
                     mmField('Watch', String(row.url || '')),
+                    ...(sourceLink ? [mmField('Re-caption from', `[this thread](${sourceLink})`, false)] : []),
                 ],
             },
         ]);
@@ -1648,6 +1716,12 @@ export class ChatIntelligenceService {
                 { kind: 'clip', clipId: String(row.clip_id || ''), channel },
                 files.length ? files : undefined,
             );
+            posted.push(...(roots || []).map((r) => ({
+                server_url: r.server_url,
+                channel_id: r.channel_id,
+                post_id: r.post_id,
+                label: `${retries > 0 ? '🔁' : '✂️'} Caption — #${channel}`,
+            })));
             if (sent === 0) {
                 Logger.warn('ChatIntelligence', `Clip caption (${row.clip_id}) posted to NO channels — assign 'clips' in Mattermost → Where messages go → Clip captions, or check the server_url matches a Mattermost config.`);
             }
@@ -1701,6 +1775,7 @@ export class ChatIntelligenceService {
         } catch (err: any) {
             Logger.warn('ChatIntelligence', `Clip caption post failed (${row.clip_id}) | Context: ${err?.message || err}`);
         }
+        return posted;
     }
 
     /**

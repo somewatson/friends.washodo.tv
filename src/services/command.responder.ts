@@ -45,6 +45,14 @@ export function isCommandAllowed(platform: CommandPlatform, keyword: string): bo
     return COMMANDS_BY_PLATFORM[platform]?.has(String(keyword || '').toLowerCase().replace(/^!/, '')) ?? false;
 }
 
+/** The mention prefix shown before commands on each platform. Mattermost's
+ *  outgoing webhook only fires when the bot is addressed, so its help menu and
+ *  hints always show the full `@wardbot !cmd` form; Discord and Twitch trigger
+ *  on the bare `!cmd`, so they stay unchanged. */
+export function botMention(platform: CommandPlatform): string {
+    return platform === 'mattermost' ? '@wardbot ' : '';
+}
+
 export function siteUrl(): string {
     return process.env.BASE_URL || 'https://friends.washodo.tv';
 }
@@ -57,27 +65,28 @@ export function helpText(platform: CommandPlatform): string {
         const cmds = COMMAND_KEYWORDS.filter((k) => isCommandAllowed(platform, k));
         return `🤖 Bot: ${cmds.map((c) => `!${c}`).join(' · ')} — reply with a command for details`;
     }
+    const m = botMention(platform);
     const lines = [
         '🤖 **Bot Help Menu**',
-        '- `!status`: Bot health + tracking summary',
-        '- `!streamers`: Show all tracked streamers and their status',
-        '- `!live`: Who is live right now',
-        '- `!check <username>`: Check a specific streamer',
-        '- `!uptime <username>`: How long a streamer has been live',
-        '- `!schedule`: View the current stream schedule',
-        '- `!digest`: Today\u2019s YouTube digest on the site',
+        `- \`${m}!status\`: Bot health + tracking summary`,
+        `- \`${m}!streamers\`: Show all tracked streamers and their status`,
+        `- \`${m}!live\`: Who is live right now`,
+        `- \`${m}!check <username>\`: Check a specific streamer`,
+        `- \`${m}!uptime <username>\`: How long a streamer has been live`,
+        `- \`${m}!schedule\`: View the current stream schedule`,
+        `- \`${m}!digest\`: Today\u2019s YouTube digest on the site`,
     ];
-    if (isCommandAllowed(platform, 'support')) lines.push('- `!support`: Support Washodo on Ko-fi');
-    if (isCommandAllowed(platform, 'privacy')) lines.push('- `!privacy`: Bot privacy policy & terms');
-    if (isCommandAllowed(platform, 'setup')) lines.push('- `!setup`: Automatically create the announcement channel');
+    if (isCommandAllowed(platform, 'support')) lines.push(`- \`${m}!support\`: Support Washodo on Ko-fi`);
+    if (isCommandAllowed(platform, 'privacy')) lines.push(`- \`${m}!privacy\`: Bot privacy policy & terms`);
+    if (isCommandAllowed(platform, 'setup')) lines.push(`- \`${m}!setup\`: Automatically create the announcement channel`);
     if (isCommandAllowed(platform, 'safe')) {
-        lines.push('- `!safe [reason]`: mark a moderation flag safe (on its thread)');
-        lines.push('- `!dismiss [reason]`: dismiss a flag as a false positive (on its thread)');
-        lines.push('- `!review [reason]`: mark a flag as needs-review (on its thread)');
-        lines.push('- `!rescan`: re-analyze a recap/flag thread\'s channel');
-        lines.push('- `!retry`: re-caption a clip (on its thread)');
+        lines.push(`- \`${m}!safe [reason]\`: mark a moderation flag safe (on its thread)`);
+        lines.push(`- \`${m}!dismiss [reason]\`: dismiss a flag as a false positive (on its thread)`);
+        lines.push(`- \`${m}!review [reason]\`: mark a flag as needs-review (on its thread)`);
+        lines.push(`- \`${m}!rescan\`: re-analyze a recap/flag thread's channel`);
+        lines.push(`- \`${m}!retry\`: re-caption a clip (on its thread)`);
     }
-    lines.push('- `!help`: Show this menu');
+    lines.push(`- \`${m}!help\`: Show this menu`);
     return lines.join('\n');
 }
 
@@ -168,7 +177,7 @@ export async function respondToCommand(platform: CommandPlatform, command: strin
         }
 
         case 'check': {
-            if (!arg0) return '❌ Please provide a username. Usage: `!check <username>`';
+            if (!arg0) return `❌ Please provide a username. Usage: \`${botMention(platform)}!check <username>\``;
             try {
                 const liveStreams = await twitch.getStreamStatus([arg0]);
                 const stream = liveStreams && liveStreams[0];
@@ -183,9 +192,10 @@ export async function respondToCommand(platform: CommandPlatform, command: strin
         }
 
         case 'uptime': {
-            if (!arg0) return '❌ Please provide a username. Usage: `!uptime <username>`';
+            const m = botMention(platform);
+            if (!arg0) return `❌ Please provide a username. Usage: \`${m}!uptime <username>\``;
             try {
-                return await buildUptimeMessage(twitch, arg0);
+                return await buildUptimeMessage(twitch, arg0, m);
             } catch (error: any) {
                 Logger.warn('CommandResponder', `!uptime ${arg0} failed | Context: ${error?.message}`);
                 return `❌ Error checking uptime for ${arg0}.`;
