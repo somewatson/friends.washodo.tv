@@ -6,21 +6,21 @@ import { Logger } from './logger.service';
  * Copyparty client — the team's file server (https://copypasta.puddotv.com) is the
  * durable home for saved clip MP4s so the app's local disk stays a small working dir.
  *
- * Layout (matches how the Copyparty instance is provisioned): the share is the
- * per-environment container, and the clip library lives in a hard-coded `Clips`
- * leaf under it — e.g.
+ * Layout: the share is the per-environment container, and the clip library lives in
+ * a hard-coded `Clips` leaf under it —
  *   <serverUrl>/Washodobot/Dev/Clips/<clipId>.mp4         (development)
  *   <serverUrl>/Washodobot/Staging/Clips/<clipId>.mp4
  *   <serverUrl>/Washodobot/Production/Clips/<clipId>.mp4
- * with a per-environment bot account (`washodobot-dev` / `-staging` / `-prod`) that
- * Copyparty confines to that folder. The app authenticates as that matched account
- * (`PW: washodobot-<env>:<password>`).
+ * with per-environment Copyparty accounts confined to those folders. Copyparty's
+ * default auth is PASSWORD-ONLY (no `--usernames`): each account's password logs you
+ * in as that account, so the app sends a bare `PW: <password>` and is still scoped to
+ * the right env folder. `COPYPARTY_USERNAME` is the opt-in only for `--usernames`
+ * instances (auth then becomes `PW: <user>:<password>`).
  *
  * Config split (repo convention): non-secret values (server URL, share base path,
  * public base, verified state) live in the DB (`bot_settings.copyparty_config`, JSON
- * blob); the PASSWORD lives in `.env` (`COPYPARTY_PASSWORD`). The USERNAME is derived
- * from the current environment (`washodobot-<env>`), with `COPYPARTY_USERNAME` as an
- * optional override — nobody types a username into the admin UI.
+ * blob); the PASSWORD lives in `.env` (`COPYPARTY_PASSWORD`). Nobody types a username
+ * into the admin UI.
  */
 
 export type EnvFolder = 'Dev' | 'Staging' | 'Production';
@@ -35,9 +35,10 @@ export interface CopypartyConfig {
     publicBase: string;
     verifiedAt: string | null;
     // Derived at load time (never persisted):
-    /** Resolved bot username (`COPYPARTY_USERNAME` override or `washodobot-<env>`). */
+    /** Bot identity: empty = password-only auth (`PW: <password>`); set (via
+     *  `COPYPARTY_USERNAME`) only for `--usernames` instances → `PW: user:pass`. */
     user: string;
-    userSource: 'env' | 'auto';
+    userSource: 'env' | 'password-only';
     envFolder: EnvFolder;
     /** Combined display/share path, e.g. "Washodobot/Clips/Dev". */
     effectiveShare: string;
@@ -111,8 +112,8 @@ export class CopypartyClient {
             share: stored.share,
             publicBase: stored.publicBase,
             verifiedAt: stored.verifiedAt,
-            user: envOverride || `washodobot-${slug}`,
-            userSource: envOverride ? 'env' : 'auto',
+            user: envOverride,
+            userSource: envOverride ? 'env' : 'password-only',
             envFolder: envFolderFor(slug),
             effectiveShare: [stored.share, envFolderFor(slug), CLIPS_FOLDER].filter(Boolean).join('/'),
         };
@@ -191,7 +192,11 @@ export class CopypartyClient {
 
     private authHeaders(cfg: CopypartyConfig): Record<string, string> {
         const password = String(process.env.COPYPARTY_PASSWORD || '').trim();
-        return password ? { PW: `${cfg.user}:${password}` } : {};
+        if (!password) return {};
+        // Default is Copyparty's password-only auth: a bare PW password (which, per
+        // Copyparty, resolves to exactly one account). Only prefix a username when
+        // the instance runs with --usernames and COPYPARTY_USERNAME is set.
+        return { PW: cfg.user ? `${cfg.user}:${password}` : password };
     }
 
     /** URL-path segments: share segments → env folder → the hard-coded Clips leaf,
@@ -316,7 +321,7 @@ export class CopypartyClient {
             if (!saved) {
                 return { ok: false, detail: 'upload worked, but the verification state could not be saved — check the server log' };
             }
-            return { ok: true, detail: `verified — PUT to ${cfg.serverUrl}/${cfg.effectiveShare}/ as ${cfg.user} works` };
+            return { ok: true, detail: `verified — PUT to ${cfg.serverUrl}/${cfg.effectiveShare}/ ${cfg.user ? `as ${cfg.user}` : '(password-only)'} works` };
         } catch (err: any) {
             const status = err?.response?.status;
             const detail = bodySnippet(err);

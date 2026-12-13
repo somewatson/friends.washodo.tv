@@ -167,7 +167,7 @@ describe('clip library (repo + public routes)', () => {
         expect(del.status).toBe(200);
     });
 
-    it('testConnection: a successful PUT persists verifiedAt so status flips to verified', async () => {
+    it('testConnection: bare-password auth by default, user:pass only with COPYPARTY_USERNAME', async () => {
         const store = new Map<string, string>();
         store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', verifiedAt: null }));
         const state = {
@@ -175,20 +175,30 @@ describe('clip library (repo + public routes)', () => {
             setBotSetting: async (k: string, v: string) => { store.set(k, v); return true; },
         } as any;
         const prevPw = process.env.COPYPARTY_PASSWORD;
+        const prevUser = process.env.COPYPARTY_USERNAME;
         process.env.COPYPARTY_PASSWORD = 'pw';
         const putSpy = jest.spyOn(axios, 'put').mockResolvedValue({ status: 200 } as any);
         const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ status: 200 } as any);
         try {
             const cp = new CopypartyClient(state);
+            // No username → bare password (password-only auth).
+            delete process.env.COPYPARTY_USERNAME;
             const out = await cp.testConnection();
             expect(out.ok).toBe(true);
-            const st = await cp.status();
-            expect(st.verified).toBe(true);
+            expect((putSpy.mock.calls[0] as any)[2].headers.PW).toBe('pw');
+            expect((await cp.status()).verified).toBe(true);
             expect(JSON.parse(store.get('copyparty_config') || '{}').verifiedAt).toBeTruthy();
+
+            // COPYPARTY_USERNAME set → user:pass (only relevant on --usernames instances).
+            process.env.COPYPARTY_USERNAME = 'washodobot-dev';
+            putSpy.mockClear();
+            await cp.testConnection();
+            expect((putSpy.mock.calls[0] as any)[2].headers.PW).toBe('washodobot-dev:pw');
         } finally {
             putSpy.mockRestore();
             postSpy.mockRestore();
             if (prevPw !== undefined) process.env.COPYPARTY_PASSWORD = prevPw; else delete process.env.COPYPARTY_PASSWORD;
+            if (prevUser !== undefined) process.env.COPYPARTY_USERNAME = prevUser; else delete process.env.COPYPARTY_USERNAME;
         }
     });
 

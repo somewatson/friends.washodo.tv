@@ -55,7 +55,7 @@
                                     <%= copyparty.verified ? '✓ verified' : copyparty.configured ? 'configured — not verified' : 'not configured' %>
                                 </span>
                                 <% if (copyparty.serverUrl) { %><code style="font-size:0.85em;"><%= copyparty.serverUrl %>/<%= copyparty.share %></code>
-                                    <span style="font-size:0.82em; color:#6b7280;">· as <code><%= copyparty.user %></code><%= copyparty.userSource === 'env' ? ' (COPYPARTY_USERNAME)' : ' (auto by env)' %></span><% } %>
+                                    <span style="font-size:0.82em; color:#6b7280;"><%= copyparty.user ? ('· as <code>' + copyparty.user + '</code> (COPYPARTY_USERNAME)') : '· password-only auth' %></span><% } %>
                                 <% if (copyparty.verifiedAt) { %> <span style="font-size:0.82em; color:#6b7280;">· checked <%= new Date(copyparty.verifiedAt).toISOString().slice(0, 16).replace('T', ' ') %> UTC</span><% } %>
                             </div>
                             <% if (copyparty.configured && !copyparty.verified) { %>
@@ -76,7 +76,7 @@
                         </label>
                         <button class="btn-primary" type="submit">Save</button>
                         <span id="cp-config-status" style="font-size:0.85em; color:#16a34a;" hidden></span>
-                        <p style="width:100%; margin:2px 0 0; font-size:0.82em; color:#6b7280;">The password never lives here — it stays in <code>.env</code> as <code>COPYPARTY_PASSWORD</code>; the username is automatic (<code>washodobot-&lt;env&gt;</code>). Clip downloads stay disabled until the config is saved and <strong>Test connection</strong> succeeds.</p>
+                        <p style="width:100%; margin:2px 0 0; font-size:0.82em; color:#6b7280;">The password never lives here — it stays in <code>.env</code> as <code>COPYPARTY_PASSWORD</code>; Copyparty uses <strong>password-only</strong> auth (each password resolves to its own account), so no username is needed. Set <code>COPYPARTY_USERNAME</code> only if the instance runs <code>--usernames</code>. Clip downloads stay disabled until the config is saved and <strong>Test connection</strong> succeeds.</p>
                     </form>
                 </div>
             <% } %>

@@ -30,8 +30,9 @@ Status: **implemented** (code + tests; verified with `npm run lint`, `npm run bu
 
 Copyparty instance: **`https://copypasta.puddotv.com`** (public). Node has no deps for the
 interface: Copyparty's documented script path is a plain **HTTP `PUT`** ("stash"), authenticated
-as a per-environment account (`PW: washodobot-<env>:<password>`), returning a hotlink with
-`?want=url`, overwriting with `?replace`. No filesize limit.
+with the bare **password** `PW: <password>` (password-only mode — each account's password logs
+you in as that account, so the env's `COPYPARTY_PASSWORD` scopes it to the right folder),
+returning a hotlink with `?want=url`, overwriting with `?replace`. No filesize limit.
 
 ---
 
@@ -43,19 +44,19 @@ as a per-environment account (`PW: washodobot-<env>:<password>`), returning a ho
   - `share` — the per-env parent vpath (e.g. `Washodobot`); files land in `<server_url>/<share>/<Env>/Clips/<name>` where `<Env>` = `Dev|Staging|Production` and `Clips` is a hard-coded leaf
   - `public_base` — optional; browser/crew-visible host if it differs from `server_url`
   - `verified_at` — set by a successful Test; cleared on failure
-- **No username in the UI**: the app authenticates as `washodobot-<env>` (derived from `APP_ENV`/`NODE_ENV`), with `COPYPARTY_USERNAME` as an optional `.env` override — password is the only secret.
+- **No username in the UI**: Copyparty auth is **password-only** by default — the app sends `PW: <COPYPARTY_PASSWORD>` (bare); each password resolves to its own Copyparty account, so the per-env folder confinement still works with zero username handling. `COPYPARTY_USERNAME` exists only for `--usernames` instances (`PW: user:pass`).
 - **Test connection** button: PUT a tiny blob → check response → delete it → stamp `verified_at` (status text: OK/HTTP error).
-- Status pill on the page: `Copyparty: not configured / ✗ not verified / ✓ verified …` + the resolved user + effective share.
+- Status pill on the page: `Copyparty: not configured / ✗ not verified / ✓ verified …` + the effective share + auth mode.
 
 **Secret (`.env`, gitignored):**
-- `COPYPARTY_PASSWORD=<pw>` (required) and optional `COPYPARTY_USERNAME=<user>` override — placeholders in `.env.example` so `npm run env:check` reports them.
+- `COPYPARTY_PASSWORD=<pw>` (required; one distinct password per env account) and optional `COPYPARTY_USERNAME=<user>` (only for `--usernames` instances) — placeholders in `.env.example` so `npm run env:check` reports them.
 
 ## 2. Client — `src/services/copyparty.client.ts`
 
 Tiny wrapper (mirrors `twitch-clips.service.ts` style), shared later by the VOD-cutter
 (`internal_clips`) so both features use one storage tier:
 - Path layout: `<server>/<share>/<Env>/Clips/<name>.mp4` — each segment individually URL-encoded; a `bases()` helper exposes the exact server + public prefixes so the public-page allowlist can't drift.
-- `upload(localPath, remoteName)` — streamed `PUT …?want=url&replace` with `PW: washodobot-<env>:<password>`; 180s timeout.
+- `upload(localPath, remoteName)` — streamed `PUT …?want=url&replace` with bare `PW: <password>` (or `PW: user:password` only when `COPYPARTY_USERNAME` is set); 180s timeout.
 - `verify(remoteName, expectedBytes)` — HEAD with auth; compare Content-Length **before** any local deletion.
 - `getStream(remoteName)` → readable stream — for the later transcription step (server pulls MP4 → transcribe → discard temp).
 - Errors are structured (`ok:false, note`) — never throw into the job silently.
