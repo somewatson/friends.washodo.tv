@@ -138,30 +138,45 @@ export class CopypartyClient {
         return { allowed: true, reason: '' };
     }
 
-    /** Store validated config (keeps verifiedAt unless the server/share changed). */
-    async saveConfig(input: { serverUrl?: string, share?: string, publicBase?: string }): Promise<{ ok: boolean, error?: string }> {
+    /** Store validated config. Verification is kept only when the target (server
+     *  URL + share) is unchanged — otherwise it's reset and the caller is told
+     *  (`reverify`) so the UI can prompt to re-run Test connection. */
+    async saveConfig(input: { serverUrl?: string, share?: string, publicBase?: string }): Promise<{ ok: boolean, error?: string, reverify?: boolean }> {
         const serverUrl = clean(String(input?.serverUrl || ''));
         const share = clean(String(input?.share || '')).replace(/^\/+/, '');
         if (!/^https?:\/\//i.test(serverUrl)) return { ok: false, error: 'Server URL must start with http(s)://' };
         if (!share) return { ok: false, error: 'Share path is required' };
         const existing = await this.loadStored();
+        const sameTarget = Boolean(existing.ok && existing.stored && existing.stored.serverUrl === serverUrl && existing.stored.share === share);
+        const hadVerification = Boolean(existing.ok && existing.stored && existing.stored.verifiedAt);
         const merged: StoredConfig = {
             serverUrl,
             share,
             publicBase: clean(String(input?.publicBase || '') || serverUrl),
-            // A config change invalidates the previous verification.
-            verifiedAt: existing.ok && existing.stored && existing.stored.serverUrl === serverUrl && existing.stored.share === share ? existing.stored.verifiedAt : null,
+            // A config change (target) invalidates the previous verification.
+            verifiedAt: sameTarget ? existing.stored?.verifiedAt ?? null : null,
         };
-        await this.stateRepo?.setBotSetting?.('copyparty_config', JSON.stringify(merged)).catch(() => null);
+        try {
+            await this.stateRepo?.setBotSetting?.('copyparty_config', JSON.stringify(merged));
+        } catch (err: any) {
+            Logger.warn('Copyparty', `saveConfig could not persist | Context: ${err?.message || err}`);
+            return { ok: false, error: 'could not save the config' };
+        }
         Logger.info('Copyparty', `Saved config (${serverUrl}/${share}) | Context: { verifiedAt: ${merged.verifiedAt || 'none'} }`);
-        return { ok: true };
+        return { ok: true, ...((!sameTarget && hadVerification) ? { reverify: true } : {}) };
     }
 
-    private async setVerifiedAt(iso: string): Promise<void> {
+    private async setVerifiedAt(iso: string): Promise<boolean> {
         const { stored } = await this.loadStored();
-        if (!stored) return;
+        if (!stored) return false;
         const update: StoredConfig = { ...stored, verifiedAt: iso };
-        await this.stateRepo?.setBotSetting?.('copyparty_config', JSON.stringify(update)).catch(() => null);
+        try {
+            await this.stateRepo?.setBotSetting?.('copyparty_config', JSON.stringify(update));
+            return true;
+        } catch (err: any) {
+            Logger.warn('Copyparty', `setVerifiedAt could not persist | Context: ${err?.message || err}`);
+            return false;
+        }
     }
 
     private authHeaders(cfg: CopypartyConfig): Record<string, string> {
@@ -286,7 +301,10 @@ export class CopypartyClient {
             });
             if (!(res.status >= 200 && res.status < 300)) return { ok: false, detail: `upload HTTP ${res.status}` };
             await this.deleteRemote(name).catch(() => null);
-            await this.setVerifiedAt(new Date().toISOString());
+            const saved = await this.setVerifiedAt(new Date().toISOString());
+            if (!saved) {
+                return { ok: false, detail: 'upload worked, but the verification state could not be saved — check the server log' };
+            }
             return { ok: true, detail: `verified — PUT to ${cfg.serverUrl}/${cfg.effectiveShare}/ as ${cfg.user} works` };
         } catch (err: any) {
             const status = err?.response?.status;

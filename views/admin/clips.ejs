@@ -58,6 +58,9 @@
                                     <span style="font-size:0.82em; color:#6b7280;">· as <code><%= copyparty.user %></code><%= copyparty.userSource === 'env' ? ' (COPYPARTY_USERNAME)' : ' (auto by env)' %></span><% } %>
                                 <% if (copyparty.verifiedAt) { %> <span style="font-size:0.82em; color:#6b7280;">· checked <%= new Date(copyparty.verifiedAt).toISOString().slice(0, 16).replace('T', ' ') %> UTC</span><% } %>
                             </div>
+                            <% if (copyparty.configured && !copyparty.verified) { %>
+                                <p style="margin:6px 0 0; font-size:0.85em; color:#b45309;">⚠️ Downloads stay disabled until <strong>Test connection</strong> succeeds — changing the Server/Share resets verification.</p>
+                            <% } %>
                         </div>
                         <button class="btn-primary" data-action="post" data-url="/api/admin/copyparty/test" data-flash="Copyparty test: {detail}" data-redirect="">Test connection</button>
                     </div>
@@ -418,7 +421,13 @@
                 .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'could not save');
-                    if (status) { status.hidden = false; status.textContent = 'Saved — now run Test connection.'; }
+                    if (status) {
+                        status.hidden = false;
+                        status.style.color = '#16a34a';
+                        status.textContent = r.d && r.d.reverify
+                            ? 'Saved — settings changed, so verification was reset. Run Test connection.'
+                            : 'Saved.';
+                    }
                     setTimeout(function () { window.location.reload(); }, 700);
                 })
                 .catch(function (err) {

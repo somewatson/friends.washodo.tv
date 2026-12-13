@@ -1444,7 +1444,7 @@ export class ChatIntelligenceService {
     }
 
     /** Save the warden admin's Copyparty config (non-secret bits only). */
-    async saveCopypartyConfig(input: { serverUrl?: string, share?: string, publicBase?: string }): Promise<{ ok: boolean, error?: string }> {
+    async saveCopypartyConfig(input: { serverUrl?: string, share?: string, publicBase?: string }): Promise<{ ok: boolean, error?: string, reverify?: boolean }> {
         return this.cp().saveConfig(input || {});
     }
 

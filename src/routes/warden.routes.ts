@@ -961,7 +961,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 publicBase: String((req.body || {}).public_base || '').trim(),
             });
             if (!out.ok) return res.status(400).json({ ok: false, error: out.error || 'invalid config' });
-            res.json({ ok: true });
+            res.json({ ok: true, ...(out.reverify ? { reverify: true } : {}) });
         } catch (error: any) {
             res.status(500).json({ ok: false, error: error?.message || String(error) });
         }

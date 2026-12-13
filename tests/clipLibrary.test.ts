@@ -8,6 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { LlmRepository } from '../src/repositories/llmRepository';
 import { UserRepository } from '../src/repositories/userRepository';
 import { AuthService } from '../src/services/auth.service';
+import { CopypartyClient } from '../src/services/copyparty.client';
+import axios from 'axios';
 import { resetRateLimits } from '../src/utils/rateLimit';
 import { sessionMiddleware } from '../src/services/auth.middleware';
 import { createAuthRouter } from '../src/routes/auth.routes';
@@ -163,5 +165,54 @@ describe('clip library (repo + public routes)', () => {
         // The owner can delete their own comment.
         const del = await agent.post('/api/clips/a1/comments/' + posted.body.comment.id + '/delete').set('X-CSRF-Token', csrf).send({});
         expect(del.status).toBe(200);
+    });
+
+    it('testConnection: a successful PUT persists verifiedAt so status flips to verified', async () => {
+        const store = new Map<string, string>();
+        store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', verifiedAt: null }));
+        const state = {
+            getBotSetting: async (k: string) => ({ value: store.get(k) || '' }),
+            setBotSetting: async (k: string, v: string) => { store.set(k, v); return true; },
+        } as any;
+        const prevPw = process.env.COPYPARTY_PASSWORD;
+        process.env.COPYPARTY_PASSWORD = 'pw';
+        const putSpy = jest.spyOn(axios, 'put').mockResolvedValue({ status: 200 } as any);
+        const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ status: 200 } as any);
+        try {
+            const cp = new CopypartyClient(state);
+            const out = await cp.testConnection();
+            expect(out.ok).toBe(true);
+            const st = await cp.status();
+            expect(st.verified).toBe(true);
+            expect(JSON.parse(store.get('copyparty_config') || '{}').verifiedAt).toBeTruthy();
+        } finally {
+            putSpy.mockRestore();
+            postSpy.mockRestore();
+            if (prevPw !== undefined) process.env.COPYPARTY_PASSWORD = prevPw; else delete process.env.COPYPARTY_PASSWORD;
+        }
+    });
+
+    it('saveConfig: changing the share resets verification + flags reverify; same target keeps it', async () => {
+        const store = new Map<string, string>();
+        store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', verifiedAt: '2026-01-01T00:00:00.000Z' }));
+        const state = {
+            getBotSetting: async (k: string) => ({ value: store.get(k) || '' }),
+            setBotSetting: async (k: string, v: string) => { store.set(k, v); return true; },
+        } as any;
+        const prevPw = process.env.COPYPARTY_PASSWORD;
+        process.env.COPYPARTY_PASSWORD = 'pw';
+        try {
+            const cp = new CopypartyClient(state);
+            // Same target → verification survives.
+            const same = await cp.saveConfig({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example' });
+            expect(same.reverify).toBeUndefined();
+            expect((await cp.status()).verified).toBe(true);
+            // Different share → verification reset + caller told to re-test.
+            const moved = await cp.saveConfig({ serverUrl: 'https://cp.example', share: 'OtherRoot', publicBase: 'https://cp.example' });
+            expect(moved.reverify).toBe(true);
+            expect((await cp.status()).verified).toBe(false);
+        } finally {
+            if (prevPw !== undefined) process.env.COPYPARTY_PASSWORD = prevPw; else delete process.env.COPYPARTY_PASSWORD;
+        }
     });
 });
