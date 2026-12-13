@@ -11,6 +11,10 @@ https:// URL** (production: `https://friends.washodo.tv`), and the value you
 register in a console must match it **exactly** — scheme, host, path,
 case-sensitive. If `BASE_URL` changes, re-register the affected URIs.
 
+The Warden page also carries the **Account sign-in (OAuth)** card (moved from
+`/warden/system`): per-provider configured status + a live self-test button for
+the provider consoles.
+
 | Env | Resolves to |
 |---|---|
 | `BASE_URL` | `https://friends.washodo.tv` |

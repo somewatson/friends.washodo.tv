@@ -11,7 +11,7 @@
         <div class="container">
             <div class="page-header">
                 <h2>🔐 OAuth callback URLs</h2>
-                <p>Every redirect URI this app needs registered in a provider developer console — one copy-pasteable list. Each URI is <code>BASE_URL</code> + a path; register the <strong>resolved value</strong> exactly (scheme, host, path — case-sensitive). Rendered from <code>src/config/oauth-callbacks.ts</code>, so the list can never drift from the code. Mirrored in <code>docs/oauth-callbacks.md</code>.</p>
+                <p>Every redirect URI this app needs registered in a provider developer console — one copy-pasteable list. Each URI is <code>BASE_URL</code> + a path; register the <strong>resolved value</strong> exactly (scheme, host, path — case-sensitive). Rendered from <code>src/config/oauth-callbacks.ts</code>, so the list can never drift from the code. Mirrored in <code>docs/oauth-callbacks.md</code>. The <strong>Account sign-in (OAuth)</strong> card at the bottom (moved here from System Tools) shows the sign-in providers' live configured status and a per-provider self-test.</p>
             </div>
 
             <div class="card" style="margin-bottom:16px;">
@@ -58,6 +58,51 @@
                     </div>
                 </div>
             <% }) %>
+
+            <% if (typeof oauth !== 'undefined' && oauth && oauth.providers) { %>
+            <div class="card" style="margin-bottom:16px;">
+                <h3 style="margin:0 0 8px;">🔑 Account sign-in (OAuth)</h3>
+                <p style="color:#6b7280; margin:0 0 12px;">
+                    "Continue with …" buttons on <code>/login</code> and <code>/signup</code>. Each provider needs a
+                    <b>client id + secret</b> in <code>.env</code> — when either is missing, that provider's button is
+                    hidden automatically. The "Test" button probes the provider live (it sends a deliberately-invalid
+                    code to the token endpoint; an <code>invalid_grant</code> reply means your credentials are accepted).
+                    Keys are read from <code>.env</code> at boot — restart the app after changing them.
+                </p>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <% oauth.providers.forEach(function (p) { %>
+                    <div style="padding:10px 14px; border:1px solid var(--border-color, #e4e2dd); border-radius:8px;">
+                        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                            <span style="font-weight:600; min-width:80px;"><%= p.label %></span>
+                            <span class="status-pill" style="--pill-color:<%= p.configured ? '#16a34a' : '#b45309' %>;"><%= p.configured ? 'Configured' : 'Not configured' %></span>
+                            <span style="font-size:0.82em; color:#6b7280; font-family:monospace; word-break:break-all; flex:1 1 220px;"><%= p.redirectUri %></span>
+                            <button class="btn-primary" type="button" data-oauth-test="<%= p.provider %>">Test <%= p.label %></button>
+                            <button class="btn" type="button" data-copy-uri="<%= p.redirectUri %>" title="Copy the redirect URI" style="white-space:nowrap;">Copy callback URL</button>
+                        </div>
+                        <% if (p.discordApp) { %>
+                        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border-color, #e4e2dd); font-size:0.85em; color:#374151; line-height:1.65;">
+                            <b>Which app signs users in?</b> The <span style="font-weight:600;"><%= p.discordApp.label %></span>
+                            (<code><%= p.discordApp.keys %></code>).
+                            <% if (p.discordApp.fallback) { %>
+                            <span class="status-pill" style="--pill-color:#b45309;">fallback</span>
+                            <span style="color:#92400e;">The login flow is sharing the main bot app's credentials. Create a dedicated login app (see repo <code>docs/discord-login-setup.md</code>) and set <code>DISCORD_LOGIN_CLIENT_ID</code> + <code>DISCORD_LOGIN_CLIENT_SECRET</code> to keep them separate.</span>
+                            <% } else { %>
+                            <span class="status-pill" style="--pill-color:#16a34a;">dedicated login app</span>
+                            <span style="color:#374151;">This is separate from the main bot app used on <code>/warden/discord</code> — changing one never affects the other. Setup: repo <code>docs/discord-login-setup.md</code>.</span>
+                            <% } %>
+                            <div style="margin-top:6px;">
+                                Register this exact URI in the Discord Developer Portal → <b>OAuth2</b> → <b>Redirects</b> (no trailing slash):
+                                <code style="display:inline-block; margin-top:2px;"><%= p.redirectUri %></code>
+                            </div>
+                        </div>
+                        <% } %>
+                        <div class="oauth-test-result" data-oauth-result="<%= p.provider %>" style="margin-top:8px; white-space:pre-wrap; font-size:0.85em; color:#374151; line-height:1.6;"></div>
+                    </div>
+                    <% }) %>
+                </div>
+                <div id="oauthTestResult" style="margin-top:10px; white-space:pre-wrap; font-size:0.9em; color:#374151;"></div>
+            </div>
+            <% } %>
         </div>
     </div>
 
@@ -101,6 +146,40 @@
             if (card) card.querySelectorAll('[data-copy-uri]').forEach(function (b) { uris.push(String(b.getAttribute('data-copy-uri') || '')); });
             if (!uris.length) return;
             copyText(uris.join('\n'), function () { flash(t, 'Copied ' + uris.length + ' ✓'); });
+        });
+
+        // Account sign-in providers: live self-test against the provider's
+        // token endpoint (POST /api/admin/oauth/test/:provider). Ported from
+        // the old /warden/system card so the Test buttons work here too.
+        var oauthBox = function (provider) {
+            return document.querySelector('[data-oauth-result="' + provider + '"]') || document.getElementById('oauthTestResult');
+        };
+        document.querySelectorAll('[data-oauth-test]').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                var provider = btn.getAttribute('data-oauth-test');
+                var box = oauthBox(provider);
+                if (!box) return;
+                box.textContent = 'Testing ' + provider + '…';
+                try {
+                    var res = await fetch('/api/admin/oauth/test/' + encodeURIComponent(provider), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                    var data = await res.json();
+                    if (data.error) {
+                        var msg = '❌ ' + data.error + (data.details ? ' — ' + data.details : '');
+                        box.textContent = msg;
+                        notify(msg, 'error');
+                        return;
+                    }
+                    var lines = (data.checks || []).map(function (c) { return (c.ok ? '✅' : '❌') + ' ' + c.name + (c.detail ? ' — ' + c.detail : ''); });
+                    lines.push('Redirect URI: ' + data.redirectUri);
+                    if (data.hint) lines.push('💡 ' + data.hint);
+                    var label = 'OAUTH SELF-TEST (' + (data.provider || provider) + '): ' + (data.ok ? 'all good' : 'issues found');
+                    box.textContent = label + '\n' + lines.join('\n');
+                    notify(label, data.ok ? 'success' : 'error');
+                } catch (err) {
+                    box.textContent = 'Could not reach the server.';
+                    notify(err.message || 'Could not reach the server.', 'error');
+                }
+            });
         });
     })();
     </script>

@@ -709,6 +709,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // --- OAuth callback reference ----------------------------------------------------
     // Every redirect URI in one copy-pasteable list, fed from
     // src/config/oauth-callbacks.ts so the page can never drift from the code.
+    // Also carries the account sign-in provider status (moved from /warden/system).
 
     router.get('/warden/oauth-callbacks', requireAuth(async (req, res) => {
         res.render('admin/oauth-callbacks', {
@@ -717,6 +718,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             pageTitle: 'OAuth Callbacks | Washodo Ward',
             baseUrl: oauthBaseUrl(),
             callbacks: OAUTH_CALLBACKS.map((c) => ({ ...c, value: c.uri() })),
+            oauth: { providers: oauthProviders() },
         });
     }));
 
@@ -1197,7 +1199,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 vipPrice: Boolean(process.env.STRIPE_PRICE_VIP),
                 webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET),
             },
-            oauth: { providers: oauthProviders() },
             koFi: koFiConfig(),
         });
     }));
