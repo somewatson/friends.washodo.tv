@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body data-loaded="true" data-route="clips">
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <div class="clips-lib">
+            <div class="page-header">
+                <h1>✂️ Saved clips</h1>
+                <p>Saved moments from the Washodo Friends community — hit a card to watch it, share it, or drop a comment.</p>
+            </div>
+
+            <% if (!clips.length) { %>
+                <div class="empty-state"><div class="icon">✂️</div><h3>No saved clips yet</h3><p>When the crew saves clips, they'll show up here.</p></div>
+            <% } else { %>
+                <div class="clips-grid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:14px;">
+                    <% clips.forEach(function (c) { %>
+                        <a class="card clip-lib-card" href="<%= c.permalink %>" style="display:block; margin:0; color:inherit; text-decoration:none; overflow:hidden;">
+                            <% if (c.thumbnail) { %><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; aspect-ratio:16/9; object-fit:cover; display:block;"><% } %>
+                            <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px;">
+                                <div style="font-weight:600; line-height:1.4; color:var(--text,#111);">#<%= c.channel %></div>
+                                <div style="font-size:0.95em;"><%= c.title || '(untitled clip)' %></div>
+                                <% if (c.caption) { %><div class="post-muted" style="font-size:0.85em;"><%= String(c.caption).slice(0, 90) %><%= String(c.caption).length > 90 ? '…' : '' %></div><% } %>
+                                <div class="post-muted" style="font-size:0.8em;">
+                                    by <strong><%= c.creator || '?' %></strong>
+                                    <% if (c.clippedAt) { %> · <%= new Date(c.clippedAt).toLocaleDateString() %><% } %>
+                                </div>
+                            </div>
+                        </a>
+                    <% }) %>
+                </div>
+            <% } %>
+        </div>
+    </main>
+    <%- include('partials/footer') %>
+</body>
+</html>

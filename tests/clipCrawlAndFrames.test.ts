@@ -243,31 +243,25 @@ describe('clip crawl + frame-grab jobs', () => {
         expect(v.name).toBe('never-downloaded-abc.mp4');
     });
 
-    it('startVideoDownloadJob: no browserless → job errors with a discover note', async () => {
+    it('startVideoDownloadJob: no verified Copyparty → refused before any browser work', async () => {
         const prevUrl = process.env.BROWSERLESS_URL;
         const prevTok = process.env.BROWSERLESS_TOKEN;
+        const prevPw = process.env.COPYPARTY_PASSWORD;
         delete process.env.BROWSERLESS_URL;
         delete process.env.BROWSERLESS_TOKEN;
+        delete process.env.COPYPARTY_PASSWORD;
         try {
             const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+            // Downloads are gated on a configured + verified Copyparty; without it the
+            // job is refused right away (no job, no browserless session).
             const out = await svc.startVideoDownloadJob('a1');
-            expect(out.ok).toBe(true);
-            expect(out.jobId).toMatch(/^dl_/);
-
-            let job: any = null;
-            for (let i = 0; i < 50 && (!job || job.status === 'running'); i += 1) {
-                job = svc.getJob(out.jobId);
-                await sleep(10);
-            }
-            expect(job).not.toBeNull();
-            expect(job!.status).toBe('error');
-            expect(job!.stage).toBe('discover');
-            expect(String(job!.error || '')).toContain('not configured');
-            const step = (job!.log || []).find((l: any) => l.step === 'discover');
-            expect(step && step.ok).toBe(false);
+            expect(out.ok).toBe(false);
+            expect(out.jobId).toBe('');
+            expect(String(out.error || '')).toMatch(/[Cc]opyparty/);
         } finally {
             if (prevUrl !== undefined) process.env.BROWSERLESS_URL = prevUrl; else delete process.env.BROWSERLESS_URL;
             if (prevTok !== undefined) process.env.BROWSERLESS_TOKEN = prevTok; else delete process.env.BROWSERLESS_TOKEN;
+            if (prevPw !== undefined) process.env.COPYPARTY_PASSWORD = prevPw; else delete process.env.COPYPARTY_PASSWORD;
         }
     });
 

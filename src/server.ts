@@ -29,6 +29,7 @@ import { createAccountRouter } from './routes/account.routes';
 import { createOAuthRouter } from './routes/oauth.routes';
 import { createNotificationRouter } from './routes/notification.routes';
 import { createPostRouter } from './routes/post.routes';
+import { createClipsPublicRouter } from './routes/clips.public.routes';
 import { createGrantsRouter } from './routes/grants.routes';
 import { GrantRepository } from './repositories/grantRepository';
 import { createBillingRouter } from './routes/billing.routes';
@@ -260,6 +261,7 @@ export class ApiServer {
                 '/logout',
                 '/verify-email',
                 '/account',
+                '/clips',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -286,6 +288,8 @@ export class ApiServer {
                 '/api/notifications',
                 '/api/billing',
                 '/api/stripe/webhook',
+                '/clip/',
+                '/api/clips/',
             ];
 
             const isPublic = PUBLIC_ROUTES.includes(req.path) || 
@@ -1633,6 +1637,19 @@ export class ApiServer {
             }));
         } catch (error: any) {
             Logger.error('API Server', 'Failed to mount chat routes:', error);
+        }
+
+        // Public clip library — saved-clip pages, collection + comments (no session needed to read).
+        try {
+            this.app.use(createClipsPublicRouter({
+                llmRepo: (this.mainApp as any)?.llmRepo,
+                userRepo: (this.mainApp as any)?.userRepo,
+                stateRepo: this.stateRepo,
+                env: this.getEnv(),
+                umamiLocals: () => this.umamiLocals(),
+            }));
+        } catch (error: any) {
+            Logger.error('API Server', 'Failed to mount public clips routes:', error);
         }
 
         this.app.use(express.static('public', {

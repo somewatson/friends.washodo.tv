@@ -7,17 +7,17 @@
 
 <!-- Open Graph / Facebook -->
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://friends.washodo.tv/">
-<meta property="og:title" content="<%= title %>">
-<meta property="og:description" content="<%= description %>">
-<meta property="og:image" content="https://washodo.tv/public/images/washodo-circle-logo.png">
+<meta property="og:url" content="<%= typeof ogUrl !== 'undefined' ? ogUrl : 'https://friends.washodo.tv/' %>">
+<meta property="og:title" content="<%= typeof ogTitle !== 'undefined' ? ogTitle : title %>">
+<meta property="og:description" content="<%= typeof ogDescription !== 'undefined' ? ogDescription : description %>">
+<meta property="og:image" content="<%= typeof ogImage !== 'undefined' && ogImage ? ogImage : 'https://washodo.tv/public/images/washodo-circle-logo.png' %>">
 
 <!-- Twitter -->
 <meta property="twitter:card" content="summary_large_image">
-<meta property="twitter:url" content="https://friends.washodo.tv/">
-<meta property="twitter:title" content="<%= title %>">
-<meta property="twitter:description" content="<%= description %>">
-<meta property="twitter:image" content="https://washodo.tv/public/images/washodo-circle-logo.png">
+<meta property="twitter:url" content="<%= typeof ogUrl !== 'undefined' ? ogUrl : 'https://friends.washodo.tv/' %>">
+<meta property="twitter:title" content="<%= typeof ogTitle !== 'undefined' ? ogTitle : title %>">
+<meta property="twitter:description" content="<%= typeof ogDescription !== 'undefined' ? ogDescription : description %>">
+<meta property="twitter:image" content="<%= typeof ogImage !== 'undefined' && ogImage ? ogImage : 'https://washodo.tv/public/images/washodo-circle-logo.png' %>">
 
 <!-- Google Fonts (served same-origin so no client DNS dependency) -->
 <link href="/assets/fonts.css" rel="stylesheet">

@@ -1,0 +1,167 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import request from 'supertest';
+import { DatabaseSync } from 'node:sqlite';
+import { LlmRepository } from '../src/repositories/llmRepository';
+import { UserRepository } from '../src/repositories/userRepository';
+import { AuthService } from '../src/services/auth.service';
+import { resetRateLimits } from '../src/utils/rateLimit';
+import { sessionMiddleware } from '../src/services/auth.middleware';
+import { createAuthRouter } from '../src/routes/auth.routes';
+import { createClipsPublicRouter } from '../src/routes/clips.public.routes';
+import * as emailService from '../src/services/email.service';
+
+let tmpPath: string;
+let llm: LlmRepository;
+let userRepo: UserRepository;
+
+function fakeStateRepo(config: Record<string, string>) {
+    return {
+        getBotSetting: async (key: string) => ({ value: config[key] || '' }),
+        getStreamers: async () => [],
+    };
+}
+
+const fakeUmami = () => ({ umamiWebsiteId: 'test', umamiScriptUrl: '/', umamiEnv: 'test', umamiRelease: 'dev' });
+
+beforeAll(async () => {
+    tmpPath = path.join(os.tmpdir(), `clip-library-test-${Date.now()}.db`);
+    process.env.DATABASE_PATH = tmpPath;
+    process.env.BASE_URL = 'http://localhost:3000';
+    delete process.env.SMTP_HOST;
+    jest.spyOn(emailService, 'sendEmail').mockResolvedValue(true);
+    llm = new LlmRepository();
+    await llm.init();
+    userRepo = new UserRepository();
+    await userRepo.init();
+});
+
+afterAll(() => {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+});
+
+beforeEach(async () => {
+    // Fresh clip + comment rows per test (the repos don't expose row TRUNCATE).
+    const cleaner = new DatabaseSync(tmpPath);
+    cleaner.exec('DELETE FROM clip_comments');
+    cleaner.exec('DELETE FROM clip_entries');
+    cleaner.close();
+    resetRateLimits();
+    llm.upsertClip({
+        clip_id: 'a1', channel: 'alice', title: 'The moment', url: 'https://clips.twitch.tv/a1',
+        thumbnail: 'https://static-cdn.jtvnw.net/small.jpg', creator: 'bob', clippedAt: '2026-01-02T00:00:00.000Z',
+    });
+    llm.upsertClip({
+        clip_id: 'a2', channel: 'alice', title: 'Saved one', url: 'https://clips.twitch.tv/a2',
+        creator: 'bob', cpUrl: 'https://cp.example/Washodobot/Dev/Clips/a2.mp4', cpUploadedAt: '2026-01-03T00:00:00.000Z',
+    });
+});
+
+function buildApp(opts: { verified?: boolean } = {}) {
+    const auth = new AuthService(userRepo);
+    const cpConfig = {
+        serverUrl: 'https://cp.example',
+        share: 'Washodobot',
+        publicBase: 'https://cp.example',
+        verifiedAt: opts.verified ? '2026-01-01T00:00:00.000Z' : null,
+    };
+    process.env.COPYPARTY_PASSWORD = 'pw';
+    const app = express();
+    app.set('views', path.join(__dirname, '../views'));
+    app.set('view engine', 'ejs');
+    app.use(cookieParser());
+    app.use(express.urlencoded({ extended: true }));
+    app.use(express.json());
+    app.use(sessionMiddleware(auth));
+    app.use(createAuthRouter({ auth }));
+    app.use(createClipsPublicRouter({ llmRepo: llm, userRepo, stateRepo: fakeStateRepo({ copyparty_config: JSON.stringify(cpConfig) }), env: 'development', umamiLocals: fakeUmami }));
+    return app;
+}
+
+async function signup(agent: ReturnType<typeof request.agent>, email: string, displayName: string) {
+    const page = await agent.get('/signup');
+    const csrf = String(page.text.match(/name="_csrf" value="([^"]+)"/)?.[1] || '');
+    await agent.post('/api/auth/signup').type('form').send({ _csrf: csrf, email, password: 'long-enough-password', displayName });
+    return agent;
+}
+
+describe('clip library (repo + public routes)', () => {
+    it('listClips savedOnly returns only Copyparty-saved rows and carries cp_url', () => {
+        const saved = llm.listClips({ savedOnly: true });
+        expect(saved.map((c: any) => c.clip_id)).toEqual(['a2']);
+        const row = llm.getClip('a2') as any;
+        expect(row.cp_url).toBe('https://cp.example/Washodobot/Dev/Clips/a2.mp4');
+        expect(llm.getClip('a1')!.cp_url).toBeNull();
+    });
+
+    it('clip comments round-trip with newest-first paging and hide', () => {
+        const one = llm.addClipComment('a1', 1, 'first!')!;
+        const two = llm.addClipComment('a1', 2, 'second!')!;
+        expect(Number(one.id)).toBeLessThan(Number(two.id));
+        const page1 = llm.listClipComments('a1', { limit: 1 });
+        expect(page1.items.map((c) => c.body)).toEqual(['second!']);
+        expect(page1.nextBefore).toBe(Number(two.id));
+        const page2 = llm.listClipComments('a1', { limit: 1, beforeId: page1.nextBefore });
+        expect(page2.items.map((c) => c.body)).toEqual(['first!']);
+        expect(llm.countClipComments('a1')).toBe(2);
+
+        llm.hideClipComment(Number(two.id));
+        expect(llm.countClipComments('a1')).toBe(1);
+        // The hidden comment is still readable by id for the owner-check.
+        expect(llm.getClipCommentById(Number(two.id))).toBeDefined();
+    });
+
+    it('public clip page renders without any session (with saved video URL + comments)', async () => {
+        llm.addClipComment('a2', 1, 'nice save');
+        const res = await request(buildApp()).get('/clip/a2');
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('Saved one');
+        expect(res.text).toContain('https://cp.example/Washodobot/Dev/Clips/a2.mp4'); // allowlisted hotlink
+        expect(res.text).toContain('nice save');
+        // Unsaved clip renders the Twitch fallback, not a Copyparty URL.
+        const unsaved = await request(buildApp()).get('/clip/a1');
+        expect(unsaved.status).toBe(200);
+        expect(unsaved.text).toContain('Watch on Twitch');
+        expect(unsaved.text).not.toContain('https://cp.example/Washodobot/Dev/Clips/a1.mp4');
+        // Unknown clip → 404.
+        expect((await request(buildApp()).get('/clip/nope')).status).toBe(404);
+    });
+
+    it('collection page lists only saved clips, no session needed', async () => {
+        const res = await request(buildApp()).get('/clips');
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('Saved one');
+        expect(res.text).not.toContain('The moment');
+    });
+
+    it('comments: anonymous writes are rejected; logged-in user can comment + delete their own', async () => {
+        const agent = await signup(request.agent(buildApp()), 'fan@example.com', 'Fan');
+        // No session + no CSRF → rejected by the app-wide CSRF gate (same as post comments).
+        const anon = await request(buildApp()).post('/api/clips/a1/comments');
+        expect(anon.status).toBe(403);
+
+        // Read the page's CSRF token (the page render sets the cookie + token).
+        const page = await agent.get('/clip/a1');
+        const csrf = String(page.text.match(/data-csrf="([^"]+)"/)?.[1] || '');
+        expect(csrf).toBeTruthy();
+
+        const posted = await agent.post('/api/clips/a1/comments').set('X-CSRF-Token', csrf).send({ body: 'great clip!' });
+        expect(posted.status).toBe(200);
+        expect(posted.body.ok).toBe(true);
+        expect(posted.body.comment.authorName).toBe('Fan');
+
+        // A different user cannot delete Fan's comment.
+        const other = await signup(request.agent(buildApp()), 'other@example.com', 'Other');
+        const otherPage = await other.get('/clip/a1');
+        const otherCsrf = String(otherPage.text.match(/data-csrf="([^"]+)"/)?.[1] || '');
+        const wrongDelete = await other.post('/api/clips/a1/comments/' + posted.body.comment.id + '/delete').set('X-CSRF-Token', otherCsrf).send({});
+        expect(wrongDelete.status).toBe(403);
+
+        // The owner can delete their own comment.
+        const del = await agent.post('/api/clips/a1/comments/' + posted.body.comment.id + '/delete').set('X-CSRF-Token', csrf).send({});
+        expect(del.status).toBe(200);
+    });
+});

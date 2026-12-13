@@ -264,6 +264,8 @@ export class LlmRepository {
                 caption_predicted_per_s REAL,
                 caption_ms INTEGER,
                 caption_retries INTEGER DEFAULT 0,
+                cp_url TEXT,
+                cp_uploaded_at TEXT,
                 created_at TEXT
             )
         `);
@@ -283,12 +285,27 @@ export class LlmRepository {
                 ['caption_predicted_per_s', 'REAL'],
                 ['caption_ms', 'INTEGER'],
                 ['caption_retries', 'INTEGER DEFAULT 0'],
+                ['cp_url', 'TEXT'],
+                ['cp_uploaded_at', 'TEXT'],
             ];
             for (const [name, def] of add) {
                 if (!have.has(name)) this.db.exec(`ALTER TABLE clip_entries ADD COLUMN ${name} ${def}`);
             }
         } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_entries_channel ON clip_entries (channel, created_at)');
+
+        // Public comments on saved clips (logged-in writers; public readers).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS clip_comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                clip_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                hidden INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_comments_clip ON clip_comments (clip_id, id)');
     }
 
     // ----- llm_endpoints ------------------------------------------------------
@@ -707,6 +724,8 @@ export class LlmRepository {
         captionPredictedPerS?: number | null;
         captionMs?: number | null;
         captionRetries?: number | null;
+        cpUrl?: string | null;
+        cpUploadedAt?: string | null;
     }): void {
         if (!this.db) return;
         // Optional numerics: absent → NULL (so ON CONFLICT COALESCE keeps the
@@ -716,8 +735,8 @@ export class LlmRepository {
             INSERT INTO clip_entries
                 (clip_id, channel, title, url, thumbnail, creator, views, clipped_at, caption, description, tags, spike_hour,
                  caption_prompt, caption_output, caption_model, caption_images, caption_tokens_in, caption_tokens_out,
-                 caption_prompt_per_s, caption_predicted_per_s, caption_ms, caption_retries, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 caption_prompt_per_s, caption_predicted_per_s, caption_ms, caption_retries, cp_url, cp_uploaded_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(clip_id) DO UPDATE SET
                 -- Metadata (title/thumbnail/creator/url/views) is only replaced
                 -- when the caller actually provides it; a caption-only update
@@ -740,7 +759,9 @@ export class LlmRepository {
                 caption_prompt_per_s = COALESCE(excluded.caption_prompt_per_s, caption_prompt_per_s),
                 caption_predicted_per_s = COALESCE(excluded.caption_predicted_per_s, caption_predicted_per_s),
                 caption_ms = COALESCE(excluded.caption_ms, caption_ms),
-                caption_retries = COALESCE(excluded.caption_retries, caption_retries)
+                caption_retries = COALESCE(excluded.caption_retries, caption_retries),
+                cp_url = COALESCE(excluded.cp_url, cp_url),
+                cp_uploaded_at = COALESCE(excluded.cp_uploaded_at, cp_uploaded_at)
         `).run(
             String(e.clip_id || ''),
             String(e.channel || '').toLowerCase().replace(/^#/, ''),
@@ -764,6 +785,8 @@ export class LlmRepository {
             num(e.captionPredictedPerS),
             num(e.captionMs),
             num(e.captionRetries),
+            e.cpUrl ? String(e.cpUrl).slice(0, 2048) : null,
+            e.cpUploadedAt ? String(e.cpUploadedAt).slice(0, 64) : null,
             new Date().toISOString(),
         );
     }
@@ -781,7 +804,7 @@ export class LlmRepository {
         return row || null;
     }
 
-    listClips(opts: { limit?: number; channel?: string | null; q?: string | null; spikeOnly?: boolean; caption?: 'all' | 'captioned' | 'missing' | string | null; sort?: string | null } = {}): Array<Record<string, any>> {
+    listClips(opts: { limit?: number; channel?: string | null; q?: string | null; spikeOnly?: boolean; caption?: 'all' | 'captioned' | 'missing' | string | null; sort?: string | null; savedOnly?: boolean } = {}): Array<Record<string, any>> {
         if (!this.db) return [];
         const limit = Math.min(300, Math.max(1, Number(opts.limit) || 100));
         const where: string[] = [];
@@ -798,6 +821,8 @@ export class LlmRepository {
         const caption = String(opts.caption || 'all');
         if (caption === 'captioned') { where.push('COALESCE(caption, \'\') != \'\''); }
         else if (caption === 'missing') { where.push('COALESCE(caption, \'\') = \'\''); }
+        // The public collection shows only clips saved to Copyparty.
+        if (opts.savedOnly) { where.push("COALESCE(cp_url, '') != ''"); }
         // Whitelist-only ORDER BY — never interpolate user input.
         const SORTS: Record<string, string> = {
             newest: 'clipped_at DESC, created_at DESC',
@@ -819,6 +844,60 @@ export class LlmRepository {
             "SELECT DISTINCT channel FROM clip_entries WHERE COALESCE(channel, '') != '' ORDER BY channel COLLATE NOCASE ASC"
         ).all() as unknown as Array<{ channel: string }>;
         return (rows || []).map((r) => String(r.channel));
+    }
+
+    // ----- clip_comments ------------------------------------------------------
+
+    /** Public comments on a clip, newest-first (beforeId cursor = older pages). */
+    listClipComments(clipId: string, opts: { limit?: number; beforeId?: number | null } = {}): { items: Array<Record<string, any>>, nextBefore: number | null } {
+        if (!this.db) return { items: [], nextBefore: null };
+        const limit = Math.min(50, Math.max(1, Number(opts.limit) || 20));
+        const beforeId = Number.isFinite(Number(opts.beforeId)) ? Number(opts.beforeId) : null;
+        const sql = beforeId
+            ? 'SELECT * FROM clip_comments WHERE clip_id = ? AND hidden = 0 AND id < ? ORDER BY id DESC LIMIT ?'
+            : 'SELECT * FROM clip_comments WHERE clip_id = ? AND hidden = 0 ORDER BY id DESC LIMIT ?';
+        const rows = (beforeId
+            ? this.db.prepare(sql).all(String(clipId || ''), beforeId, limit + 1)
+            : this.db.prepare(sql).all(String(clipId || ''), limit + 1)) as unknown as Array<Record<string, any>>;
+        const hasMore = rows.length > limit;
+        const items = rows.slice(0, limit).map((r) => ({
+            id: Number(r.id), clip_id: String(r.clip_id), user_id: Number(r.user_id),
+            body: String(r.body || ''), created_at: String(r.created_at || ''),
+        }));
+        const last = items[items.length - 1];
+        return { items, nextBefore: hasMore && last ? Number(last.id) : null };
+    }
+
+    countClipComments(clipId: string): number {
+        if (!this.db) return 0;
+        const row = this.db.prepare('SELECT COUNT(*) AS n FROM clip_comments WHERE clip_id = ? AND hidden = 0').get(String(clipId || '')) as { n: number } | undefined;
+        return Number(row?.n) || 0;
+    }
+
+    addClipComment(clipId: string, userId: number, body: string): Record<string, any> | null {
+        if (!this.db) return null;
+        const text = String(body || '').slice(0, 500).trim();
+        if (!text) return null;
+        const created = new Date().toISOString();
+        const res = this.db.prepare(
+            'INSERT INTO clip_comments (clip_id, user_id, body, created_at) VALUES (?, ?, ?, ?)'
+        ).run(String(clipId || ''), Number(userId) || 0, text, created);
+        return {
+            id: Number(res.lastInsertRowid || 0),
+            clip_id: String(clipId || ''), user_id: Number(userId) || 0,
+            body: text, created_at: created,
+        };
+    }
+
+    getClipCommentById(id: number): Record<string, any> | undefined {
+        if (!this.db) return undefined;
+        const row = this.db.prepare('SELECT * FROM clip_comments WHERE id = ?').get(Number(id) || 0) as Record<string, any> | undefined;
+        return row || undefined;
+    }
+
+    hideClipComment(id: number): void {
+        if (!this.db) return;
+        this.db.prepare('UPDATE clip_comments SET hidden = 1 WHERE id = ?').run(Number(id) || 0);
     }
 
     // ----- chat_messages reads (same DB; newest-first, bounded) -----------------

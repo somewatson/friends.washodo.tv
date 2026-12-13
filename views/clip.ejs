@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title, description, ogTitle, ogDescription, ogImage, ogUrl, umamiWebsiteId }) %>
+</head>
+<body<%- bodyAttrs %>>
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header') %>
+
+    <main class="page-content">
+        <div class="post-page clip-page" data-clip-page data-clip="<%= clip.clipId %>" data-csrf="<%= csrf %>">
+            <p class="post-back"><a href="/clips">← Back to all clips</a></p>
+
+            <article class="post-card clip-card">
+                <div class="post-card-head">
+                    <span class="post-author">#<%= clip.channel %></span>
+                    <span class="post-badge">CLIP</span>
+                </div>
+                <h1 class="clip-title"><%= clip.title || '(untitled clip)' %></h1>
+                <p class="post-muted clip-meta">
+                    by <strong><%= clip.creator || '?' %></strong>
+                    <% if (clip.clipped_at) { %> · <%= new Date(clip.clipped_at).toLocaleString() %><% } %>
+                    <% if (clip.views) { %> · <%= Number(clip.views).toLocaleString() %> views<% } %>
+                </p>
+
+                <% if (videoUrl) { %>
+                    <video class="clip-video" controls preload="metadata" src="<%= videoUrl %>"></video>
+                    <p class="post-muted"><a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a></p>
+                <% } else { %>
+                    <div class="clip-no-video">
+                        <p><strong>This clip isn't saved to the library yet.</strong></p>
+                        <p class="post-muted">Just the thumbnail for now — it plays on Twitch:</p>
+                        <p><a class="btn-outline-primary" href="<%= twitchUrl || '#' %>" target="_blank" rel="noopener">▶ Watch on Twitch</a></p>
+                    </div>
+                <% } %>
+
+                <% if (frames.length) { %>
+                    <div class="clip-frames" aria-label="Captured frames">
+                        <% frames.forEach(function (src) { %>
+                            <img class="clip-frame" src="<%= src %>" alt="captured frame" loading="lazy">
+                        <% }); %>
+                    </div>
+                <% } %>
+
+                <% if (clip.caption) { %>
+                    <div class="clip-caption">💬 <%= clip.caption %><% if (clip.description) { %><div class="post-muted"><%= clip.description %></div><% } %></div>
+                <% } %>
+                <% if (tags.length) { %>
+                    <div class="clip-tags"><% tags.forEach(function (t) { %><span class="status-pill">&nbsp;<%= t %>&nbsp;</span><% }); %></div>
+                <% } %>
+            </article>
+
+            <div class="post-actions">
+                <button type="button" class="btn-plain clip-share">🔗 Copy link</button>
+                <span class="post-share-status" hidden></span>
+            </div>
+
+            <section class="comments">
+                <h2 class="post-section-title">Comments<% if (commentTotal) { %> (<%= commentTotal %>)<% } %></h2>
+
+                <% if (typeof currentUser !== 'undefined' && currentUser) { %>
+                    <form class="comment-form">
+                        <textarea name="body" rows="3" maxlength="500" placeholder="Share your take…" aria-label="Write a comment"></textarea>
+                        <button type="submit" class="btn-primary">Comment</button>
+                        <span class="comment-status auth-status" hidden></span>
+                    </form>
+                <% } else { %>
+                    <p class="post-muted"><a href="/login?next=<%= permalink %>">Sign in</a> to comment.</p>
+                <% } %>
+
+                <div class="comment-list">
+                    <% comments.forEach(function (c) { %>
+                        <div class="comment-row" data-comment="<%= c.id %>">
+                            <div class="comment-head">
+                                <span class="comment-author"><%= c.authorName %></span>
+                                <span class="comment-time"><%= new Date(c.created_at).toLocaleString() %></span>
+                                <% if (typeof currentUser !== 'undefined' && currentUser && Number(c.user_id) === Number(currentUser.id)) { %>
+                                    <button type="button" class="btn-plain comment-delete" data-comment-id="<%= c.id %>">Delete</button>
+                                <% } %>
+                            </div>
+                            <div class="comment-body"><%= c.body %></div>
+                        </div>
+                    <% }); %>
+                    <% if (!comments.length) { %><p class="post-muted">No comments yet — be the first.</p><% } %>
+                </div>
+
+                <% if (nextBefore) { %>
+                    <button type="button" class="btn-plain" id="comments-more" data-next="<%= nextBefore %>">Load more comments</button>
+                <% } %>
+            </section>
+        </div>
+    </main>
+    <%- include('partials/footer') %>
+    <script src="/js/clip-page.js" defer></script>
+</body>
+</html>

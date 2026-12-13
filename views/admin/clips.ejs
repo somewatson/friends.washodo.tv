@@ -45,6 +45,39 @@
                 </div>
             <% } %>
 
+            <% if (typeof copyparty !== 'undefined' && copyparty) { %>
+                <div class="card" style="margin-bottom:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <div>
+                            <h3 style="margin:0 0 4px;">🏜️ Copyparty storage <span style="font-weight:400; font-size:0.8em; color:#6b7280;">(the source of truth for saved clip MP4s)</span></h3>
+                            <div style="margin-top:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                                <span class="status-pill" style="--pill-color:<%= copyparty.configured && copyparty.verified ? '#16a34a' : copyparty.configured ? '#b45309' : '#6b7280' %>;">
+                                    <%= copyparty.verified ? '✓ verified' : copyparty.configured ? 'configured — not verified' : 'not configured' %>
+                                </span>
+                                <% if (copyparty.serverUrl) { %><code style="font-size:0.85em;"><%= copyparty.serverUrl %>/<%= copyparty.share %></code>
+                                    <span style="font-size:0.82em; color:#6b7280;">· as <code><%= copyparty.user %></code><%= copyparty.userSource === 'env' ? ' (COPYPARTY_USERNAME)' : ' (auto by env)' %></span><% } %>
+                                <% if (copyparty.verifiedAt) { %> <span style="font-size:0.82em; color:#6b7280;">· checked <%= new Date(copyparty.verifiedAt).toISOString().slice(0, 16).replace('T', ' ') %> UTC</span><% } %>
+                            </div>
+                        </div>
+                        <button class="btn-primary" data-action="post" data-url="/api/admin/copyparty/test" data-flash="Copyparty test: {detail}" data-redirect="">Test connection</button>
+                    </div>
+                    <form id="cp-config" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+                        <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Server URL
+                            <input type="url" name="server_url" value="<%= copyparty.serverUrl || '' %>" placeholder="https://copypasta.puddotv.com" style="min-width:220px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                        </label>
+                        <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Share path <span style="font-size:0.75em;">(the per-env parent — files land in &lt;share&gt;/&lt;Env&gt;/Clips)</span>
+                            <input type="text" name="share" value="<%= copyparty.shareBase || '' %>" placeholder="Washodobot" style="min-width:150px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                        </label>
+                        <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Public base <span style="font-size:0.75em;">(optional — link host if it differs)</span>
+                            <input type="url" name="public_base" value="<%= copyparty.publicBase || '' %>" placeholder="https://copypasta.puddotv.com" style="min-width:200px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                        </label>
+                        <button class="btn-primary" type="submit">Save</button>
+                        <span id="cp-config-status" style="font-size:0.85em; color:#16a34a;" hidden></span>
+                        <p style="width:100%; margin:2px 0 0; font-size:0.82em; color:#6b7280;">The password never lives here — it stays in <code>.env</code> as <code>COPYPARTY_PASSWORD</code>; the username is automatic (<code>washodobot-&lt;env&gt;</code>). Clip downloads stay disabled until the config is saved and <strong>Test connection</strong> succeeds.</p>
+                    </form>
+                </div>
+            <% } %>
+
             <% if (typeof crawls !== 'undefined' && Array.isArray(crawls) && crawls.length) { %>
                 <div class="card" style="margin-bottom:16px;">
                     <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px;">
@@ -76,7 +109,7 @@
                 </div>
             <% } %>
 
-            <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; var brUrl = (typeof browserlessUrlSet !== 'undefined') ? Boolean(browserlessUrlSet) : false; var brTok = (typeof browserlessTokenSet !== 'undefined') ? Boolean(browserlessTokenSet) : false; %>
+            <% if (clips.length) { var clipsAssigned = (typeof clipsCount !== 'undefined') ? Number(clipsCount) : 0; var ffOk = (typeof ffmpegOk !== 'undefined') ? Boolean(ffmpegOk) : false; var brUrl = (typeof browserlessUrlSet !== 'undefined') ? Boolean(browserlessUrlSet) : false; var brTok = (typeof browserlessTokenSet !== 'undefined') ? Boolean(browserlessTokenSet) : false; var copypartyReady = (typeof copyparty !== 'undefined') ? Boolean(copyparty.configured && copyparty.verified) : false; %>
                 <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
                     <span class="status-pill" style="--pill-color:<%= ffOk ? '#16a34a' : '#6b7280' %>;" title="Runtime probe of the app container — frame sampling no longer needs ffmpeg (browserless handles it)"><%= ffOk ? 'ffmpeg ✔' : 'ffmpeg ✗ (unused — frames are browserless)' %></span>
                     <span class="status-pill" style="--pill-color:<%= brUrl ? '#16a34a' : '#b60076' %>;" title="BROWSERLESS_URL in .env — the headless-browser frame fallback"><%= brUrl ? 'browserless URL ✔' : 'browserless URL ✗' %></span>
@@ -168,17 +201,26 @@
                                 <% } %>
                                 <div style="display:flex; gap:8px; margin-top:10px; flex-direction:column;">
                                     <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                                        <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-download="<%= c.clip_id %>" title="Download the real clip MP4 via browserless — no caption, no frames">📥 Download video</button>
+                                        <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-download="<%= c.clip_id %>" <%= (copypartyReady ? '' : 'disabled') %> title="<%= copypartyReady ? 'Download the real clip MP4 via browserless, then auto-save it to Copyparty' : 'Downloads are off until Copyparty is configured and verified above' %>">📥 Download video</button>
+                                        <% if (c.video_exists && !c.copyparty_saved) { %>
+                                            <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-save="<%= c.clip_id %>" <%= (copypartyReady ? '' : 'disabled') %> title="Upload the already-downloaded MP4 to Copyparty (then the local copy is deleted)">📤 Save to Copyparty</button>
+                                        <% } %>
                                         <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-frames="<%= c.clip_id %>">🖼 Grab frames</button>
                                         <button class="btn-primary btn-recap" style="padding:6px 10px; font-size:0.85rem;" data-recap="<%= c.clip_id %>" title="Run the caption job — also grabs frames as part of it">Re-caption</button>
                                     </div>
-                                    <% if (c.video_exists) { %>
+                                    <% if (c.copyparty_saved) { %>
                                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                                            <span class="status-pill" style="--pill-color:#16a34a;">📼 saved <%= Math.max(1, Math.round(Number(c.video_bytes) / 1048576)) %> MB</span>
-                                            <a class="btn-primary" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="/api/admin/llm/clips/<%= c.clip_id %>/video" download>⬇ get file</a>
+                                            <span class="status-pill" style="--pill-color:#16a34a;">🏜️ on Copyparty</span>
+                                            <a class="btn-primary" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="<%= c.permalink %>" target="_blank" rel="noopener">Open public page ↗</a>
+                                        </div>
+                                    <% } else if (c.video_exists) { %>
+                                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                            <span class="status-pill" style="--pill-color:#6b7280;">📼 local <%= Math.max(1, Math.round(Number(c.video_bytes) / 1048576)) %> MB (not on Copyparty yet)</span>
+                                            <a class="btn" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="/api/admin/llm/clips/<%= c.clip_id %>/video" download>⬇ get file</a>
                                         </div>
                                     <% } %>
                                     <div class="recap-progress" data-download-progress="<%= c.clip_id %>" hidden></div>
+                                    <div class="recap-progress" data-save-progress="<%= c.clip_id %>" hidden></div>
                                     <div class="recap-progress" data-frames-progress="<%= c.clip_id %>" hidden></div>
                                     <div class="recap-progress" data-recap-progress="<%= c.clip_id %>" hidden></div>
                                 </div>
@@ -352,6 +394,63 @@
                 btn.disabled = false;
                 btn.textContent = 'Download video';
                 if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed to start download') + '</div>';
+            });
+    });
+
+    // Copyparty config card: save (non-secret fields) then reload to re-render the
+    // verified/gate state. The password stays in .env — never sent from this form.
+    var cpForm = document.getElementById('cp-config');
+    if (cpForm) {
+        cpForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var status = document.getElementById('cp-config-status');
+            var payload = {
+                server_url: (cpForm.querySelector('[name="server_url"]') || {}).value || '',
+                share: (cpForm.querySelector('[name="share"]') || {}).value || '',
+                public_base: (cpForm.querySelector('[name="public_base"]') || {}).value || '',
+            };
+            if (status) { status.hidden = true; }
+            fetch('/api/admin/copyparty/config', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            })
+                .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'could not save');
+                    if (status) { status.hidden = false; status.textContent = 'Saved — now run Test connection.'; }
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) {
+                    if (status) { status.hidden = false; status.style.color = '#b60076'; status.textContent = (err && err.message) || 'could not save'; }
+                });
+        });
+    }
+
+    // "📤 Save to Copyparty": upload an already-downloaded local MP4 (verify → save
+    // cp_url → delete the local file). Result shown inline, page reloads on success.
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('button[data-save]') : null;
+        if (!btn) return;
+        var clipId = btn.getAttribute('data-save');
+        var box = document.querySelector('[data-save-progress="' + clipId + '"]');
+        if (!box || btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        box.hidden = false;
+        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">uploading to Copyparty…</div>';
+
+        fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/save', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok) throw new Error((r.d && r.d.error) || 'could not save');
+                box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#16a34a;">✓ saved to Copyparty — reloading…</div>';
+                setTimeout(function () { window.location.reload(); }, 700);
+            })
+            .catch(function (err) {
+                btn.disabled = false;
+                btn.textContent = 'Save to Copyparty';
+                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed to save') + '</div>';
             });
     });
 
@@ -608,9 +707,12 @@
                             html += '</div>';
                         }
                         if (job.bytes) {
+                            var doneLink = job.copypartyUrl
+                                ? '<a class="btn-primary" style="padding:6px 10px; font-size:0.85rem; text-decoration:none;" href="/clip/' + encodeURIComponent(clipId) + '" target="_blank" rel="noopener">🏜️ Open public page ↗</a>'
+                                : '<a class="btn-primary" style="padding:6px 10px; font-size:0.85rem; text-decoration:none;" href="/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/video" download>⬇ get file (' + Math.round(job.bytes / 1048576) + ' MB)</a>';
                             html += '<div style="margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">'
-                                + '<a class="btn-primary" style="padding:6px 10px; font-size:0.85rem; text-decoration:none;" href="/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/video" download>⬇ get file (' + Math.round(job.bytes / 1048576) + ' MB)</a>'
-                                + '<span class="status-pill" style="--pill-color:#16a34a;">saved</span>'
+                                + doneLink
+                                + '<span class="status-pill" style="--pill-color:#16a34a;">' + (job.copypartyUrl ? 'saved to Copyparty' : 'saved (local)') + '</span>'
                                 + '</div>';
                         }
                         box.innerHTML = html;

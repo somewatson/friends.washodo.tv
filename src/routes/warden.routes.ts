@@ -683,12 +683,20 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const { channel, q, spike, caption, sort } = parseClipQuery(req.query);
         // Per clip, resolve the on-disk video state so each card can show an
         // already-saved pill + "get file" link without a client round-trip.
+        // Copyparty saves are the preferred state (cp_url in DB); a local file is
+        // the transient pre-save state.
         const rawClips = llmRepo?.listClips?.({ limit: 200, channel, q, spikeOnly: spike, caption, sort }) || [];
         const clips = rawClips.map((c: any) => {
             const v = chatIntel?.getSavedClipVideo?.(String(c.clip_id || '')) || { exists: false, bytes: 0, name: '' };
-            return { ...c, video_exists: !!v.exists, video_bytes: Number(v.bytes) || 0, video_name: String(v.name || '') };
+            return {
+                ...c,
+                video_exists: !!v.exists, video_bytes: Number(v.bytes) || 0, video_name: String(v.name || ''),
+                copyparty_saved: Boolean(String(c.cp_url || '').trim()),
+                permalink: `${String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '')}/clip/${encodeURIComponent(String(c.clip_id || ''))}`,
+            };
         });
         const channels = llmRepo?.distinctChannels?.() || [];
+        const copyparty = await (chatIntel?.copypartyStatus ? chatIntel.copypartyStatus() : Promise.resolve({ configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', envFolder: '' }));
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
@@ -702,7 +710,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             clips, channels, activeChannel: channel, q, spike, caption, sort,
             clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
-            editors, clipsConnectUrl, clipsRedirectUri, crawls,
+            editors, clipsConnectUrl, clipsRedirectUri, crawls, copyparty,
         });
     }));
 
@@ -901,15 +909,72 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     // "📥 Download video": isolated browserless download of the REAL clip MP4 into
     // data/clip-videos/<clipId>.mp4 — no caption, no frame capture (the card button).
+    // Downloads are gated: Copyparty must be configured AND verified first, because
+    // the local MP4 is deleted right after the verified Copyparty upload.
     router.post('/api/admin/llm/clips/:id/video', async (req, res) => {
         try {
             const im = (mainApp as any)?.chatIntelligence;
             if (!im?.startVideoDownloadJob) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const cp = await (im.copypartyStatus ? im.copypartyStatus() : Promise.resolve({ configured: false, verified: false }));
+            if (!(cp?.configured && cp?.verified)) {
+                return res.status(503).json({ ok: false, error: 'Downloads are disabled until Copyparty is configured and verified (Test connection).' });
+            }
             const out = await im.startVideoDownloadJob(String((req.params || {}).id || ''));
             if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start video download' });
             res.status(202).json({ ok: true, jobId: out.jobId });
         } catch (error: any) {
             res.status(500).json({ ok: false, error: 'Video download failed', details: error.message });
+        }
+    });
+
+    // Manual "📤 Save to Copyparty" for clips whose local MP4 predates the gate.
+    router.post('/api/admin/llm/clips/:id/save', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.saveClipToCopyparty) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const out = await im.saveClipToCopyparty(String((req.params || {}).id || ''));
+            if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not save to Copyparty' });
+            res.json({ ok: true, url: out.url, bytes: out.bytes });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: 'Copyparty save failed', details: error.message });
+        }
+    });
+
+    // Copyparty admin config card: status / save / test.
+    router.get('/api/admin/copyparty/status', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            const out = await (im?.copypartyStatus ? im.copypartyStatus() : Promise.resolve({ configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', envFolder: '', error: 'Chat intelligence not initialized' }));
+            res.json({ ok: true, ...out });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
+
+    router.post('/api/admin/copyparty/config', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.saveCopypartyConfig) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const out = await im.saveCopypartyConfig({
+                serverUrl: String((req.body || {}).server_url || '').trim(),
+                share: String((req.body || {}).share || '').trim(),
+                publicBase: String((req.body || {}).public_base || '').trim(),
+            });
+            if (!out.ok) return res.status(400).json({ ok: false, error: out.error || 'invalid config' });
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
+        }
+    });
+
+    router.post('/api/admin/copyparty/test', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.testCopyparty) return res.status(503).json({ ok: false, detail: 'Chat intelligence not initialized' });
+            const out = await im.testCopyparty();
+            res.json(out);
+        } catch (error: any) {
+            res.status(500).json({ ok: false, detail: error?.message || String(error) });
         }
     });
 

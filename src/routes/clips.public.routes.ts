@@ -1,0 +1,193 @@
+import { Router, Request, Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import { Logger } from '../services/logger.service';
+import { csrfMiddleware, ensureCsrfCookie, requireUserApi } from '../services/auth.middleware';
+import { rateLimitAllow } from '../utils/rateLimit';
+import { CopypartyClient } from '../services/copyparty.client';
+
+/**
+ * Public clip library: the shareable per-clip page, the collection, and the
+ * comment thread — all reachable without any session (read side), with
+ * logged-in comment writing guarded by the member session + CSRF.
+ *
+ *  - GET /clips                     collection of saved clips (thumbnail grid)
+ *  - GET /clip/:clipId              the clip landing page (video/frames/details/comments)
+ *  - GET /clip/:clipId/frames/:name serves a captured frame image
+ *  - GET/POST /api/clips/:clipId/comments           (read public / write logged-in)
+ *  - POST /api/clips/:clipId/comments/:id/delete    (owner only)
+ */
+
+const FRAME_RE = /^frame-\d+\.(png|jpg)$/i;
+
+export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, stateRepo: any, env: string, umamiLocals: () => Record<string, unknown> }): Router {
+    const { llmRepo, userRepo, stateRepo } = deps;
+    const router = Router();
+    const cp = new CopypartyClient(stateRepo);
+
+    const base = (): string => String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '');
+    const permalink = (clipId: string): string => `${base()}/clip/${encodeURIComponent(String(clipId || ''))}`;
+    const safeClipId = (clipId: string): string => String(clipId || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+    const publicUser = (id: number): any => (userRepo?.getPublicUserById ? userRepo.getPublicUserById(Number(id)) : undefined);
+    const notFound = (req: Request, res: Response): void => {
+        res.status(404).render('message', {
+            title: 'Clip not found', description: 'This clip isn\'t available.', body: 'It may have been removed.',
+            env: deps.env, ...deps.umamiLocals(), bodyAttrs: '',
+        });
+    };
+
+    /** Only serve the stored Copyparty URL when it matches the app's own share (no open redirect). */
+    const allowlistedVideo = async (cpUrl: string | null): Promise<string | null> => {
+        const url = String(cpUrl || '').trim();
+        if (!url) return null;
+        const b = await cp.bases();
+        if (!b) return null;
+        return (url.startsWith(b.serverPrefix) || url.startsWith(b.publicPrefix)) ? url : null;
+    };
+
+    // ----- collection ----------------------------------------------------------
+
+    router.get('/clips', async (req: Request, res: Response) => {
+        try {
+            const saved = (llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, sort: 'newest' }) : []) as Array<Record<string, any>>;
+            const clips = saved.map((c) => ({
+                ...c,
+                tags: parseTags(c.tags),
+                permalink: permalink(String(c.clip_id || '')),
+                clippedAt: c.clipped_at || c.created_at || null,
+            }));
+            res.render('clips', {
+                title: 'Clips | Washodo Friends',
+                description: 'Saved clips from the Washodo Friends community.',
+                env: deps.env,
+                ...deps.umamiLocals(),
+                bodyAttrs: ' data-loaded="true" data-route="clips"',
+                activeNav: 'clips',
+                clips,
+            });
+        } catch (err: any) {
+            Logger.warn('ClipsPublic', `GET /clips failed | Context: ${err?.message || err}`);
+            res.status(500).render('message', {
+                title: 'Error', description: 'Something went wrong.', body: 'An unexpected error occurred.',
+                env: deps.env, ...deps.umamiLocals(), bodyAttrs: '',
+            });
+        }
+    });
+
+    // ----- clip landing page ---------------------------------------------------
+
+    router.get('/clip/:clipId', async (req: Request, res: Response) => {
+        try {
+            const clipId = String(req.params.clipId || '');
+            const row = llmRepo?.getClip ? llmRepo.getClip(clipId) : null;
+            if (!row) return notFound(req, res);
+            const videoUrl = await allowlistedVideo(row.cp_url);
+            const frames = listSavedFrames(safeClipId(clipId)).map((n) => `/clip/${encodeURIComponent(clipId)}/frames/${encodeURIComponent(n)}`);
+            const tags = parseTags(row.tags);
+            const { items: comments, nextBefore } = llmRepo?.listClipComments ? llmRepo.listClipComments(clipId, { limit: 20 }) : { items: [] as any[], nextBefore: null };
+            const commentTotal = llmRepo?.countClipComments ? llmRepo.countClipComments(clipId) : comments.length;
+            const decorated = comments.map((c: any) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' }));
+
+            res.render('clip', {
+                title: `${String(row.title || 'A clip')} | Washodo Friends`,
+                description: String(row.caption || row.description || `A clip from #${String(row.channel || '')}.`).slice(0, 140),
+                ogTitle: String(row.title || 'A clip'),
+                ogDescription: String(row.caption || row.description || '').slice(0, 200),
+                ogImage: String(row.thumbnail || ''),
+                ogUrl: permalink(clipId),
+                env: deps.env,
+                ...deps.umamiLocals(),
+                bodyAttrs: ' data-loaded="true" data-route="clip"',
+                activeNav: 'clips',
+                csrf: ensureCsrfCookie(req, res),
+                clip: { ...row, clipId },
+                tags,
+                permalink: permalink(clipId),
+                videoUrl,
+                frames,
+                comments: decorated,
+                nextBefore,
+                commentTotal,
+                twitchUrl: String(row.url || ''),
+            });
+        } catch (err: any) {
+            Logger.warn('ClipsPublic', `GET /clip failed | Context: ${err?.message || err}`);
+            res.status(500).render('message', {
+                title: 'Error', description: 'Something went wrong.', body: 'An unexpected error occurred.',
+                env: deps.env, ...deps.umamiLocals(), bodyAttrs: '',
+            });
+        }
+    });
+
+    // ----- captured frames (served from data/clip-frames) -----------------------
+
+    router.get('/clip/:clipId/frames/:name', (req: Request, res: Response) => {
+        const name = String(req.params.name || '');
+        if (!FRAME_RE.test(name)) return res.status(404).end();
+        const id = safeClipId(String(req.params.clipId || ''));
+        const dir = path.join(process.cwd(), 'data', 'clip-frames', id);
+        const file = path.resolve(dir, name);
+        if (!file.startsWith(path.resolve(dir) + path.sep) || !fs.existsSync(file)) return res.status(404).end();
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.sendFile(file);
+    });
+
+    // ----- comments ------------------------------------------------------------
+
+    router.get('/api/clips/:clipId/comments', (req: Request, res: Response) => {
+        const clipId = String(req.params.clipId || '');
+        if (llmRepo?.getClip && !llmRepo.getClip(clipId)) return res.status(404).json({ error: 'Clip not found.' });
+        const beforeId = Number.isFinite(Number(req.query.before)) ? Number(req.query.before) : null;
+        const { items, nextBefore } = llmRepo?.listClipComments ? llmRepo.listClipComments(clipId, { beforeId, limit: 20 }) : { items: [], nextBefore: null };
+        res.json({ items: (items as any[]).map((c) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' })), nextBefore });
+    });
+
+    router.post('/api/clips/:clipId/comments', requireUserApi, csrfMiddleware, (req: Request, res: Response) => {
+        const clipId = String(req.params.clipId || '');
+        const userId = Number((req as any).user?.id) || 0;
+        if (!rateLimitAllow(`clip-comment:${userId}`, 20, 60 * 1000)) {
+            return res.status(429).json({ error: "You're commenting a lot — take a breath and try again in a minute." });
+        }
+        const body = String((req.body || {}).body || '').trim();
+        if (!body) return res.status(400).json({ error: "Comment can't be empty." });
+        if (body.length > 500) return res.status(400).json({ error: 'Comments are capped at 500 characters.' });
+        if (llmRepo?.getClip && !llmRepo.getClip(clipId)) return res.status(404).json({ error: 'Clip not found.' });
+        const comment = llmRepo?.addClipComment ? llmRepo.addClipComment(clipId, userId, body) : null;
+        if (!comment) return res.status(500).json({ error: 'Could not save the comment.' });
+        res.json({ ok: true, comment: { ...comment, authorName: publicUser(userId)?.displayName || 'Member' } });
+    });
+
+    router.post('/api/clips/:clipId/comments/:commentId/delete', requireUserApi, csrfMiddleware, (req: Request, res: Response) => {
+        const comment = llmRepo?.getClipCommentById ? llmRepo.getClipCommentById(Number(req.params.commentId)) : undefined;
+        if (!comment || String(comment.clip_id || '') !== String(req.params.clipId || '')) {
+            return res.status(404).json({ error: 'Comment not found.' });
+        }
+        if (Number(comment.user_id) !== Number((req as any).user?.id)) {
+            return res.status(403).json({ error: 'You can only delete your own comments.' });
+        }
+        if (llmRepo?.hideClipComment) llmRepo.hideClipComment(Number(comment.id));
+        res.json({ ok: true });
+    });
+
+    return router;
+}
+
+/** Names of frames saved by the last grab/caption (data/clip-frames/<id>/*). */
+function listSavedFrames(id: string): string[] {
+    const dir = path.join(process.cwd(), 'data', 'clip-frames', id);
+    try {
+        return fs.readdirSync(dir).filter((n) => FRAME_RE.test(n)).sort();
+    } catch {
+        return [];
+    }
+}
+
+/** Parse the clip_entries `tags` JSON column into a plain string array. */
+function parseTags(raw: string | null): string[] {
+    try {
+        const parsed = JSON.parse(String(raw || '[]'));
+        return Array.isArray(parsed) ? parsed.map((t: any) => String(t)).filter(Boolean) : [];
+    } catch {
+        return [];
+    }
+}

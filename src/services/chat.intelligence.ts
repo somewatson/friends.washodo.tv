@@ -7,6 +7,7 @@ import { promisify } from 'util';
 import { LlmRepository, DEFAULT_CATEGORIES, DEFAULT_CHANNEL_RULES } from '../repositories/llmRepository';
 import { LlmClient } from './llm.client';
 import { MattermostNotifier } from './mattermost.notifier';
+import { CopypartyClient } from './copyparty.client';
 import { getEnvPrefix } from '../utils/env';
 import { mmAttachments, mmColor, mmField } from '../utils/mattermostAttachments';
 import {
@@ -145,6 +146,7 @@ interface VideoJob {
     log: FrameAttempt[];
     bytes?: number;
     path?: string;
+    copypartyUrl?: string;
     error?: string;
 }
 const videoJobs = new Map<string, VideoJob>();
@@ -168,6 +170,13 @@ export class ChatIntelligenceService {
     private thumbDenied = false;
     /** Per-target throttle for the 'file upload blocked' errors-channel alert. */
     private uploadWarnedAt = new Map<string, number>();
+    private _cp?: CopypartyClient;
+
+    /** Lazy Copyparty client (reads DB config + .env password per call). */
+    private cp(): CopypartyClient {
+        if (!this._cp) this._cp = new CopypartyClient(this.stateRepo);
+        return this._cp;
+    }
 
     constructor(
         private stateRepo: any,
@@ -1354,6 +1363,10 @@ export class ChatIntelligenceService {
     async startVideoDownloadJob(clipId: string): Promise<{ ok: boolean, jobId: string, error?: string }> {
         const row = this.llmRepo.getClip(String(clipId || ''));
         if (!row) return { ok: false, jobId: '', error: 'clip not found' };
+        // Downloads produce a local MP4 that is deleted after the Copyparty save, so
+        // they stay off unless Copyparty is configured AND verified (the page gate).
+        const gate = await this.cp().gate();
+        if (!gate.allowed) return { ok: false, jobId: '', error: gate.reason };
         const runId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const job: VideoJob = {
             runId, status: 'running', stage: 'discover',
@@ -1397,6 +1410,19 @@ export class ChatIntelligenceService {
                 }
                 job.bytes = got.bytes;
                 job.path = dest;
+                // Auto-save to Copyparty (upload → verify → persist cp_url → delete
+                // the local MP4). A failed save KEEPS the local file + surfaces the
+                // error in the log — never lose data.
+                const gate = await this.cp().gate();
+                if (gate.allowed) {
+                    const saved = await this.uploadClipToCopyparty(String(row.clip_id || ''), String(row.channel || ''), dest);
+                    if (saved.ok) {
+                        job.log = [...job.log, { step: 'copyparty', ok: true, detail: `saved ${saved.bytes ?? 0} bytes — local file deleted` }];
+                        if (saved.url) job.copypartyUrl = saved.url;
+                    } else {
+                        job.log = [...job.log, { step: 'copyparty', ok: false, detail: saved.note || 'save failed — local file kept' }];
+                    }
+                }
                 job.stage = 'done';
                 job.status = 'done';
             } catch (err: any) {
@@ -1408,6 +1434,59 @@ export class ChatIntelligenceService {
             }
         })();
         return { ok: true, jobId: runId };
+    }
+
+    // --- Copyparty: config, verification gate + save ----------------------------
+
+    /** Status for the warden config card + the download gate indicator. */
+    async copypartyStatus(): Promise<Record<string, any>> {
+        return this.cp().status().catch(() => ({ configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', envFolder: '', error: 'copyparty status unavailable' }));
+    }
+
+    /** Save the warden admin's Copyparty config (non-secret bits only). */
+    async saveCopypartyConfig(input: { serverUrl?: string, share?: string, publicBase?: string }): Promise<{ ok: boolean, error?: string }> {
+        return this.cp().saveConfig(input || {});
+    }
+
+    /** Run the real connection test (PUT probe → verify → delete → stamp verifiedAt). */
+    async testCopyparty(): Promise<{ ok: boolean, detail: string }> {
+        return this.cp().testConnection();
+    }
+
+    /** Manual "📤 Save to Copyparty" for clips downloaded before the gate existed. */
+    async saveClipToCopyparty(clipId: string): Promise<{ ok: boolean, url?: string, bytes?: number, error?: string }> {
+        const id = String(clipId || '');
+        const row = this.llmRepo.getClip(id);
+        if (!row) return { ok: false, error: 'clip not found' };
+        const gate = await this.cp().gate();
+        if (!gate.allowed) return { ok: false, error: gate.reason };
+        const local = this.clipVideoPath(id);
+        try {
+            const st = fs.statSync(local);
+            if (!st.isFile() || st.size <= 0) {
+                return { ok: false, error: 'no local MP4 for this clip — re-run Download video first' };
+            }
+        } catch {
+            return { ok: false, error: 'no local MP4 for this clip — re-run Download video first' };
+        }
+        const out = await this.uploadClipToCopyparty(id, String(row.channel || ''), local);
+        if (!out.ok) return { ok: false, error: out.note || 'save failed' };
+        const res: { ok: boolean, url?: string, bytes?: number } = { ok: true };
+        if (out.url) res.url = out.url;
+        if (out.bytes !== undefined) res.bytes = out.bytes;
+        return res;
+    }
+
+    /** Shared save path: PUT → verify → persist cp_url → delete the local MP4. */
+    private async uploadClipToCopyparty(clipId: string, channel: string, localPath: string): Promise<{ ok: boolean, url?: string, bytes?: number, note?: string }> {
+        const out = await this.cp().uploadClipFile(localPath, clipId);
+        if (!out.ok) return { ok: false, note: out.note || 'upload failed' };
+        this.llmRepo.upsertClip({ clip_id: clipId, channel, cpUrl: out.url || null, cpUploadedAt: new Date().toISOString() });
+        this.removeFile(localPath);
+        const res: { ok: boolean, url?: string, bytes?: number } = { ok: true };
+        if (out.url) res.url = out.url;
+        if (out.bytes !== undefined) res.bytes = out.bytes;
+        return res;
     }
 
     /** Saved MP4 probe for one clip (data/clip-videos/<clipId>.mp4) — feeds the
@@ -1656,10 +1735,12 @@ export class ChatIntelligenceService {
 
         // Card reads as ONE ordered list of labelled rows (thumbnail on top):
         // Clip Title → Creator → Generated Caption → Generated Description →
-        // [Chat spike] → [Re-caption] → Watch. Views is deliberately dropped —
-        // crawl-picked clips are fresh and rarely have view counts worth showing.
-        // The chat context no longer rides on the main card; it gets its own
-        // thread reply right after the LLM details (see the roots loop below).
+        // [Chat spike] → [Re-caption] → Watch → Video (the public permalink that
+        // resolves to the saved Copyparty file, or Twitch until it's saved).
+        // Views is deliberately dropped — crawl-picked clips are fresh and rarely
+        // have view counts worth showing. The chat context no longer rides on the
+        // main card; it gets its own thread reply right after the LLM details
+        // (see the roots loop below).
         const mainAttachments: object[] = mmAttachments([
             {
                 color: mmColor('teal'),
@@ -1673,6 +1754,7 @@ export class ChatIntelligenceService {
                     ...(spikeHour != null ? [mmField('Chat spike', `~${spikeHour}:00 UTC`)] : []),
                     ...(retries > 0 ? [mmField('Re-caption', `#${retries}`)] : []),
                     mmField('Watch', String(row.url || '')),
+                    mmField('Video', `${this.siteBase()}/clip/${String(row.clip_id || '')}`),
                     ...(sourceLink ? [mmField('Re-caption from', `[this thread](${sourceLink})`, false)] : []),
                 ],
             },

@@ -15,7 +15,7 @@ Decisions locked in with the user:
 - The public clip page shows the clip's **screenshots + details + a Copy-link button**, and allows **comments from logged-in users**.
 - Admin config on `/warden/clips`; **password/secret lives in `.env`** (repo convention), not DB.
 
-Status: **planned** (write-up only; no code changes yet).
+Status: **implemented** (code + tests; verified with `npm run lint`, `npm run build`, `npm test` — 568/568). Feature is opt-in: everything degrades to today's behavior until `COPYPARTY_PASSWORD` is set and Warden → Clips config is saved + Test succeeds.
 
 ---
 
@@ -29,9 +29,9 @@ Status: **planned** (write-up only; no code changes yet).
 | `siteBase()` (BASE_URL-derived host for links) | `chat.intelligence.ts` | ✅ |
 
 Copyparty instance: **`https://copypasta.puddotv.com`** (public). Node has no deps for the
-interface: Copyparty's documented script path is a plain **HTTP `PUT`** ("stash") with auth via
-`PW:` header / basic-auth / `?pw=`, returning a hotlink with `?want=url`, overwriting with
-`?replace`. No filesize limit. `--usernames` mode (optional) changes auth to `PW: usr:pwd`.
+interface: Copyparty's documented script path is a plain **HTTP `PUT`** ("stash"), authenticated
+as a per-environment account (`PW: washodobot-<env>:<password>`), returning a hotlink with
+`?want=url`, overwriting with `?replace`. No filesize limit.
 
 ---
 
@@ -40,21 +40,22 @@ interface: Copyparty's documented script path is a plain **HTTP `PUT`** ("stash"
 **`/warden/clips` config card** (recommended placement — it gates the download button on that page):
 - `bot_settings.copyparty_config` (JSON blob, same pattern as `twitch_clips_token`):
   - `server_url` — what the app uses to upload/verify/pull (e.g. `https://copypasta.puddotv.com`)
-  - `share` — Copyparty vpath (e.g. `clips`; hotlink = `<server_url>/<share>/<name>`)
+  - `share` — the per-env parent vpath (e.g. `Washodobot`); files land in `<server_url>/<share>/<Env>/Clips/<name>` where `<Env>` = `Dev|Staging|Production` and `Clips` is a hard-coded leaf
   - `public_base` — optional; browser/crew-visible host if it differs from `server_url`
-  - `username` — optional; blank = password-only auth (`PW: <pw>`), filled = `--usernames` mode (`PW: <user>:<pw>`)
   - `verified_at` — set by a successful Test; cleared on failure
+- **No username in the UI**: the app authenticates as `washodobot-<env>` (derived from `APP_ENV`/`NODE_ENV`), with `COPYPARTY_USERNAME` as an optional `.env` override — password is the only secret.
 - **Test connection** button: PUT a tiny blob → check response → delete it → stamp `verified_at` (status text: OK/HTTP error).
-- Status pill on the page: `Copyparty: not configured / ✗ not verified / ✓ verified …`.
+- Status pill on the page: `Copyparty: not configured / ✗ not verified / ✓ verified …` + the resolved user + effective share.
 
 **Secret (`.env`, gitignored):**
-- `COPYPARTY_PASSWORD=<pw>` and optional `COPYPARTY_USERNAME=<user>` — add placeholders to `.env.example` so `npm run env:check` reports them.
+- `COPYPARTY_PASSWORD=<pw>` (required) and optional `COPYPARTY_USERNAME=<user>` override — placeholders in `.env.example` so `npm run env:check` reports them.
 
 ## 2. Client — `src/services/copyparty.client.ts`
 
 Tiny wrapper (mirrors `twitch-clips.service.ts` style), shared later by the VOD-cutter
 (`internal_clips`) so both features use one storage tier:
-- `upload(bufferOrPath, remoteName, { replace }) → { ok, url, bytes }` — `PUT <server>/<share>/<remoteName>` with `PW:`/basic auth + `?want=url` (+ `?replace`); stream from the local file to avoid loading the MP4 into memory; 120s timeout.
+- Path layout: `<server>/<share>/<Env>/Clips/<name>.mp4` — each segment individually URL-encoded; a `bases()` helper exposes the exact server + public prefixes so the public-page allowlist can't drift.
+- `upload(localPath, remoteName)` — streamed `PUT …?want=url&replace` with `PW: washodobot-<env>:<password>`; 180s timeout.
 - `verify(remoteName, expectedBytes)` — HEAD with auth; compare Content-Length **before** any local deletion.
 - `getStream(remoteName)` → readable stream — for the later transcription step (server pulls MP4 → transcribe → discard temp).
 - Errors are structured (`ok:false, note`) — never throw into the job silently.
@@ -88,7 +89,7 @@ Public (people without any session must reach them — **add to the API-key bypa
 
 - **`GET /clip/:clipId`** → a real **public clip landing page** (not a bare redirect) rendered from `clip_entries` (unknown clip → 404 page). Layout:
   - **Details**: clip title, channel, creator, clipped-at (localized), views, caption + description + tags (all public-safe fields).
-  - **Video**: HTML5 `<video controls preload="metadata">` with the **allowlisted Copyparty hotlink** as `src` when saved (`cp_url` must start with the configured Copyparty base + share path — a stray DB row is never hotlinked). Not saved yet → a friendly "▶ Watch on Twitch" link/embed fallback + "not saved to the library yet" note.
+  - **Video**: HTML5 `<video controls preload="metadata">` with the **allowlisted Copyparty hotlink** as `src` when saved (`cp_url` is checked against the client's own server/public base prefixes — a stray DB row is never hotlinked). Not saved yet → a friendly "▶ Watch on Twitch" link/embed fallback + "not saved to the library yet" note.
   - **Screenshots**: the poster thumbnail (Twitch CDN link from the row) always; the captured frames served from the server — small public route `GET /clip/:clipId/frames/:name` reads `data/clip-frames/<clipId>/*` (images we generated; cache headers). Rendered as a small gallery.
   - **Copy-link button**: one click copies `https://<siteBase()>/clip/<clipId>` (Clipboard API with `execCommand` fallback) + "Link copied!" toast — encourages re-sharing. OpenGraph tags (`og:title`, `og:image` = poster, `og:url`) so pasted links preview nicely.
   - **Comments** — see §6b.
