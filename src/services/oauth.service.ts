@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Logger } from './logger.service';
+import { oauthSignInPath } from '../config/oauth-callbacks';
 
 export type OAuthProvider = 'twitch' | 'discord' | 'google';
 
@@ -117,7 +118,9 @@ export class OAuthService implements OAuthGateway {
     constructor(private baseUrl: string = process.env.BASE_URL || 'http://localhost:3000') {}
 
     redirectUri(provider: OAuthProvider): string {
-        return `${this.baseUrl}/api/auth/oauth/${provider}/callback`;
+        // Path is owned by src/config/oauth-callbacks.ts; the base stays
+        // instance-configurable for tests.
+        return `${this.baseUrl}${oauthSignInPath(provider)}`;
     }
 
     providerLabel(provider: OAuthProvider): string {

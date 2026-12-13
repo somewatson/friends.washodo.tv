@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Logger } from './logger.service';
+import { twitchClipsRedirectUri } from '../config/oauth-callbacks';
 
 /**
  * Twitch Clip-Downloads OAuth — authorize a Twitch account with the `clips:edit`
@@ -21,7 +22,7 @@ export class TwitchClipsService {
 
     get clientId(): string { return process.env.TWITCH_CLIENT_ID || ''; }
     get clientSecret(): string { return process.env.TWITCH_CLIENT_SECRET || ''; }
-    get redirectUri(): string { return (process.env.BASE_URL || 'http://localhost:3000') + '/api/twitch/clips-callback'; }
+    get redirectUri(): string { return twitchClipsRedirectUri(); }
 
     /** Twitch consent URL; the operator signs in as the account that holds
      *  editor rights on the channels whose clips we download. */

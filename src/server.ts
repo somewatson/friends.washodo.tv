@@ -42,6 +42,7 @@ import { GrantService } from './services/grant.service';
 import { StripeService } from './services/stripe.service';
 import { TwitchChatbotService } from './services/twitch-chatbot.service';
 import { TwitchClipsService } from './services/twitch-clips.service';
+import { discordSetupRedirectUri } from './config/oauth-callbacks';
 dotenv.config();
 
 function relativeTime(iso: string): string {
@@ -189,6 +190,7 @@ export class ApiServer {
         'warden-moderation-flag': '/warden/moderation/flag/1',
         'warden-recaps': '/warden/recaps',
         'warden-clips': '/warden/clips',
+        'warden-oauth-callbacks': '/warden/oauth-callbacks',
     };
 
     constructor(stateRepo: StreamerStateRepository, interactiveReceiver?: any, mainApp?: any) {
@@ -234,6 +236,10 @@ export class ApiServer {
                 '/discord-setup',
                 '/mattermost/webhook',
                 '/api/discord/invite',
+                // Twitch clip-downloads OAuth callback: Twitch redirects the
+                // browser here after consent — the API-key layer must never
+                // 401 it (no X-API-KEY from a browser navigation).
+                '/api/twitch/clips-callback',
                 '/feed',
                 '/feed.xml',
                 '/privacy',
@@ -552,7 +558,7 @@ export class ApiServer {
                         client_secret: process.env.DISCORD_CLIENT_SECRET!,
                         grant_type: 'authorization_code',
                         code: code,
-                        redirect_uri: process.env.BASE_URL + '/api/discord/callback',
+                        redirect_uri: discordSetupRedirectUri(),
                     }), 
                     { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
                 );

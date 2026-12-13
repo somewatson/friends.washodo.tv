@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-oauth-callbacks">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>🔐 OAuth callback URLs</h2>
+                <p>Every redirect URI this app needs registered in a provider developer console — one copy-pasteable list. Each URI is <code>BASE_URL</code> + a path; register the <strong>resolved value</strong> exactly (scheme, host, path — case-sensitive). Rendered from <code>src/config/oauth-callbacks.ts</code>, so the list can never drift from the code. Mirrored in <code>docs/oauth-callbacks.md</code>.</p>
+            </div>
+
+            <div class="card" style="margin-bottom:16px;">
+                <h3 style="margin:0 0 6px;">🌐 Current BASE_URL</h3>
+                <p style="margin:0 0 8px;">Builds every URI below.</p>
+                <code style="display:block; padding:8px 10px; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; word-break:break-all;"><%= baseUrl %></code>
+                <% if (baseUrl.indexOf('localhost') !== -1 || baseUrl.indexOf('http:') === 0) { %>
+                    <p style="margin:8px 0 0; color:#b45309;">⚠ BASE_URL is not a public https:// URL — provider OAuth will not redirect to anything but the exact URIs registered in their consoles (most consoles reject non-https / localhost). Set <code>BASE_URL</code> in <code>.env</code> to your public URL (e.g. <code>https://friends.washodo.tv</code>), then re-check the URIs below.</p>
+                <% } else { %>
+                    <p style="margin:8px 0 0; font-size:0.9em; color:#6b7280;">Provider consent will redirect here. If you ever change <code>BASE_URL</code>, re-register the affected URIs below in each console.</p>
+                <% } %>
+            </div>
+
+            <% var groups = {}; %>
+            <% callbacks.forEach(function (c) { if (!groups[c.provider]) groups[c.provider] = []; groups[c.provider].push(c); }); %>
+            <% var PROVIDER_META = {
+                twitch: { label: 'Twitch', detail: 'All Twitch callbacks live in the SAME application (driven by TWITCH_CLIENT_ID) — dev.twitch.tv/console/apps → your app → OAuth → Redirect URLs.' }
+            }; %>
+
+            <% Object.keys(groups).forEach(function (prov) { var meta = PROVIDER_META[prov] || { label: prov, detail: '' }; %>
+                <div class="card" data-provider-group="<%= prov %>" style="margin-bottom:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <h3 style="margin:0;"><%= meta.label %> callbacks</h3>
+                        <button class="btn" type="button" data-copy-group="<%= prov %>">Copy all <%= meta.label %></button>
+                    </div>
+                    <% if (meta.detail) { %><p style="margin:6px 0 0; font-size:0.9em; color:#6b7280;"><%= meta.detail %></p><% } %>
+                    <div style="margin-top:12px;">
+                        <% groups[prov].forEach(function (c) { %>
+                            <div style="border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+                                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                                    <div>
+                                        <strong><%= c.label %></strong>
+                                        <span style="font-size:0.85em; color:#6b7280;"> · <%= c.flow %></span>
+                                    </div>
+                                    <button class="btn" type="button" data-copy-uri="<%= c.value %>" style="white-space:nowrap;">Copy</button>
+                                </div>
+                                <code style="display:block; margin-top:6px; padding:8px 10px; background:rgba(0,0,0,0.04); border:1px solid var(--border-color); border-radius:6px; word-break:break-all;"><%= c.value %></code>
+                                <div style="margin-top:6px; font-size:0.85em; color:#6b7280;">
+                                    Scopes: <code><%= c.scopes %></code> · Backed by: <code><%= c.envKeys %></code>
+                                </div>
+                                <div style="margin-top:2px; font-size:0.8em; color:#9ca3af;">Paste into: <%= c.console %></div>
+                            </div>
+                        <% }) %>
+                    </div>
+                </div>
+            <% }) %>
+        </div>
+    </div>
+
+    <script>
+    // Click-to-copy for each URI (and "Copy all" per provider). Mirrors the
+    // in-repo copy pattern: navigator.clipboard when available, else a hidden
+    // textarea + execCommand fallback. No prompt()/alert() dialogs.
+    (function () {
+        function copyText(text, done) {
+            var fallback = function () {
+                try {
+                    var ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.style.cssText = 'position:fixed;top:-1000px;opacity:0;';
+                    document.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    try { document.execCommand('copy'); } catch (e) { /* empty */ }
+                    document.body.removeChild(ta);
+                } catch (e) { /* empty */ }
+                done();
+            };
+            if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+            else fallback();
+        }
+        function flash(btn, label) {
+            var old = btn.textContent;
+            btn.textContent = label || 'Copied ✓';
+            setTimeout(function () { btn.textContent = old; }, 1600);
+        }
+        document.addEventListener('click', function (e) {
+            var t = e.target && e.target.closest ? e.target.closest('[data-copy-uri], [data-copy-group]') : null;
+            if (!t) return;
+            if (t.hasAttribute('data-copy-uri')) {
+                copyText(String(t.getAttribute('data-copy-uri') || ''), function () { flash(t); });
+                return;
+            }
+            var group = t.getAttribute('data-copy-group');
+            var card = t.closest('[data-provider-group="' + group + '"]');
+            var uris = [];
+            if (card) card.querySelectorAll('[data-copy-uri]').forEach(function (b) { uris.push(String(b.getAttribute('data-copy-uri') || '')); });
+            if (!uris.length) return;
+            copyText(uris.join('\n'), function () { flash(t, 'Copied ' + uris.length + ' ✓'); });
+        });
+    })();
+    </script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

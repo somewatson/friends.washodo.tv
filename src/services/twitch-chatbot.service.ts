@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Logger } from './logger.service';
+import { twitchChatbotRedirectUri } from '../config/oauth-callbacks';
 
 /**
  * Twitch Chatbot OAuth — connect a dedicated Twitch account as the community's
@@ -21,7 +22,7 @@ export class TwitchChatbotService {
 
     get clientId(): string { return process.env.TWITCH_CLIENT_ID || ''; }
     get clientSecret(): string { return process.env.TWITCH_CLIENT_SECRET || ''; }
-    get redirectUri(): string { return (process.env.BASE_URL || 'http://localhost:3000') + '/api/twitch/callback'; }
+    get redirectUri(): string { return twitchChatbotRedirectUri(); }
 
     /** Twitch consent URL; the operator signs in as the dedicated chatbot account. */
     authorizeUrl(state?: string): string {

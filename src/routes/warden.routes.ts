@@ -29,6 +29,7 @@ import { TwitchChatbotService } from '../services/twitch-chatbot.service';
 import { isCommandAllowed } from '../services/command.responder';
 import { OAUTH_PROVIDER_LABELS, OAUTH_PROVIDERS } from '../services/oauth.service';
 import { TwitchClipsService } from '../services/twitch-clips.service';
+import { OAUTH_CALLBACKS, oauthBaseUrl, twitchChatbotRedirectUri } from '../config/oauth-callbacks';
 import { getSupportEmail, getSupportDiscordUrl } from '../services/kofiSettings.service';
 
 /**
@@ -676,6 +677,20 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // --- OAuth callback reference ----------------------------------------------------
+    // Every redirect URI in one copy-pasteable list, fed from
+    // src/config/oauth-callbacks.ts so the page can never drift from the code.
+
+    router.get('/warden/oauth-callbacks', requireAuth(async (req, res) => {
+        res.render('admin/oauth-callbacks', {
+            env: getEnv(),
+            active: 'oauth-callbacks',
+            pageTitle: 'OAuth Callbacks | Washodo Ward',
+            baseUrl: oauthBaseUrl(),
+            callbacks: OAUTH_CALLBACKS.map((c) => ({ ...c, value: c.uri() })),
+        });
+    }));
+
     // Probe the Browserless connection (header pill 'Test connection' button).
     router.post('/api/admin/llm/browserless-test', async (req, res) => {
         try {
@@ -1258,7 +1273,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             awaitingMod,
             commandRows,
             baseUrl: process.env.BASE_URL || 'https://friends.washodo.tv',
-            callbackUri: `${process.env.BASE_URL || 'https://friends.washodo.tv'}/api/twitch/callback`,
+            callbackUri: twitchChatbotRedirectUri(),
         });
     }));
 
