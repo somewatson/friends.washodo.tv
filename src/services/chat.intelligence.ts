@@ -491,11 +491,6 @@ export class ChatIntelligenceService {
         return this.llmRepo?.getFlag?.(Number(id)) || null;
     }
 
-    /** Command footer on the RECAP card only — the flag/notable cards no longer
-     *  carry commands in the main message (they live in the thread reply, see
-     *  postFlagCard). */
-    private static readonly MGMT_FOOTER_RECAP = 'Re-run the channel: `@wardbot !rescan`';
-
     /** Post one moderation card (a FLAG or a NOTABLE CHAT) to the shared
      *  'moderation' channel, threaded. The reply-in-thread commands live ONLY in
      *  the thread reply; the main card carries the data + a deep link to the
@@ -550,14 +545,14 @@ export class ChatIntelligenceService {
         const att: object[] = [{
             color: mmColor('blue'),
             title: `💬 Chat recap — #${String(recap.channel)}`,
-            text: `${String(recap.summary || '').slice(0, 900)}${hl}\n\n\`\`\`${ChatIntelligenceService.MGMT_FOOTER_RECAP}\`\`\``,
+            text: `${String(recap.summary || '').slice(0, 900)}${hl}`,
             fields: [mmField('Channel', `#${String(recap.channel)}`, true)],
         }];
         await this.notifier.postToActionThreaded(
             'moderation',
             `${getEnvPrefix()}💬 Recap — #${String(recap.channel)}`,
             att,
-            `${getEnvPrefix()}Recap — #${String(recap.channel)} · ${String(recap.model || '?')} · ${String(recap.created_at || '').slice(0, 10)}`,
+            `${getEnvPrefix()}Recap — #${String(recap.channel)} · ${String(recap.model || '?')} · ${String(recap.created_at || '').slice(0, 10)}\n_(reply in this thread with \`@wardbot !rescan\` to re-run the channel)_`,
             [],
             { kind: 'recap', channel: String(recap.channel || '') },
         );
