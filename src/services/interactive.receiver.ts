@@ -286,7 +286,7 @@ export class InteractiveReceiver {
     if (keyword === 'safe' || keyword === 'dismiss' || keyword === 'review') {
       if (mgmt.kind !== 'flag' && mgmt.kind !== 'notable') return 'This thread is not a moderation flag / notable card.';
       const verdict = keyword === 'safe' ? 'verified' : keyword === 'dismiss' ? 'dismissed' : 'review';
-      const out = await this.chatIntelligence.updateFlagVerdict(Number(mgmt.id), verdict, reason, reviewer || null);
+      const out = await this.chatIntelligence.updateFlagVerdict(Number(mgmt.id), verdict, reason, reviewer || null, { reflectInThread: false });
       if (!out.ok) return `❌ ${out.error || 'could not update the flag'}`;
       const flag = this.chatIntelligence.getFlag ? this.chatIntelligence.getFlag(Number(mgmt.id)) : null;
       const notable = flag ? Number(flag.rule_violation) !== 1 : mgmt.kind === 'notable';

@@ -559,8 +559,11 @@ export class ChatIntelligenceService {
     }
 
     /** Human review: update a flag's verdict (+ optional reason) and reflect it
-     *  in the flag's MM thread when we know its card thread. */
-    async updateFlagVerdict(flagId: number, verdict: string, reason?: string | null, reviewer?: string | null): Promise<{ ok: boolean, error?: string }> {
+     *  in the flag's MM thread when we know its card thread. `reflectInThread`
+     *  defaults to true (the Warden UI path, where this is the only reflection);
+     *  the Mattermost thread-command path passes false — it already posts the
+     *  confirmation itself (sendResponse), so reflecting here too would double it. */
+    async updateFlagVerdict(flagId: number, verdict: string, reason?: string | null, reviewer?: string | null, opts?: { reflectInThread?: boolean }): Promise<{ ok: boolean, error?: string }> {
         const id = Number(flagId);
         const flag = this.llmRepo.getFlag(id);
         if (!flag) return { ok: false, error: `flag #${id} not found` };
@@ -568,6 +571,7 @@ export class ChatIntelligenceService {
             return { ok: false, error: `unknown verdict '${String(verdict)}'` };
         }
         this.llmRepo.setFlagReview(id, verdict as any, reason ? String(reason).slice(0, 300) : null, reviewer ? String(reviewer).slice(0, 60) : null);
+        if (opts?.reflectInThread === false) return { ok: true };
         const mmRaw = String(flag.mm_post || '').trim();
         if (mmRaw) {
             try {
