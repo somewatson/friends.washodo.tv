@@ -259,18 +259,21 @@ export class CopypartyClient {
 
     /**
      * Upload a local MP4 to Copyparty, then verify the remote length matches the
-     * local file. Returns the canonical remote + hotlink URLs on success.
+     * local file. The PUT always carries `Replace: 1` (Copyparty only honours the
+     * `replace` url-param for multipart; the header is what makes a raw PUT
+     * overwrite in place), so re-fetching a clip never creates a second copy.
+     * Returns the canonical remote + hotlink URLs on success.
      */
     async uploadClipFile(localPath: string, clipId: string): Promise<{ ok: boolean, url?: string, remoteName?: string, bytes?: number, note?: string }> {
         const { ok, cfg, error } = await this.loadConfig();
         if (!ok || !cfg) return { ok: false, note: error || 'Copyparty is not configured' };
         const name = this.remoteName(clipId);
-        const uploadUrl = `${this.serverBase(cfg)}${name}?want=url&replace`;
+        const uploadUrl = `${this.serverBase(cfg)}${name}?want=url`;
         try {
             const st = fs.statSync(localPath);
             if (!st.isFile() || st.size <= 0) return { ok: false, note: 'local file is missing or empty' };
             const res = await axios.put(uploadUrl, fs.createReadStream(localPath), {
-                headers: { ...this.authHeaders(cfg), 'Content-Length': String(st.size) },
+                headers: { ...this.authHeaders(cfg), 'Content-Length': String(st.size), Replace: '1' },
                 timeout: 180000,
                 maxBodyLength: 1024 * 1024 * 1024,
             });
@@ -280,6 +283,9 @@ export class CopypartyClient {
             // Verify: the remote must now answer HEAD with the exact byte count.
             const verified = await this.verifyRemote(cfg, name, st.size);
             if (!verified.ok) return { ok: false, bytes: st.size, note: verified.note || 'verify failed after upload' };
+            // Re-fetch cleanup: sweep out any lookalike copies the old (un-replaced)
+            // uploads left behind (e.g. `name-<ts>-<rand>.mp4`).
+            await this.cleanupDuplicates(cfg, name);
             return {
                 ok: true,
                 url: `${this.hotlinkBase(cfg)}${name}`,
@@ -291,6 +297,49 @@ export class CopypartyClient {
             const detail = bodySnippet(err);
             return { ok: false, note: status ? `upload HTTP ${status}${detail ? ` — ${detail}` : ''}` : String(err?.message || err).slice(0, 160) };
         }
+    }
+
+    /** Best-effort: list the clips folder (?ls JSON) and delete any file that starts
+     *  with the canonical name + '-' (Copyparty's auto-rename artifacts) while keeping
+     *  the canonical itself. Nothing to do when the folder lists a single file; skipped
+     *  (logged) when the upload account lacks the `r` (list) permission on the volume. */
+    private async cleanupDuplicates(cfg: CopypartyConfig, canonical: string): Promise<void> {
+        const prefix = `${canonical}-`;
+        try {
+            const res = await axios.get(`${this.serverBase(cfg)}?ls`, {
+                headers: { ...this.authHeaders(cfg), Accept: 'application/json' },
+                timeout: 20000,
+                validateStatus: () => true,
+            });
+            if (!(res.status >= 200 && res.status < 300)) {
+                Logger.debug('Copyparty', `cleanup: folder listing was HTTP ${res.status} — gives the bot 'r' on the volume to enable duplicate sweeps`);
+                return;
+            }
+            const ls = res.data;
+            const files: Array<{ name?: string }> = Array.isArray(ls?.files) ? ls.files : [];
+            for (const f of files) {
+                const n = String(f?.name || '');
+                if (n === canonical || !n.startsWith(prefix)) continue;
+                if (await this.deleteRemoteName(cfg, n)) {
+                    Logger.info('Copyparty', `cleanup removed duplicate ${n}`);
+                } else {
+                    Logger.warn('Copyparty', `cleanup could not delete duplicate ${n}`);
+                }
+            }
+        } catch (err: any) {
+            Logger.debug('Copyparty', `cleanup sweep failed | Context: ${err?.message || err}`);
+        }
+    }
+
+    private async deleteRemoteName(cfg: CopypartyConfig, remoteName: string): Promise<boolean> {
+        try {
+            const res = await axios.post(`${this.serverBase(cfg)}${remoteName}?delete`, null, {
+                headers: this.authHeaders(cfg),
+                timeout: 15000,
+                validateStatus: () => true,
+            });
+            return res.status >= 200 && res.status < 300;
+        } catch { return false; }
     }
 
     private async verifyRemote(cfg: CopypartyConfig, name: string, expectedBytes: number): Promise<{ ok: boolean, note?: string }> {
@@ -316,14 +365,7 @@ export class CopypartyClient {
     async deleteRemote(remoteName: string): Promise<boolean> {
         const { ok, cfg } = await this.loadConfig();
         if (!ok || !cfg) return false;
-        try {
-            const res = await axios.post(`${this.serverBase(cfg)}${remoteName}?delete`, null, {
-                headers: this.authHeaders(cfg),
-                timeout: 15000,
-                validateStatus: () => true,
-            });
-            return res.status >= 200 && res.status < 300;
-        } catch { return false; }
+        return this.deleteRemoteName(cfg, remoteName);
     }
 
     /** Test connection: PUT a tiny probe file, verify it, then delete it. Stamps verifiedAt on success. */

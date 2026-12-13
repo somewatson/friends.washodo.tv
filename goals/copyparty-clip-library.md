@@ -56,7 +56,7 @@ returning a hotlink with `?want=url`, overwriting with `?replace`. No filesize l
 Tiny wrapper (mirrors `twitch-clips.service.ts` style), shared later by the VOD-cutter
 (`internal_clips`) so both features use one storage tier:
 - Path layout: `<server>/<share>/<Env>/Clips/<name>.mp4` — each segment individually URL-encoded; a `bases()` helper exposes the exact server + public prefixes so the public-page allowlist can't drift.
-- `upload(localPath, remoteName)` — streamed `PUT …?want=url&replace` with bare `PW: <password>` (or `PW: user:password` only when the username toggle + `COPYPARTY_USERNAME` are set); 180s timeout.
+- `upload(localPath, remoteName)` — streamed `PUT …?want=url` with bare `PW: <password>` (or `PW: user:password` only when the username toggle + `COPYPARTY_USERNAME` are set); always sends `Replace: 1` (Copyparty only honours `replace` as a multipart url-param — the header is what makes a raw PUT overwrite), so **re-fetching never creates a second copy**; 180s timeout. After each upload a best-effort sweep lists the folder (`?ls` JSON) and deletes `name-*` lookalike artifacts (needs the bot user to also have `r`-list on the volume; skipped + logged otherwise).
 - `verify(remoteName, expectedBytes)` — HEAD with auth; compare Content-Length **before** any local deletion.
 - `getStream(remoteName)` → readable stream — for the later transcription step (server pulls MP4 → transcribe → discard temp).
 - Errors are structured (`ok:false, note`) — never throw into the job silently.

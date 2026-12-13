@@ -207,6 +207,54 @@ describe('clip library (repo + public routes)', () => {
         }
     });
 
+    it('uploadClipFile overwrites with Replace header and sweeps lookalike duplicates', async () => {
+        const store = new Map<string, string>();
+        store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', verifiedAt: '2026-01-01T00:00:00.000Z' }));
+        const state = {
+            getBotSetting: async (k: string) => ({ value: store.get(k) || '' }),
+            setBotSetting: async (k: string, v: string) => { store.set(k, v); return true; },
+        } as any;
+        const prevPw = process.env.COPYPARTY_PASSWORD;
+        process.env.COPYPARTY_PASSWORD = 'pw';
+        const tmp = path.join(os.tmpdir(), `wf-upload-test-${Date.now()}.mp4`);
+        fs.writeFileSync(tmp, 'a'.repeat(4096));
+        const size = fs.statSync(tmp).size;
+        const putSpy = jest.spyOn(axios, 'put').mockResolvedValue({ status: 200 } as any);
+        const headSpy = jest.spyOn(axios, 'head').mockResolvedValue({ status: 200, headers: { 'content-length': String(size) } } as any);
+        const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ status: 200 } as any);
+        const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({
+            status: 200,
+            data: {
+                files: [
+                    { name: 'a1.mp4', sz: size },
+                    { name: 'a1.mp4-1712345678.9-abcXYZ.mp4', sz: size }, // copyparty auto-rename lookalike
+                    { name: 'b2.mp4', sz: 100 },
+                ],
+            },
+        } as any);
+        try {
+            const cp = new CopypartyClient(state);
+            const out = await cp.uploadClipFile(tmp, 'a1');
+            expect(out.ok).toBe(true);
+            const put = putSpy.mock.calls[0];
+            expect(String(put[0])).toContain('/Washodobot/Dev/Clips/a1.mp4');
+            expect(String(put[0])).not.toContain('?replace');
+            expect((put[2] as any).headers.Replace).toBe('1');
+            expect((put[2] as any).headers.PW).toBe('pw');
+            // The sweep deletes ONLY the lookalike — never the canonical or other clips.
+            const delUrls = postSpy.mock.calls.map((c) => String(c[0]));
+            expect(delUrls.length).toBeGreaterThan(0);
+            expect(delUrls.every((u) => u.includes('a1.mp4-'))).toBe(true);
+        } finally {
+            putSpy.mockRestore();
+            headSpy.mockRestore();
+            postSpy.mockRestore();
+            getSpy.mockRestore();
+            try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+            if (prevPw !== undefined) process.env.COPYPARTY_PASSWORD = prevPw; else delete process.env.COPYPARTY_PASSWORD;
+        }
+    });
+
     it('saveConfig: changing the share resets verification + flags reverify; same target keeps it', async () => {
         const store = new Map<string, string>();
         store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', verifiedAt: '2026-01-01T00:00:00.000Z' }));

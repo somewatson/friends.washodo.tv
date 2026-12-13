@@ -62,7 +62,10 @@
                                 <p style="margin:6px 0 0; font-size:0.85em; color:#b45309;">⚠️ Downloads stay disabled until <strong>Test connection</strong> succeeds — changing the Server/Share resets verification.</p>
                             <% } %>
                         </div>
-                        <button class="btn-primary" data-action="post" data-url="/api/admin/copyparty/test" data-flash="Copyparty test: {detail}" data-redirect="">Test connection</button>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                            <% if (copyparty.serverUrl) { %><a class="btn" style="text-decoration:none;" href="<%= copyparty.serverUrl %>/<%= copyparty.share %>/" target="_blank" rel="noopener" title="Browse the public Copyparty folder for this environment">Open Copyparty folder ↗</a><% } %>
+                            <button class="btn-primary" data-action="post" data-url="/api/admin/copyparty/test" data-flash="Copyparty test: {detail}" data-redirect="">Test connection</button>
+                        </div>
                     </div>
                     <form id="cp-config" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
                         <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Server URL
@@ -74,9 +77,10 @@
                         <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Public base <span style="font-size:0.75em;">(optional — link host if it differs)</span>
                             <input type="url" name="public_base" value="<%= copyparty.publicBase || '' %>" placeholder="https://copypasta.puddotv.com" style="min-width:200px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
                         </label>
-                        <label style="display:flex; align-items:center; gap:6px; font-size:0.85em; color:#6b7280; padding-bottom:10px; cursor:pointer;">
-                            <input type="checkbox" name="usernames" value="1" <%= copyparty.authMode === 'username' ? 'checked' : '' %> style="width:auto;"> Send username <span style="font-size:0.75em;">(only for Copyparty <code>--usernames</code>)</span>
-                        </label>
+                        <span class="toggle-item" style="display:inline-flex; align-items:center; gap:8px; padding-bottom:10px;">
+                            <label class="switch"><input type="checkbox" name="usernames" value="1" <%= copyparty.authMode === 'username' ? 'checked' : '' %>><span class="slider"></span></label>
+                            <span class="toggle-label" style="font-size:0.85em; color:#6b7280;">Send username <span style="font-size:0.75em;">(only for Copyparty <code>--usernames</code>)</span></span>
+                        </span>
                         <button class="btn-primary" type="submit">Save</button>
                         <span id="cp-config-status" style="font-size:0.85em; color:#16a34a;" hidden></span>
                         <p style="width:100%; margin:2px 0 0; font-size:0.82em; color:#6b7280;">The password never lives here — it stays in <code>.env</code> as <code>COPYPARTY_PASSWORD</code>. <strong>Password-only is default</strong> so a bare <code>PW: &lt;password&gt;</code> is always sent; tick <em>Send username</em> only if the Copyparty instance runs <code>--usernames</code>. Clip downloads stay disabled until the config is saved and <strong>Test connection</strong> succeeds.</p>
@@ -207,7 +211,7 @@
                                 <% } %>
                                 <div style="display:flex; gap:8px; margin-top:10px; flex-direction:column;">
                                     <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                                        <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-download="<%= c.clip_id %>" <%= (copypartyReady ? '' : 'disabled') %> title="<%= copypartyReady ? 'Download the real clip MP4 via browserless, then auto-save it to Copyparty' : 'Downloads are off until Copyparty is configured and verified above' %>">📥 Download video</button>
+                                        <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-download="<%= c.clip_id %>" <%= (copypartyReady ? '' : 'disabled') %> title="<%= copypartyReady ? 'Fetch the clip MP4 via browserless and auto-save it to Copyparty (replaces the file on re-fetch)' : 'Fetching is off until Copyparty is configured and verified above' %>"><%= c.copyparty_saved ? '↻ Re-fetch video' : '📥 Fetch video' %></button>
                                         <% if (c.video_exists && !c.copyparty_saved) { %>
                                             <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-save="<%= c.clip_id %>" <%= (copypartyReady ? '' : 'disabled') %> title="Upload the already-downloaded MP4 to Copyparty (then the local copy is deleted)">📤 Save to Copyparty</button>
                                         <% } %>
@@ -218,6 +222,7 @@
                                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                                             <span class="status-pill" style="--pill-color:#16a34a;">🏜️ on Copyparty</span>
                                             <a class="btn-primary" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="<%= c.permalink %>" target="_blank" rel="noopener">Open public page ↗</a>
+                                            <% if (c.cp_url) { %><a class="btn" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="<%= c.cp_url %>" download title="Download the MP4 straight from Copyparty">⬇ Copyparty</a><% } %>
                                         </div>
                                     <% } else if (c.video_exists) { %>
                                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -383,10 +388,11 @@
         var clipId = btn.getAttribute('data-download');
         var box = document.querySelector('[data-download-progress="' + clipId + '"]');
         if (!box || btn.disabled) return;
+        var origLabel = btn.textContent;
         btn.disabled = true;
-        btn.textContent = 'Downloading…';
+        btn.textContent = 'Fetching…';
         box.hidden = false;
-        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">starting… (browserless download)</div>';
+        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">starting… (browserless fetch + Copyparty save)</div>';
 
         fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/video', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
@@ -395,10 +401,10 @@
                 return r.d.jobId;
             })
             .then(function (jobId) { return pollVideoJob(jobId, box, clipId); })
-            .then(function () { btn.textContent = 'Download video'; })
+            .then(function () { btn.textContent = origLabel; })
             .catch(function (err) {
                 btn.disabled = false;
-                btn.textContent = 'Download video';
+                btn.textContent = origLabel;
                 if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed to start download') + '</div>';
             });
     });

@@ -26,7 +26,10 @@
 
                 <% if (videoUrl) { %>
                     <video class="clip-video" controls preload="metadata" src="<%= videoUrl %>"></video>
-                    <p class="post-muted"><a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a></p>
+                    <p class="post-muted">
+                        <a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a>
+                        · <a href="<%= videoUrl %>" download title="Download the MP4 from Copyparty">⬇ Download MP4</a>
+                    </p>
                 <% } else { %>
                     <div class="clip-no-video">
                         <p><strong>This clip isn't saved to the library yet.</strong></p>
