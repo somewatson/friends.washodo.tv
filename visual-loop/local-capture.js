@@ -53,6 +53,7 @@ const CORE_ROUTES = [
   { name: 'terms', path: '/terms', dataRoute: 'terms' },
   { name: 'pricing', path: '/pricing', dataRoute: 'pricing' },
   { name: 'digest', path: '/digest', dataRoute: 'digest' },
+  { name: 'clips', path: '/clips', dataRoute: 'clips' },
   { name: 'account', path: '/account', dataRoute: 'account' },
   // Auth/standalone pages render without the data-loaded/data-route handshake
   // (bodyAttrs is empty): wait for the auth card instead.

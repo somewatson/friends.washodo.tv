@@ -24,7 +24,7 @@
                         <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px;">
                             <h3 style="margin:0;">#<%= r.channel %></h3>
                             <span style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                                <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/analysis/<%= r.channel %>" data-flash="Re-run: {recapsAdded} recap(s), {flagsAdded} flag(s)" data-redirect="/warden/recaps">Re-run recap + rescan</button>
+                                <button class="btn-primary" style="padding:8px 14px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/analysis/<%= r.channel %>" data-flash="Re-run: {recapsAdded} recap(s), {flagsAdded} flag(s)" data-redirect="/warden/recaps">Re-run recap + rescan</button>
                                 <span style="font-size:0.82em; color:#6b7280;">
                                     <span data-utc="<%= r.created_at %>">—</span>
                                     <% if (r.model) { %> · <code><%= r.model %></code><% } %>

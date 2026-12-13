@@ -458,6 +458,11 @@ body {
     color: var(--muted-color);
 }
 
+.card code {
+    word-break: break-all;
+    overflow-wrap: anywhere;
+}
+
 .card-actions {
     display: grid;
     grid-template-columns: 1fr;

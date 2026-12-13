@@ -33,7 +33,7 @@
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
                         <a href="/warden/moderation" style="font-size:0.9em; color:#6b7280;">← Back to Moderation</a>
                         <span style="flex:1;"></span>
-                        <button class="btn-primary" style="padding:7px 14px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/analysis/<%= flag.channel %>" data-flash="Re-run: {recapsAdded} recap(s), {flagsAdded} flag(s)" data-redirect="/warden/moderation/flag/<%= flag.id %>">Re-scan #<%= flag.channel %></button>
+                        <button class="btn-primary" style="padding:9px 16px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/analysis/<%= flag.channel %>" data-flash="Re-run: {recapsAdded} recap(s), {flagsAdded} flag(s)" data-redirect="/warden/moderation/flag/<%= flag.id %>">Re-scan #<%= flag.channel %></button>
                     </div>
                 </div>
 
