@@ -229,4 +229,41 @@ describe('clip crawl + frame-grab jobs', () => {
         // An empty/custom override can re-enable questions later if a crew wants them.
         expect(isFlagWorthy('question_to_streamer', [])).toBe(true);
     });
+
+    it('getSavedClipVideo: missing clip probes cleanly (exists:false)', () => {
+        // Pure fs probe — a clip we never downloaded must never throw or fake a file.
+        const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+        const v = svc.getSavedClipVideo('never-downloaded-abc');
+        expect(v.exists).toBe(false);
+        expect(v.bytes).toBe(0);
+        expect(v.name).toBe('never-downloaded-abc.mp4');
+    });
+
+    it('startVideoDownloadJob: no browserless → job errors with a discover note', async () => {
+        const prevUrl = process.env.BROWSERLESS_URL;
+        const prevTok = process.env.BROWSERLESS_TOKEN;
+        delete process.env.BROWSERLESS_URL;
+        delete process.env.BROWSERLESS_TOKEN;
+        try {
+            const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+            const out = await svc.startVideoDownloadJob('a1');
+            expect(out.ok).toBe(true);
+            expect(out.jobId).toMatch(/^dl_/);
+
+            let job: any = null;
+            for (let i = 0; i < 50 && (!job || job.status === 'running'); i += 1) {
+                job = svc.getJob(out.jobId);
+                await sleep(10);
+            }
+            expect(job).not.toBeNull();
+            expect(job!.status).toBe('error');
+            expect(job!.stage).toBe('discover');
+            expect(String(job!.error || '')).toContain('not configured');
+            const step = (job!.log || []).find((l: any) => l.step === 'discover');
+            expect(step && step.ok).toBe(false);
+        } finally {
+            if (prevUrl !== undefined) process.env.BROWSERLESS_URL = prevUrl; else delete process.env.BROWSERLESS_URL;
+            if (prevTok !== undefined) process.env.BROWSERLESS_TOKEN = prevTok; else delete process.env.BROWSERLESS_TOKEN;
+        }
+    });
 });

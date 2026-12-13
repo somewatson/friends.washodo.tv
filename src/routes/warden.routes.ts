@@ -77,6 +77,25 @@ function mmChannelsError(message: string, err: any): Error {
 }
 
 /**
+ * Parse /warden/clips query params into safe, whitelisted values:
+ *   channel (normalized, no '#'), q (free-text search, ≤ 80 chars),
+ *   spike (1/true → boolean), caption (all|captioned|missing), sort (whitelisted).
+ */
+function parseClipQuery(query: Record<string, any>): { channel: string; q: string; spike: boolean; caption: 'all' | 'captioned' | 'missing'; sort: string } {
+    const raw = (k: string) => (Array.isArray(query[k]) ? String(query[k][0]) : String(query[k] || '')).trim();
+    const channel = raw('channel').replace(/^#/, '').slice(0, 60);
+    const q = raw('q').slice(0, 80);
+    const spike = raw('spike') === '1' || raw('spike').toLowerCase() === 'true';
+    const caption: 'all' | 'captioned' | 'missing' =
+        (['captioned', 'missing'].indexOf(raw('caption').toLowerCase()) !== -1)
+            ? raw('caption').toLowerCase() as 'captioned' | 'missing'
+            : 'all';
+    const sorts = ['newest', 'oldest', 'views', 'title', 'channel'];
+    const sort = sorts.indexOf(raw('sort').toLowerCase()) !== -1 ? raw('sort').toLowerCase() : 'newest';
+    return { channel, q, spike, caption, sort };
+}
+
+/**
  * Warden admin surface (server-rendered pages + admin JSON APIs), kept as one
  * self-contained router so server.ts stays small. Everything under /api/admin
  * (except /login and /logout) requires the warden_auth cookie.
@@ -660,7 +679,16 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     router.get('/warden/clips', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
-        const clips = llmRepo?.listClips?.({ limit: 200 }) || [];
+        const chatIntel = (mainApp as any)?.chatIntelligence;
+        const { channel, q, spike, caption, sort } = parseClipQuery(req.query);
+        // Per clip, resolve the on-disk video state so each card can show an
+        // already-saved pill + "get file" link without a client round-trip.
+        const rawClips = llmRepo?.listClips?.({ limit: 200, channel, q, spikeOnly: spike, caption, sort }) || [];
+        const clips = rawClips.map((c: any) => {
+            const v = chatIntel?.getSavedClipVideo?.(String(c.clip_id || '')) || { exists: false, bytes: 0, name: '' };
+            return { ...c, video_exists: !!v.exists, video_bytes: Number(v.bytes) || 0, video_name: String(v.name || '') };
+        });
+        const channels = llmRepo?.distinctChannels?.() || [];
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
@@ -671,7 +699,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
-            clips, clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
+            clips, channels, activeChannel: channel, q, spike, caption, sort,
+            clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
             editors, clipsConnectUrl, clipsRedirectUri, crawls,
         });
@@ -865,6 +894,44 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ ok: true, frames });
         } catch (error: any) {
             res.status(500).json({ ok: false, error: error?.message || String(error), frames: [] });
+        }
+    });
+
+    // "📥 Download video": isolated browserless download of the REAL clip MP4 into
+    // data/clip-videos/<clipId>.mp4 — no caption, no frame capture (the card button).
+    router.post('/api/admin/llm/clips/:id/video', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.startVideoDownloadJob) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const out = await im.startVideoDownloadJob(String((req.params || {}).id || ''));
+            if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start video download' });
+            res.status(202).json({ ok: true, jobId: out.jobId });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: 'Video download failed', details: error.message });
+        }
+    });
+
+    // Saved MP4 state for one clip (exists/bytes/name) — the clips card pill.
+    router.get('/api/admin/llm/clips/:id/video/status', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.getSavedClipVideo) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized', exists: false, bytes: 0, name: '' });
+            res.json({ ok: true, ...im.getSavedClipVideo(String((req.params || {}).id || '')) });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error), exists: false, bytes: 0, name: '' });
+        }
+    });
+
+    // Serve the saved clip MP4 as an attachment download.
+    router.get('/api/admin/llm/clips/:id/video', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.getSavedClipVideo) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const info = im.getSavedClipVideo(String((req.params || {}).id || ''));
+            if (!info.exists) return res.status(404).json({ ok: false, error: 'no saved video for this clip yet' });
+            res.download(path.join(process.cwd(), 'data', 'clip-videos', info.name), info.name);
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || String(error) });
         }
     });
 

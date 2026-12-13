@@ -135,6 +135,20 @@ interface FramesJob {
 }
 const frameJobs = new Map<string, FramesJob>();
 
+/** Background clip-video download job (the "📥 Download video" button). */
+interface VideoJob {
+    runId: string;
+    status: 'running' | 'done' | 'error';
+    stage: 'discover' | 'download' | 'done';
+    startedAt: number;
+    updatedAt: number;
+    log: FrameAttempt[];
+    bytes?: number;
+    path?: string;
+    error?: string;
+}
+const videoJobs = new Map<string, VideoJob>();
+
 export class ChatIntelligenceService {
     /** Endpoint → time when it may be tried again after a failed health check. */
     private healthFailAt = new Map<string, number>();
@@ -1224,6 +1238,8 @@ export class ChatIntelligenceService {
         if (c) return { ...c };
         const f = frameJobs.get(r);
         if (f) return { ...f };
+        const v = videoJobs.get(r);
+        if (v) return { ...v };
         const w = crawlJobs.get(r);
         if (w) return { ...w };
         return null;
@@ -1266,6 +1282,265 @@ export class ChatIntelligenceService {
         return { ok: true, jobId: runId };
     }
 
+    // --- Isolated clip-video download ("📥 Download video" on /warden/clips) ------
+
+    /** Download the REAL clip MP4 via browserless. Approach A: play the clip page,
+     *  read the signed media URL + session cookies, then stream the file
+     *  server-side (UA + Referer + cookies). Approach B fallback: when the CDN 403s
+     *  the server pull, trigger the browser's own download and saveAs (over CDP).
+     *  Isolated on purpose: no caption, no frame capture, nothing else persisted —
+     *  only data/clip-videos/<clipId>.mp4. */
+    async startVideoDownloadJob(clipId: string): Promise<{ ok: boolean, jobId: string, error?: string }> {
+        const row = this.llmRepo.getClip(String(clipId || ''));
+        if (!row) return { ok: false, jobId: '', error: 'clip not found' };
+        const runId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const job: VideoJob = {
+            runId, status: 'running', stage: 'discover',
+            startedAt: Date.now(), updatedAt: Date.now(), log: [],
+        };
+        videoJobs.set(runId, job);
+        (async () => {
+            try {
+                const dest = this.clipVideoPath(String(row.clip_id || ''));
+                job.stage = 'discover';
+                job.updatedAt = Date.now();
+                const found = await this.discoverClipVideoUrl(row);
+                if (!found.ok || !found.url) {
+                    job.status = 'error';
+                    job.error = found.note || 'could not discover the clip video URL';
+                    job.log = [...job.log, { step: 'discover', ok: false, detail: job.error }];
+                    return;
+                }
+                job.log = [...job.log, { step: 'discover', ok: true, detail: found.note || `media URL + ${(found.cookies || []).length} cookie(s) captured` }];
+                const mediaUrl = await this.resolveMediaUrl(found.url, found.cookies || []);
+                if (mediaUrl !== found.url) {
+                    job.log = [...job.log, { step: 'm3u8', ok: true, detail: 'resolved HLS playlist to the top media rendition' }];
+                }
+                job.stage = 'download';
+                job.updatedAt = Date.now();
+                let got = await this.pullClipVideo(mediaUrl, found.cookies || [], dest, (bytes) => { job.bytes = bytes; job.updatedAt = Date.now(); });
+                if (!got.ok) {
+                    // Approach B: the CDN refused the server-side pull — capture the
+                    // file through the browser's own download (same session context).
+                    job.log = [...job.log, { step: 'server pull', ok: false, detail: got.note || 'server pull failed' }];
+                    got = await this.browserDownloadClipVideo(String(row.url || ''), mediaUrl, dest);
+                    if (!got.ok) {
+                        job.status = 'error';
+                        job.error = got.note || 'download failed (server pull + browser fallback)';
+                        job.log = [...job.log, { step: 'browser fallback', ok: false, detail: job.error }];
+                        return;
+                    }
+                    job.log = [...job.log, { step: 'browser fallback', ok: true, detail: `${got.bytes} bytes saved` }];
+                } else {
+                    job.log = [...job.log, { step: 'download', ok: true, detail: `${got.bytes} bytes saved` }];
+                }
+                job.bytes = got.bytes;
+                job.path = dest;
+                job.stage = 'done';
+                job.status = 'done';
+            } catch (err: any) {
+                job.status = 'error';
+                job.error = String(err?.message || err).slice(0, 300);
+                job.log = [...job.log, { step: 'download', ok: false, detail: job.error }];
+            } finally {
+                job.updatedAt = Date.now();
+            }
+        })();
+        return { ok: true, jobId: runId };
+    }
+
+    /** Saved MP4 probe for one clip (data/clip-videos/<clipId>.mp4) — feeds the
+     *  clips page "saved" state and the serve route. Mirrors getSavedClipFrames:
+     *  pure fs probe, never throws. */
+    getSavedClipVideo(clipId: string): { exists: boolean, bytes: number, name: string } {
+        const id = String(clipId || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+        const name = id ? `${id}.mp4` : '';
+        if (!name) return { exists: false, bytes: 0, name: '' };
+        const file = path.join(process.cwd(), 'data', 'clip-videos', name);
+        try {
+            const st = fs.statSync(file);
+            return st.isFile() && st.size > 0 ? { exists: true, bytes: st.size, name } : { exists: false, bytes: 0, name };
+        } catch {
+            return { exists: false, bytes: 0, name };
+        }
+    }
+
+    /** Target path for a clip's MP4 (data/clip-videos/, gitignored like frames). */
+    private clipVideoPath(clipId: string): string {
+        const id = String(clipId || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'unknown';
+        const dir = path.join(process.cwd(), 'data', 'clip-videos');
+        fs.mkdirSync(dir, { recursive: true });
+        return path.join(dir, `${id}.mp4`);
+    }
+
+    /** Best-effort delete of a partial/failed clip video download (sync, never throws). */
+    private removeFile(file: string): void {
+        try { fs.unlinkSync(file); } catch { /* best-effort */ }
+    }
+
+    /** Browserless "discover": play the clip page, then read the signed media URL
+     *  (video.currentSrc) + session cookies so the app can pull the file itself.
+     *  The browser is closed right after the URL is known — the bytes never flow
+     *  through CDP. Returns ok + the URL, or a diagnostic note on failure. */
+    private async discoverClipVideoUrl(row: Record<string, any>): Promise<{ ok: boolean, url?: string, cookies?: Array<{ name: string, value: string }>, note?: string }> {
+        const ws = this.browserlessWs();
+        if (!ws) return { ok: false, note: 'not configured (BROWSERLESS_URL/TOKEN)' };
+        const clipUrl = (row.url && String(row.url).trim()) ? String(row.url).trim() : `https://clips.twitch.tv/${encodeURIComponent(String(row.clip_id || ''))}`;
+        const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+        let browser: any = null;
+        try {
+            const { chromium } = await import('playwright');
+            browser = await chromium.connectOverCDP(ws);
+            const context = await browser.newContext({ userAgent: UA, viewport: { width: 1280, height: 720 } });
+            const page = await context.newPage();
+            const cdp = await context.newCDPSession(page).catch(() => null);
+            if (cdp) {
+                await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }).catch(() => { /* optional */ });
+            }
+            await page.goto(clipUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await page.waitForSelector('video', { timeout: 20000 }).catch(() => { /* playClipPage polls */ });
+            const ready = await this.playClipPage(page);
+            if (!ready) return { ok: false, note: 'video never became ready (player did not decode in headless)' };
+            const url = await page.evaluate(() => {
+                const v = document.querySelector('video') as HTMLVideoElement | null;
+                return v ? String(v.currentSrc || v.src || '').trim() : '';
+            }).catch(() => '');
+            if (!url) return { ok: false, note: 'player decoded but no media src on the <video> element' };
+            const rawCookies = await context.cookies().catch(() => []) || [];
+            const cookies = rawCookies
+                .filter((c: any) => c && String(c.name || ''))
+                .map((c: any) => ({ name: String(c.name || ''), value: String(c.value || '') }));
+            return { ok: true, url, cookies, note: `media URL + ${cookies.length} cookie(s) captured` };
+        } catch (err: any) {
+            return { ok: false, note: `request failed: ${String(err?.message || err).slice(0, 120)}` };
+        } finally {
+            if (browser) browser.close().catch(() => { /* best-effort */ });
+        }
+    }
+
+    /** If Twitch serves the clip as HLS (m3u8), resolve the playlist to the top
+     *  media rendition (usually the single MP4); otherwise the URL is used as-is.
+     *  Best-effort: any resolution failure keeps the original URL, which then
+     *  either works or surfaces in the pull / browser-fallback steps. */
+    private async resolveMediaUrl(url: string, cookies: Array<{ name: string, value: string }>): Promise<string> {
+        const u = String(url || '');
+        if (!/\.m3u8(\?|$)/i.test(u)) return u;
+        const cookieHeader = (cookies || []).map((c) => `${String(c.name || '')}=${String(c.value || '')}`).join('; ');
+        try {
+            const res = await axios.get(u, {
+                timeout: 15000,
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                    'Referer': 'https://www.twitch.tv/',
+                    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+                },
+            });
+            const lines = String(res.data || '').split(/\r?\n/).map((l) => l.trim());
+            let best: { bw: number, u: string } | null = null;
+            let pendingBw = -1;
+            for (const line of lines) {
+                const bw = /#EXT-X-STREAM-INF[^:]*:.*BANDWIDTH\s*=\s*(\d+)/i.exec(line);
+                if (bw) { pendingBw = Number(bw[1]) || -1; continue; }
+                if (!line || line.startsWith('#')) continue;
+                const target = /^https?:\/\//i.test(line) ? line : new URL(line, u).toString();
+                if (pendingBw >= 0) {
+                    if (!best || pendingBw > best.bw) best = { bw: pendingBw, u: target };
+                    pendingBw = -1;
+                } else if (!best) {
+                    best = { bw: 0, u: target };
+                }
+            }
+            return (best && best.u) ? best.u : u;
+        } catch {
+            return u;
+        }
+    }
+
+    /** Approach A transfer: stream the signed clip MP4 server-side (same UA, a
+     *  Twitch Referer, the browser's cookies) into dest. Progress callback fires
+     *  per chunk so the job can report live bytes. Results that aren't video (an
+     *  HTML error page / JSON) are treated as failures, never saved. */
+    private async pullClipVideo(url: string, cookies: Array<{ name: string, value: string }>, dest: string, onProgress?: (bytes: number) => void): Promise<{ ok: boolean, bytes: number, note?: string }> {
+        const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+        const cookieHeader = (cookies || []).map((c) => `${String(c.name || '')}=${String(c.value || '')}`).join('; ');
+        let out: fs.WriteStream | null = null;
+        try {
+            const res = await axios.get(url, {
+                responseType: 'stream',
+                timeout: 120000,
+                maxContentLength: 512 * 1024 * 1024,
+                maxBodyLength: 512 * 1024 * 1024,
+                headers: {
+                    'User-Agent': UA,
+                    'Referer': 'https://www.twitch.tv/',
+                    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+                },
+            });
+            const ct = String(res.headers?.['content-type'] || '');
+            if (/text\/html|application\/json/i.test(ct)) {
+                res.data?.destroy?.();
+                return { ok: false, bytes: 0, note: `CDN answered ${(ct.split(';')[0] || ct).trim()} instead of video` };
+            }
+            out = fs.createWriteStream(dest);
+            await new Promise<void>((resolve, reject) => {
+                res.data.on('data', (chunk: Buffer) => { const b = Number(chunk?.length) || 0; if (b > 0) onProgress?.(b); });
+                res.data.on('error', reject);
+                out!.on('error', reject);
+                res.data.pipe(out!);
+                out!.on('finish', resolve);
+            });
+            const bytes = fs.statSync(dest).size;
+            if (bytes <= 0) { this.removeFile(dest); return { ok: false, bytes: 0, note: 'empty response' }; }
+            return { ok: true, bytes };
+        } catch (err: any) {
+            if (out) out.destroy();
+            this.removeFile(dest);
+            const status = err?.response?.status;
+            return { ok: false, bytes: 0, note: status ? `HTTP ${status}` : String(err?.message || err).slice(0, 120) };
+        }
+    }
+
+    /** Approach B fallback: if the CDN rejects the server-side pull, trigger the
+     *  browser's own download (same session cookies / headers) and stream the file
+     *  to dest via Playwright's download.saveAs (streamed over CDP — no shared
+     *  volume between the app and the browserless container needed). */
+    private async browserDownloadClipVideo(pageUrl: string, mediaUrl: string, dest: string): Promise<{ ok: boolean, bytes: number, note?: string }> {
+        const ws = this.browserlessWs();
+        if (!ws) return { ok: false, bytes: 0, note: 'not configured (BROWSERLESS_URL/TOKEN)' };
+        let browser: any = null;
+        try {
+            const { chromium } = await import('playwright');
+            browser = await chromium.connectOverCDP(ws);
+            const context = await browser.newContext({
+                userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                viewport: { width: 1280, height: 720 },
+                acceptDownloads: true,
+            });
+            const page = await context.newPage();
+            await page.goto(String(pageUrl || mediaUrl), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => { /* the anchor click works from a bare page too */ });
+            const [download] = await Promise.all([
+                page.waitForEvent('download', { timeout: 60000 }),
+                page.evaluate((media: string) => {
+                    const a = document.createElement('a');
+                    a.href = media;
+                    a.download = 'clip.mp4';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                }, String(mediaUrl)),
+            ]);
+            await download.saveAs(dest);
+            const st = fs.statSync(dest);
+            if (!st.isFile() || st.size <= 0) { this.removeFile(dest); return { ok: false, bytes: 0, note: 'browser download saved an empty file' }; }
+            return { ok: true, bytes: st.size };
+        } catch (err: any) {
+            this.removeFile(dest);
+            return { ok: false, bytes: 0, note: String(err?.message || err).slice(0, 120) };
+        } finally {
+            if (browser) browser.close().catch(() => { /* best-effort */ });
+        }
+    }
+
     /** Re-caption clips that still lack a caption (the bulk button). */
     async recaptionAllMissing(limit = 20): Promise<{ ok: boolean, updated: number, error?: string }> {
         if (!this.llm.isConfigured()) return { ok: false, updated: 0, error: 'LLM not configured' };
@@ -1292,10 +1567,12 @@ export class ChatIntelligenceService {
         }));
     }
 
-    /** The 'clips' MM card: thumbnail + "Generated caption:" + clip facts + an
-     *  LLM-details line, then a threaded reply carrying the exact prompt/output.
-     *  When `frameImages` (the sampled 25/50/75% frames) are provided, they are
-     *  uploaded to each target channel and attached to the card as real images. */
+    /** The 'clips' MM card: thumbnail + ordered fields (Clip Title, Creator,
+     *  Generated Caption, Generated Description, …) + an LLM-details line, then
+     *  threaded replies: LLM details, "Chat around the clip", and the re-caption
+     *  hint (last, so it stays on top). When `frameImages` (the sampled 25/50/75%
+     *  frames) are provided, they are uploaded to each target channel and attached
+     *  to the card as real images. */
     private async postClipCaption(
         row: Record<string, any>, channel: string, caption: string, spikeHour: number | null,
         retries: number, chatChrono: Array<Record<string, any>>, freshRow: Record<string, any> | null,
@@ -1311,19 +1588,22 @@ export class ChatIntelligenceService {
         const description = String(freshRow?.description || '').trim();
         const fmt = (v: number | null): string => (v == null ? '?' : `${Math.round(v)}`);
 
+        // Card reads as ONE ordered list of labelled rows (thumbnail on top):
+        // Clip Title → Creator → Generated Caption → Generated Description →
+        // [Chat spike] → [Re-caption] → Watch. Views is deliberately dropped —
+        // crawl-picked clips are fresh and rarely have view counts worth showing.
+        // The chat context no longer rides on the main card; it gets its own
+        // thread reply right after the LLM details (see the roots loop below).
         const mainAttachments: object[] = mmAttachments([
             {
                 color: mmColor('teal'),
                 title: `✂️ #${channel} — clip caption`,
-                text: [
-                    thumb ? `[![](${thumb})](${String(row.url || '')})` : '',
-                    `**Generated caption:** ${caption}`,
-                    description ? `**Description:** ${description}` : '',
-                ].filter(Boolean).join('\n\n'),
+                text: thumb ? `[![](${thumb})](${String(row.url || '')})` : '',
                 fields: [
-                    mmField('Clip', String(row.title || '(untitled)').slice(0, 180)),
+                    mmField('Clip Title', String(row.title || '(untitled)').slice(0, 180)),
                     mmField('Creator', String(row.creator || '?').slice(0, 60)),
-                    mmField('Views', String(Number(row.views) || 0)),
+                    mmField('Generated Caption', String(caption || '(none)').slice(0, 400)),
+                    ...(description ? [mmField('Generated Description', description.slice(0, 600))] : []),
                     ...(spikeHour != null ? [mmField('Chat spike', `~${spikeHour}:00 UTC`)] : []),
                     ...(retries > 0 ? [mmField('Re-caption', `#${retries}`)] : []),
                     mmField('Watch', String(row.url || '')),
@@ -1331,9 +1611,6 @@ export class ChatIntelligenceService {
             },
         ]);
         const chatLines = chatChrono.map((m) => `**${String(m.username || '?')}:** ${String(m.message || '').slice(0, 160)}`);
-        if (chatLines.length) {
-            mainAttachments.push(...mmAttachments({ color: mmColor('blue'), title: 'Chat around the clip', text: chatLines.join('\n').slice(0, 1500) }));
-        }
 
         // Threaded reply: LLM details (incl. which screen grabs were sent) +
         // the exact prompt (+ raw output) that produced the caption. The root
@@ -1385,6 +1662,23 @@ export class ChatIntelligenceService {
                     ).catch(() => null);
                 }
                 await this.warnUploadBlocked(roots || [], String(uploads.error).slice(0, 300));
+            }
+            // The chat around the clip lives in the THREAD as its own reply, right
+            // after the LLM-details reply — never on the main card — so the thread
+            // reads: card → LLM details → chat context → action hint.
+            const chatReply: object[] = mmAttachments([{
+                color: mmColor('blue'),
+                title: 'Chat around the clip',
+                text: chatLines.length
+                    ? chatLines.join('\n').slice(0, 1500)
+                    : 'No chat captured in the ~10 min before this clip.',
+            }]);
+            for (const root of roots || []) {
+                await this.notifier.postThreadReply(
+                    { server_url: root.server_url, channel_id: root.channel_id, post_id: root.post_id },
+                    'Chat around the clip',
+                    chatReply,
+                ).catch(() => null);
             }
             // The LAST message in the thread is always the action hint — a neat
             // little card explaining how to re-caption, posted after the
@@ -1526,6 +1820,38 @@ export class ChatIntelligenceService {
         }
     }
 
+    /** Mute + click-play a Twitch clip page and wait until the player is actually
+     *  decoding (readyState >=2 OR duration known AND advancing), up to 25s. The
+     *  one proven play sequence — shared by the frame grab and the video-download
+     *  discover step, so the download never re-derives player interaction. */
+    private async playClipPage(page: any): Promise<boolean> {
+        await page.evaluate(() => {
+            const v = document.querySelector('video') as HTMLVideoElement | null;
+            if (v) { v.muted = true; v.playsInline = true; }
+        }).catch(() => { /* best effort */ });
+        await page.mouse.move(640, 360).catch(() => { });
+        await page.mouse.click(640, 360).catch(() => { });
+        await new Promise((r) => setTimeout(r, 1800));
+        await page.mouse.click(640, 360).catch(() => { });
+        await page.evaluate(() => {
+            const v = document.querySelector('video') as HTMLVideoElement | null;
+            if (v) { try { v.play(); } catch { /* best effort */ } }
+        }).catch(() => { /* best effort */ });
+        return new Promise<boolean>((resolve) => {
+            const started = Date.now();
+            const tick = async () => {
+                const st = await page.evaluate(() => {
+                    const v = document.querySelector('video') as HTMLVideoElement | null;
+                    return v ? { rs: v.readyState, paused: v.paused, t: v.currentTime, d: v.duration } : null;
+                }).catch(() => null);
+                if (st && (st.rs >= 2 || (st.d && isFinite(st.d) && !st.paused && st.t > 0))) resolve(true);
+                else if (Date.now() - started > 25000) resolve(false);
+                else setTimeout(tick, 400);
+            };
+            tick();
+        });
+    }
+
     /**
      * Browserless frame grab via REAL Playwright over CDP (the mechanism the
      * visual loop + the clip probe proved): connect, open the clip page, click
@@ -1553,36 +1879,9 @@ export class ChatIntelligenceService {
             await page.goto(clipUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
             await page.waitForSelector('video', { timeout: 20000 }).catch(() => { /* poll below handles it */ });
 
-            // Press play: mute + autoplay, then a real mouse click on the player,
-            // a beat for the player to boot, another click, and one more play().
-            await page.evaluate(() => {
-                const v = document.querySelector('video') as HTMLVideoElement | null;
-                if (v) { v.muted = true; v.playsInline = true; }
-            }).catch(() => { /* best effort */ });
-            await page.mouse.move(640, 360).catch(() => { });
-            await page.mouse.click(640, 360).catch(() => { });
-            await new Promise((r) => setTimeout(r, 1800));
-            await page.mouse.click(640, 360).catch(() => { });
-            await page.evaluate(() => {
-                const v = document.querySelector('video') as HTMLVideoElement | null;
-                if (v) { try { v.play(); } catch { /* best effort */ } }
-            }).catch(() => { /* best effort */ });
-
-            // Readiness: poll from Node until the player is actually decoding
-            // (readyState>=2 OR duration known AND advancing), up to 25s.
-            const ready = await new Promise<boolean>((resolve) => {
-                const started = Date.now();
-                const tick = async () => {
-                    const st = await page.evaluate(() => {
-                        const v = document.querySelector('video') as HTMLVideoElement | null;
-                        return v ? { rs: v.readyState, paused: v.paused, t: v.currentTime, d: v.duration, w: v.videoWidth } : null;
-                    }).catch(() => null);
-                    if (st && (st.rs >= 2 || (st.d && isFinite(st.d) && !st.paused && st.t > 0))) resolve(true);
-                    else if (Date.now() - started > 25000) resolve(false);
-                    else setTimeout(tick, 400);
-                };
-                tick();
-            });
+            // Press play (mute + real mouse clicks + play() + readiness poll) —
+            // shared with the video-download discover step.
+            const ready = await this.playClipPage(page);
             if (!ready) {
                 const diag = await page.evaluate(() => {
                     const v = document.querySelector('video') as HTMLVideoElement | null;

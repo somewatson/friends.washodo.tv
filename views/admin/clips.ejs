@@ -96,9 +96,46 @@
                     <div class="empty-state"><div class="icon">✂️</div><h3>No clips captured yet</h3><p>The clip crawl runs daily at 03:30 UTC (or hit <code>Run a job → Crawl clips</code> on Chat Intelligence).</p></div>
                 </div>
             <% } else { %>
-                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px;">
+                <form id="clip-toolbar" class="card" method="get" action="/warden/clips" style="margin-bottom:14px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Search
+                        <input type="search" name="q" value="<%= typeof q !== 'undefined' ? q : '' %>" placeholder="channel / title / creator…" style="min-width:200px;">
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Channel
+                        <select name="channel" style="min-width:140px;">
+                            <option value="">All channels</option>
+                            <% (typeof channels !== 'undefined' && channels || []).forEach(function (ch) { %>
+                                <option value="<%= ch %>" <%= String(activeChannel || '') === String(ch) ? 'selected' : '' %>><%= ch %></option>
+                            <% }) %>
+                        </select>
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Caption
+                        <select name="caption" style="min-width:130px;">
+                            <option value="all" <%= (typeof caption === 'undefined' || caption === 'all') ? 'selected' : '' %>>All</option>
+                            <option value="captioned" <%= (typeof caption !== 'undefined' && caption === 'captioned') ? 'selected' : '' %>>Captioned</option>
+                            <option value="missing" <%= (typeof caption !== 'undefined' && caption === 'missing') ? 'selected' : '' %>>Missing caption</option>
+                        </select>
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Sort
+                        <select name="sort" style="min-width:130px;">
+                            <option value="newest" <%= (typeof sort === 'undefined' || sort === 'newest') ? 'selected' : '' %>>Newest</option>
+                            <option value="oldest" <%= (typeof sort !== 'undefined' && sort === 'oldest') ? 'selected' : '' %>>Oldest</option>
+                            <option value="views" <%= (typeof sort !== 'undefined' && sort === 'views') ? 'selected' : '' %>>Most viewed</option>
+                            <option value="title" <%= (typeof sort !== 'undefined' && sort === 'title') ? 'selected' : '' %>>Title A–Z</option>
+                            <option value="channel" <%= (typeof sort !== 'undefined' && sort === 'channel') ? 'selected' : '' %>>Channel A–Z</option>
+                        </select>
+                    </label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.9em; padding-bottom:10px; cursor:pointer;">
+                        <input type="checkbox" name="spike" value="1" <%= typeof spike !== 'undefined' && spike ? 'checked' : '' %> style="width:auto;"> Spike only
+                    </label>
+                    <div style="display:flex; gap:8px; padding-bottom:6px; flex:1; justify-content:flex-end; flex-wrap:wrap;">
+                        <button class="btn-primary" type="submit">Apply</button>
+                        <a class="btn" href="/warden/clips" title="Clear all filters" style="padding:10px 12px; text-decoration:none;">Reset</a>
+                        <span class="status-pill" style="--pill-color:#a970ff;" data-clip-count>showing <%= clips.length %> of <%= clips.length %></span>
+                    </div>
+                </form>
+                <div class="clips-grid" id="clips-grid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px;">
                     <% clips.forEach(function (c) { %>
-                        <div class="card" style="margin:0; display:flex; flex-direction:column;">
+                        <div class="card clip-card" data-channel="<%= c.channel %>" data-title="<%= c.title || '' %>" data-creator="<%= c.creator || '' %>" data-views="<%= Number(c.views) || 0 %>" data-clipped-at="<%= c.clipped_at || '' %>" data-caption="<%= (c.caption && String(c.caption).trim()) ? '1' : '0' %>" data-spike="<%= c.spike_hour != null ? '1' : '0' %>" style="margin:0; display:flex; flex-direction:column;">
                             <% if (c.thumbnail) { %><a href="<%= c.url || '#' %>" target="_blank" rel="noopener" title="Open the clip on Twitch"><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover; display:block; cursor:pointer;"></a><% } %>
                             <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
                                 <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %>
@@ -131,9 +168,17 @@
                                 <% } %>
                                 <div style="display:flex; gap:8px; margin-top:10px; flex-direction:column;">
                                     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                        <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-download="<%= c.clip_id %>" title="Download the real clip MP4 via browserless — no caption, no frames">📥 Download video</button>
                                         <button class="btn-primary" style="padding:6px 10px; font-size:0.85rem;" data-frames="<%= c.clip_id %>">🖼 Grab frames</button>
                                         <button class="btn-primary btn-recap" style="padding:6px 10px; font-size:0.85rem;" data-recap="<%= c.clip_id %>" title="Run the caption job — also grabs frames as part of it">Re-caption</button>
                                     </div>
+                                    <% if (c.video_exists) { %>
+                                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                            <span class="status-pill" style="--pill-color:#16a34a;">📼 saved <%= Math.max(1, Math.round(Number(c.video_bytes) / 1048576)) %> MB</span>
+                                            <a class="btn-primary" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="/api/admin/llm/clips/<%= c.clip_id %>/video" download>⬇ get file</a>
+                                        </div>
+                                    <% } %>
+                                    <div class="recap-progress" data-download-progress="<%= c.clip_id %>" hidden></div>
                                     <div class="recap-progress" data-frames-progress="<%= c.clip_id %>" hidden></div>
                                     <div class="recap-progress" data-recap-progress="<%= c.clip_id %>" hidden></div>
                                 </div>
@@ -143,6 +188,15 @@
                 </div>
             <% } %>
         </div>
+    </div>
+
+    <div class="clip-lightbox" id="clip-lightbox" role="dialog" aria-modal="true" aria-label="Clip frame preview" hidden>
+        <div class="clip-lightbox-backdrop" data-lb-close></div>
+        <button type="button" class="clip-lightbox-btn clip-lightbox-close" data-lb-close aria-label="Close">✕</button>
+        <button type="button" class="clip-lightbox-btn clip-lightbox-prev" data-lb-prev aria-label="Previous frame">‹</button>
+        <img class="clip-lightbox-img" alt="clip frame" draggable="false">
+        <button type="button" class="clip-lightbox-btn clip-lightbox-next" data-lb-next aria-label="Next frame">›</button>
+        <div class="clip-lightbox-caption"></div>
     </div>
 
     <script>
@@ -197,19 +251,15 @@
                 if (count) count.textContent = fr.length ? ('(' + fr.length + ')') : '';
                 if (!fr.length) { host.textContent = 'no saved frames yet — run 🖼 Grab frames first'; return; }
                 host.textContent = '';
-                fr.forEach(function (im) {
+                var frames = fr.map(function (im, i) { return { src: 'data:' + (im.mime || 'image/png') + ';base64,' + im.base64, label: im.label || ('frame ' + (i + 1)), bytes: im.bytes || 0 }; });
+                frames.forEach(function (fm, i) {
                     var img = document.createElement('img');
-                    img.src = 'data:' + (im.mime || 'image/png') + ';base64,' + im.base64;
-                    img.alt = im.label || 'clip frame';
+                    img.src = fm.src;
+                    img.alt = fm.label;
                     img.loading = 'lazy';
                     img.style.cssText = 'width:88px; height:50px; object-fit:cover; border-radius:4px; border:1px solid var(--border-color); cursor:zoom-in;';
-                    img.title = (im.label || 'frame') + (im.bytes ? ' · ' + Math.round(im.bytes / 1024) + ' KB' : '');
-                    img.addEventListener('click', function () {
-                        var url = img.src;
-                        var a = document.createElement('a');
-                        a.href = url; a.download = im.label || 'frame.png'; a.target = '_blank';
-                        document.body.appendChild(a); a.click(); a.remove();
-                    });
+                    img.title = fm.label + (fm.bytes ? ' · ' + Math.round(fm.bytes / 1024) + ' KB' : '') + ' — click to zoom';
+                    img.addEventListener('click', function () { openClipLightbox(frames, i); });
                     host.appendChild(img);
                 });
             })
@@ -276,6 +326,200 @@
             });
     });
 
+    // "📥 Download video": ISOLATED browserless download of the real clip MP4 (no
+    // caption, no frames). Kick off the job, poll it, show the step log + a link
+    // to the saved file.
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('button[data-download]') : null;
+        if (!btn) return;
+        var clipId = btn.getAttribute('data-download');
+        var box = document.querySelector('[data-download-progress="' + clipId + '"]');
+        if (!box || btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Downloading…';
+        box.hidden = false;
+        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">starting… (browserless download)</div>';
+
+        fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/video', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok || !r.d.jobId) throw new Error((r.d && r.d.error) || 'could not start');
+                return r.d.jobId;
+            })
+            .then(function (jobId) { return pollVideoJob(jobId, box, clipId); })
+            .then(function () { btn.textContent = 'Download video'; })
+            .catch(function (err) {
+                btn.disabled = false;
+                btn.textContent = 'Download video';
+                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed to start download') + '</div>';
+            });
+    });
+
+    // --- In-page clip-frame lightbox (zoom) ----------------------------------
+    // One shared overlay: click a frame thumb → zoom in place; backdrop / ✕ /
+    // Esc close; ← / → step through the loaded frames. Never opens a new tab.
+    var lbFrames = [];
+    var lbIndex = 0;
+    var lbEl = document.getElementById('clip-lightbox');
+    var lbImg = lbEl ? lbEl.querySelector('.clip-lightbox-img') : null;
+    var lbCap = lbEl ? lbEl.querySelector('.clip-lightbox-caption') : null;
+    var lbPrev = lbEl ? lbEl.querySelector('[data-lb-prev]') : null;
+    var lbNext = lbEl ? lbEl.querySelector('[data-lb-next]') : null;
+
+    function renderLightbox() {
+        if (!lbEl || !lbImg || !lbCap) return;
+        var fm = lbFrames[lbIndex];
+        if (!fm) return;
+        lbImg.src = fm.src;
+        lbImg.alt = fm.label;
+        var kb = fm.bytes ? ' · ' + Math.round(fm.bytes / 1024) + ' KB' : '';
+        lbCap.textContent = (fm.label || 'frame') + kb + ' · ' + (lbIndex + 1) + ' / ' + lbFrames.length;
+        if (lbPrev) lbPrev.disabled = lbFrames.length < 2;
+        if (lbNext) lbNext.disabled = lbFrames.length < 2;
+    }
+
+    function openClipLightbox(frames, index) {
+        if (!lbEl || !frames || !frames.length) return;
+        lbFrames = frames;
+        lbIndex = Math.min(Math.max(0, index), frames.length - 1);
+        renderLightbox();
+        lbEl.hidden = false;
+        document.body.style.overflow = 'hidden'; // freeze scroll behind the zoom
+        if (lbImg) lbImg.focus();
+    }
+
+    function closeClipLightbox() {
+        if (!lbEl || lbEl.hidden) return;
+        lbEl.hidden = true;
+        document.body.style.overflow = '';
+        lbFrames = [];
+    }
+
+    function stepLightbox(delta) {
+        if (!lbFrames.length) return;
+        lbIndex = (lbIndex + delta + lbFrames.length) % lbFrames.length;
+        renderLightbox();
+    }
+
+    if (lbEl) {
+        lbEl.addEventListener('click', function (e) {
+            var t = e.target;
+            if (t && t.closest && t.closest('[data-lb-close]')) closeClipLightbox();
+        });
+        if (lbPrev) lbPrev.addEventListener('click', function (e) { e.stopPropagation(); stepLightbox(-1); });
+        if (lbNext) lbNext.addEventListener('click', function (e) { e.stopPropagation(); stepLightbox(1); });
+    }
+    document.addEventListener('keydown', function (e) {
+        if (!lbEl || lbEl.hidden) return;
+        if (e.key === 'Escape') closeClipLightbox();
+        else if (e.key === 'ArrowLeft') stepLightbox(-1);
+        else if (e.key === 'ArrowRight') stepLightbox(1);
+    });
+
+    // --- Clips toolbar: client-side filter + sort + deep-linkable URL -------
+    // Mirrors the server query (channel/q/spike/caption/sort) so the toolbar is
+    // instant, while the page keeps working if JS is off (it is a GET form that
+    // re-renders server-side).
+    function initClipToolbar() {
+        const form = document.getElementById('clip-toolbar');
+        if (!form) return;
+        const grid = document.getElementById('clips-grid');
+        const countPill = document.querySelector('[data-clip-count]');
+        if (!grid) { if (form) form.style.display = 'none'; return; }
+        const qInput = form.querySelector('input[name="q"]');
+        const channelSel = form.querySelector('select[name="channel"]');
+        const captionSel = form.querySelector('select[name="caption"]');
+        const sortSel = form.querySelector('select[name="sort"]');
+        const spikeBox = form.querySelector('input[name="spike"]');
+        const cards = Array.prototype.slice.call(grid.querySelectorAll('.clip-card'));
+
+        function applyFilters() {
+            const q = (qInput ? qInput.value : '').trim().toLowerCase();
+            const channel = channelSel ? channelSel.value : '';
+            const caption = captionSel ? captionSel.value : 'all';
+            const spike = spikeBox ? spikeBox.checked : false;
+
+            let visible = 0;
+            cards.forEach(function (card) {
+                const channelTxt = String(card.getAttribute('data-channel') || '').toLowerCase();
+                const titleTxt = String(card.getAttribute('data-title') || '').toLowerCase();
+                const creatorTxt = String(card.getAttribute('data-creator') || '').toLowerCase();
+                const show =
+                    (!q || channelTxt.indexOf(q) !== -1 || titleTxt.indexOf(q) !== -1 || creatorTxt.indexOf(q) !== -1) &&
+                    (!channel || channelTxt === channel.toLowerCase()) &&
+                    (caption === 'all' || (caption === 'captioned' ? card.getAttribute('data-caption') === '1' : card.getAttribute('data-caption') !== '1')) &&
+                    (!spike || card.getAttribute('data-spike') === '1');
+                card.style.display = show ? '' : 'none';
+                if (show) visible += 1;
+            });
+            if (countPill) countPill.textContent = 'showing ' + visible + ' of ' + cards.length;
+            if (visible === 0) {
+                let empty = grid.querySelector('.clips-empty');
+                if (!empty) {
+                    empty = document.createElement('div');
+                    empty.className = 'clips-empty empty-state';
+                    empty.style.gridColumn = '1 / -1';
+                    empty.innerHTML = '<div class="icon">🔍</div><h3>No clips match these filters</h3><p>Try clearing the search or switching the filter back to \'All\'.</p>';
+                    grid.appendChild(empty);
+                }
+            } else {
+                const empty = grid.querySelector('.clips-empty');
+                if (empty) empty.remove();
+                applySort();
+            }
+            syncUrl(q, channel, caption, sortSel ? sortSel.value : 'newest', spike);
+        }
+
+        function applySort() {
+            const key = sortSel ? sortSel.value : 'newest';
+            const visible = cards.filter(function (c) { return c.style.display !== 'none'; });
+            visible.sort(function (a, b) {
+                const av = a.getAttribute, bv = b.getAttribute;
+                switch (key) {
+                    case 'oldest':
+                        return (av.call(a, 'data-clipped-at') || '').localeCompare(av.call(b, 'data-clipped-at') || '');
+                    case 'views':
+                        return (Number(bv.call(b, 'data-views')) || 0) - (Number(av.call(a, 'data-views')) || 0);
+                    case 'title':
+                        return (av.call(a, 'data-title') || '').localeCompare(av.call(b, 'data-title') || '', undefined, { sensitivity: 'base' });
+                    case 'channel':
+                        return (av.call(a, 'data-channel') || '').localeCompare(av.call(b, 'data-channel') || '', undefined, { sensitivity: 'base' });
+                    case 'newest':
+                    default:
+                        return (bv.call(b, 'data-clipped-at') || '').localeCompare(av.call(a, 'data-clipped-at') || '') ||
+                               (Number(bv.call(b, 'data-views')) || 0) - (Number(av.call(a, 'data-views')) || 0);
+                }
+            });
+            visible.forEach(function (c) { grid.appendChild(c); });
+        }
+
+        function syncUrl(q, channel, caption, sort, spike) {
+            const params = new URLSearchParams();
+            if (q) params.set('q', q);
+            if (channel) params.set('channel', channel);
+            if (caption && caption !== 'all') params.set('caption', caption);
+            if (sort && sort !== 'newest') params.set('sort', sort);
+            if (spike) params.set('spike', '1');
+            const qs = params.toString();
+            const target = '/warden/clips' + (qs ? '?' + qs : '');
+            if (window.location.pathname + window.location.search !== target) window.history.replaceState(null, '', target);
+        }
+
+        form.addEventListener('submit', function (e) { e.preventDefault(); applyFilters(); });
+        if (qInput) qInput.addEventListener('input', debounce(applyFilters, 200));
+        [channelSel, captionSel, sortSel].forEach(function (el) { if (el) el.addEventListener('change', applyFilters); });
+        if (spikeBox) spikeBox.addEventListener('change', applyFilters);
+        applyFilters();
+    }
+
+    function debounce(fn, ms) {
+        var t;
+        return function () { clearTimeout(t); t = setTimeout(fn, ms); };
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initClipToolbar);
+    else initClipToolbar();
+
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -312,11 +556,17 @@
                         }
                         var imgs = Array.isArray(job.images) ? job.images : [];
                         if (imgs.length) {
+                            var gframes = imgs.map(function (im, gi) { return { src: 'data:' + (im.mime || 'image/png') + ';base64,' + im.base64, label: ('Frame ' + (gi + 1)), bytes: im.bytes || 0 }; });
                             html += '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">';
-                            imgs.slice(0, 4).forEach(function (im) {
-                                html += '<a href="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" target="_blank" rel="noopener" title="Open frame in a new tab (zoom)" style="text-decoration:none;"><img src="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" alt="grabbed frame" style="width:150px; border-radius:6px; border:1px solid var(--border-color); cursor:zoom-in; display:block; background:#000;"></a>';
+                            imgs.slice(0, 4).forEach(function (im, gi) {
+                                html += '<img src="data:' + (im.mime || 'image/png') + ';base64,' + im.base64 + '" alt="grabbed frame" title="Click to zoom" style="width:150px; border-radius:6px; border:1px solid var(--border-color); cursor:zoom-in; display:block; background:#000;">';
                             });
                             html += '</div>';
+                            // Wire the freshly-inserted grab-thumbs to the lightbox.
+                            box.querySelectorAll('img').forEach(function (gimg, gi) {
+                                if (gi >= gframes.length) return;
+                                gimg.addEventListener('click', function () { openClipLightbox(gframes, gi); });
+                            });
                         }
                         box.innerHTML = html;
                         resolve();
@@ -324,6 +574,51 @@
                     .catch(function () { attempts += 1; schedule(); });
                 function schedule() {
                     if (attempts > 600) { reject(new Error('timed out waiting for the frame grab')); return; }
+                    setTimeout(tick, 900);
+                }
+            })();
+        });
+    }
+
+    function pollVideoJob(jobId, box, clipId) {
+        return new Promise(function (resolve, reject) {
+            var attempts = 0;
+            (function tick() {
+                fetch('/api/admin/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) {
+                        var job = d && d.job;
+                        if (!job) { attempts += 1; return schedule(); }
+                        if (job.status === 'running') {
+                            var stage = job.stage === 'discover' ? 'discovering the clip video…' : 'downloading the MP4…';
+                            var mb = job.bytes ? ' · ' + Math.round(job.bytes / 1048576) + ' MB' : '';
+                            box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">' + stage + mb + '</div>';
+                            return schedule();
+                        }
+                        if (job.status === 'error') { return reject(new Error(job.error || 'download failed')); }
+                        var html = '';
+                        var log = Array.isArray(job.log) ? job.log : [];
+                        if (log.length) {
+                            html += '<div style="margin-top:6px; display:flex; flex-direction:column; gap:3px;">';
+                            log.forEach(function (l) {
+                                html += '<div style="font-size:0.8em; color:#374151; word-break:break-word;">'
+                                    + '<span style="color:' + (l.ok ? '#16a34a' : '#b60076') + ';">' + (l.ok ? '✓' : '✗') + '</span> '
+                                    + '<strong>' + esc(l.step) + ':</strong> <span style="color:#6b7280;">' + esc(l.detail) + '</span></div>';
+                            });
+                            html += '</div>';
+                        }
+                        if (job.bytes) {
+                            html += '<div style="margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">'
+                                + '<a class="btn-primary" style="padding:6px 10px; font-size:0.85rem; text-decoration:none;" href="/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/video" download>⬇ get file (' + Math.round(job.bytes / 1048576) + ' MB)</a>'
+                                + '<span class="status-pill" style="--pill-color:#16a34a;">saved</span>'
+                                + '</div>';
+                        }
+                        box.innerHTML = html;
+                        resolve();
+                    })
+                    .catch(function (err) { attempts += 1; if (attempts > 15) { return reject(err); } schedule(); });
+                function schedule() {
+                    if (attempts > 600) { reject(new Error('timed out waiting for the download')); return; }
                     setTimeout(tick, 900);
                 }
             })();
