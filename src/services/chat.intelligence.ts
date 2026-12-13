@@ -1853,6 +1853,88 @@ export class ChatIntelligenceService {
     }
 
     /**
+     * Detect the Twitch mature-content gate ("Just one second… / Start
+     * watching / This content may not be appropriate…"). The gate is a DOM
+     * overlay layered over a real <video> element — the underlay passes the
+     * readiness poll, so we must detect and dismiss it THIS way, not by
+     * waiting for playback. Best-effort: any probe failure reads as absent
+     * (dismiss then decides from the visible button).
+     */
+    private async detectContentGate(page: any): Promise<boolean> {
+        try {
+            const btn = await page.locator('button:has-text("Start watching")').count().catch(() => 0);
+            if (Number(btn) > 0) return true;
+            const heading = await page.getByText('This content may not be appropriate', { exact: false }).count().catch(() => 0);
+            if (Number(heading) > 0) return true;
+            const heading2 = await page.getByText('Just one second', { exact: false }).count().catch(() => 0);
+            return Number(heading2) > 0;
+        } catch { return false; }
+    }
+
+    /**
+     * Dismiss the mature-content gate the way a human would: tick any consent
+     * checkbox first (it unlocks the button), click **Start watching**, settle,
+     * verify the gate is gone (retry once). Return { present, dismissed } —
+     * present=false (no gate) is already "dismissed"; when present stays true
+     * the caller must refuse to capture (nothing will be saved).
+     */
+    private async dismissContentGate(page: any, clipId: string): Promise<{ present: boolean, dismissed: boolean }> {
+        const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        if (!(await this.detectContentGate(page))) return { present: false, dismissed: true };
+        Logger.info('ChatIntelligence', `Mature-content gate on clip ${clipId} — clicking Start watching`);
+        const clickStartWatching = async () => {
+            try {
+                const btn = page.locator('button:has-text("Start watching")').first();
+                if (await btn.count().catch(() => 0)) await btn.click({ force: true }).catch(() => { });
+                else {
+                    const byText = page.getByText('Start watching', { exact: false }).first();
+                    if (await byText.count().catch(() => 0)) await byText.click({ force: true }).catch(() => { });
+                }
+            } catch { /* best-effort */ }
+        };
+        const tickConsent = async () => {
+            try {
+                const cb = page.locator('input[type="checkbox"]').first();
+                if (await cb.count().catch(() => 0)) {
+                    await cb.check({ force: true }).catch(() => cb.click({ force: true }).catch(() => { }));
+                }
+            } catch { /* best-effort */ }
+        };
+        await tickConsent();
+        await settle(400);
+        await clickStartWatching();
+        await settle(1800);
+        if (await this.detectContentGate(page)) {
+            await tickConsent();
+            await clickStartWatching();
+            await settle(1800);
+        }
+        const still = await this.detectContentGate(page);
+        if (still) Logger.warn('ChatIntelligence', `Mature-content gate on clip ${clipId} could NOT be dismissed — refusing to capture`);
+        return { present: true, dismissed: !still };
+    }
+
+    /** Hide the player chrome (pause/timestamp/1080P/gear/fullscreen, progress
+     *  bar) before a screenshot by parking the mouse OUTSIDE the player and
+     *  letting Twitch's idle auto-hide take over (~2s). A pure mouse move never
+     *  pauses the video and never hits page links (deliberately no click). */
+    private async hidePlayerChrome(page: any): Promise<void> {
+        try {
+            const box = await page.locator('video').boundingBox().catch(() => null);
+            if (!box || box.width <= 0 || box.height <= 0) {
+                await page.mouse.move(24, 24).catch(() => { });
+            } else {
+                // Just above the player's top edge (or top-left corner when the
+                // player hugs the top of the page).
+                const x = Math.max(8, Math.min(Math.round(box.x + 16), 1272));
+                const y = Math.max(8, Math.round(Math.max(0, box.y - 34)));
+                await page.mouse.move(x, y).catch(() => { });
+            }
+            await new Promise((r) => setTimeout(r, 2000));
+        } catch { /* best-effort */ }
+    }
+
+    /**
      * Browserless frame grab via REAL Playwright over CDP (the mechanism the
      * visual loop + the clip probe proved): connect, open the clip page, click
      * the player with the mouse, mute+autoplay, let the video decode, then
@@ -1879,9 +1961,27 @@ export class ChatIntelligenceService {
             await page.goto(clipUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
             await page.waitForSelector('video', { timeout: 20000 }).catch(() => { /* poll below handles it */ });
 
+            // The mature-content gate ("Start watching") overlays a real <video>
+            // element — the underlay passes the readiness poll, so without this
+            // we'd screenshot the gate 3× (identical files) and save them as
+            // "frames". Dismiss it FIRST; refuse the grab if it won't go away.
+            const gate = await this.dismissContentGate(page, String(row.clip_id || '').slice(0, 40));
+            if (gate.present && !gate.dismissed) {
+                return { frames: [], note: 'gated: mature-content warning could not be dismissed (frames withheld — the saved-frames panel keeps its previous real grab, if any)' };
+            }
+
             // Press play (mute + real mouse clicks + play() + readiness poll) —
             // shared with the video-download discover step.
-            const ready = await this.playClipPage(page);
+            let ready = await this.playClipPage(page);
+            // A gate can re-render after the first play attempt; dismiss + replay
+            // once before declaring failure.
+            if (!ready) {
+                const gate2 = await this.dismissContentGate(page, String(row.clip_id || '').slice(0, 40));
+                if (gate2.present && !gate2.dismissed) {
+                    return { frames: [], note: 'gated: mature-content warning re-appeared and could not be dismissed (frames withheld)' };
+                }
+                if (gate2.dismissed) ready = await this.playClipPage(page);
+            }
             if (!ready) {
                 const diag = await page.evaluate(() => {
                     const v = document.querySelector('video') as HTMLVideoElement | null;
@@ -1908,6 +2008,14 @@ export class ChatIntelligenceService {
                 recNote = rec.note;
                 if (rec.frames.length) { frames = rec.frames; tier = rec.tier; }
             }
+            // Belt-and-braces: three byte-identical files at 25/50/75% means the
+            // page never moved — a gate / dead player / error page slipped
+            // through detection. Never persist or ship those as "frames".
+            const firstFrame = frames[0];
+            if (frames.length >= 2 && firstFrame && frames.every((f) => f && f.base64 === firstFrame.base64)) {
+                Logger.warn('ChatIntelligence', `Frame grab on clip ${row.clip_id || ''} yielded ${frames.length} byte-identical frame(s) — treating as blocked (gate/dead player) and withholding`);
+                return { frames: [], tier: '', note: `gated: all ${frames.length} sampled frames are byte-identical (page didn't play — gate or dead player)` };
+            }
             return {
                 frames,
                 tier,
@@ -1922,7 +2030,8 @@ export class ChatIntelligenceService {
 
     /** Tier A+B: seek to 25/50/75% and screenshot the video element (then, if
      *  that fails, the same pixels via a viewport-crop). Real compositor
-     *  pixels — no canvas, so no cross-origin taint. */
+     *  pixels — no canvas, so no cross-origin taint. Player chrome is hidden
+     *  before each shot by parking the mouse away (Twitch idle auto-hide). */
     private async seekAndShotTiers(page: any): Promise<{ frames: Array<{ mime: string, base64: string }>, tier: string, note: string }> {
         const FRACS = [0.25, 0.5, 0.75];
         const video = page.locator('video');
@@ -1936,6 +2045,7 @@ export class ChatIntelligenceService {
                 v.currentTime = Math.max(0, Math.min(dur, dur * f));
             }, frac).catch(() => { /* keep going */ });
             await new Promise((r) => setTimeout(r, 900)); // let the seeked frame decode
+            await this.hidePlayerChrome(page); // hide controls before the shot
             let buf: Buffer | null = null;
             try {
                 const b = await video.screenshot();
@@ -1958,9 +2068,11 @@ export class ChatIntelligenceService {
 
     /** Tier C: CDP screencast "recording" — stream composited JPEG frames from
      *  the live page while driving 25/50/75, and keep the frame captured at
-     *  each seek hold. Same session, no browserless extension needed. */
+     *  each seek hold. Same session, no browserless extension needed. Player
+     *  chrome is hidden up front so the recorded frames are clean. */
     private async captureScreencast(page: any, cdp: any): Promise<{ frames: Array<{ mime: string, base64: string }>, tier: string, note: string }> {
         if (!cdp) return { frames: [], tier: '', note: 'no CDP session' };
+        await this.hidePlayerChrome(page); // hide controls before recording
         const FRACS = [0.25, 0.5, 0.75];
         const cap: string[] = [];
         const endIndexes: number[] = [];

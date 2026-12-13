@@ -1,6 +1,10 @@
 import { ChatIntelligenceService } from '../src/services/chat.intelligence';
 import { buildSystemPrompt, isFlagWorthy } from '../src/utils/chatAnalysis';
 
+// Gate dismissal + chrome-hide tests deliberately use REAL settles (400–1800ms)
+// so the fake page behaves like the live kind; give them room.
+jest.setTimeout(60000);
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('clip crawl + frame-grab jobs', () => {
@@ -265,5 +269,145 @@ describe('clip crawl + frame-grab jobs', () => {
             if (prevUrl !== undefined) process.env.BROWSERLESS_URL = prevUrl; else delete process.env.BROWSERLESS_URL;
             if (prevTok !== undefined) process.env.BROWSERLESS_TOKEN = prevTok; else delete process.env.BROWSERLESS_TOKEN;
         }
+    });
+
+    // --- Mature-content gate detection + dismissal (fake Playwright page) -----
+    // The gate ("Just one second… / Start watching") overlays a real <video>,
+    // so the frame grab must detect + click it before capturing, and REFUSE to
+    // save frames when it can't be dismissed. These call the PRIVATE helpers
+    // directly with a mocked page object that mimics the Playwright locator API
+    // subset browserlessFrames uses (count/click/check/first + getByText/mouse).
+
+    type FakeGate = {
+        button: boolean;      // a "Start watching" button is rendered
+        heading: boolean;     // "This content may not be appropriate" heading rendered
+        title: boolean;       // "Just one second" heading rendered
+        consent: boolean;     // a consent checkbox is rendered
+        clickWorks: boolean;  // clicking the button removes the gate
+        clicks: string[];
+        checks: string[];
+        moved: Array<{ x: number; y: number }>;
+    };
+
+    function fakeGatePage(g: Partial<FakeGate>): { page: any; state: FakeGate } {
+        const state: FakeGate = {
+            button: g.button ?? false,
+            heading: g.heading ?? false,
+            title: g.title ?? false,
+            consent: g.consent ?? false,
+            clickWorks: g.clickWorks ?? true,
+            clicks: [],
+            checks: [],
+            moved: [],
+        };
+        const countFor = (sel: string): number => {
+            if (sel.includes('Start watching')) return state.button ? 1 : 0;
+            if (sel.includes('checkbox')) return state.consent ? 1 : 0;
+            return 0;
+        };
+        const locator = (sel: string) => ({
+            count: async () => countFor(sel),
+            first: () => ({
+                count: async () => countFor(sel),
+                click: async () => {
+                    state.clicks.push(sel);
+                    if (sel.includes('Start watching') && state.clickWorks) {
+                        state.button = false;           // gate dismissed
+                        if (state.heading) state.heading = false;
+                        if (state.title) state.title = false;
+                    }
+                },
+                check: async () => {
+                    state.checks.push(sel);
+                },
+            }),
+            click: async () => { state.clicks.push(sel); },
+            check: async () => { state.checks.push(sel); },
+        });
+        const page = {
+            locator: (sel: string) => locator(sel),
+            getByText: (text: string) => ({
+                count: async () => {
+                    if (String(text).includes('content may not be appropriate')) return state.heading ? 1 : 0;
+                    if (String(text).includes('Just one second')) return state.title ? 1 : 0;
+                    if (String(text).includes('Start watching')) return state.button ? 1 : 0;
+                    return 0;
+                },
+                first: () => ({
+                    count: async () => (String(text).includes('Start watching') ? (state.button ? 1 : 0) : 0),
+                    click: async () => {
+                        state.clicks.push(text);
+                        if (String(text).includes('Start watching') && state.clickWorks) state.button = false;
+                    },
+                }),
+            }),
+            mouse: {
+                move: async (x: number, y: number) => { state.moved.push({ x, y }); },
+            },
+            evaluate: async () => null,
+        };
+        return { page, state };
+    }
+
+    it('detectContentGate: true only when a gate marker renders', async () => {
+        const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+        const noGate = fakeGatePage({});
+        expect(await (svc as any).detectContentGate(noGate.page)).toBe(false);
+        const withButton = fakeGatePage({ button: true });
+        expect(await (svc as any).detectContentGate(withButton.page)).toBe(true);
+        const withHeading = fakeGatePage({ heading: true });
+        expect(await (svc as any).detectContentGate(withHeading.page)).toBe(true);
+        const withTitle = fakeGatePage({ title: true });
+        expect(await (svc as any).detectContentGate(withTitle.page)).toBe(true);
+    });
+
+    it('dismissContentGate: no gate → present=false, dismissed=true, no clicks', async () => {
+        const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+        const { page, state } = fakeGatePage({});
+        const out = await (svc as any).dismissContentGate(page, 'c1');
+        expect(out).toEqual({ present: false, dismissed: true });
+        expect(state.clicks).toHaveLength(0);
+        expect(state.checks).toHaveLength(0);
+    });
+
+    it('dismissContentGate: gate present + clickable → ticks consent, clicks Start watching, dismissed', async () => {
+        const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+        const { page, state } = fakeGatePage({ button: true, heading: true, consent: true, clickWorks: true });
+        const out = await (svc as any).dismissContentGate(page, 'c1');
+        expect(out.present).toBe(true);
+        expect(out.dismissed).toBe(true);
+        expect(state.clicks.length).toBeGreaterThanOrEqual(1);
+        expect(state.clicks.join(' ')).toContain('Start watching');
+        expect(state.checks.length).toBeGreaterThanOrEqual(1); // consent checkbox ticked
+        // After dismissal, re-detection must be false (the button/heading are gone).
+        expect(await (svc as any).detectContentGate(page)).toBe(false);
+    });
+
+    it('dismissContentGate: gate that will not dismiss → present=true, dismissed=false', async () => {
+        const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+        const { page, state } = fakeGatePage({ button: true, clickWorks: false });
+        const out = await (svc as any).dismissContentGate(page, 'c1');
+        expect(out.present).toBe(true);
+        expect(out.dismissed).toBe(false);
+        expect(state.clicks.length).toBeGreaterThanOrEqual(1);
+        expect(state.clickWorks).toBe(false); // gate still up
+    });
+
+    it('hidePlayerChrome: parks the mouse near the player and yields (no throw on a boxless page)', async () => {
+        const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
+        const { page, state } = fakeGatePage({});
+        page.locator = (sel: string) => {
+            if (sel === 'video') return { boundingBox: async () => ({ x: 100, y: 120, width: 800, height: 450 }) };
+            return { count: async () => 0, first: () => ({ count: async () => 0, click: async () => {}, check: async () => {} }), click: async () => {}, check: async () => {} };
+        };
+        await (svc as any).hidePlayerChrome(page); // ~2s real sleep inside
+        expect(state.moved.length).toBeGreaterThanOrEqual(1);
+        expect(state.moved[0].x).toBeGreaterThan(0);
+        expect(state.moved[0].y).toBeGreaterThan(0);
+        // A page with NO video box → falls back to the corner move (24,24).
+        const bare = fakeGatePage({});
+        bare.page.locator = (sel: string) => (sel === 'video' ? { boundingBox: async () => null } : { count: async () => 0, first: () => ({ count: async () => 0, click: async () => {}, check: async () => {} }), click: async () => {}, check: async () => {} });
+        await (svc as any).hidePlayerChrome(bare.page);
+        expect(bare.state.moved[0]).toEqual({ x: 24, y: 24 });
     });
 });
