@@ -55,7 +55,7 @@
                                     <%= copyparty.verified ? '✓ verified' : copyparty.configured ? 'configured — not verified' : 'not configured' %>
                                 </span>
                                 <% if (copyparty.serverUrl) { %><code style="font-size:0.85em;"><%= copyparty.serverUrl %>/<%= copyparty.share %></code>
-                                    <span style="font-size:0.82em; color:#6b7280;"><%= copyparty.user ? ('· as <code>' + copyparty.user + '</code> (COPYPARTY_USERNAME)') : '· password-only auth' %></span><% } %>
+                                    <span style="font-size:0.82em; color:#6b7280;"><%= copyparty.authMode === 'username' ? (copyparty.user ? ('· username auth as <code>' + copyparty.user + '</code>') : '· username mode — set COPYPARTY_USERNAME in .env') : '· password-only auth' %></span><% } %>
                                 <% if (copyparty.verifiedAt) { %> <span style="font-size:0.82em; color:#6b7280;">· checked <%= new Date(copyparty.verifiedAt).toISOString().slice(0, 16).replace('T', ' ') %> UTC</span><% } %>
                             </div>
                             <% if (copyparty.configured && !copyparty.verified) { %>
@@ -74,9 +74,12 @@
                         <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Public base <span style="font-size:0.75em;">(optional — link host if it differs)</span>
                             <input type="url" name="public_base" value="<%= copyparty.publicBase || '' %>" placeholder="https://copypasta.puddotv.com" style="min-width:200px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
                         </label>
+                        <label style="display:flex; align-items:center; gap:6px; font-size:0.85em; color:#6b7280; padding-bottom:10px; cursor:pointer;">
+                            <input type="checkbox" name="usernames" value="1" <%= copyparty.authMode === 'username' ? 'checked' : '' %> style="width:auto;"> Send username <span style="font-size:0.75em;">(only for Copyparty <code>--usernames</code>)</span>
+                        </label>
                         <button class="btn-primary" type="submit">Save</button>
                         <span id="cp-config-status" style="font-size:0.85em; color:#16a34a;" hidden></span>
-                        <p style="width:100%; margin:2px 0 0; font-size:0.82em; color:#6b7280;">The password never lives here — it stays in <code>.env</code> as <code>COPYPARTY_PASSWORD</code>; Copyparty uses <strong>password-only</strong> auth (each password resolves to its own account), so no username is needed. Set <code>COPYPARTY_USERNAME</code> only if the instance runs <code>--usernames</code>. Clip downloads stay disabled until the config is saved and <strong>Test connection</strong> succeeds.</p>
+                        <p style="width:100%; margin:2px 0 0; font-size:0.82em; color:#6b7280;">The password never lives here — it stays in <code>.env</code> as <code>COPYPARTY_PASSWORD</code>. <strong>Password-only is default</strong> so a bare <code>PW: &lt;password&gt;</code> is always sent; tick <em>Send username</em> only if the Copyparty instance runs <code>--usernames</code>. Clip downloads stay disabled until the config is saved and <strong>Test connection</strong> succeeds.</p>
                     </form>
                 </div>
             <% } %>
@@ -411,6 +414,7 @@
                 server_url: (cpForm.querySelector('[name="server_url"]') || {}).value || '',
                 share: (cpForm.querySelector('[name="share"]') || {}).value || '',
                 public_base: (cpForm.querySelector('[name="public_base"]') || {}).value || '',
+                usernames: (cpForm.querySelector('[name="usernames"]') || {}).checked ? 1 : 0,
             };
             if (status) { status.hidden = true; }
             fetch('/api/admin/copyparty/config', {

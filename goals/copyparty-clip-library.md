@@ -44,7 +44,7 @@ returning a hotlink with `?want=url`, overwriting with `?replace`. No filesize l
   - `share` — the per-env parent vpath (e.g. `Washodobot`); files land in `<server_url>/<share>/<Env>/Clips/<name>` where `<Env>` = `Dev|Staging|Production` and `Clips` is a hard-coded leaf
   - `public_base` — optional; browser/crew-visible host if it differs from `server_url`
   - `verified_at` — set by a successful Test; cleared on failure
-- **No username in the UI**: Copyparty auth is **password-only** by default — the app sends `PW: <COPYPARTY_PASSWORD>` (bare); each password resolves to its own Copyparty account, so the per-env folder confinement still works with zero username handling. `COPYPARTY_USERNAME` exists only for `--usernames` instances (`PW: user:pass`).
+- **No username in the UI**: Copyparty auth is **password-only by default** — a warden **"Send username" toggle** (off by default) guarantees the app sends the bare `PW: <COPYPARTY_PASSWORD>`; each password resolves to its own Copyparty account, so the per-env folder confinement still works with zero username handling. Ticking the toggle (Copyparty `--usernames`) switches to `PW: <user>:<password>` via `COPYPARTY_USERNAME`.
 - **Test connection** button: PUT a tiny blob → check response → delete it → stamp `verified_at` (status text: OK/HTTP error).
 - Status pill on the page: `Copyparty: not configured / ✗ not verified / ✓ verified …` + the effective share + auth mode.
 
@@ -56,7 +56,7 @@ returning a hotlink with `?want=url`, overwriting with `?replace`. No filesize l
 Tiny wrapper (mirrors `twitch-clips.service.ts` style), shared later by the VOD-cutter
 (`internal_clips`) so both features use one storage tier:
 - Path layout: `<server>/<share>/<Env>/Clips/<name>.mp4` — each segment individually URL-encoded; a `bases()` helper exposes the exact server + public prefixes so the public-page allowlist can't drift.
-- `upload(localPath, remoteName)` — streamed `PUT …?want=url&replace` with bare `PW: <password>` (or `PW: user:password` only when `COPYPARTY_USERNAME` is set); 180s timeout.
+- `upload(localPath, remoteName)` — streamed `PUT …?want=url&replace` with bare `PW: <password>` (or `PW: user:password` only when the username toggle + `COPYPARTY_USERNAME` are set); 180s timeout.
 - `verify(remoteName, expectedBytes)` — HEAD with auth; compare Content-Length **before** any local deletion.
 - `getStream(remoteName)` → readable stream — for the later transcription step (server pulls MP4 → transcribe → discard temp).
 - Errors are structured (`ok:false, note`) — never throw into the job silently.

@@ -167,7 +167,7 @@ describe('clip library (repo + public routes)', () => {
         expect(del.status).toBe(200);
     });
 
-    it('testConnection: bare-password auth by default, user:pass only with COPYPARTY_USERNAME', async () => {
+    it('testConnection: bare password by default; user:pass only in username mode', async () => {
         const store = new Map<string, string>();
         store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', verifiedAt: null }));
         const state = {
@@ -181,7 +181,6 @@ describe('clip library (repo + public routes)', () => {
         const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ status: 200 } as any);
         try {
             const cp = new CopypartyClient(state);
-            // No username → bare password (password-only auth).
             delete process.env.COPYPARTY_USERNAME;
             const out = await cp.testConnection();
             expect(out.ok).toBe(true);
@@ -189,8 +188,14 @@ describe('clip library (repo + public routes)', () => {
             expect((await cp.status()).verified).toBe(true);
             expect(JSON.parse(store.get('copyparty_config') || '{}').verifiedAt).toBeTruthy();
 
-            // COPYPARTY_USERNAME set → user:pass (only relevant on --usernames instances).
+            // In password mode, even a set COPYPARTY_USERNAME stays bare.
             process.env.COPYPARTY_USERNAME = 'washodobot-dev';
+            putSpy.mockClear();
+            await cp.testConnection();
+            expect((putSpy.mock.calls[0] as any)[2].headers.PW).toBe('pw');
+
+            // Only username mode opts into user:pass.
+            store.set('copyparty_config', JSON.stringify({ serverUrl: 'https://cp.example', share: 'Washodobot', publicBase: 'https://cp.example', authMode: 'username', verifiedAt: new Date().toISOString() }));
             putSpy.mockClear();
             await cp.testConnection();
             expect((putSpy.mock.calls[0] as any)[2].headers.PW).toBe('washodobot-dev:pw');

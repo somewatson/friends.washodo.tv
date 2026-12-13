@@ -959,6 +959,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 serverUrl: String((req.body || {}).server_url || '').trim(),
                 share: String((req.body || {}).share || '').trim(),
                 publicBase: String((req.body || {}).public_base || '').trim(),
+                authMode: Number((req.body || {}).usernames) === 1 ? 'username' : 'password',
             });
             if (!out.ok) return res.status(400).json({ ok: false, error: out.error || 'invalid config' });
             res.json({ ok: true, ...(out.reverify ? { reverify: true } : {}) });

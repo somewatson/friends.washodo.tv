@@ -33,6 +33,8 @@ export interface CopypartyConfig {
     /** Share base as configured, e.g. "Washodobot/Clips" (multi-segment OK). */
     share: string;
     publicBase: string;
+    /** Auth mode toggle: 'password' (bare PW, the default/forced) vs 'username'. */
+    authMode: CopypartyAuthMode;
     verifiedAt: string | null;
     // Derived at load time (never persisted):
     /** Bot identity: empty = password-only auth (`PW: <password>`); set (via
@@ -60,8 +62,16 @@ function clean(url: string): string {
     return String(url || '').trim().replace(/\/+$/, '');
 }
 
+/** Copyparty auth mode — 'password' = bare `PW: <password>` (the default and what
+ *  the toggle guarantees); 'username' = `PW: <user>:<password>` for `--usernames`
+ *  instances. */
+export type CopypartyAuthMode = 'password' | 'username';
+
 /** The DB-stored (non-secret, non-derived) half of the config. */
-type StoredConfig = { serverUrl: string, share: string, publicBase: string, verifiedAt: string | null };
+type StoredConfig = { serverUrl: string, share: string, publicBase: string, authMode: CopypartyAuthMode, verifiedAt: string | null };
+
+/** Stable, typed default for the auth toggle. */
+const AUTH_MODES: CopypartyAuthMode[] = ['password', 'username'];
 
 /** Best-effort snippet of Copyparty's error body (so 4xx responses say why). */
 function bodySnippet(err: any, max = 140): string {
@@ -90,12 +100,14 @@ export class CopypartyClient {
         if (!serverUrl || !share || !password) {
             return { ok: false, error: 'not configured (server URL + share + COPYPARTY_PASSWORD required)' };
         }
+        const authMode: CopypartyAuthMode = AUTH_MODES.includes(String(data.authMode || '') as CopypartyAuthMode) ? String(data.authMode) as CopypartyAuthMode : 'password';
         return {
             ok: true,
             stored: {
                 serverUrl,
                 share,
                 publicBase: clean(String(data.publicBase || '') || serverUrl),
+                authMode,
                 verifiedAt: data.verifiedAt ? String(data.verifiedAt) : null,
             },
         };
@@ -111,6 +123,7 @@ export class CopypartyClient {
             serverUrl: stored.serverUrl,
             share: stored.share,
             publicBase: stored.publicBase,
+            authMode: stored.authMode,
             verifiedAt: stored.verifiedAt,
             user: envOverride,
             userSource: envOverride ? 'env' : 'password-only',
@@ -124,7 +137,7 @@ export class CopypartyClient {
     async status(): Promise<Record<string, unknown>> {
         const { ok, cfg, error } = await this.loadConfig();
         if (!ok || !cfg) {
-            const base: Record<string, unknown> = { configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', envFolder: '' };
+            const base: Record<string, unknown> = { configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', authMode: '', envFolder: '' };
             return error ? { ...base, error } : base;
         }
         return {
@@ -137,6 +150,7 @@ export class CopypartyClient {
             shareBase: cfg.share,
             user: cfg.user,
             userSource: cfg.userSource,
+            authMode: cfg.authMode,
             envFolder: cfg.envFolder,
         };
     }
@@ -150,21 +164,23 @@ export class CopypartyClient {
     }
 
     /** Store validated config. Verification is kept only when the target (server
-     *  URL + share) is unchanged — otherwise it's reset and the caller is told
-     *  (`reverify`) so the UI can prompt to re-run Test connection. */
-    async saveConfig(input: { serverUrl?: string, share?: string, publicBase?: string }): Promise<{ ok: boolean, error?: string, reverify?: boolean }> {
+     *  URL + share) AND the auth mode are unchanged — otherwise it's reset and the
+     *  caller is told (`reverify`) so the UI can prompt to re-run Test connection. */
+    async saveConfig(input: { serverUrl?: string, share?: string, publicBase?: string, authMode?: CopypartyAuthMode }): Promise<{ ok: boolean, error?: string, reverify?: boolean }> {
         const serverUrl = clean(String(input?.serverUrl || ''));
         const share = clean(String(input?.share || '')).replace(/^\/+/, '');
         if (!/^https?:\/\//i.test(serverUrl)) return { ok: false, error: 'Server URL must start with http(s)://' };
         if (!share) return { ok: false, error: 'Share path is required' };
+        const authMode: CopypartyAuthMode = AUTH_MODES.includes(input?.authMode as CopypartyAuthMode) ? input?.authMode as CopypartyAuthMode : 'password';
         const existing = await this.loadStored();
-        const sameTarget = Boolean(existing.ok && existing.stored && existing.stored.serverUrl === serverUrl && existing.stored.share === share);
+        const sameTarget = Boolean(existing.ok && existing.stored && existing.stored.serverUrl === serverUrl && existing.stored.share === share && existing.stored.authMode === authMode);
         const hadVerification = Boolean(existing.ok && existing.stored && existing.stored.verifiedAt);
         const merged: StoredConfig = {
             serverUrl,
             share,
             publicBase: clean(String(input?.publicBase || '') || serverUrl),
-            // A config change (target) invalidates the previous verification.
+            authMode,
+            // A config change (target / auth mode) invalidates the previous verification.
             verifiedAt: sameTarget ? existing.stored?.verifiedAt ?? null : null,
         };
         try {
@@ -173,7 +189,7 @@ export class CopypartyClient {
             Logger.warn('Copyparty', `saveConfig could not persist | Context: ${err?.message || err}`);
             return { ok: false, error: 'could not save the config' };
         }
-        Logger.info('Copyparty', `Saved config (${serverUrl}/${share}) | Context: { verifiedAt: ${merged.verifiedAt || 'none'} }`);
+        Logger.info('Copyparty', `Saved config (${serverUrl}/${share}/${authMode}) | Context: { verifiedAt: ${merged.verifiedAt || 'none'} }`);
         return { ok: true, ...((!sameTarget && hadVerification) ? { reverify: true } : {}) };
     }
 
@@ -193,10 +209,15 @@ export class CopypartyClient {
     private authHeaders(cfg: CopypartyConfig): Record<string, string> {
         const password = String(process.env.COPYPARTY_PASSWORD || '').trim();
         if (!password) return {};
-        // Default is Copyparty's password-only auth: a bare PW password (which, per
-        // Copyparty, resolves to exactly one account). Only prefix a username when
-        // the instance runs with --usernames and COPYPARTY_USERNAME is set.
-        return { PW: cfg.user ? `${cfg.user}:${password}` : password };
+        // The toggle guarantees password-only by default: bare PW even if
+        // COPYPARTY_USERNAME is set. Only when authMode = 'username' (the warden
+        // toggle is on + COPYPARTY_USERNAME is present) do we send user:pass.
+        if (cfg.authMode === 'username') {
+            const user = String(process.env.COPYPARTY_USERNAME || '').trim();
+            if (user) return { PW: `${user}:${password}` };
+            Logger.warn('Copyparty', 'authMode=username but COPYPARTY_USERNAME is unset — falling back to a bare password');
+        }
+        return { PW: password };
     }
 
     /** URL-path segments: share segments → env folder → the hard-coded Clips leaf,
