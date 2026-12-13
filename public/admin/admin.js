@@ -125,8 +125,8 @@ function redirectTo(url) {
     else window.location.reload();
 }
 
-function rememberFlash(msg) {
-    try { sessionStorage.setItem('admin-flash', msg); } catch { /* ignore */ }
+function rememberFlash(msg, type) {
+    try { sessionStorage.setItem('admin-flash', JSON.stringify({ m: msg, t: type || 'success' })); } catch { /* ignore */ }
 }
 
 function parseParams(el) {
@@ -153,6 +153,12 @@ function buildFlash(el, method, data) {
     return tpl;
 }
 
+// Endpoints that reply "HTTP 200 with { ok: false, … }" are business errors
+// (e.g. a failed Copyparty test) — they must toast red, not green.
+function isErrorResult(data) {
+    return !!(data && typeof data === 'object' && data.ok === false);
+}
+
 // Generic action buttons (POST / DELETE with params, optional confirm/redirect).
 document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-action]');
@@ -167,8 +173,9 @@ document.addEventListener('click', async (e) => {
     try {
         const data = await api(actionUrl, method, params);
         const flash = buildFlash(el, method, data);
-        rememberFlash(flash);
-        notify(flash);
+        const type = isErrorResult(data) ? 'error' : undefined;
+        rememberFlash(flash, type);
+        notify(flash, type);
         redirectTo(el.getAttribute('data-redirect'));
     } catch (err) {
         notify(err.message, 'error');
@@ -194,8 +201,9 @@ document.addEventListener('change', async (e) => {
     try {
         const data = await api(changeUrl, 'POST', resolved);
         const flash = buildFlash(el, 'POST', data);
-        rememberFlash(flash);
-        notify(flash);
+        const type = isErrorResult(data) ? 'error' : undefined;
+        rememberFlash(flash, type);
+        notify(flash, type);
         redirectTo(el.getAttribute('data-redirect'));
     } catch (err) {
         el.checked = previous;
@@ -218,9 +226,10 @@ document.addEventListener('submit', async (e) => {
     try {
         const formAction = form.getAttribute('action');
         if (!formAction) { console.warn('[admin] form is missing action', form); return; }
-        await api(formAction, 'POST', data);
-        rememberFlash('Saved');
-        notify('Saved');
+        const result = await api(formAction, 'POST', data);
+        const type = isErrorResult(result) ? 'error' : 'success';
+        rememberFlash(type === 'error' ? (result.error || 'Save failed.') : 'Saved', type);
+        notify(type === 'error' ? (result.error || 'Save failed.') : 'Saved', type === 'error' ? 'error' : undefined);
         redirectTo(form.getAttribute('data-redirect'));
     } catch (err) {
         notify(err.message, 'error');
@@ -282,10 +291,13 @@ window.addEventListener('error', (event) => {
 
 // Replay a flash message left by a redirect (e.g. "Saved" after a toggle reload).
 try {
-    const flash = sessionStorage.getItem('admin-flash');
-    if (flash) {
+    const raw = sessionStorage.getItem('admin-flash');
+    if (raw) {
         sessionStorage.removeItem('admin-flash');
-        setTimeout(() => notify(flash), 50);
+        let msg = raw;
+        let type;
+        try { const j = JSON.parse(raw); if (j && typeof j.m === 'string') { msg = j.m; type = j.t; } } catch { /* legacy plain-string flash */ }
+        setTimeout(() => notify(msg, type === 'error' ? 'error' : undefined), 50);
     }
 } catch { /* ignore */ }
 
