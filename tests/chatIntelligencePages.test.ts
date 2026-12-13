@@ -104,15 +104,45 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('No recaps yet');
     });
 
-    it('renders admin/moderation with a flagged row incl. a verifier opinion', async () => {
+    it('renders admin/moderation: separate Flags + Noteworthy sections with per-section filters', async () => {
+        const filters = { verdict: 'pending', sort: 'newest', channel: '', search: '' };
         const html = await render('admin/moderation.ejs', {
-            env: 'development', active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward', verdict: 'pending',
+            env: 'development', active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward',
+            f: { ...filters }, n: { ...filters }, channels: ['alice'],
             flags: [
                 { id: 1, channel: 'alice', username: 'bob', category: 'harassment', rule_violation: 1, evidence: 'bad line', message: 'bad line', reason: 'harassment', confidence: 0.95, verdict: 'pending', second_opinion: JSON.stringify({ endpoint: 'verifier', category: 'harassment', rule_violation: true, confidence: 0.8, reason: 'agree' }) },
             ],
+            notables: [
+                { id: 2, channel: 'dave', username: 'carol', category: 'off_topic', rule_violation: 0, message: 'funny bit', confidence: 0.4, verdict: 'pending' },
+            ],
         });
+        expect(html).toContain('🚩 Flags');
+        expect(html).toContain('✨ Noteworthy Chats');
         expect(html).toContain('#1');
         expect(html).toContain('Verifier');
+        expect(html).toContain('✨ #2');
+        // Deep links to the per-flag detail view render on each row.
+        expect(html).toContain('/warden/moderation/flag/1');
+        expect(html).toContain('/warden/moderation/flag/2');
+    });
+
+    it('renders admin/flag-detail incl. chat context + verdict form + 404 state', async () => {
+        const html = await render('admin/flag-detail.ejs', {
+            env: 'development', active: 'moderation', pageTitle: 'Flag #3 | Washodo Ward', notable: false,
+            flag: { id: 3, channel: 'alice', username: 'bob', category: 'harassment', rule_violation: 1, evidence: 'bad line', message: 'bad line', reason: 'harassment', confidence: 0.95, verdict: 'pending', msg_id: 'm3', created_at: '2026-01-01T00:00:00.000Z' },
+            context: [
+                { msg_id: 'm2', username: 'bob', channel: 'alice', message: 'before', tmi_sent_ts: 1735689600000 },
+                { msg_id: 'm3', username: 'bob', channel: 'alice', message: 'the flagged line', tmi_sent_ts: 1735689660000 },
+            ],
+        });
+        expect(html).toContain('🛡️ Flag #3');
+        expect(html).toContain('this message');
+        expect(html).toContain('the flagged line');
+        expect(html).toContain('Update verdict');
+        expect(html).toContain('/api/admin/llm/flags/3/verdict');
+
+        const missing = await render('admin/flag-detail.ejs', { env: 'development', active: 'moderation', pageTitle: 'x', flag: null, context: [] });
+        expect(missing).toContain('not found');
     });
 
     it('renders admin/clips with captions + tags + telemetry + chat/buttons', async () => {

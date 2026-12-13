@@ -83,6 +83,44 @@ describe('chat_flags + recaps', () => {
         expect(JSON.parse(withOpinion.second_opinion!).category).toBe('harassment');
     });
 
+    it('listFlags: kind (flags vs notable), whitelisted sorts, search, flagChannels', async () => {
+        const { llm } = await freshRepos();
+        llm.insertFlag({ channel: 'alice', msg_id: 'm1', username: 'bob', category: 'harassment', ruleViolation: true, evidence: 'you stink', message: 'you stink', confidence: 0.95 });
+        llm.insertFlag({ channel: 'dave', username: 'carol', category: 'off_topic', ruleViolation: false, confidence: 0.4, reason: 'funny bit' });
+        llm.insertFlag({ channel: 'dave', username: 'bob', category: 'self_promotion', ruleViolation: true, message: 'check my link', confidence: 0.7 });
+
+        // Kind split drives the two moderation sections.
+        expect(llm.listFlags({ kind: 'flags' })).toHaveLength(2);
+        expect(llm.listFlags({ kind: 'notable' })).toHaveLength(1);
+
+        // Whitelisted sort by confidence (highest first).
+        const byConf = llm.listFlags({ kind: 'flags', sort: 'confidence' });
+        expect(Number(byConf[0]!.confidence)).toBe(0.95);
+        expect(Number(byConf[1]!.confidence)).toBe(0.7);
+
+        // Search hits username / message / category.
+        expect(llm.listFlags({ search: 'carol' })).toHaveLength(1);
+        expect(llm.listFlags({ search: 'check my link' })).toHaveLength(1);
+        expect(llm.listFlags({ search: 'self_promotion' })).toHaveLength(1);
+        expect(llm.listFlags({ search: 'nope' })).toHaveLength(0);
+
+        expect(llm.flagChannels()).toEqual(['alice', 'dave']);
+    });
+
+    it('chatContextAround returns ±radius neighbours around a flagged msg_id', async () => {
+        const { llm, state } = await freshRepos();
+        const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+        for (let i = 0; i < 7; i++) {
+            state.insertChatMessage({ msg_id: `m${i}`, channel: 'alice', user_id: 'u1', username: 'bob', message: `line ${i}`, tmi_sent_ts: base + i * 60000 });
+        }
+        const ctx = llm.chatContextAround('alice', 'm3', 2);
+        expect(ctx.map((m) => m.msg_id)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+        // Unknown / aged-out message → empty, no throw.
+        expect(llm.chatContextAround('alice', 'gone', 2)).toHaveLength(0);
+        expect(llm.chatContextAround('alice', null, 2)).toHaveLength(0);
+        expect(llm.chatContextAround('nobody', 'm1', 2)).toHaveLength(0);
+    });
+
     it('stores and reads the latest recap per channel', async () => {
         const { llm } = await freshRepos();
         llm.insertRecap({ channel: 'alice', windowStart: 'a', windowEnd: 'b', summary: 'chat talked about RPGs', highlights: ['big moment'], model: 'qwen' });

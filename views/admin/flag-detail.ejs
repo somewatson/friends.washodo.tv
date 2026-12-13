@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-moderation-flag">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <% if (!flag) { %>
+                <div class="page-header">
+                    <h2>🙈 Flag not found</h2>
+                    <p>That flag / notable chat doesn't exist (or was pruned).</p>
+                </div>
+                <div class="card">
+                    <div class="empty-state"><div class="icon">🛡️</div><h3>Not found</h3><p>Head back to the moderation queue to see what's still awaiting review.</p></div>
+                    <p style="text-align:center;"><a class="btn-primary" style="padding:9px 16px; text-decoration:none; display:inline-block;" href="/warden/moderation">← Back to Moderation</a></p>
+                </div>
+            <% } else {
+                var violation = Number(flag.rule_violation) === 1;
+                var accent = violation ? '#b60076' : '#16a34a';
+                var emoji = violation ? '🛡️' : '✨';
+                var kindLabel = violation ? 'Flag' : 'Notable Chat';
+            %>
+                <div class="page-header">
+                    <h2><%= emoji %> <%= kindLabel %> #<%= flag.id %><% if (flag.channel) { %> — #<%= flag.channel %><% } %></h2>
+                    <p>
+                        <% if (violation) { %>A rule violation surfaced by the chat analysis, awaiting a human verdict.<% } else { %>A notable moment in chat — <strong>no rule was broken</strong>; it's surfaced because it's worth a look. Mark it safe (or dismiss / review) here or in the Mattermost thread.<% } %>
+                        Review in the card's thread is <code>!safe [reason]</code> · <code>!dismiss [reason]</code> · <code>!review [reason]</code> · <code>!rescan</code>.
+                    </p>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
+                        <a href="/warden/moderation" style="font-size:0.9em; color:#6b7280;">← Back to Moderation</a>
+                        <span style="flex:1;"></span>
+                        <button class="btn-primary" style="padding:7px 14px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/analysis/<%= flag.channel %>" data-flash="Re-run: {recapsAdded} recap(s), {flagsAdded} flag(s)" data-redirect="/warden/moderation/flag/<%= flag.id %>">Re-scan #<%= flag.channel %></button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                        <span class="status-pill" style="--pill-color:#a970ff;"><%= flag.category || '—' %></span>
+                        <span class="status-pill" style="--pill-color:<%= accent %>;"><%= violation ? 'rule violation' : 'notable' %></span>
+                        <span class="status-pill" style="--pill-color:<%= flag.verdict === 'pending' ? '#b45309' : flag.verdict === 'review' ? '#b60076' : '#16a34a' %>;"><%= flag.verdict || 'pending' %></span>
+                        <span style="color:#9ca3af; font-size:0.85em;">confidence <%= Number(flag.confidence).toFixed(2) %></span>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px 16px; font-size:0.88em; margin-bottom:14px;">
+                        <div><span style="color:#6b7280;">Channel</span><br><strong>#<%= flag.channel || '?' %></strong></div>
+                        <div><span style="color:#6b7280;">User</span><br><strong>@<%= flag.username || '?' %></strong><% if (flag.user_id) { %> <span style="color:#9ca3af;">(<%= flag.user_id %>)</span><% } %></div>
+                        <% if (flag.msg_id) { %><div><span style="color:#6b7280;">Twitch message id</span><br><code style="font-size:0.85em;"><%= flag.msg_id %></code></div><% } %>
+                        <div><span style="color:#6b7280;">Captured</span><br><span data-utc="<%= flag.created_at %>">—</span></div>
+                        <% if (flag.reviewed_by) { %>
+                            <div><span style="color:#6b7280;">Reviewed by</span><br><strong><%= flag.reviewed_by %></strong><% if (flag.reviewed_at) { %> <span data-utc="<%= flag.reviewed_at %>">—</span><% } %></div>
+                        <% } %>
+                    </div>
+
+                    <div style="padding:12px 14px; border-radius:6px; background:rgba(0,0,0,0.03); border-left:4px solid <%= accent %>; margin-bottom:10px;">
+                        <div style="font-size:1.05em; line-height:1.55; color:#111827;">“<%= flag.message || flag.evidence || '(no message captured)' %>”</div>
+                    </div>
+
+                    <% if (flag.evidence) { %><div style="font-size:0.9em; color:#374151; margin-bottom:6px;"><span style="color:#6b7280;">Evidence:</span> <em><%= flag.evidence %></em></div><% } %>
+                    <% if (flag.reason) { %><div style="font-size:0.9em; color:#374151; margin-bottom:6px;"><span style="color:#6b7280;">Why:</span> <%= flag.reason %></div><% } %>
+
+                    <% if (flag.second_opinion) { var op = (function () { try { return JSON.parse(flag.second_opinion) || {}; } catch (_e) { return {}; } })(); %>
+                        <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); font-size:0.85em;">
+                            🔍 Verifier (<%= op.endpoint || 'verifier' %>): <strong><%= op.category %></strong> · violation <%= op.rule_violation ? 'yes' : 'no' %> · conf <strong><%= Number(op.confidence || 0).toFixed(2) %></strong><% if (op.reason) { %> — <%= op.reason %><% } %><% if (op.created_at) { %> · <span data-utc="<%= op.created_at %>">—</span><% } %>
+                        </div>
+                    <% } %>
+
+                    <% if (flag.review_reason || flag.reviewed_by) { %>
+                        <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(22,163,74,0.08); border:1px solid rgba(22,163,74,0.25); font-size:0.85em;">
+                            ✅ Reviewed<%= flag.reviewed_by ? ' by <strong>' + flag.reviewed_by + '</strong>' : '' %><% if (flag.reviewed_at) { %> · <span data-utc="<%= flag.reviewed_at %>">—</span><% } %><% if (flag.review_reason) { %> — <em><%= flag.review_reason %></em><% } %>
+                        </div>
+                    <% } %>
+
+                    <form data-form action="/api/admin/llm/flags/<%= flag.id %>/verdict" data-redirect="/warden/moderation/flag/<%= flag.id %>" style="margin-top:14px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <label for="verdict" style="font-size:0.85em; color:#6b7280;">Review:</label>
+                        <select name="verdict" id="verdict" style="padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                            <option value="verified">✅ safe</option>
+                            <option value="dismissed">🚫 dismiss (false positive)</option>
+                            <option value="review">🔍 needs review</option>
+                            <option value="pending">↩ back to pending</option>
+                        </select>
+                        <input name="reason" placeholder="reason (optional) — e.g. safe: he didn't mean to overshare" style="flex:1; min-width:180px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                        <button class="btn-primary" type="submit" style="padding:8px 16px;">Update verdict</button>
+                    </form>
+                </div>
+
+                <% if (context && context.length) { %>
+                    <div class="card">
+                        <h3 style="margin:0 0 4px;">🎙 Chat context</h3>
+                        <p style="font-size:0.85em; color:#6b7280; margin:0 0 12px;">The captured chat around this message (±5 lines, oldest → newest). The flagged line is highlighted.</p>
+                        <div style="display:flex; flex-direction:column; gap:2px; font-size:0.9em;">
+                            <% context.forEach(function (m) {
+                                var isHit = flag.msg_id && String(m.msg_id) === String(flag.msg_id);
+                            %>
+                                <div style="padding:6px 10px; border-radius:4px; <%= isHit ? 'background:rgba(169,112,255,0.12); border:1px solid rgba(169,112,255,0.4);' : '' %>">
+                                    <strong style="color:<%= isHit ? '#a970ff' : '#374151' %>;"><%= m.username || '?' %></strong>
+                                    <span style="color:#9ca3af; font-size:0.8em;">#<%= m.channel %><% if (m.tmi_sent_ts) { %> · <span data-utc="<%= new Date(Number(m.tmi_sent_ts) || Date.now()).toISOString() %>">—</span><% } %></span>
+                                    <% if (isHit) { %> <span class="status-pill" style="--pill-color:#a970ff;">this message</span><% } %>
+                                    <div style="color:#111827;"><%= m.message || '' %></div>
+                                </div>
+                            <% }) %>
+                        </div>
+                        <p style="font-size:0.8em; color:#9ca3af; margin:10px 0 0;">Only messages captured into <code>chat_messages</code> (30-day retention) inside this channel appear here.</p>
+                    </div>
+                <% } %>
+            <% } %>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

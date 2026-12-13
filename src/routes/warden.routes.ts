@@ -714,9 +714,50 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     router.get('/warden/moderation', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
-        const verdict = typeof req.query.verdict === 'string' && req.query.verdict ? String(req.query.verdict) : 'pending';
-        const flags = llmRepo?.listFlags?.({ limit: 200, verdict }) || [];
-        res.render('admin/moderation', { env: getEnv(), active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward', flags, verdict });
+        // Two independent filter sets — Flags (rule violations, `f*` params) and
+        // Noteworthy Chats (`n*` params) — so each section keeps its own filters.
+        const raw = (name: string, def = ''): string => {
+            const v = req.query[name];
+            return typeof v === 'string' && v ? String(v).slice(0, 80) : def;
+        };
+        const read = (verdictK: string, sortK: string, chK: string, searchK: string) => ({
+            verdict: raw(verdictK, 'pending'),
+            sort: raw(sortK, 'newest'),
+            channel: raw(chK),
+            search: raw(searchK),
+        });
+        const f = read('fv', 'fs', 'fch', 'fq');
+        const n = read('nv', 'ns', 'nch', 'nq');
+        const flags = llmRepo?.listFlags?.({ limit: 200, kind: 'flags', verdict: f.verdict, sort: f.sort, channel: f.channel || null, search: f.search || null }) || [];
+        const notables = llmRepo?.listFlags?.({ limit: 200, kind: 'notable', verdict: n.verdict, sort: n.sort, channel: n.channel || null, search: n.search || null }) || [];
+        const channels = llmRepo?.flagChannels?.() || [];
+        res.render('admin/moderation', {
+            env: getEnv(), active: 'moderation', pageTitle: 'Moderation Queue | Washodo Ward',
+            flags, notables, f, n, channels,
+        });
+    }));
+
+    // One flag / notable chat in detail — the deep link the MM cards point at so
+    // the reader can see + manage the actual chat message, not just the queue.
+    router.get('/warden/moderation/flag/:id', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const id = Number((req.params || {}).id);
+        const flag = id && llmRepo?.getFlag ? llmRepo.getFlag(id) : null;
+        if (!flag) {
+            return res.status(404).render('admin/flag-detail', {
+                env: getEnv(), active: 'moderation', pageTitle: 'Flag not found | Washodo Ward',
+                flag: null, context: [],
+            });
+        }
+        const context = llmRepo?.chatContextAround
+            ? llmRepo.chatContextAround(String(flag.channel || ''), String(flag.msg_id || '') || null, 5)
+            : [];
+        const notable = Number(flag.rule_violation) !== 1;
+        res.render('admin/flag-detail', {
+            env: getEnv(), active: 'moderation',
+            pageTitle: `${notable ? 'Notable Chat' : 'Flag'} #${flag.id} | Washodo Ward`,
+            flag, context, notable,
+        });
     }));
 
     // Human review: update a flag's verdict (+ optional reason) from the warden

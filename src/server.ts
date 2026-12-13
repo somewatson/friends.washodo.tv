@@ -186,6 +186,7 @@ export class ApiServer {
         'warden-twitch-logs': '/warden/twitch-logs',
         'warden-llm': '/warden/llm',
         'warden-moderation': '/warden/moderation',
+        'warden-moderation-flag': '/warden/moderation/flag/1',
         'warden-recaps': '/warden/recaps',
         'warden-clips': '/warden/clips',
     };

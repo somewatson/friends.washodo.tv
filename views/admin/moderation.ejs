@@ -11,64 +11,92 @@
         <div class="container">
             <div class="page-header">
                 <h2>🛡️ Moderation &amp; recaps</h2>
-                <p>Everything the Chat LLM analysis flagged, plus the per-channel chat recaps — both land here <em>and</em> as cards in the assigned <strong>Moderation &amp; recaps</strong> Mattermost channel. Nothing is ever acted on automatically; you review each flag here or from the thread (reply <code>!safe [reason]</code> · <code>!dismiss [reason]</code> · <code>!review [reason]</code> · <code>!rescan</code>) and the verdict is reflected back in Mattermost.</p>
+                <p>Two kinds of cards land here <em>and</em> in the assigned <strong>Moderation &amp; recaps</strong> Mattermost channel: <strong>Flags</strong> (rule violations, red) and <strong>Noteworthy Chats</strong> (notable moments where no rule was broken, green). Nothing is ever acted on automatically — you review each one here (reply <code>!safe [reason]</code> · <code>!dismiss [reason]</code> · <code>!review [reason]</code> · <code>!rescan</code> in the card's thread, or use the inline form) and the verdict is reflected back in Mattermost. Every card deep-links to its own detail page — <strong>Open →</strong> — where you can see the chat message in context and manage it.</p>
             </div>
 
-            <div class="card">
+            <%# ---------- Flags (rule violations) ---------- %>
+            <div class="card" style="margin-bottom:24px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
-                    <h3 style="margin:0;">Flag log</h3>
-                    <form method="get" action="/warden/moderation" style="display:flex; gap:8px; align-items:center;">
-                        <select name="verdict" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
-                            <% ['pending', 'review', 'verified', 'dismissed'].forEach(function (v) { %>
-                                <option value="<%= v %>" <%= verdict === v ? 'selected' : '' %>><%= v %></option>
-                            <% }) %>
-                        </select>
-                        <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
-                    </form>
+                    <h3 style="margin:0;">🚩 Flags <span style="color:#9ca3af; font-weight:400;">(<%= flags.length %>)</span></h3>
+                    <span style="font-size:0.82em; color:#6b7280;">rule violations · red cards</span>
                 </div>
+                <form method="get" action="/warden/moderation" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px;">
+                    <input type="hidden" name="nv" value="<%= n.verdict %>">
+                    <input type="hidden" name="ns" value="<%= n.sort %>">
+                    <input type="hidden" name="nch" value="<%= n.channel %>">
+                    <input type="hidden" name="nq" value="<%= n.search %>">
+                    <select name="fv" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <option value="" <%= f.verdict === '' ? 'selected' : '' %>>all verdicts</option>
+                        <% ['pending', 'review', 'verified', 'dismissed'].forEach(function (v) { %>
+                            <option value="<%= v %>" <%= f.verdict === v ? 'selected' : '' %>><%= v %></option>
+                        <% }) %>
+                    </select>
+                    <select name="fs" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <% ['newest', 'oldest', 'confidence', 'channel'].forEach(function (v) { %>
+                            <option value="<%= v %>" <%= f.sort === v ? 'selected' : '' %>><%= v %></option>
+                        <% }) %>
+                    </select>
+                    <select name="fch" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <option value="">all channels</option>
+                        <% channels.forEach(function (c) { %>
+                            <option value="<%= c %>" <%= f.channel === c ? 'selected' : '' %>>#<%= c %></option>
+                        <% }) %>
+                    </select>
+                    <input name="fq" value="<%= f.search %>" placeholder="search user / message / category" style="flex:1; min-width:180px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
+                    <a href="/warden/moderation" style="font-size:0.85em; color:#6b7280;">Reset</a>
+                </form>
 
                 <% if (!flags.length) { %>
-                    <div class="empty-state"><div class="icon">🛡️</div><h3>No <%= verdict %> flags</h3><p>New flags land here once the analysis job runs against a configured LLM.</p></div>
+                    <div class="empty-state"><div class="icon">🛡️</div><h3><%= f.verdict ? 'No ' + f.verdict + ' flags' : 'No flags' %></h3><p>Rule-violation flags land here once the analysis job runs against a configured LLM.</p></div>
                 <% } else { %>
                     <div style="display:flex; flex-direction:column; gap:12px;">
-                        <% flags.forEach(function (f) { %>
-                            <div class="interaction-card" style="background:rgba(0,0,0,0.03); border-left:4px solid <%= Number(f.rule_violation) ? '#b60076' : '#38bdf8' %>; border-radius:4px; padding:12px; border:1px solid #e4e2dd;">
-                                <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px; font-size:0.85em;">
-                                    <div>
-                                        <strong>#<%= f.id %></strong> · <strong>#<%= f.channel %></strong> · @<%= f.username || '?' %>
-                                    </div>
-                                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                                        <span class="status-pill" style="--pill-color:#a970ff;"><%= f.category %></span>
-                                        <span class="status-pill" style="--pill-color:<%= Number(f.rule_violation) ? '#b60076' : '#38bdf8' %>;"><%= Number(f.rule_violation) ? 'rule violation' : 'notable' %></span>
-                                        <span class="status-pill" style="--pill-color:<%= f.verdict === 'pending' ? '#b45309' : f.verdict === 'review' ? '#b60076' : '#16a34a' %>;"><%= f.verdict %></span>
-                                        <span style="color:#9ca3af;">conf <%= Number(f.confidence).toFixed(2) %></span>
-                                    </div>
-                                </div>
-                                <div style="color:#374151; line-height:1.5; margin:8px 0;">“<%= f.message || f.evidence || '' %>”</div>
-                                <div style="font-size:0.85em; color:#6b7280;">Evidence: <em><%= f.evidence %></em></div>
-                                <% if (f.reason) { %><div style="font-size:0.85em; color:#6b7280; margin-top:4px;">Why: <%= f.reason %></div><% } %>
-                                <% if (f.second_opinion) { %>
-                                    <% var op = (function () { try { return JSON.parse(f.second_opinion) || {}; } catch (_e) { return {}; } })(); %>
-                                    <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); font-size:0.85em;">
-                                        🔍 Verifier (<%= op.endpoint || 'verifier' %>): <strong><%= op.category %></strong> · violation <%= op.rule_violation ? 'yes' : 'no' %> · conf <strong><%= Number(op.confidence || 0).toFixed(2) %></strong><% if (op.reason) { %> — <%= op.reason %><% } %>
-                                    </div>
-                                <% } %>
-                                <% if (f.review_reason || f.reviewed_by) { %>
-                                    <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(22,163,74,0.08); border:1px solid rgba(22,163,74,0.25); font-size:0.85em;">
-                                        ✅ Reviewed<%= f.reviewed_by ? ' by <strong>' + f.reviewed_by + '</strong>' : '' %><%= f.reviewed_at ? ' · ' + new Date(f.reviewed_at).toLocaleString() : '' %><% if (f.review_reason) { %> — <em><%= f.review_reason %></em><% } %>
-                                    </div>
-                                <% } %>
-                                <form data-form action="/api/admin/llm/flags/<%= f.id %>/verdict" data-redirect="/warden/moderation?verdict=<%= verdict %>" style="margin-top:10px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:0.85em;">
-                                    <select name="verdict" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
-                                        <option value="verified">✅ safe</option>
-                                        <option value="dismissed">🚫 dismiss (false positive)</option>
-                                        <option value="review">🔍 needs review</option>
-                                        <option value="pending">↩ back to pending</option>
-                                    </select>
-                                    <input name="reason" placeholder="reason (optional) — e.g. safe: he didn't mean to overshare" style="flex:1; min-width:160px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px;">
-                                    <button class="btn-primary" type="submit" style="padding:6px 12px;">Update</button>
-                                </form>
-                            </div>
+                        <% flags.forEach(function (fl) { %>
+                            <%- include('partials/flag-row', { f: fl, p: 'f', s: f }) %>
+                        <% }) %>
+                    </div>
+                <% } %>
+            </div>
+
+            <%# ---------- Noteworthy Chats (no rule violation) ---------- %>
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:8px;">
+                    <h3 style="margin:0;">✨ Noteworthy Chats <span style="color:#9ca3af; font-weight:400;">(<%= notables.length %>)</span></h3>
+                    <span style="font-size:0.82em; color:#6b7280;">no rule broken · green cards</span>
+                </div>
+                <form method="get" action="/warden/moderation" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px;">
+                    <input type="hidden" name="fv" value="<%= f.verdict %>">
+                    <input type="hidden" name="fs" value="<%= f.sort %>">
+                    <input type="hidden" name="fch" value="<%= f.channel %>">
+                    <input type="hidden" name="fq" value="<%= f.search %>">
+                    <select name="nv" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <option value="" <%= n.verdict === '' ? 'selected' : '' %>>all verdicts</option>
+                        <% ['pending', 'review', 'verified', 'dismissed'].forEach(function (v) { %>
+                            <option value="<%= v %>" <%= n.verdict === v ? 'selected' : '' %>><%= v %></option>
+                        <% }) %>
+                    </select>
+                    <select name="ns" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <% ['newest', 'oldest', 'confidence', 'channel'].forEach(function (v) { %>
+                            <option value="<%= v %>" <%= n.sort === v ? 'selected' : '' %>><%= v %></option>
+                        <% }) %>
+                    </select>
+                    <select name="nch" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                        <option value="">all channels</option>
+                        <% channels.forEach(function (c) { %>
+                            <option value="<%= c %>" <%= n.channel === c ? 'selected' : '' %>>#<%= c %></option>
+                        <% }) %>
+                    </select>
+                    <input name="nq" value="<%= n.search %>" placeholder="search user / message / category" style="flex:1; min-width:180px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+                    <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
+                    <a href="/warden/moderation" style="font-size:0.85em; color:#6b7280;">Reset</a>
+                </form>
+
+                <% if (!notables.length) { %>
+                    <div class="empty-state"><div class="icon">✨</div><h3><%= n.verdict ? 'No ' + n.verdict + ' noteworthy chats' : 'No noteworthy chats' %></h3><p>Notable moments — chat worth a look that didn't break any rule — land here (green cards) once the analysis job runs against a configured LLM.</p></div>
+                <% } else { %>
+                    <div style="display:flex; flex-direction:column; gap:12px;">
+                        <% notables.forEach(function (nt) { %>
+                            <%- include('partials/flag-row', { f: nt, p: 'n', s: n }) %>
                         <% }) %>
                     </div>
                 <% } %>

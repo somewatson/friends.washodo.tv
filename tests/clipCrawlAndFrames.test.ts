@@ -167,7 +167,7 @@ describe('clip crawl + frame-grab jobs', () => {
     });
 
     it('updateFlagVerdict: persists verdict+reason and replies into the flag thread', async () => {
-        const flags: any[] = [{ id: 7, channel: 'alice', verdict: 'pending', mm_post: JSON.stringify({ server_url: 'https://a.example', channel_id: 'on', post_id: 'p7' }) }];
+        const flags: any[] = [{ id: 7, channel: 'alice', rule_violation: 1, verdict: 'pending', mm_post: JSON.stringify({ server_url: 'https://a.example', channel_id: 'on', post_id: 'p7' }) }];
         const repo = makeRepo();
         repo.getFlag = jest.fn((id: number) => flags.find((f) => f.id === id) || null);
         repo.setFlagReview = jest.fn();
@@ -185,6 +185,22 @@ describe('clip crawl + frame-grab jobs', () => {
         // An unknown verdict is rejected before touching the DB.
         const bad = await svc.updateFlagVerdict(7, 'nope', null, 'bob');
         expect(bad.ok).toBe(false);
+    });
+
+    it('updateFlagVerdict: a NOTABLE chat gets positive "Notable" wording', async () => {
+        const flags: any[] = [{ id: 9, channel: 'alice', rule_violation: 0, verdict: 'pending', mm_post: JSON.stringify({ server_url: 'https://a.example', channel_id: 'on', post_id: 'p9' }) }];
+        const repo = makeRepo();
+        repo.getFlag = jest.fn((id: number) => flags.find((f) => f.id === id) || null);
+        repo.setFlagReview = jest.fn();
+        const notifier = { postThreadReply: jest.fn(async () => true) } as any;
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, {} as any, notifier, {} as any);
+
+        const out = await svc.updateFlagVerdict(9, 'verified', null, 'bob');
+        expect(out.ok).toBe(true);
+        expect(notifier.postThreadReply).toHaveBeenCalledWith(
+            { server_url: 'https://a.example', channel_id: 'on', post_id: 'p9' },
+            expect.stringContaining('✨ Notable #9 marked **verified**'),
+        );
     });
 
     it('recap prompt never highlights a small/single-viewer chat', () => {

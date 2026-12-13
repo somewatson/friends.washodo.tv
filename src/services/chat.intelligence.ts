@@ -471,42 +471,53 @@ export class ChatIntelligenceService {
         return { ok: true, recapsAdded: out.recapsAdded, flagsAdded: out.flagsAdded };
     }
 
-    /** Command footer appended to every flag/recap/clip MM post, so the reader
-     *  knows they can reply in the thread to act. */
-    private static readonly MGMT_FOOTER_FLAG = 'Mention the bot and follow with the command: `@wardbot !safe [reason]` · `@wardbot !dismiss [reason]` · `@wardbot !review [reason]` · `@wardbot !rescan`';
+    /** One flag row by id — used by the warden UI and the MM thread replies so
+     *  wording (Flag vs Notable Chat) matches the record being acted on. */
+    getFlag(id: number): Record<string, any> | null {
+        return this.llmRepo?.getFlag?.(Number(id)) || null;
+    }
+
+    /** Command footer on the RECAP card only — the flag/notable cards no longer
+     *  carry commands in the main message (they live in the thread reply, see
+     *  postFlagCard). */
     private static readonly MGMT_FOOTER_RECAP = 'Re-run the channel: `@wardbot !rescan`';
 
-    /** Post one moderation-flag card (= the moderation log card) to the shared
-     *  'moderation' channel, threaded, with the commands footer + mgmt props. */
+    /** Post one moderation card (a FLAG or a NOTABLE CHAT) to the shared
+     *  'moderation' channel, threaded. The reply-in-thread commands live ONLY in
+     *  the thread reply; the main card carries the data + a deep link to the
+     *  per-flag warden view. Notables get positive green branding. */
     private async postFlagCard(flag: Record<string, any>): Promise<void> {
         if (!flag || !flag.id) return;
-        const base = `${getEnvPrefix()}🛡️ Flag #${flag.id} — #${String(flag.channel || '?')}`;
+        const violation = Number(flag.rule_violation) === 1;
+        const kindLabel = violation ? 'Flag' : 'Notable Chat';
+        const base = `${getEnvPrefix()}${violation ? '🛡️' : '✨'} ${kindLabel} #${flag.id} — #${String(flag.channel || '?')}`;
         const att: object[] = mmAttachments({
-            color: mmColor(Number(flag.rule_violation) ? 'red' : 'blue'),
-            title: `#${flag.id} · #${String(flag.channel)} · @${String(flag.username || '?')}`,
+            color: mmColor(violation ? 'red' : 'green'),
+            title: `${kindLabel} #${flag.id} · #${String(flag.channel)} · @${String(flag.username || '?')}`,
             text: [
                 `“${String(flag.message || flag.evidence || '').slice(0, 300)}”`,
                 '',
                 `**Evidence:** ${String(flag.evidence || '').slice(0, 300)}`,
                 `**Why:** ${String(flag.reason || '').slice(0, 300)}`,
-                '',
-                `\`\`\`${ChatIntelligenceService.MGMT_FOOTER_FLAG}\`\`\``,
+                ...(violation ? [] : ['', '_Notable moment in chat — no rule violation. No action needed unless you want to review it._']),
             ].join('\n'),
             fields: [
                 mmField('Category', String(flag.category || '—'), true),
-                mmField('Rule violation', Number(flag.rule_violation) ? 'yes' : 'no', true),
+                mmField('Kind', violation ? 'rule violation' : 'notable — no rule broken', true),
                 mmField('Confidence', Number(flag.confidence ?? 0).toFixed(2), true),
                 mmField('Verdict', String(flag.verdict || 'pending'), true),
+                mmField('Manage', `${this.siteBase()}/warden/moderation/flag/${flag.id}`, false),
                 mmField('Queue', `${this.siteBase()}/warden/moderation`, false),
             ],
         });
+        const replyTitle = `${violation ? 'Flag' : 'Notable'} internals — #${flag.id}`;
         const { roots } = await this.notifier.postToActionThreaded(
             'moderation',
             base,
             att,
-            `${getEnvPrefix()}Flag internals — #${flag.id}\n_Mention the bot and reply with a command: \`@wardbot !safe\` / \`@wardbot !dismiss\` / \`@wardbot !review\` / \`@wardbot !rescan\`_`,
+            `${getEnvPrefix()}${replyTitle}\n_(reply in this thread with !safe / !dismiss / !review / !rescan)_`,
             [],
-            { kind: 'flag', id: Number(flag.id), channel: String(flag.channel || '') },
+            { kind: violation ? 'flag' : 'notable', id: Number(flag.id), channel: String(flag.channel || '') },
         );
         // Remember the first card's thread so the warden UI can reply in-thread too.
         const r0 = roots && roots[0];
@@ -552,7 +563,8 @@ export class ChatIntelligenceService {
         if (mmRaw) {
             try {
                 const t = JSON.parse(mmRaw);
-                const line = `✅ Flag #${id} marked **${verdict}**${reason ? ` — _${String(reason).slice(0, 200)}_` : ''}${reviewer ? ` (by ${String(reviewer).slice(0, 40)})` : ''}`;
+                const notable = Number(flag.rule_violation) !== 1;
+                const line = `${notable ? '✨' : '✅'} ${notable ? `Notable #${id}` : `Flag #${id}`} marked **${verdict}**${reason ? ` — _${String(reason).slice(0, 200)}_` : ''}${reviewer ? ` (by ${String(reviewer).slice(0, 40)})` : ''}`;
                 await this.notifier.postThreadReply({ server_url: String(t.server_url), channel_id: String(t.channel_id), post_id: String(t.post_id) }, line).catch(() => null);
             } catch { /* best-effort */ }
         }

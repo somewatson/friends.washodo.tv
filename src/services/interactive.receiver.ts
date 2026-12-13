@@ -271,11 +271,13 @@ export class InteractiveReceiver {
     const reason = args.join(' ').trim() || null;
 
     if (keyword === 'safe' || keyword === 'dismiss' || keyword === 'review') {
-      if (mgmt.kind !== 'flag') return 'This thread is not a moderation flag card.';
+      if (mgmt.kind !== 'flag' && mgmt.kind !== 'notable') return 'This thread is not a moderation flag / notable card.';
       const verdict = keyword === 'safe' ? 'verified' : keyword === 'dismiss' ? 'dismissed' : 'review';
       const out = await this.chatIntelligence.updateFlagVerdict(Number(mgmt.id), verdict, reason, reviewer || null);
       if (!out.ok) return `❌ ${out.error || 'could not update the flag'}`;
-      return `✅ Flag #${mgmt.id} marked **${verdict}**${reason ? ` — _${String(reason).slice(0, 200)}_` : ''}${reviewer ? ` (by ${String(reviewer).slice(0, 40)})` : ''}`;
+      const flag = this.chatIntelligence.getFlag ? this.chatIntelligence.getFlag(Number(mgmt.id)) : null;
+      const notable = flag ? Number(flag.rule_violation) !== 1 : mgmt.kind === 'notable';
+      return `${notable ? '✨' : '✅'} ${notable ? `Notable #${mgmt.id}` : `Flag #${mgmt.id}`} marked **${verdict}**${reason ? ` — _${String(reason).slice(0, 200)}_` : ''}${reviewer ? ` (by ${String(reviewer).slice(0, 40)})` : ''}`;
     }
     if (keyword === 'rescan') {
       const ch = String(reason || mgmt.channel || '').replace(/^#/, '');

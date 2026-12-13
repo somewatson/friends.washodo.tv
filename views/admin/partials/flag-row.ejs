@@ -1,0 +1,52 @@
+<%# One flag / notable-chat row for the two-section moderation page.
+    Locals: f (row) · p (filter prefix 'f'|'n') · s ({verdict,sort,channel,search}) %>
+<%
+    var isViolation = Number(f.rule_violation) === 1;
+    var accent = isViolation ? '#b60076' : '#16a34a';
+    var kindPill = isViolation ? 'rule violation' : 'notable';
+    var redirect = '/warden/moderation?' +
+        p + 'v=' + encodeURIComponent(s.verdict) + '&' +
+        p + 's=' + encodeURIComponent(s.sort) + '&' +
+        p + 'ch=' + encodeURIComponent(s.channel || '') + '&' +
+        p + 'q=' + encodeURIComponent(s.search || '');
+%>
+<div class="interaction-card" style="background:rgba(0,0,0,0.03); border-left:4px solid <%= accent %>; border-radius:4px; padding:12px; border:1px solid #e4e2dd;">
+    <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px; font-size:0.85em;">
+        <div>
+            <strong><%= isViolation ? '🛡️' : '✨' %> #<%= f.id %></strong> · <strong>#<%= f.channel %></strong> · @<%= f.username || '?' %>
+            <% if (f.created_at) { %> · <span data-utc="<%= f.created_at %>">—</span><% } %>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span class="status-pill" style="--pill-color:#a970ff;"><%= f.category %></span>
+            <span class="status-pill" style="--pill-color:<%= accent %>;"><%= kindPill %></span>
+            <span class="status-pill" style="--pill-color:<%= f.verdict === 'pending' ? '#b45309' : f.verdict === 'review' ? '#b60076' : '#16a34a' %>;"><%= f.verdict %></span>
+            <span style="color:#9ca3af;">conf <%= Number(f.confidence).toFixed(2) %></span>
+            <%# Deep link to the per-flag detail view (the MM card link target). %>
+            <a href="/warden/moderation/flag/<%= f.id %>" style="color:#a970ff; text-decoration:none; font-weight:600;">Open →</a>
+        </div>
+    </div>
+    <div style="color:#374151; line-height:1.5; margin:8px 0;">“<%= f.message || f.evidence || '' %>”</div>
+    <div style="font-size:0.85em; color:#6b7280;">Evidence: <em><%= f.evidence %></em></div>
+    <% if (f.reason) { %><div style="font-size:0.85em; color:#6b7280; margin-top:4px;">Why: <%= f.reason %></div><% } %>
+    <% if (f.second_opinion) { %>
+        <% var op = (function () { try { return JSON.parse(f.second_opinion) || {}; } catch (_e) { return {}; } })(); %>
+        <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); font-size:0.85em;">
+            🔍 Verifier (<%= op.endpoint || 'verifier' %>): <strong><%= op.category %></strong> · violation <%= op.rule_violation ? 'yes' : 'no' %> · conf <strong><%= Number(op.confidence || 0).toFixed(2) %></strong><% if (op.reason) { %> — <%= op.reason %><% } %>
+        </div>
+    <% } %>
+    <% if (f.review_reason || f.reviewed_by) { %>
+        <div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(22,163,74,0.08); border:1px solid rgba(22,163,74,0.25); font-size:0.85em;">
+            ✅ Reviewed<%= f.reviewed_by ? ' by <strong>' + f.reviewed_by + '</strong>' : '' %><%= f.reviewed_at ? ' · ' + new Date(f.reviewed_at).toLocaleString() : '' %><% if (f.review_reason) { %> — <em><%= f.review_reason %></em><% } %>
+        </div>
+    <% } %>
+    <form data-form action="/api/admin/llm/flags/<%= f.id %>/verdict" data-redirect="<%= redirect %>" style="margin-top:10px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:0.85em;">
+        <select name="verdict" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
+            <option value="verified">✅ safe</option>
+            <option value="dismissed">🚫 dismiss (false positive)</option>
+            <option value="review">🔍 needs review</option>
+            <option value="pending">↩ back to pending</option>
+        </select>
+        <input name="reason" placeholder="reason (optional) — e.g. safe: he didn't mean to overshare" style="flex:1; min-width:160px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px;">
+        <button class="btn-primary" type="submit" style="padding:6px 12px;">Update</button>
+    </form>
+</div>

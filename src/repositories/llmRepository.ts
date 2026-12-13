@@ -525,16 +525,72 @@ export class LlmRepository {
         return typeof res.lastInsertRowid === 'bigint' ? Number(res.lastInsertRowid) : (Number(res.lastInsertRowid) || null);
     }
 
-    listFlags(opts: { limit?: number; channel?: string | null; verdict?: string | null } = {}): ChatFlagRow[] {
+    listFlags(opts: {
+        limit?: number;
+        channel?: string | null;
+        verdict?: string | null;
+        /** 'flags' → rule violations only · 'notable' → non-violations only. */
+        kind?: 'flags' | 'notable' | null;
+        /** Whitelisted orderings (see sorts below); default newest. */
+        sort?: string | null;
+        /** Free-text search over username / message / category (LIKE %term%). */
+        search?: string | null;
+    } = {}): ChatFlagRow[] {
         if (!this.db) return [];
         const limit = Math.min(300, Math.max(1, Number(opts.limit) || 100));
         const where: string[] = [];
         const params: any[] = [];
         if (opts.channel) { where.push('channel = ?'); params.push(String(opts.channel).toLowerCase().replace(/^#/, '')); }
         if (opts.verdict) { where.push('verdict = ?'); params.push(String(opts.verdict)); }
-        const sql = `SELECT * FROM chat_flags ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`;
+        if (opts.kind === 'flags') where.push('rule_violation = 1');
+        else if (opts.kind === 'notable') where.push('rule_violation = 0');
+        if (opts.search) {
+            const like = `%${String(opts.search).slice(0, 80)}%`;
+            where.push('(username LIKE ? OR message LIKE ? OR category LIKE ?)');
+            params.push(like, like, like);
+        }
+        const sorts: Record<string, string> = {
+            newest: 'id DESC',
+            oldest: 'id ASC',
+            confidence: 'confidence DESC, id DESC',
+            channel: 'channel COLLATE NOCASE ASC, id DESC',
+        };
+        const order = sorts[String(opts.sort || '').toLowerCase()] || sorts.newest;
+        const sql = `SELECT * FROM chat_flags ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order} LIMIT ?`;
         params.push(limit);
         return (this.db.prepare(sql).all(...params) as unknown as ChatFlagRow[]) || [];
+    }
+
+    /** Distinct channels that have at least one flag/notable row, A–Z (the
+     *  two-section moderation page's channel filters). */
+    flagChannels(): Array<string> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(
+            "SELECT DISTINCT channel FROM chat_flags WHERE COALESCE(channel, '') != '' ORDER BY channel COLLATE NOCASE ASC"
+        ).all() as unknown as Array<{ channel: string }>;
+        return (rows || []).map((r) => String(r.channel));
+    }
+
+    /** ±radius chat lines around a flagged message (by its msg_id) — the
+     *  "manage the chat message" context on the flag detail page. Uses the
+     *  (channel, rowid) index; returns [] when the row aged out of the 30-day
+     *  window (or there's no msg_id). Oldest → newest. */
+    chatContextAround(channel: string, msgId: string | null, radius = 5): Array<Record<string, any>> {
+        if (!this.db || !msgId) return [];
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch) return [];
+        const r = Math.min(20, Math.max(1, Number(radius) || 5));
+        try {
+            const hit = this.db.prepare('SELECT rowid FROM chat_messages WHERE channel = ? AND msg_id = ?')
+                .get(ch, String(msgId)) as { rowid: number } | undefined;
+            if (!hit) return [];
+            const rows = this.db.prepare(
+                'SELECT * FROM chat_messages WHERE channel = ? AND rowid BETWEEN ? AND ? ORDER BY rowid ASC'
+            ).all(ch, hit.rowid - r, hit.rowid + r) as unknown as Array<Record<string, any>>;
+            return Array.isArray(rows) ? rows : [];
+        } catch {
+            return [];
+        }
     }
 
     getFlag(id: number): ChatFlagRow | null {
@@ -725,15 +781,44 @@ export class LlmRepository {
         return row || null;
     }
 
-    listClips(opts: { limit?: number; channel?: string | null } = {}): Array<Record<string, any>> {
+    listClips(opts: { limit?: number; channel?: string | null; q?: string | null; spikeOnly?: boolean; caption?: 'all' | 'captioned' | 'missing' | string | null; sort?: string | null } = {}): Array<Record<string, any>> {
         if (!this.db) return [];
         const limit = Math.min(300, Math.max(1, Number(opts.limit) || 100));
         const where: string[] = [];
         const params: any[] = [];
-        if (opts.channel) { where.push('channel = ?'); params.push(String(opts.channel).toLowerCase().replace(/^#/, '')); }
-        const sql = `SELECT * FROM clip_entries ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY clipped_at DESC, created_at DESC LIMIT ?`;
+        const channel = String(opts.channel || '').replace(/^#/, '').trim().toLowerCase();
+        if (channel) { where.push('LOWER(channel) = ?'); params.push(channel); }
+        const q = String(opts.q || '').trim();
+        if (q) {
+            const like = `%${q}%`;
+            where.push('(LOWER(COALESCE(channel,\'\')) LIKE ? OR LOWER(COALESCE(title,\'\')) LIKE ? OR LOWER(COALESCE(creator,\'\')) LIKE ?)');
+            params.push(like, like, like);
+        }
+        if (opts.spikeOnly) { where.push('spike_hour IS NOT NULL'); }
+        const caption = String(opts.caption || 'all');
+        if (caption === 'captioned') { where.push('COALESCE(caption, \'\') != \'\''); }
+        else if (caption === 'missing') { where.push('COALESCE(caption, \'\') = \'\''); }
+        // Whitelist-only ORDER BY — never interpolate user input.
+        const SORTS: Record<string, string> = {
+            newest: 'clipped_at DESC, created_at DESC',
+            oldest: 'clipped_at ASC, created_at ASC',
+            views: 'COALESCE(views, 0) DESC',
+            title: 'title COLLATE NOCASE ASC',
+            channel: 'channel COLLATE NOCASE ASC',
+        };
+        const orderBy = SORTS[String(opts.sort || 'newest').toLowerCase()] || SORTS.newest;
+        const sql = `SELECT * FROM clip_entries ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${orderBy} LIMIT ?`;
         params.push(limit);
         return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    /** Distinct channels that have at least one saved clip, A–Z (toolbar filter). */
+    distinctChannels(): Array<string> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(
+            "SELECT DISTINCT channel FROM clip_entries WHERE COALESCE(channel, '') != '' ORDER BY channel COLLATE NOCASE ASC"
+        ).all() as unknown as Array<{ channel: string }>;
+        return (rows || []).map((r) => String(r.channel));
     }
 
     // ----- chat_messages reads (same DB; newest-first, bounded) -----------------
