@@ -24,6 +24,13 @@ export class InteractiveReceiver {
   private smalltalk = new Smalltalk();
   /** ChannelId → expiry for the simulated crew check (see armCrewTest). */
   private crewTestUntil = new Map<string, number>();
+  /**
+   * post_id → { rootId, at } — the MM outgoing-webhook payload carries the
+   * reply's post_id but NOT root_id, so we look the thread root up via the
+   * Posts API once and cache it briefly (thread replies to the same card arrive
+   * within a short window).
+   */
+  private postRootCache = new Map<string, { rootId: string; at: number }>();
 
   constructor(twitchClient: TwitchClient, stateRepo: any, private liveBatch?: any, private chatIntelligence?: any) {
     this.app = express();
@@ -66,14 +73,14 @@ export class InteractiveReceiver {
 
   private setupRoutes(): void {
     this.app.post('/mattermost/webhook', async (req, res) => {
-      const { token, text, channel_id, root_id, user_name } = req.body as any;
+      const { token, text, channel_id, root_id, post_id, user_name } = req.body as any;
 
       // Log every incoming webhook up front (token masked) so we can tell whether
       // Mattermost is even reaching the app, and whether the server matched, before
       // the auth check below decides the outcome.
       const maskedToken = token ? `${String(token).slice(0, 4)}…` : '(none)';
       const serverConfig = this.servers.get(`${token}:${channel_id}`) || this.servers.get(token);
-      Logger.info('Webhook', `Incoming Mattermost webhook from ${user_name || 'unknown'} | Context: { channel: ${channel_id}, token: ${maskedToken}, serverMatched: ${!!serverConfig} }`);
+      Logger.info('Webhook', `Incoming Mattermost webhook from ${user_name || 'unknown'} | Context: { channel: ${channel_id}, postId: ${post_id || '(none)'}, rootId: ${root_id || '(none)'}, token: ${maskedToken}, serverMatched: ${!!serverConfig} }`);
 
       if (!serverConfig) {
         Logger.error('Security', `Unauthorized webhook attempt from ${req.ip} with token ${token} for channel ${channel_id}`);
@@ -88,7 +95,13 @@ export class InteractiveReceiver {
         .catch(err => Logger.error('Umami', `Tracking failed for ${user_name}: ${err.message}`));
 
       try {
-        const command = await this.handleCommand(text, channel_id, serverConfig, root_id, user_name);
+        // Mattermost's outgoing-webhook payload omits root_id even for thread
+        // replies, so a reply-in-thread arrives looking like a channel message.
+        // Resolve the thread root from the reply's post_id so thread commands
+        // (flag/recap/clip cards) act on their card instead of falling through
+        // to the "reply in the thread" hint.
+        const effectiveRootId = root_id || await this.resolveThreadRoot(post_id, serverConfig);
+        const command = await this.handleCommand(text, channel_id, serverConfig, effectiveRootId, user_name);
         // Persist the interaction for the Mattermost Logs admin page. Failures to
         // persist must never break the webhook response or the command reply.
         if (this.stateRepo?.saveMattermostLog) {
@@ -296,6 +309,40 @@ export class InteractiveReceiver {
       return '⏳ **Queued** — re-caption started. The new caption (with screen grabs, when the bot can upload them) will post to the clips channel when it’s done.';
     }
     return null;
+  }
+
+  /**
+   * Resolve the thread root for a post. The MM outgoing-webhook payload carries
+   * the reply's `post_id` but NOT `root_id`, so a reply-in-thread arrives
+   * looking like a channel message. Look the post up via the Posts API and use
+   * its `root_id` (`parent_id` on older servers). Cached briefly per post.
+   *
+   * Returns undefined when there is no post_id, no usable thread, or the lookup
+   * fails — callers keep their non-silent fallback (e.g. the "reply to the
+   * thread" hint) in that case.
+   */
+  private async resolveThreadRoot(postId: string | undefined, serverConfig: ServerConfig): Promise<string | undefined> {
+    const pid = String(postId || '').trim();
+    if (!pid || !serverConfig?.botToken) return undefined;
+    const hit = this.postRootCache.get(pid);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.rootId || undefined;
+    try {
+      const res = await axios.get(`${serverConfig.serverUrl}/api/v4/posts/${encodeURIComponent(pid)}`, {
+        headers: { Authorization: `Bearer ${serverConfig.botToken}` },
+        timeout: 8000,
+      });
+      const root = String((res.data && (res.data.root_id || res.data.parent_id)) || '').trim() || undefined;
+      this.postRootCache.set(pid, { rootId: root || '', at: Date.now() });
+      if (root) {
+        Logger.info('Receiver', `Resolved thread root ${root} for reply post ${pid} | Context: { server: ${serverConfig.serverUrl} }`);
+      } else {
+        Logger.info('Receiver', `Reply post ${pid} is not in a thread — treating as a channel message | Context: { server: ${serverConfig.serverUrl} }`);
+      }
+      return root;
+    } catch (error: any) {
+      Logger.warn('Receiver', `Could not resolve thread root for post ${pid} | Context: { server: ${serverConfig.serverUrl}, error: ${error?.message || String(error)} }`);
+      return undefined;
+    }
   }
 
   private async sendResponse(channelId: string, message: string, serverConfig: ServerConfig, rootId?: string, includePromo: boolean = true): Promise<void> {
