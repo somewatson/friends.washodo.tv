@@ -150,6 +150,16 @@
                                 <% if (c.caption) { %>
                                     <div style="font-size:0.9em; margin-top:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %><% if (c.caption_desc) { %><div style="margin-top:6px; font-size:0.88em; color:#6b7280;"><%= c.caption_desc %></div><% } %></div>
                                 <% } %>
+                                <% if (c.transcript) { var trObj = (function () { try { return JSON.parse(c.transcript) || {}; } catch (_e) { return {}; } })(); var trSegs = Array.isArray(trObj.segments) ? trObj.segments : []; var trLines = trSegs.map(function (seg) { var s = Number(seg.start) || 0; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; var mm = String(m).padStart(2, '0'), ss = String(x).padStart(2, '0'); return '[' + (h ? h + ':' + mm + ':' + ss : mm + ':' + ss) + '] ' + String(seg.text || ''); }).join('\n'); %>
+                                    <details class="vc-tr-edit" data-id="<%= c.id %>" style="font-size:0.85em; border-top:1px solid var(--border-color); padding-top:8px; margin-top:8px;">
+                                        <summary style="cursor:pointer; color:#a970ff;">🎙 transcript (<%= trSegs.length %> lines<% if (trObj.language) { %> · <%= trObj.language %><% } %>) — view / edit</summary>
+                                        <textarea data-tr-text rows="6" spellcheck="false" style="width:100%; margin-top:6px; font-family:monospace; font-size:0.85em; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111); box-sizing:border-box;"><%= trLines %></textarea>
+                                        <div style="display:flex; gap:8px; align-items:center; margin-top:6px;">
+                                            <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-tr-save="<%= c.id %>">Save transcript</button>
+                                            <span class="vc-tr-status" data-id="<%= c.id %>" style="font-size:0.8em; color:#6b7280;"></span>
+                                        </div>
+                                    </details>
+                                <% } %>
                                 <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
                                     <strong>#<%= c.channel %></strong> · <code><%= vcDur(c) %></code> cuts <%= vcClock(c.wall_clock_start) %>–<%= vcClock(c.wall_clock_end) %> UTC
                                     <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %> msgs<% } %>
@@ -164,11 +174,13 @@
                                     </details>
                                 <% } %>
                                 <div class="vc-progress" data-id="<%= c.id %>" style="margin-top:8px;"></div>
+                                <div class="vc-rt-progress" data-id="<%= c.id %>" style="margin-top:4px;"></div>
                                 <div class="vc-caption-progress" data-id="<%= c.id %>" style="margin-top:4px;"></div>
                             </div>
                             <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end;">
                                 <span class="status-pill" style="--pill-color:<%= st.color %>;" data-pill><%= st.label %></span>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <% if (c.status === 'completed') { %><button class="btn" data-rt="<%= c.id %>" style="padding:5px 9px; font-size:0.8rem;" title="Run (or re-run) whisper transcription on the same window — like the clips page's re-caption"><%= c.transcript ? '↻ Re-transcribe' : '🎙 Transcribe' %></button><% } %>
                                     <% if (c.status === 'completed') { %><button class="btn" data-caption="<%= c.id %>" style="padding:5px 9px; font-size:0.8rem;" title="Generate an LLM caption grounded in the transcript + chat"><%= c.caption ? '↻ Re-caption' : '✨ Add caption' %></button><% } %>
                                     <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">▶</a><% } %>
                                     <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" download>⬇</a><% } %>
@@ -505,7 +517,46 @@
     var vcCapGo = document.getElementById('vc-capture-go');
     if (vcCapGo) vcCapGo.addEventListener('click', captureInput);
 
-    // --- caption / capture archive -------------------------------------------
+    // --- transcribe / transcript-edit / caption ------------------------------
+    document.addEventListener('click', function (e) {
+        var rtBtn = e.target.closest ? e.target.closest('[data-rt]') : null;
+        if (rtBtn) {
+            var rtId = rtBtn.getAttribute('data-rt');
+            var rtBox = document.querySelector('.vc-rt-progress[data-id="' + rtId + '"]');
+            rtBtn.disabled = true;
+            if (rtBox) rtBox.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#6b7280;">transcribing (whisper, audio-only)…</div>';
+            fetch('/api/admin/vod-clips/' + encodeURIComponent(rtId) + '/retranscribe', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+                .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'transcribe failed');
+                    var msg = r.d.segments === 0 ? '✓ transcribed — 0 lines of speech (music/silence?)' : '✓ ' + r.d.segments + ' lines';
+                    if (rtBox) rtBox.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">' + msg + ' — reloading…</div>';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { rtBtn.disabled = false; if (rtBox) rtBox.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>'; });
+            return;
+        }
+        var save = e.target.closest ? e.target.closest('[data-tr-save]') : null;
+        if (save) {
+            var sId = save.getAttribute('data-tr-save');
+            var box = document.querySelector('.vc-tr-edit[data-id="' + sId + '"]');
+            var ta = box ? box.querySelector('textarea[data-tr-text]') : null;
+            var st = document.querySelector('.vc-tr-status[data-id="' + sId + '"]');
+            var lines = ta ? ta.value.split('\n') : [];
+            save.disabled = true;
+            if (st) st.textContent = 'saving…';
+            fetch('/api/admin/vod-clips/' + encodeURIComponent(sId) + '/transcript', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: lines }) })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    if (!d || d.ok !== true) throw new Error((d && d.error) || 'save failed');
+                    if (st) st.textContent = '✓ saved ' + (d.segments || 0) + ' lines — reloading…';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { save.disabled = false; if (st) st.textContent = (err && err.message) || 'failed'; });
+            return;
+        }
+        // --- caption button (below) ---
+    });
     document.addEventListener('click', function (e) {
         var btn = e.target.closest ? e.target.closest('[data-caption]') : null;
         if (!btn) return;

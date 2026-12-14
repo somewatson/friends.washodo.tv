@@ -185,6 +185,63 @@ async function maybeAlertCanaryFailure(notifier: any, detail: string): Promise<v
     await notifier.postToAction('errors', `${getEnvPrefix()}🚨 Scribe canary failed`, mmAttachments({
         color: mmColor('red'),
         title: 'Nightly probe caught a problem',
-        text: `${detail}\n\nScribe's VOD cutting pipeline may be broken (Twitch internals changed, network, or the worker is down). Check /healthz and Scribe's logs; wake: the next canary runs tomorrow.`,
+        text: `${detail}\n\nScribe's VOD cutting pipeline may be broken (Twitch internals changed, network, or the worker is down). Check /healthz and Scribe's logs; the next canary runs tomorrow.`,
     })).catch(() => null);
+}
+
+// --- Re-transcribe + transcript editing -------------------------------------
+
+/** Parse the editor's "[mm:ss] text" lines back into transcript segments. */
+export function transcriptLinesToSegments(lines: Array<string>): Array<Record<string, any>> {
+    const out: Array<Record<string, any>> = [];
+    for (const raw of lines || []) {
+        const line = String(raw || '').trim();
+        if (!line) continue;
+        const m = /^\[(?:(\d+):)?(\d{1,2}):(\d{1,2})\]\s?(.*)$/.exec(line);
+        if (m) {
+            const secs = (Number(m[1]) || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+            out.push({ start: secs, end: secs + 3, text: String(m[4] || '').trim() || null, no_speech_prob: 0 });
+        } else {
+            out.push({ text: line });
+        }
+    }
+    return out;
+}
+
+/**
+ * (Re-)transcribe a clip on demand: submit an audio-only Scribe job for the
+ * same VOD window (media:"none" = cheap), poll, and OVERWRITE the stored
+ * transcript. An empty result (music/silence) is stored as segments:[] so a
+ * "transcribed, nothing spoken" is distinct from "never attempted".
+ */
+export async function retranscribeInternalClip(scribe: ScribeClient, llmRepo: any, row: Record<string, any>): Promise<{ ok: boolean; segments?: number; language?: string | null; error?: string }> {
+    if (!llmRepo?.setInternalClipTranscript) return { ok: false, error: 'clip library not initialized' };
+    const vodUrl = String(row?.vod_url || (row?.vod_id ? `https://www.twitch.tv/videos/${String(row.vod_id)}` : '')).trim();
+    if (!vodUrl) return { ok: false, error: 'this clip has no VOD source to re-transcribe' };
+    const start = Number(row.start_seconds) || 0;
+    const end = Number(row.end_seconds) || start + 30;
+    const sub = await scribe.submitJob({
+        url: vodUrl, start, end,
+        media: 'none', transcribe: true, upload: false,
+        idempotency_key: `rt_${String(row.id)}_${Date.now()}`,
+        metadata: { source: 'ward-retranscribe', internal_clip_id: row.id },
+    });
+    if (!sub.ok || !sub.job?.id) return { ok: false, error: String(sub.error || 'transcribe submit failed').slice(0, 300) };
+    const { job, terminal } = await scribe.pollJob(sub.job.id, { timeoutMs: 180000, intervalMs: 1500 });
+    if (!terminal || job.status !== 'completed') {
+        await scribe.deleteJob(sub.job.id).catch(() => false);
+        return { ok: false, error: String(job.error_code || job.error || 'transcription did not complete').slice(0, 300) };
+    }
+    // Fetch the transcript BEFORE deleting the job — Scribe's DELETE removes its
+    // local files (transcript.json included); deleting first silently emptied
+    // every manual transcription (real bug, fixed: order matters here).
+    const t = await scribe.fetchTranscript(sub.job.id).catch(() => null);
+    await scribe.deleteJob(sub.job.id).catch(() => false);
+    const segments = t && Array.isArray(t.segments) ? t.segments.filter((s) => String(s?.text || '').trim()) : [];
+    llmRepo.setInternalClipTranscript(String(row.id), JSON.stringify({
+        language: t?.language ?? null,
+        duration: t?.duration ?? null,
+        segments,
+    }));
+    return { ok: true, segments: segments.length, language: t?.language || null };
 }
