@@ -326,6 +326,30 @@ export class TwitchClient {
   }
 
   /**
+   * Archived VODs for a broadcaster (GET /helix/videos) with cursor pagination.
+   * Returns { videos, cursor } so callers can page with `after`; [] + null on
+   * API failure so the VOD picker degrades silently.
+   */
+  async getVideos(broadcasterId: string, opts: { first?: number, cursor?: string | null } = {}): Promise<{ videos: any[], cursor: string | null }> {
+    if (!broadcasterId) return { videos: [], cursor: null };
+    try {
+      const data = await this.request('https://api.twitch.tv/helix/videos', {
+        params: {
+          user_id: String(broadcasterId),
+          first: Math.min(100, Math.max(1, Number(opts.first) || 20)),
+          type: 'archive',
+          ...(opts.cursor ? { after: String(opts.cursor) } : {}),
+        },
+        timeout: 10000,
+      });
+      return { videos: data?.data || [], cursor: data?.pagination?.cursor || null };
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `getVideos(${broadcasterId}) failed | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
+      return { videos: [], cursor: null };
+    }
+  }
+
+  /**
    * Official clip-download URL (open-beta helix endpoint): signed temporary
    * files for a clip, usable when the calling user has channel-editor rights
    * on the broadcaster's channel. Requires a USER access token with the

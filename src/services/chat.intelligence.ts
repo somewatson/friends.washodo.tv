@@ -10,6 +10,7 @@ import { MattermostNotifier } from './mattermost.notifier';
 import { CopypartyClient } from './copyparty.client';
 import { getEnvPrefix } from '../utils/env';
 import { mmAttachments, mmColor, mmField, mmEscapeLinks } from '../utils/mattermostAttachments';
+import { ScribeClient } from './scribe.client';
 import {
     WindowMessage,
     buildSystemPrompt,
@@ -197,10 +198,34 @@ export interface MmThreadRef {
     label?: string;
 }
 
+/** Whisper transcript → compact prompt lines for the caption job. Drops
+ *  segments flagged as non-speech (music/game-sound hallucination guard),
+ *  prefixes each line with a clock stamp, and caps the total so the prompt
+ *  stays light. Exported for tests. */
+export function condenseTranscript(segments: Array<Record<string, any>>, maxLines = 18): string[] {
+    const out: string[] = [];
+    for (const s of segments || []) {
+        if (Number(s?.no_speech_prob) > 0.5) continue;
+        const text = String(s?.text || '').trim();
+        if (!text) continue;
+        const start = Number(s?.start ?? s?.source_start ?? 0);
+        const secs = Math.max(0, Math.floor(Number.isFinite(start) ? start : 0));
+        const h = Math.floor(secs / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        const sec = secs % 60;
+        const pad = (n: number) => String(n).padStart(2, '0');
+        out.push(`[${h ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`}] ${text.slice(0, 160)}`);
+        if (out.length >= maxLines) break;
+    }
+    return out;
+}
+
 export class ChatIntelligenceService {
     /** Endpoint → time when it may be tried again after a failed health check. */
     private healthFailAt = new Map<string, number>();
     private readonly healthCooldownMs = 5 * 60 * 1000;
+    /** Scribe worker client (clip/VOD cutting + whisper transcription). */
+    private readonly scribe: ScribeClient = new ScribeClient();
     /** Twitch-CDN thumbnail scrape limiter (sliding windows, see THUMB_MAX_*). */
     private thumbCalls: Array<number> = [];
     private thumbDenied = false;
@@ -1201,6 +1226,37 @@ export class ChatIntelligenceService {
                 }
             } catch { /* metadata is best-effort */ }
         }
+
+        // Whisper transcript grounding: when the toggle is on, use a stored
+        // transcript or fetch one on-demand from Scribe (audio-only, bounded).
+        // NEVER blocks or fails the caption — a missing/failed transcript just
+        // leaves the caption on images + chat as before.
+        const transcriptLines: string[] = [];
+        const useTranscript = String((await this.stateRepo?.getBotSetting?.('clip_caption_use_transcript').catch(() => null))?.value || '1') === '1';
+        if (useTranscript) {
+            try {
+                const stored = this.llmRepo.getClipTranscript(clipId);
+                if (stored && Array.isArray(stored.segments) && stored.segments.length) {
+                    transcriptLines.push(...condenseTranscript(stored.segments));
+                } else if (this.scribe.isConfigured()) {
+                    const hz = await this.scribe.healthz();
+                    if (hz && hz.whisper_ready !== false) {
+                        const t = await this.scribe.transcribeClip({
+                            url: String(row.url || `https://clips.twitch.tv/${clipId}`),
+                            // nonce so a failed Scribe job (sticky idempotency) can be retried
+                            idempotencyKey: `caption_${clipId}_${Date.now()}`,
+                            timeoutMs: 120000,
+                        });
+                        if (t && Array.isArray(t.segments) && t.segments.length) {
+                            this.llmRepo.saveClipTranscript(clipId, { language: t.language ?? null, duration: t.duration ?? null, segments: t.segments });
+                            transcriptLines.push(...condenseTranscript(t.segments));
+                        }
+                    }
+                }
+            } catch (err: any) {
+                Logger.debug('ChatIntelligence', `Transcript fetch skipped (${clipId}) | Context: ${err?.message || err}`);
+            }
+        }
         const started = Date.now();
         try {
             const clippedAt = String(row.clipped_at || new Date().toISOString());
@@ -1241,6 +1297,10 @@ export class ChatIntelligenceService {
                 `Creator: ${row.creator || '?'} · Views: ${Number(row.views) || 0}`,
                 `Chat in the ~10 min before this clip (${spike} messages):`,
                 ...(chatLines.length ? chatLines : ['(no captured chat in this window)']),
+                ...(transcriptLines.length ? [
+                    `What was said in this clip (auto-generated whisper transcript; it may mishear — treat as a guide, not scripture):`,
+                    ...transcriptLines,
+                ] : []),
                 keepDistinct,
             ].filter(Boolean).join('\n');
             const systemPrompt = [
@@ -1248,6 +1308,7 @@ export class ChatIntelligenceService {
                 'The clip title is the clip-maker\'s framing — do not trust it to describe what happens; use the chat context.',
                 "NAMES ARE PEOPLE: a name in the title (e.g. 'Will') is a person's name, never a modal verb or idiom. Never reinterpret it.",
                 'Only describe what the chat context + clip support. No fake events. If context is thin, keep both generic about the moment.',
+                "If a whisper transcript is included, match the caption to what is AUDIBLY said — never invent lines the chat implies, and prefer the transcript over the clip title when they conflict.",
                 'caption: the short punchy hook (under 140 characters).',
                 'description: a fuller 2-3 sentence expanded description (under 600 characters) of what happened and why it is a moment — written so it works on its own without the hook.',
                 'Return caption + description + 1-3 hashtag-free tags.',

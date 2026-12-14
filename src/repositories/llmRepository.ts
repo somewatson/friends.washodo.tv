@@ -339,6 +339,9 @@ export class LlmRepository {
                 caption_predicted_per_s REAL,
                 caption_ms INTEGER,
                 caption_retries INTEGER DEFAULT 0,
+                transcript TEXT,
+                transcript_at TEXT,
+                transcribe_job_id TEXT,
                 cp_url TEXT,
                 cp_uploaded_at TEXT,
                 public_visible INTEGER DEFAULT 1,
@@ -364,12 +367,38 @@ export class LlmRepository {
                 ['cp_url', 'TEXT'],
                 ['cp_uploaded_at', 'TEXT'],
                 ['public_visible', 'INTEGER DEFAULT 1'],
+                ['transcript', 'TEXT'],
+                ['transcript_at', 'TEXT'],
+                ['transcribe_job_id', 'TEXT'],
             ];
             for (const [name, def] of add) {
                 if (!have.has(name)) this.db.exec(`ALTER TABLE clip_entries ADD COLUMN ${name} ${def}`);
             }
         } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_entries_channel ON clip_entries (channel, created_at)');
+
+        // Internal (Washodo Friends) clips: moments cut from VODs by the Scribe
+        // worker. Ward stores METADATA + Copyparty permalinks only — the media
+        // bytes live on Copyparty (Scribe uploads them), never in data/.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS internal_clips (
+                id TEXT PRIMARY KEY,
+                channel TEXT NOT NULL,
+                vod_id TEXT, vod_title TEXT, vod_url TEXT,
+                start_seconds INTEGER, end_seconds INTEGER, duration_seconds INTEGER,
+                title TEXT,
+                status TEXT, progress REAL,
+                error_code TEXT, error TEXT,
+                job_id TEXT,
+                video_url TEXT, poster_url TEXT, folder_url TEXT,
+                wall_clock_start TEXT, wall_clock_end TEXT,
+                chat_snippet TEXT, chat_count INTEGER,
+                chat_offset_seconds INTEGER DEFAULT 0,
+                transcript TEXT, transcript_at TEXT,
+                created_by TEXT, created_at TEXT
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_channel ON internal_clips (channel, created_at)');
 
         // Public comments on saved clips (logged-in writers; public readers).
         this.db.exec(`
@@ -914,6 +943,37 @@ export class LlmRepository {
         return row || null;
     }
 
+    /** Store a whisper transcript for a clip (condensed JSON). We COPY from
+     *  Scribe so its 7-day retention can never remove our copy. */
+    saveClipTranscript(clipId: string, input: { language?: string | null; duration?: number | null; segments?: Array<Record<string, any>> | null; jobId?: string | null }): void {
+        if (!this.db) return;
+        const payload: Record<string, any> = {};
+        if (input.language) payload.language = String(input.language);
+        if (Number.isFinite(Number(input.duration))) payload.duration = Number(input.duration);
+        if (Array.isArray(input.segments) && input.segments.length) payload.segments = input.segments;
+        this.db.prepare(
+            'UPDATE clip_entries SET transcript = ?, transcript_at = ?, transcribe_job_id = COALESCE(?, transcribe_job_id) WHERE clip_id = ?'
+        ).run(
+            JSON.stringify(payload),
+            new Date().toISOString(),
+            input.jobId ? String(input.jobId) : null,
+            String(clipId || ''),
+        );
+    }
+
+    /** Parsed transcript for a clip, or null when none is stored/corrupt. */
+    getClipTranscript(clipId: string): { language?: string; duration?: number; segments?: Array<Record<string, any>>; transcriptAt?: string | null } | null {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT transcript, transcript_at FROM clip_entries WHERE clip_id = ?').get(String(clipId || '')) as any | undefined;
+        if (!row || !row.transcript) return null;
+        try {
+            const parsed = JSON.parse(row.transcript) || {};
+            return { ...parsed, transcriptAt: row.transcript_at || null };
+        } catch {
+            return null;
+        }
+    }
+
     /** Scalar comment count per clip; reused by the 'comments' sort AND the
      *  `withCounts` select column (must stay in sync — it filters deleted
      *  comments like the UI does). */
@@ -1005,6 +1065,124 @@ export class LlmRepository {
             "SELECT DISTINCT channel FROM clip_entries WHERE COALESCE(channel, '') != '' ORDER BY channel COLLATE NOCASE ASC"
         ).all() as unknown as Array<{ channel: string }>;
         return (rows || []).map((r) => String(r.channel));
+    }
+
+    // ----- internal_clips ------------------------------------------------------
+
+    upsertInternalClip(e: {
+        id: string;
+        channel: string;
+        vodId?: string | null; vodTitle?: string | null; vodUrl?: string | null;
+        startSeconds?: number | null; endSeconds?: number | null; durationSeconds?: number | null;
+        title?: string | null;
+        status?: string | null; progress?: number | null;
+        errorCode?: string | null; error?: string | null;
+        jobId?: string | null;
+        videoUrl?: string | null; posterUrl?: string | null; folderUrl?: string | null;
+        wallClockStart?: string | null; wallClockEnd?: string | null;
+        chatSnippet?: string | null; chatCount?: number | null;
+        chatOffsetSeconds?: number | null;
+        transcript?: string | null; transcriptAt?: string | null;
+        createdBy?: string | null;
+    }): void {
+        if (!this.db) return;
+        const id = String(e.id || '').trim();
+        if (!id) return;
+        const num = (v: any): number | null => (Number.isFinite(Number(v)) ? Number(v) : null);
+        this.db.prepare(`
+            INSERT INTO internal_clips (
+                id, channel, vod_id, vod_title, vod_url,
+                start_seconds, end_seconds, duration_seconds, title,
+                status, progress, error_code, error, job_id,
+                video_url, poster_url, folder_url,
+                wall_clock_start, wall_clock_end,
+                chat_snippet, chat_count, chat_offset_seconds,
+                transcript, transcript_at, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                vod_id = COALESCE(excluded.vod_id, vod_id),
+                vod_title = COALESCE(excluded.vod_title, vod_title),
+                vod_url = COALESCE(excluded.vod_url, vod_url),
+                start_seconds = COALESCE(excluded.start_seconds, start_seconds),
+                end_seconds = COALESCE(excluded.end_seconds, end_seconds),
+                duration_seconds = COALESCE(excluded.duration_seconds, duration_seconds),
+                title = COALESCE(excluded.title, title),
+                status = COALESCE(excluded.status, status),
+                progress = COALESCE(excluded.progress, progress),
+                error_code = COALESCE(excluded.error_code, error_code),
+                error = COALESCE(excluded.error, error),
+                job_id = COALESCE(excluded.job_id, job_id),
+                video_url = COALESCE(excluded.video_url, video_url),
+                poster_url = COALESCE(excluded.poster_url, poster_url),
+                folder_url = COALESCE(excluded.folder_url, folder_url),
+                wall_clock_start = COALESCE(excluded.wall_clock_start, wall_clock_start),
+                wall_clock_end = COALESCE(excluded.wall_clock_end, wall_clock_end),
+                chat_snippet = COALESCE(excluded.chat_snippet, chat_snippet),
+                chat_count = COALESCE(excluded.chat_count, chat_count),
+                chat_offset_seconds = COALESCE(excluded.chat_offset_seconds, chat_offset_seconds),
+                transcript = COALESCE(excluded.transcript, transcript),
+                transcript_at = COALESCE(excluded.transcript_at, transcript_at),
+                created_by = COALESCE(excluded.created_by, created_by)
+        `).run(
+            id,
+            String(e.channel || '').toLowerCase().replace(/^#/, ''),
+            e.vodId || null,
+            e.vodTitle || null,
+            e.vodUrl || null,
+            num(e.startSeconds),
+            num(e.endSeconds),
+            num(e.durationSeconds),
+            e.title || null,
+            e.status || null,
+            num(e.progress),
+            e.errorCode || null,
+            e.error || null,
+            e.jobId || null,
+            e.videoUrl || null,
+            e.posterUrl || null,
+            e.folderUrl || null,
+            e.wallClockStart || null,
+            e.wallClockEnd || null,
+            e.chatSnippet || null,
+            num(e.chatCount),
+            num(e.chatOffsetSeconds),
+            e.transcript || null,
+            e.transcriptAt || null,
+            e.createdBy || null,
+            new Date().toISOString(),
+        );
+    }
+
+    listInternalClips(opts: { channel?: string | null; q?: string | null; status?: string | null; limit?: number } = {}): Array<Record<string, any>> {
+        if (!this.db) return [];
+        const limit = Math.min(200, Math.max(1, Number(opts.limit) || 50));
+        const where: string[] = [];
+        const params: any[] = [];
+        const channel = String(opts.channel || '').replace(/^#/, '').trim().toLowerCase();
+        if (channel) { where.push('LOWER(channel) = ?'); params.push(channel); }
+        const q = String(opts.q || '').trim();
+        if (q) {
+            const like = `%${q}%`;
+            where.push('(LOWER(COALESCE(channel,\'\')) LIKE ? OR LOWER(COALESCE(title,\'\')) LIKE ? OR LOWER(COALESCE(vod_title,\'\')) LIKE ?)');
+            params.push(like, like, like);
+        }
+        const status = String(opts.status || '').trim();
+        if (status) { where.push('status = ?'); params.push(status); }
+        const sql = `SELECT * FROM internal_clips ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ?`;
+        params.push(limit);
+        return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    getInternalClip(id: string): Record<string, any> | null {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT * FROM internal_clips WHERE id = ?').get(String(id || '')) as Record<string, any> | undefined;
+        return row || null;
+    }
+
+    deleteInternalClip(id: string): boolean {
+        if (!this.db) return false;
+        const r = this.db.prepare('DELETE FROM internal_clips WHERE id = ?').run(String(id || ''));
+        return Number((r as any)?.changes) > 0;
     }
 
     // ----- clip tags / visibility / manual edits --------------------------------

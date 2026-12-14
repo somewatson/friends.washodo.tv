@@ -28,6 +28,8 @@ describe('clip crawl + frame-grab jobs', () => {
                 clip_id: id, channel: '', title: null, url: '', thumbnail: null, creator: null,
                 clipped_at: '2026-01-01T00:00:00.000Z',
             })),
+            getClipTranscript: jest.fn(() => null),
+            saveClipTranscript: jest.fn(),
             listClips: jest.fn(() => []),
         } as any;
     }
