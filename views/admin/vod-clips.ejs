@@ -710,23 +710,63 @@
         // --- caption button (below) ---
     });
     document.addEventListener('click', function (e) {
+        // "✨ Add caption / ↻ Re-caption": reveal an inline hint (optional) + Run/Cancel,
+        // mirroring the clips page. Enter in the hint box = Run too.
         var btn = e.target.closest ? e.target.closest('[data-caption]') : null;
-        if (!btn) return;
-        var id = btn.getAttribute('data-caption');
-        var box = document.querySelector('.vc-caption-progress[data-id="' + id + '"]');
-        btn.disabled = true;
-        if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#6b7280;">generating (LLM, grounded in the transcript)…</div>';
-        fetch('/api/admin/vod-clips/' + encodeURIComponent(id) + '/caption', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+        if (btn) {
+            var id = btn.getAttribute('data-caption');
+            var box = document.querySelector('.vc-caption-progress[data-id="' + id + '"]');
+            if (!box || box.dataset.open) return;
+            box.dataset.open = '1';
+            box.hidden = false;
+            box.innerHTML = '<div class="recap-hint-row" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                '<input type="text" maxlength="300" placeholder="Hint (optional) — what&#39;s going on? e.g. &quot;Will drinks the cursed milk&quot;"' +
+                ' style="flex:1 1 220px; min-width:0; padding:7px 9px; border:1px solid #c4c7c7; border-radius:6px; font-size:0.85rem;" data-recap-hint="' + id + '">' +
+                '<button type="button" class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-recap-run="' + id + '">Run</button>' +
+                '<button type="button" class="btn" style="padding:6px 12px; font-size:0.85rem;" data-recap-cancel="' + id + '">Cancel</button>' +
+                '</div>';
+            return;
+        }
+        var cancel = e.target.closest ? e.target.closest('button[data-recap-cancel]') : null;
+        if (cancel) {
+            var ccId = cancel.getAttribute('data-recap-cancel');
+            var ccBox = document.querySelector('.vc-caption-progress[data-id="' + ccId + '"]');
+            if (ccBox) { ccBox.dataset.open = ''; ccBox.hidden = true; ccBox.innerHTML = ''; }
+            return;
+        }
+        var run = e.target.closest ? e.target.closest('button[data-recap-run]') : null;
+        if (!run) return;
+        var rId = run.getAttribute('data-recap-run');
+        var rBox = document.querySelector('.vc-caption-progress[data-id="' + rId + '"]');
+        var rBtn = document.querySelector('button[data-caption="' + rId + '"]');
+        if (!rBox) return;
+        var rHint = rBox.querySelector('[data-recap-hint]');
+        var hint = rHint ? rHint.value : '';
+        rBtn.disabled = true;
+        rBtn.textContent = 'Generating…';
+        rBox.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#6b7280;">' + (hint ? 'generating (hint included)…' : 'generating…') + '</div>';
+        fetch('/api/admin/vod-clips/' + encodeURIComponent(rId) + '/caption', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hint: hint }) })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
             .then(function (r) {
                 if (!r.ok) throw new Error((r.d && r.d.error) || 'caption failed');
-                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">✓ caption ready — reloading…</div>';
+                rBox.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">✓ caption ready — reloading…</div>';
                 setTimeout(function () { window.location.reload(); }, 700);
             })
             .catch(function (err) {
-                btn.disabled = false;
-                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>';
+                rBtn.disabled = false;
+                rBtn.textContent = rBtn.getAttribute('data-caption') ? '↻ Re-caption' : '✨ Add caption';
+                rBox.dataset.open = '';
+                rBox.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>';
             });
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        var t = e.target;
+        if (!t || !t.hasAttribute || !t.hasAttribute('data-recap-hint')) return;
+        e.preventDefault();
+        var id = t.getAttribute('data-recap-hint');
+        var runBtn = document.querySelector('button[data-recap-run="' + id + '"]');
+        if (runBtn) runBtn.click();
     });
     </script>
 
