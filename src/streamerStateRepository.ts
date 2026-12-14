@@ -41,6 +41,20 @@ export class StreamerStateRepository {
             )
         `);
 
+        // Per-target recap cadence. The daily "all 24/7 streams" recap owns its
+        // schedule here (keyed platform + target + kind) instead of a per-
+        // streamer notification_log row, so a batch of always-on streams is sent
+        // together once per alwaysOnMinutes window and survives restarts.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS recap_state (
+                platform TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                last_sent_at TEXT,
+                PRIMARY KEY (platform, target_id, kind)
+            )
+        `);
+
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS discord_integrations (
                 guild_id TEXT PRIMARY KEY,
@@ -1750,6 +1764,29 @@ export class StreamerStateRepository {
             'SELECT DISTINCT username FROM notification_log WHERE platform = ?'
         ).all(String(platform || '')) as Array<{ username: string }>;
         return (rows || []).map((r: any) => String(r?.username || '').toLowerCase());
+    }
+
+    /**
+     * Last time a target sent the given recap kind (e.g. the '247' daily recap
+     * for a Discord channel or Mattermost channel). Null when never sent — the
+     * caller treats that as "due now" (first dispatch on fresh deploy).
+     */
+    async getRecapLastSent(platform: string, targetId: string, kind: string): Promise<string | null> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare(
+            'SELECT last_sent_at FROM recap_state WHERE platform = ? AND target_id = ? AND kind = ?'
+        ).get(String(platform || ''), String(targetId || ''), String(kind || '')) as { last_sent_at?: string } | undefined;
+        return row?.last_sent_at || null;
+    }
+
+    /** Record that a target sent the recap kind (upsert — last send wins). */
+    async setRecapLastSent(platform: string, targetId: string, kind: string, when?: string): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        const sentAt = when || new Date().toISOString();
+        this.db.prepare(
+            'INSERT INTO recap_state (platform, target_id, kind, last_sent_at) VALUES (?, ?, ?, ?) ' +
+            'ON CONFLICT(platform, target_id, kind) DO UPDATE SET last_sent_at = excluded.last_sent_at'
+        ).run(String(platform || ''), String(targetId || ''), String(kind || ''), sentAt);
     }
 
     async shouldNotify(username: string, platform: string, targetId: string, intervalMinutes: number): Promise<boolean> {

@@ -422,6 +422,57 @@ export class DiscordNotifier {
         }
     }
 
+    /**
+     * One daily grouped recap for always-on (24/7) streams: EVERY live 24/7
+     * streamer is listed in a single message per server. The recap owns its own
+     * schedule — per-target `recap_state`, window = tuning.alwaysOnMinutes
+     * (default once per 24h) — so per-streamer cooldowns don't apply and a
+     * stream that never obtained a platform record still appears. Records each
+     * streamer per target so the first-ping/cooldown bookkeeping stays intact.
+     */
+    async remind247(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
+        if (!streamers?.length) return;
+        await this.syncConfigsFromDb();
+        if (await this.isRateLimited()) return;
+        const active = this.configs.filter(c => c.isActive && c.notifyTwitch);
+        if (!active.length) return;
+
+        const windowMs = Math.max(30, Math.round(Number(tuning?.alwaysOnMinutes) || 0)) * 60000;
+        for (const config of active) {
+            try {
+                const last = await this.stateRepo.getRecapLastSent?.('discord', config.channelId, '247');
+                if (last && Number.isFinite(new Date(last).getTime()) && Date.now() - new Date(last).getTime() < windowMs) {
+                    if (process.env.DEBUG === 'true') {
+                        Logger.debug('DiscordNotifier', `24/7 daily recap skipped for ${config.channelId} — within the daily window.`);
+                    }
+                    continue;
+                }
+                const lines = [...new Set(streamers.map((s: any) => `**${s.user_name || s.user_login}** — ${s.title || 'Live now'}\nhttps://twitch.tv/${s.user_login}`))];
+                const description = lines.join('\n').slice(0, 3800) + (scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : '');
+                await withRetry(
+                    async () => {
+                        await axios.post(`${BOT_RUNNER_URL}/send`, {
+                            token: config.token,
+                            channelId: config.channelId,
+                            embed: { color: 0xa970ff, title: `${getEnvPrefix()}🔔 Still live ${starCount(streamers.length)}`, description, thumbnail: null },
+                        });
+                    },
+                    3,
+                    1000,
+                    (err: any, attempt: number) => Logger.info('DiscordNotifier', `24/7 daily recap retry ${attempt} for ${config.channelId}: ${err.message}`),
+                );
+                await this.stateRepo.setRecapLastSent?.('discord', config.channelId, '247');
+                for (const s of streamers) {
+                    await this.stateRepo.recordNotification(s.user_login, 'discord', config.channelId);
+                }
+                await this.stateRepo.bumpNotificationVolume('discord', 'reminder');
+                Logger.info('DiscordNotifier', `24/7 daily recap (${streamers.length}) sent to ${config.channelId}`);
+            } catch (error: any) {
+                Logger.error('DiscordNotifier', `24/7 daily recap failed for ${config.channelId}:`, error);
+            }
+        }
+    }
+
     async broadcast(text: string): Promise<void> {
         if (this.configs.length === 0) {
             Logger.warn('DiscordNotifier', 'No servers configured for broadcast');

@@ -17,6 +17,8 @@ function buildRepo(integration: any) {
         saveDiscordLog: jest.fn(),
         getStreamerUsernamesByCategory: jest.fn().mockResolvedValue([]),
         getBotSetting: jest.fn().mockResolvedValue(null),
+        getRecapLastSent: jest.fn().mockResolvedValue(null),
+        setRecapLastSent: jest.fn(),
     };
 }
 
@@ -153,5 +155,72 @@ describe('DiscordNotifier two-channel routing', () => {
         const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
         expect(sends).toHaveLength(1);
         expect(String((sends[0][1] as any)?.embed?.title)).toContain('★★★ 3 streamers just went live');
+    });
+});
+
+describe('DiscordNotifier.remind247 — daily all-24/7 recap', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        process.env.DISCORD_BOT_TOKEN = 'token';
+        mockedAxios.post.mockResolvedValue({ data: { success: true } });
+        mockedAxios.get.mockResolvedValue({ data: {} });
+    });
+
+    const TUNING = { recurringMinutes: 240, alwaysOnMinutes: 1440 };
+
+    it('never sent before → one grouped recap listing EVERY live 24/7 streamer, recorded', async () => {
+        const repo = buildRepo(integration); // getRecapLastSent → null (due now)
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remind247(
+            [
+                { user_name: 'Drops', user_login: 'dropscollectors', title: '24/7 drops' },
+                { user_name: 'Washodo', user_login: 'washodo', title: 'VOD loop' },
+            ],
+            '',
+            TUNING,
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1); // one recap, never two per-streamer pings
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live ★★ 2');
+        expect(String((sends[0][1] as any)?.embed?.description)).toContain('dropscollectors');
+        expect(String((sends[0][1] as any)?.embed?.description)).toContain('washodo');
+        expect(repo.recordNotification).toHaveBeenCalledTimes(2);
+        expect(repo.setRecapLastSent).toHaveBeenCalledWith('discord', 'live-1', '247');
+    });
+
+    it('within the daily window → skipped, nothing recorded', async () => {
+        const repo = buildRepo(integration);
+        repo.getRecapLastSent.mockResolvedValue(new Date().toISOString()); // sent moments ago
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remind247(
+            [{ user_name: 'Drops', user_login: 'dropscollectors', title: '24/7 drops' }],
+            '',
+            TUNING,
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(0);
+        expect(repo.recordNotification).not.toHaveBeenCalled();
+        expect(repo.setRecapLastSent).not.toHaveBeenCalled();
+    });
+
+    it('window elapsed → sends again and rolls the recap_state forward', async () => {
+        const repo = buildRepo(integration);
+        repo.getRecapLastSent.mockResolvedValue(new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString());
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remind247(
+            [{ user_name: 'Washodo', user_login: 'washodo', title: 'VOD loop' }],
+            '',
+            TUNING,
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1);
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live ★ 1');
+        expect(repo.setRecapLastSent).toHaveBeenCalledWith('discord', 'live-1', '247');
     });
 });

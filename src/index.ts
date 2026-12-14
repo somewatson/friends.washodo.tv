@@ -39,6 +39,7 @@ import { StripeService } from './services/stripe.service';
 import { LiveBatchService } from './services/live.batch.service';
 import { runScribeCanary } from './services/clip.studio.service';
 import { filterNotifyEnabled, loadLiveAlertsTuning, LIVE_ALERTS_DEFAULTS } from './utils/liveAlerts';
+import { ALWAYS_ON_CATEGORY } from './utils/notification';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
 import { NotificationDispatch } from './services/notification.dispatch';
@@ -55,6 +56,9 @@ export class WashodoWardApp {
     private memberDigestJob: any = null;
     /** Last "still live" recap flush (the digest window gate in runCheck). */
     private lastStillLiveFlushAt = 0;
+
+    /** Grace window for a live streamer's first "now LIVE!" ping. */
+    private static readonly FIRST_PING_GRACE_MS = 120 * 60 * 1000;
 
     /**
      * Schedule (or reschedule) the daily YouTube digest from the DB settings.
@@ -280,6 +284,11 @@ export class WashodoWardApp {
             // Recurring-recap candidates for this cycle, plus the shared
             // announcement text (assembled once, used by the recap + chat).
             const liveCandidates: any[] = [];
+            // Always-on (24/7) streams get their OWN daily recap — every live
+            // one is listed together once per alwaysOnMinutes window. Built
+            // independently of the first-ping gate below (a 24/7 stream stuck
+            // in first-ping limbo must still appear in the daily recap).
+            const live247Candidates: any[] = [];
             const assembled = await AnnouncementAssembler.assemble(await stateRepo.getAnnouncements(), liveUsernames.length);
 
             // Which streamers already have a notification record per platform
@@ -400,12 +409,32 @@ export class WashodoWardApp {
                 }
 
                 if (currentlyLive && entity.notify_enabled) {
+                    // Always-on (24/7) streams are owned by the dedicated daily
+                    // recap: every live one joins that batch, never the
+                    // recurring 30-min recap. Included unconditionally so a
+                    // 24/7 stream that never obtained a platform record (e.g. a
+                    // platform with no live channel) can't be missing from it.
+                    const isAlwaysOn = String(entity.category || '').toLowerCase() === ALWAYS_ON_CATEGORY;
+                    if (isAlwaysOn) {
+                        live247Candidates.push({
+                            user_name: String(streamData?.displayName || streamData?.user_login || username),
+                            user_login: username,
+                            title: String(streamData?.title || ''),
+                            url: `https://twitch.tv/${username}`,
+                            category: entity.category || null,
+                        });
+                    }
                     // While a streamer awaits its batch flush, suppress the
                     // per-server live pings (the combined roundup is the ping).
                     // Otherwise: a streamer whose FIRST ping is still owed — a
                     // fresh go-live, or one with no notification record yet on a
                     // platform (e.g. a batch-flush send that failed before
                     // recording) — gets a proper "is now LIVE!" ping right now.
+                    // The first-ping window is bounded (FIRST_PING_GRACE_MS):
+                    // a live streamer that still has no record once the window
+                    // passes stops looping solo pings and becomes a recap
+                    // candidate instead — the recap write self-heals the
+                    // missing record.
                     // "Still live" recaps stay recurring reminders: only
                     // already-notified streamers join the grouped recap below,
                     // so a recap is never a streamer's first ping.
@@ -414,7 +443,9 @@ export class WashodoWardApp {
                         const lower = username.toLowerCase();
                         const discordKnown = notifiedByPlatform.discord.has(lower);
                         const mattermostKnown = notifiedByPlatform.mattermost.has(lower);
-                        const owesFirstPing = Boolean(streamData) && (justWentLive || !discordKnown || !mattermostKnown);
+                        const streamStarted = streamData?.started_at ? new Date(String(streamData.started_at)).getTime() : Date.now();
+                        const withinFirstPingGrace = !Number.isFinite(streamStarted) || (Date.now() - streamStarted) < WashodoWardApp.FIRST_PING_GRACE_MS;
+                        const owesFirstPing = Boolean(streamData) && (justWentLive || (withinFirstPingGrace && (!discordKnown || !mattermostKnown)));
                         if (owesFirstPing) {
                             const firstPings: Array<Promise<unknown>> = [];
                             if (justWentLive || !discordKnown) {
@@ -424,7 +455,11 @@ export class WashodoWardApp {
                                 firstPings.push(mattermostNotifier.notify(streamData, false, assembled?.mattermost || '', 'TWITCH_LIVE', entity.category || null, 0));
                             }
                             await Promise.allSettled(firstPings);
-                            Logger.info('STREAMER_CHECK', `First-ping "now LIVE!" sent for ${username} | Context: { justWentLive: ${justWentLive}, discordRecorded: ${discordKnown}, mattermostRecorded: ${mattermostKnown} }`);
+                            Logger.info('STREAMER_CHECK', `First-ping "now LIVE!" sent for ${username} | Context: { justWentLive: ${justWentLive}, inFirstPingGrace: ${withinFirstPingGrace}, discordRecorded: ${discordKnown}, mattermostRecorded: ${mattermostKnown} }`);
+                        } else if (isAlwaysOn) {
+                            if (process.env.DEBUG === 'true') {
+                                Logger.debug('STREAMER_CHECK', `${username} is a 24/7 stream — covered by the daily recap, skipping the recurring recap.`);
+                            }
                         } else {
                             liveCandidates.push({
                                 user_name: String(streamData?.displayName || streamData?.user_login || username),
@@ -458,16 +493,18 @@ export class WashodoWardApp {
                 await stateManager.setLive(username, currentlyLive);
             }
 
-            // Grouped "still live" recap (recurring reminders only) — dispatched
-            // on a DIGEST FLUSH WINDOW, not every 5-min tick. Each streamer's
-            // recurring cooldown (default 4h; 24h for 24/7) expires on its own
-            // clock, so per-tick dispatch produces a "★ 1" drip with the same
-            // schedule boilerplate — instead we flush every
-            // `still_live_batch_minutes` (default 30) and let remindStillLive's
-            // per-streamer due-check group whoever is due into ONE "★ N" message
-            // per target. Fresh go-lives and never-recorded streamers were
-            // already dispatched as first pings above — a recap is never
-            // someone's first ping, so delaying the recap never delays a ping.
+            // Grouped "still live" recap (recurring reminders only; 24/7 streams
+            // are handled by the dedicated daily recap below) — dispatched on a
+            // DIGEST FLUSH WINDOW, not every 5-min tick. Each streamer's
+            // recurring cooldown (default 4h) expires on its own clock, so
+            // per-tick dispatch produces a "★ 1" drip with the same schedule
+            // boilerplate — instead we flush every `still_live_batch_minutes`
+            // (default 30) and let remindStillLive's per-streamer due-check
+            // group whoever is due into ONE "★ N" message per target. Fresh
+            // go-lives and never-recorded streamers were already dispatched as
+            // first pings above (within the first-ping grace window) — a recap
+            // is never someone's first ping, so delaying the recap never
+            // delays a ping.
             if (liveCandidates.length) {
                 const stillLiveMinutes = Math.min(1440, Math.max(1, Number((await stateRepo?.getBotSetting?.('still_live_batch_minutes').catch(() => null))?.value) || 30));
                 const now = Date.now();
@@ -480,6 +517,19 @@ export class WashodoWardApp {
                 } else if (process.env.DEBUG === 'true') {
                     Logger.debug('STREAMER_CHECK', `Still-live recap deferred (${Math.round((now - this.lastStillLiveFlushAt) / 60000)}m/${stillLiveMinutes}m into the flush window).`);
                 }
+            }
+
+            // Dedicated daily recap for always-on (24/7) streams: EVERY live one
+            // is listed together (star count = the batch), once per target per
+            // alwaysOnMinutes window. Each notifier checks the per-target window
+            // itself via recap_state, so calling every cycle is cheap and
+            // unaffected targets just skip — no in-memory timer to lose
+            // across restarts.
+            if (live247Candidates.length) {
+                await Promise.allSettled([
+                    mattermostNotifier.remind247(live247Candidates, assembled?.mattermost || '', tuning),
+                    discordNotifier.remind247(live247Candidates, assembled?.discord || '', tuning),
+                ]);
             }
         } catch (error) {
             Logger.error('STREAMER_CHECK', 'Error during check cycle', error);

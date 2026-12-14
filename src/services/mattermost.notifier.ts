@@ -462,6 +462,55 @@ export class MattermostNotifier {
   }
 
   /**
+   * One daily grouped recap for always-on (24/7) streams: EVERY live 24/7
+   * streamer is listed in a single message per assigned 'live' channel. The
+   * recap owns its own schedule — per-target `recap_state`, window =
+   * tuning.alwaysOnMinutes (default once per 24h) — so per-streamer cooldowns
+   * don't apply and a stream that never obtained a platform record still
+   * appears. Records each streamer per channel.
+   */
+  async remind247(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
+    if (!streamers?.length) return;
+    const targets = await this.resolveActionTargets(await this.actionChannelRows('live'));
+    if (!targets.length) {
+      Logger.info('MattermostNotifier', '24/7 daily recap skipped: no channels assigned to action "live".');
+      return;
+    }
+    const prefix = getEnvPrefix();
+    const windowMs = Math.max(30, Math.round(Number(tuning?.alwaysOnMinutes) || 0)) * 60000;
+
+    for (const { server, channelId } of targets) {
+      try {
+        const last = await this.stateRepo.getRecapLastSent?.('mattermost', channelId, '247');
+        if (last && Number.isFinite(new Date(last).getTime()) && Date.now() - new Date(last).getTime() < windowMs) {
+          if (process.env.DEBUG === 'true') {
+            Logger.debug('MattermostNotifier', `24/7 daily recap skipped for ${channelId} — within the daily window.`);
+          }
+          continue;
+        }
+        const lines = [...new Set(streamers.map((s: any) => `🔴 **${s.user_name || s.user_login}** — ${s.title || 'Live now'}`))];
+        const links = [...new Set(streamers.map((s: any) => `${s.url || `https://twitch.tv/${s.user_login || s.user_name}`}`))];
+        const message = `${prefix}🔔 Still live ${starCount(streamers.length)}`;
+        const attachments = mmAttachments({
+          color: mmColor('amber'),
+          title: `Still live ${starCount(streamers.length)}`,
+          text: `${lines.join('\n')}${links.length ? `\n\n${links.join('\n')}` : ''}${scheduleText ? `\n\n${String(scheduleText).slice(0, 500)}` : ''}`.slice(0, 3800),
+        });
+        const ok = await this.postRaw(server, channelId, message, attachments);
+        if (!ok) continue;
+        await this.stateRepo.setRecapLastSent?.('mattermost', channelId, '247');
+        for (const s of streamers) {
+          await this.stateRepo.recordNotification(s.user_login, 'mattermost', channelId);
+        }
+        await this.stateRepo.bumpNotificationVolume('mattermost', 'reminder');
+        Logger.info('MattermostNotifier', `24/7 daily recap (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
+      } catch (error: any) {
+        Logger.error('MattermostNotifier', `24/7 daily recap failed for ${server.label || server.serverUrl} (${channelId}):`, error);
+      }
+    }
+  }
+
+  /**
    * Post one message to a specific channel (the collab check / crew notes).
    * Resolves the owning server by exact channel id, else the first active one.
    */
