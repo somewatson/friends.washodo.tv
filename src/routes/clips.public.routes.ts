@@ -4,7 +4,7 @@ import fs from 'fs';
 import { Logger } from '../services/logger.service';
 import { csrfMiddleware, ensureCsrfCookie, requireUserApi } from '../services/auth.middleware';
 import { rateLimitAllow } from '../utils/rateLimit';
-import { CopypartyClient } from '../services/copyparty.client';
+import { LlmRepository } from '../repositories/llmRepository';
 
 /**
  * Public clip library: the shareable per-clip page, the collection, and the
@@ -12,30 +12,34 @@ import { CopypartyClient } from '../services/copyparty.client';
  * logged-in comment writing guarded by the member session + CSRF.
  *
  *  - GET /clips                     collection of saved clips (thumbnail grid)
- *  - GET /clip/:clipId              the clip landing page (video/frames/details/comments)
+ *  - GET /clip/:clipId              the clip landing page (embed/frames/details/comments)
  *  - GET /clip/:clipId/frames/:name serves a captured frame image
  *  - GET/POST /api/clips/:clipId/comments           (read public / write logged-in)
  *  - POST /api/clips/:clipId/comments/:id/delete    (owner only)
+ *
+ * Note: the saved-clip MP4 (Copyparty) is intentionally NOT exposed here — the
+ * public page plays the official Twitch embed only. The saved file is served
+ * to the crew on the internal warden surface (see warden.routes.ts).
  */
 
 const FRAME_RE = /^frame-\d+\.(png|jpg)$/i;
 
 export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, stateRepo: any, env: string, umamiLocals: () => Record<string, unknown> }): Router {
-    const { llmRepo, userRepo, stateRepo } = deps;
+    const { llmRepo, userRepo } = deps;
     const router = Router();
-    const cp = new CopypartyClient(stateRepo);
 
     const base = (): string => String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '');
     const permalink = (clipId: string): string => `${base()}/clip/${encodeURIComponent(String(clipId || ''))}`;
 
-    /** Official Twitch clip embed URL. Twitch requires the `parent` query param
-     *  to match the domain that hosts the iframe, so derive it from the request
-     *  host (works for production, staging and localhost dev alike). Playing the
-     *  embed counts as a real view on Twitch — which our self-hosted MP4 player
-     *  never does. autoplay muted (YouTube-style): the clip starts playing
-     *  silently on load so the page feels alive and every visit counts a view;
-     *  the Twitch player's unmute button restores sound on click. Browsers
-     *  block unmuted autoplay anyway, so muted is the only viable start. */
+    /** Official Twitch clip embed URL — the ONLY public player for saved clips
+     *  (the saved file itself is internal-only). Twitch requires the `parent`
+     *  query param to match the domain that hosts the iframe, so derive it from
+     *  the request host (works for production, staging and localhost dev alike).
+     *  Playing the embed counts as a real view on Twitch. autoplay muted
+     *  (YouTube-style): the clip starts playing silently on load so the page
+     *  feels alive and every visit counts a view; the Twitch player's unmute
+     *  button restores sound on click. Browsers block unmuted autoplay anyway,
+     *  so muted is the only viable start. */
     const twitchEmbedUrl = (req: Request, clipId: string): string => {
         const slug = encodeURIComponent(String(clipId || '').trim());
         const parent = encodeURIComponent(String(req.hostname || 'localhost').toLowerCase());
@@ -50,25 +54,21 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
         });
     };
 
-    /** Only serve the stored Copyparty URL when it matches the app's own share (no open redirect). */
-    const allowlistedVideo = async (cpUrl: string | null): Promise<string | null> => {
-        const url = String(cpUrl || '').trim();
-        if (!url) return null;
-        const b = await cp.bases();
-        if (!b) return null;
-        return (url.startsWith(b.serverPrefix) || url.startsWith(b.publicPrefix)) ? url : null;
-    };
-
-    // ----- collection ----------------------------------------------------------
-
     router.get('/clips', async (req: Request, res: Response) => {
         try {
-            const saved = (llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, sort: 'newest' }) : []) as Array<Record<string, any>>;
+            // Sort and tag are whitelisted/normalized so they can never reach
+            // SQL as raw text.
+            const rawSort = String((req.query || {}).sort || 'newest').toLowerCase();
+            const sort = LlmRepository.CLIP_SORT_OPTIONS.some((o) => o.value === rawSort) ? rawSort : 'newest';
+            const rawTag = String((req.query || {}).tag || '').toLowerCase().replace(/^#/, '').slice(0, 32).trim();
+            const saved = (llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, visibleOnly: true, sort, tag: rawTag, withCounts: true }) : []) as Array<Record<string, any>>;
             const clips = saved.map((c) => ({
                 ...c,
                 tags: parseTags(c.tags),
                 permalink: permalink(String(c.clip_id || '')),
                 clippedAt: c.clipped_at || c.created_at || null,
+                viewCount: Number(c.views) || 0,
+                commentCount: Number(c.comment_count) || 0,
             }));
             res.render('clips', {
                 title: 'Clips | Washodo Friends',
@@ -78,6 +78,10 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
                 bodyAttrs: ' data-loaded="true" data-route="clips"',
                 activeNav: 'clips',
                 clips,
+                sort,
+                sortOptions: LlmRepository.CLIP_SORT_OPTIONS,
+                tag: rawTag,
+                tags: (llmRepo?.distinctTags ? llmRepo.distinctTags() : []) as string[],
             });
         } catch (err: any) {
             Logger.warn('ClipsPublic', `GET /clips failed | Context: ${err?.message || err}`);
@@ -100,7 +104,7 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
                 id: String(c.clip_id || ''),
                 label: `#${String(c.channel || '')}${String(c.title || '').trim() ? ' · ' + String(c.title).trim().slice(0, 42) : ''}`,
             }));
-        let list = project((llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, sort: 'newest' }) : []) as Array<Record<string, any>>);
+        let list = project((llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, visibleOnly: true, sort: 'newest' }) : []) as Array<Record<string, any>>);
         let idx = list.findIndex((x) => x.id === clipId);
         if (idx === -1) {
             list = project((llmRepo?.listClips ? llmRepo.listClips({ limit: 300, sort: 'newest' }) : []) as Array<Record<string, any>>);
@@ -121,7 +125,6 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
             const clipId = String(req.params.clipId || '');
             const row = llmRepo?.getClip ? llmRepo.getClip(clipId) : null;
             if (!row) return notFound(req, res);
-            const videoUrl = await allowlistedVideo(row.cp_url);
             const frames = listSavedFrames(safeClipId(clipId)).map((n) => `/clip/${encodeURIComponent(clipId)}/frames/${encodeURIComponent(n)}`);
             const tags = parseTags(row.tags);
             const { items: comments, nextBefore } = llmRepo?.listClipComments ? llmRepo.listClipComments(clipId, { limit: 20 }) : { items: [] as any[], nextBefore: null };
@@ -144,7 +147,6 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
                 clip: { ...row, clipId },
                 tags,
                 permalink: permalink(clipId),
-                videoUrl,
                 twitchEmbedUrl: twitchEmbedUrl(req, clipId),
                 frames,
                 navPrev,

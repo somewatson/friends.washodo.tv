@@ -22,6 +22,7 @@
                     <span class="post-author">#<%= clip.channel %></span>
                     <span class="post-badge">CLIP</span>
                     <span class="clip-share-wrap">
+                        <a class="btn-plain" href="<%= twitchUrl || '#' %>" target="_blank" rel="noopener">▶ Watch on Twitch</a>
                         <button type="button" class="btn-plain clip-share">🔗 Share link</button>
                         <span class="post-share-status" hidden></span>
                     </span>
@@ -34,34 +35,9 @@
                 </p>
 
                 <% if (twitchEmbedUrl) { %>
-                    <div class="clip-player" data-clip-player>
-                        <div class="clip-tabs" role="tablist" aria-label="Watch this clip">
-                            <button type="button" class="clip-tab is-active" role="tab" aria-selected="true" aria-controls="clip-panel-twitch" data-clip-tab="twitch" id="clip-tab-twitch">▶ Watch on Twitch</button>
-                            <% if (videoUrl) { %>
-                                <button type="button" class="clip-tab" role="tab" aria-selected="false" aria-controls="clip-panel-mp4" data-clip-tab="mp4" id="clip-tab-mp4">💾 Download</button>
-                            <% } %>
-                        </div>
-
-                        <div class="clip-pane is-active" role="tabpanel" aria-labelledby="clip-tab-twitch" id="clip-panel-twitch" data-clip-pane="twitch">
-                            <iframe class="clip-embed" src="<%= twitchEmbedUrl %>" title="Watch this clip on Twitch" loading="lazy" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
-                        </div>
-
-                        <% if (videoUrl) { %>
-                            <div class="clip-pane" role="tabpanel" aria-labelledby="clip-tab-mp4" id="clip-panel-mp4" data-clip-pane="mp4" hidden>
-                                <video class="clip-video" controls preload="metadata" playsinline src="<%= videoUrl %>"<% if (clip.thumbnail) { %> poster="<%= clip.thumbnail %>"<% } %>></video>
-                                <p class="post-muted">
-                                    <a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a>
-                                    · <a href="<%= videoUrl %>" download title="Download the MP4 from Copyparty">⬇ Download MP4</a>
-                                </p>
-                            </div>
-                        <% } %>
+                    <div class="clip-player">
+                        <iframe class="clip-embed" src="<%= twitchEmbedUrl %>" title="Watch this clip on Twitch" loading="lazy" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
                     </div>
-                <% } else if (videoUrl) { %>
-                    <video class="clip-video" controls preload="metadata" playsinline src="<%= videoUrl %>"<% if (clip.thumbnail) { %> poster="<%= clip.thumbnail %>"<% } %>></video>
-                    <p class="post-muted">
-                        <a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a>
-                        · <a href="<%= videoUrl %>" download title="Download the MP4 from Copyparty">⬇ Download MP4</a>
-                    </p>
                 <% } else { %>
                     <div class="clip-no-video">
                         <% if (clip.thumbnail) { %><img class="clip-no-video-thumb" src="<%= clip.thumbnail %>" alt="Thumbnail of <%= clip.title || 'this clip' %>"><% } %>

@@ -16,7 +16,35 @@ import { Logger } from '../services/logger.service';
  *  - chat_flags         flagged messages awaiting human review (verdict state machine)
  *  - chat_channel_stats daily deterministic aggregates ("counting in SQL, never in the model")
  *  - clip_entries       crawled Twitch clips + optional LLM captions
+ *  - clip_edits         manual title/caption/description/tag edits + history
  */
+
+/** Normalize a single clip tag: lowercase, trimmed, stripped of # and special
+ *  chars, max 32 chars. Returns '' when nothing usable remains. */
+function normalizeClipTag(raw: string): string {
+    return String(raw || '')
+        .toLowerCase()
+        .replace(/^#/, '')
+        .replace(/\s+/g, ' ')
+        .replace(/[^a-z0-9 _-]/g, '')
+        .trim()
+        .slice(0, 32);
+}
+
+/** Normalize a list / comma-string of tags into a JSON-array string (or null
+ *  for empty). Stored exact-matchable: lowercase + simple chars only. */
+function normalizeClipTags(input: unknown): string | null {
+    let raw: string[] = [];
+    if (Array.isArray(input)) raw = input.map((t) => String(t));
+    else if (typeof input === 'string') raw = String(input).split(',').concat();
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const t of raw) {
+        const s = normalizeClipTag(t);
+        if (s && !seen.has(s)) { seen.add(s); out.push(s); }
+    }
+    return out.length ? JSON.stringify(out) : null;
+}
 
 export interface LlmEndpointRow {
     name: string;
@@ -268,6 +296,7 @@ export class LlmRepository {
                 caption_retries INTEGER DEFAULT 0,
                 cp_url TEXT,
                 cp_uploaded_at TEXT,
+                public_visible INTEGER DEFAULT 1,
                 created_at TEXT
             )
         `);
@@ -289,6 +318,7 @@ export class LlmRepository {
                 ['caption_retries', 'INTEGER DEFAULT 0'],
                 ['cp_url', 'TEXT'],
                 ['cp_uploaded_at', 'TEXT'],
+                ['public_visible', 'INTEGER DEFAULT 1'],
             ];
             for (const [name, def] of add) {
                 if (!have.has(name)) this.db.exec(`ALTER TABLE clip_entries ADD COLUMN ${name} ${def}`);
@@ -308,6 +338,21 @@ export class LlmRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_comments_clip ON clip_comments (clip_id, id)');
+
+        // Manual clip edits (title/caption/description/tags) — snapshots for
+        // the history + one-click revert on the /warden/clips/<id> detail page.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS clip_edits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                clip_id TEXT NOT NULL,
+                editor TEXT,
+                action TEXT NOT NULL DEFAULT 'edit',
+                title_before TEXT, caption_before TEXT, description_before TEXT, tags_before TEXT,
+                title_after TEXT, caption_after TEXT, description_after TEXT, tags_after TEXT,
+                created_at TEXT NOT NULL
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_edits_clip ON clip_edits (clip_id, id)');
     }
 
     // ----- llm_endpoints ------------------------------------------------------
@@ -806,7 +851,33 @@ export class LlmRepository {
         return row || null;
     }
 
-    listClips(opts: { limit?: number; channel?: string | null; q?: string | null; spikeOnly?: boolean; caption?: 'all' | 'captioned' | 'missing' | string | null; sort?: string | null; savedOnly?: boolean } = {}): Array<Record<string, any>> {
+    /** Scalar comment count per clip; reused by the 'comments' sort AND the
+     *  `withCounts` select column (must stay in sync — it filters deleted
+     *  comments like the UI does). */
+    private static readonly CLIP_COMMENT_COUNT_SQL =
+        "(SELECT COUNT(*) FROM clip_comments cc WHERE cc.clip_id = clip_entries.clip_id AND cc.hidden = 0)";
+
+    /** Whitelisted clip sort keys → SQL ORDER BY expressions (never interpolate user input). */
+    static readonly CLIP_SORTS: Record<string, string> = {
+        newest: 'clipped_at DESC, created_at DESC',
+        oldest: 'clipped_at ASC, created_at ASC',
+        views: 'COALESCE(views, 0) DESC',
+        comments: `${LlmRepository.CLIP_COMMENT_COUNT_SQL} DESC`,
+        title: 'title COLLATE NOCASE ASC',
+        channel: 'channel COLLATE NOCASE ASC',
+    };
+
+    /** Ordered sort options for dropdowns (public library + Warden) — value ↔ label. */
+    static readonly CLIP_SORT_OPTIONS: Array<{ value: string; label: string }> = [
+        { value: 'newest', label: 'Most recent' },
+        { value: 'views', label: 'Most viewed' },
+        { value: 'comments', label: 'Most commented' },
+        { value: 'oldest', label: 'Oldest' },
+        { value: 'title', label: 'Title A–Z' },
+        { value: 'channel', label: 'Channel A–Z' },
+    ];
+
+    listClips(opts: { limit?: number; channel?: string | null; q?: string | null; spikeOnly?: boolean; caption?: 'all' | 'captioned' | 'missing' | string | null; sort?: string | null; savedOnly?: boolean; visibleOnly?: boolean; tag?: string | null; withCounts?: boolean } = {}): Array<Record<string, any>> {
         if (!this.db) return [];
         const limit = Math.min(300, Math.max(1, Number(opts.limit) || 100));
         const where: string[] = [];
@@ -816,8 +887,14 @@ export class LlmRepository {
         const q = String(opts.q || '').trim();
         if (q) {
             const like = `%${q}%`;
-            where.push('(LOWER(COALESCE(channel,\'\')) LIKE ? OR LOWER(COALESCE(title,\'\')) LIKE ? OR LOWER(COALESCE(creator,\'\')) LIKE ?)');
-            params.push(like, like, like);
+            where.push('(LOWER(COALESCE(channel,\'\')) LIKE ? OR LOWER(COALESCE(title,\'\')) LIKE ? OR LOWER(COALESCE(creator,\'\')) LIKE ? OR LOWER(COALESCE(tags,\'\')) LIKE ?)');
+            params.push(like, like, like, like);
+        }
+        const tag = normalizeClipTag(String(opts.tag || ''));
+        if (tag) {
+            // Tags are a JSON array string; substring match so free-text like
+            // "fun" finds "funny" (normalizeClipTag keeps terms simple/lower).
+            where.push('LOWER(COALESCE(tags, \'\')) LIKE ?'); params.push(`%${tag}%`);
         }
         if (opts.spikeOnly) { where.push('spike_hour IS NOT NULL'); }
         const caption = String(opts.caption || 'all');
@@ -825,16 +902,14 @@ export class LlmRepository {
         else if (caption === 'missing') { where.push('COALESCE(caption, \'\') = \'\''); }
         // The public collection shows only clips saved to Copyparty.
         if (opts.savedOnly) { where.push("COALESCE(cp_url, '') != ''"); }
+        // ...and only the ones the crew hasn't hidden from the public page.
+        if (opts.visibleOnly) { where.push('COALESCE(public_visible, 1) = 1'); }
+        // The public library shows comment counts on cards — fetch them as a
+        // scalar subquery column instead of N per-clip COUNT queries.
+        const select = opts.withCounts ? `SELECT clip_entries.*, ${LlmRepository.CLIP_COMMENT_COUNT_SQL} AS comment_count` : 'SELECT *';
         // Whitelist-only ORDER BY — never interpolate user input.
-        const SORTS: Record<string, string> = {
-            newest: 'clipped_at DESC, created_at DESC',
-            oldest: 'clipped_at ASC, created_at ASC',
-            views: 'COALESCE(views, 0) DESC',
-            title: 'title COLLATE NOCASE ASC',
-            channel: 'channel COLLATE NOCASE ASC',
-        };
-        const orderBy = SORTS[String(opts.sort || 'newest').toLowerCase()] || SORTS.newest;
-        const sql = `SELECT * FROM clip_entries ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${orderBy} LIMIT ?`;
+        const orderBy = LlmRepository.CLIP_SORTS[String(opts.sort || 'newest').toLowerCase()] || LlmRepository.CLIP_SORTS.newest;
+        const sql = `${select} FROM clip_entries ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${orderBy} LIMIT ?`;
         params.push(limit);
         return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
     }
@@ -846,6 +921,93 @@ export class LlmRepository {
             "SELECT DISTINCT channel FROM clip_entries WHERE COALESCE(channel, '') != '' ORDER BY channel COLLATE NOCASE ASC"
         ).all() as unknown as Array<{ channel: string }>;
         return (rows || []).map((r) => String(r.channel));
+    }
+
+    // ----- clip tags / visibility / manual edits --------------------------------
+
+    /** Every distinct tag across all clips, A–Z (toolbar + tag filters). */
+    distinctTags(): Array<string> {
+        if (!this.db) return [];
+        const rows = this.db.prepare("SELECT tags FROM clip_entries WHERE COALESCE(tags, '') != ''").all() as unknown as Array<{ tags: string }>;
+        const seen = new Set<string>();
+        for (const r of rows || []) {
+            try {
+                const arr = JSON.parse(String(r.tags || '[]'));
+                if (Array.isArray(arr)) for (const t of arr) { const s = String(t).trim().toLowerCase(); if (s) seen.add(s); }
+            } catch { /* legacy malformed json — skip */ }
+        }
+        return [...seen].sort((a, b) => a.localeCompare(b));
+    }
+
+    /** Show / hide a clip on the public library. False when the clip doesn't exist. */
+    setClipPublicVisible(clipId: string, visible: boolean): boolean {
+        if (!this.db) return false;
+        const res = this.db.prepare('UPDATE clip_entries SET public_visible = ? WHERE clip_id = ?')
+            .run(visible ? 1 : 0, String(clipId || ''));
+        return Number((res as any).changes || 0) > 0;
+    }
+
+    /** Edit the crew-facing fields (title / caption / description / tags).
+     *  Undefined keeps the stored value; a defined value replaces it (empty
+     *  cleared to null). Returns the updated row, or null when not found. */
+    updateClipEditable(clipId: string, f: { title?: string | null; caption?: string | null; description?: string | null; tags?: string[] | string | null } = {}): Record<string, any> | null {
+        if (!this.db) return null;
+        const row = this.getClip(clipId);
+        if (!row) return null;
+        this.db.prepare(`
+            UPDATE clip_entries
+            SET title = ?, caption = ?, description = ?, tags = ?
+            WHERE clip_id = ?
+        `).run(
+            f.title !== undefined ? (String(f.title).trim() || null) : row.title,
+            f.caption !== undefined ? (String(f.caption).trim() || null) : row.caption,
+            f.description !== undefined ? (String(f.description).trim() || null) : row.description,
+            f.tags !== undefined ? normalizeClipTags(f.tags) : row.tags,
+            String(clipId || ''),
+        );
+        return this.getClip(clipId);
+    }
+
+    /** Snapshot one manual clip edit (action: 'edit' | 'revert') — the before
+     *  values are what a one-click revert restores. */
+    addClipEdit(e: { clipId: string; editor?: string | null; action?: 'edit' | 'revert'; before?: Record<string, any>; after?: Record<string, any> }): void {
+        if (!this.db) return;
+        const b = e.before || {};
+        const a = e.after || {};
+        this.db.prepare(`
+            INSERT INTO clip_edits
+                (clip_id, editor, action, title_before, caption_before, description_before, tags_before,
+                 title_after, caption_after, description_after, tags_after, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            String(e.clipId || ''),
+            String(e.editor || '').slice(0, 60) || null,
+            e.action === 'revert' ? 'revert' : 'edit',
+            b.title != null ? String(b.title).slice(0, 300) : null,
+            b.caption != null ? String(b.caption).slice(0, 2000) : null,
+            b.description != null ? String(b.description).slice(0, 2000) : null,
+            b.tags != null ? String(b.tags).slice(0, 500) : null,
+            a.title != null ? String(a.title).slice(0, 300) : null,
+            a.caption != null ? String(a.caption).slice(0, 2000) : null,
+            a.description != null ? String(a.description).slice(0, 2000) : null,
+            a.tags != null ? String(a.tags).slice(0, 500) : null,
+            new Date().toISOString(),
+        );
+    }
+
+    /** Edit history for a clip, newest first. */
+    listClipEdits(clipId: string, limit = 100): Array<Record<string, any>> {
+        if (!this.db) return [];
+        const n = Math.min(200, Math.max(1, Number(limit) || 100));
+        return this.db.prepare('SELECT * FROM clip_edits WHERE clip_id = ? ORDER BY id DESC LIMIT ?')
+            .all(String(clipId || ''), n) as unknown as Array<Record<string, any>>;
+    }
+
+    /** One edit-history row (for revert) or null. */
+    getClipEdit(id: number): Record<string, any> | null {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT * FROM clip_edits WHERE id = ?').get(Number(id) || 0) as Record<string, any> | undefined;
+        return row || null;
     }
 
     // ----- clip_comments ------------------------------------------------------

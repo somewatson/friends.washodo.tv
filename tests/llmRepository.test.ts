@@ -150,6 +150,90 @@ describe('clip_entries + chat reads', () => {
         expect(c1!.caption).toBe('wow');
     });
 
+    it('sorts by views and comments, and withCounts adds comment counts', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({ clip_id: 'a', channel: 'alice', title: 'A', views: 5, clippedAt: '2026-01-01T00:00:00Z' });
+        llm.upsertClip({ clip_id: 'b', channel: 'alice', title: 'B', views: 50, clippedAt: '2026-01-02T00:00:00Z' });
+        llm.upsertClip({ clip_id: 'c', channel: 'bob', title: 'C', views: 1, clippedAt: '2026-01-03T00:00:00Z' });
+        llm.addClipComment('b', 1, 'nice');
+        llm.addClipComment('b', 1, 'again');
+        llm.addClipComment('c', 1, 'ok'); // a has no comments
+
+        expect(llm.listClips({ limit: 10, sort: 'views' }).map((r) => r.clip_id)).toEqual(['b', 'a', 'c']);
+        expect(llm.listClips({ limit: 10, sort: 'comments' }).map((r) => r.clip_id)).toEqual(['b', 'c', 'a']);
+
+        const withCounts = llm.listClips({ limit: 10, sort: 'comments', withCounts: true });
+        expect(Number(withCounts.find((r) => r.clip_id === 'b')!.comment_count)).toBe(2);
+        expect(Number(withCounts.find((r) => r.clip_id === 'c')!.comment_count)).toBe(1);
+        expect(Number(withCounts.find((r) => r.clip_id === 'a')!.comment_count)).toBe(0);
+        // Without withCounts no comment_count column is added.
+        expect('comment_count' in llm.listClips({ limit: 1 })[0]).toBe(false);
+    });
+
+    it('visibility toggle gates the public filter; distinctTags + tag search work', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({ clip_id: 'a', channel: 'alice', title: 'A', views: 1, clippedAt: '2026-01-01T00:00:00Z', tags: ['funny', 'highlight'] });
+        llm.upsertClip({ clip_id: 'b', channel: 'bob', title: 'B', views: 2, clippedAt: '2026-01-02T00:00:00Z', tags: ['funny'] });
+        expect(llm.distinctTags().sort()).toEqual(['funny', 'highlight']);
+
+        // Visible by default; hiding removes from the public list only.
+        expect(llm.listClips({ limit: 10, visibleOnly: true }).map((r) => r.clip_id).sort()).toEqual(['a', 'b']);
+        expect(llm.setClipPublicVisible('a', false)).toBe(true);
+        expect(llm.listClips({ limit: 10, visibleOnly: true }).map((r) => r.clip_id)).toEqual(['b']);
+        expect(llm.setClipPublicVisible('nope', false)).toBe(false);
+
+        // Tag filter is an exact match; q search also hits tags.
+        expect(llm.listClips({ limit: 10, tag: 'highlight' }).map((r) => r.clip_id)).toEqual(['a']);
+        expect(llm.listClips({ limit: 10, tag: 'missing' })).toHaveLength(0);
+        expect(llm.listClips({ limit: 10, q: 'funny' }).map((r) => r.clip_id).sort()).toEqual(['a', 'b']);
+    });
+
+    it('manual edits snapshot before/after and support one-click revert', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({ clip_id: 'a', channel: 'alice', title: 'Original', caption: 'first caption', clippedAt: '2026-01-01T00:00:00Z' });
+
+        // Edit 1: title + tags (tags normalized: lowercase, trimmed, deduped).
+        const v1 = llm.updateClipEditable('a', { title: 'Edited', tags: ['funny', ' highlight', 'FUNNY'] });
+        expect(v1!.title).toBe('Edited');
+        expect(JSON.parse(v1!.tags)).toEqual(['funny', 'highlight']);
+        llm.addClipEdit({
+            clipId: 'a', editor: 'warden',
+            before: { title: 'Original', caption: 'first caption', description: null, tags: null },
+            after: { title: 'Edited', caption: 'first caption', description: null, tags: v1!.tags },
+        });
+
+        const edits = llm.listClipEdits('a');
+        expect(edits).toHaveLength(1);
+        const editId = Number(edits[0]!.id);
+        const edit = llm.getClipEdit(editId);
+        expect(edit!.title_before).toBe('Original');
+        expect(edit!.clip_id).toBe('a');
+
+        // Edit 2: new title + cleared caption ('' → null).
+        const v2 = llm.updateClipEditable('a', { title: 'Edited again', caption: '' });
+        expect(v2!.title).toBe('Edited again');
+        expect(v2!.caption).toBeNull();
+        llm.addClipEdit({
+            clipId: 'a', editor: 'warden',
+            before: { title: 'Edited', caption: 'first caption', description: null, tags: v1!.tags },
+            after: { title: 'Edited again', caption: null, description: null, tags: v1!.tags },
+        });
+        expect(llm.listClipEdits('a')).toHaveLength(2);
+
+        // Revert to the first edit's before-state (what the route does).
+        const reverted = llm.updateClipEditable('a', {
+            title: edit!.title_before, caption: edit!.caption_before, description: edit!.description_before,
+            tags: edit!.tags_before ? JSON.parse(String(edit!.tags_before)) : null,
+        });
+        expect(reverted!.title).toBe('Original');
+        expect(reverted!.caption).toBe('first caption');
+
+        // Unknown clips → null (route 400s); undefined fields keep stored values.
+        expect(llm.updateClipEditable('nope', { title: 'x' })).toBeNull();
+        const kept = llm.updateClipEditable('a', { title: 'Only title' });
+        expect(kept!.caption).toBe('first caption');
+    });
+
     it('stores the full caption telemetry (prompt/output/model/stats/retries)', async () => {
         const { llm } = await freshRepos();
         llm.upsertClip({

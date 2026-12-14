@@ -116,17 +116,20 @@ describe('clip library (repo + public routes)', () => {
         expect(llm.getClipCommentById(Number(two.id))).toBeDefined();
     });
 
-    it('public clip page renders without any session (with saved video URL + comments)', async () => {
+    it('public clip page renders embed-only (saved MP4 stays internal) + comments', async () => {
         llm.addClipComment('a2', 1, 'nice save');
         const res = await request(buildApp()).get('/clip/a2');
         expect(res.status).toBe(200);
         expect(res.text).toContain('Saved one');
-        expect(res.text).toContain('https://cp.example/Washodobot/Dev/Clips/a2.mp4'); // allowlisted hotlink
+        // The public page plays the official Twitch embed — the Copyparty MP4 is
+        // internal-only now and must never leak into public HTML.
+        expect(res.text).toContain('clips.twitch.tv/embed');
+        expect(res.text).not.toContain('https://cp.example/Washodobot/Dev/Clips/a2.mp4');
         expect(res.text).toContain('nice save');
-        // Unsaved clip renders the Twitch fallback, not a Copyparty URL.
+        // Unsaved clip gets the same embed-only treatment, never a Copyparty URL.
         const unsaved = await request(buildApp()).get('/clip/a1');
         expect(unsaved.status).toBe(200);
-        expect(unsaved.text).toContain('Watch on Twitch');
+        expect(unsaved.text).toContain('clips.twitch.tv/embed');
         expect(unsaved.text).not.toContain('https://cp.example/Washodobot/Dev/Clips/a1.mp4');
         // Unknown clip → 404.
         expect((await request(buildApp()).get('/clip/nope')).status).toBe(404);

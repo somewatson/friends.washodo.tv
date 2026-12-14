@@ -17,7 +17,7 @@ import { createYoutubeRouter, youtubeApiStatus } from './youtube.routes';
 import { createUmamiRouter } from './umami.routes';
 import { loadChatConfig, resetChatConfigCache, GIF_TYPES, GifType } from '../utils/smalltalk';
 import { loadWelcome247Config, resetWelcome247Cache, WELCOME_MAX_CHARS, DEFAULT_WELCOME_247_MESSAGE } from '../utils/twitchWelcome';
-import { ENDPOINT_ROLE_SUGGESTIONS } from '../repositories/llmRepository';
+import { ENDPOINT_ROLE_SUGGESTIONS, LlmRepository } from '../repositories/llmRepository';
 import { mmAttachments, mmColor } from '../utils/mattermostAttachments';
 import { loadJoinConfig, resetJoinConfigCache } from '../utils/joinConfig';
 import { postJoinMessage } from '../services/join.service';
@@ -81,7 +81,7 @@ function mmChannelsError(message: string, err: any): Error {
  *   channel (normalized, no '#'), q (free-text search, ≤ 80 chars),
  *   spike (1/true → boolean), caption (all|captioned|missing), sort (whitelisted).
  */
-function parseClipQuery(query: Record<string, any>): { channel: string; q: string; spike: boolean; caption: 'all' | 'captioned' | 'missing'; sort: string } {
+function parseClipQuery(query: Record<string, any>): { channel: string; q: string; spike: boolean; caption: 'all' | 'captioned' | 'missing'; sort: string; tag: string } {
     const raw = (k: string) => (Array.isArray(query[k]) ? String(query[k][0]) : String(query[k] || '')).trim();
     const channel = raw('channel').replace(/^#/, '').slice(0, 60);
     const q = raw('q').slice(0, 80);
@@ -90,9 +90,10 @@ function parseClipQuery(query: Record<string, any>): { channel: string; q: strin
         (['captioned', 'missing'].indexOf(raw('caption').toLowerCase()) !== -1)
             ? raw('caption').toLowerCase() as 'captioned' | 'missing'
             : 'all';
-    const sorts = ['newest', 'oldest', 'views', 'title', 'channel'];
+    const sorts = ['newest', 'oldest', 'views', 'comments', 'title', 'channel'];
     const sort = sorts.indexOf(raw('sort').toLowerCase()) !== -1 ? raw('sort').toLowerCase() : 'newest';
-    return { channel, q, spike, caption, sort };
+    const tag = raw('tag').toLowerCase().replace(/^#/, '').slice(0, 32);
+    return { channel, q, spike, caption, sort, tag };
 }
 
 /**
@@ -707,12 +708,12 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden/clips', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
         const chatIntel = (mainApp as any)?.chatIntelligence;
-        const { channel, q, spike, caption, sort } = parseClipQuery(req.query);
+        const { channel, q, spike, caption, sort, tag } = parseClipQuery(req.query);
         // Per clip, resolve the on-disk video state so each card can show an
         // already-saved pill + "get file" link without a client round-trip.
         // Copyparty saves are the preferred state (cp_url in DB); a local file is
         // the transient pre-save state.
-        const rawClips = llmRepo?.listClips?.({ limit: 200, channel, q, spikeOnly: spike, caption, sort }) || [];
+        const rawClips = llmRepo?.listClips?.({ limit: 200, channel, q, spikeOnly: spike, caption, sort, tag, withCounts: true }) || [];
         const clips = rawClips.map((c: any) => {
             const v = chatIntel?.getSavedClipVideo?.(String(c.clip_id || '')) || { exists: false, bytes: 0, name: '' };
             return {
@@ -723,6 +724,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             };
         });
         const channels = llmRepo?.distinctChannels?.() || [];
+        const tags = llmRepo?.distinctTags?.() || [];
         const copyparty = await (chatIntel?.copypartyStatus ? chatIntel.copypartyStatus() : Promise.resolve({ configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', envFolder: '' }));
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
@@ -734,12 +736,103 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
-            clips, channels, activeChannel: channel, q, spike, caption, sort,
+            clips, channels, activeChannel: channel, q, spike, caption, sort, tag,
+            tags, currentUrl: String(req.originalUrl || '/warden/clips'),
+            sortOptions: LlmRepository.CLIP_SORT_OPTIONS,
             clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
             editors, clipsConnectUrl, clipsRedirectUri, crawls, copyparty,
         });
     }));
+
+    // --- Clip edit / history (manual title · caption · description · tags) ------
+
+    router.get('/warden/clips/:clipId', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const clipId = String((req.params || {}).clipId || '');
+        const clip = llmRepo?.getClip ? llmRepo.getClip(clipId) : null;
+        if (!clip) return res.status(404).send('Clip not found.');
+        let tagsList: string[] = [];
+        try { const p = JSON.parse(String(clip.tags || '[]')); if (Array.isArray(p)) tagsList = p.map((t: any) => String(t)); } catch { tagsList = []; }
+        const edits = llmRepo?.listClipEdits ? llmRepo.listClipEdits(clipId, 100) : [];
+        const base = String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '');
+        res.render('admin/clip-edit', {
+            env: getEnv(), active: 'clips', pageTitle: 'Edit Clip | Washodo Ward',
+            clip, clipId, tagsList, edits,
+            publicPermalink: `${base}/clip/${encodeURIComponent(clipId)}`,
+            twitchUrl: String(clip.url || ''),
+            backUrl: `/warden/clips`,
+        });
+    }));
+
+    // Save manual edits — snapshots before + after into clip_edits.
+    router.post('/api/admin/llm/clips/:clipId', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            const clipId = String((req.params || {}).clipId || '');
+            const row = llmRepo?.getClip ? llmRepo.getClip(clipId) : null;
+            if (!row) return res.status(404).json({ ok: false, error: 'Clip not found.' });
+            const body = (req.body || {}) as Record<string, any>;
+            const before = { title: row.title ?? null, caption: row.caption ?? null, description: row.description ?? null, tags: row.tags ?? null };
+            const updated = llmRepo.updateClipEditable(clipId, {
+                title: body.title !== undefined ? String(body.title) : undefined,
+                caption: body.caption !== undefined ? String(body.caption) : undefined,
+                description: body.description !== undefined ? String(body.description) : undefined,
+                tags: body.tags !== undefined ? String(body.tags) : undefined,
+            });
+            if (!updated) return res.status(400).json({ ok: false, error: 'Could not save the clip.' });
+            llmRepo.addClipEdit({
+                clipId, editor: 'warden', action: 'edit', before,
+                after: { title: updated.title ?? null, caption: updated.caption ?? null, description: updated.description ?? null, tags: updated.tags ?? null },
+            });
+            res.json({ ok: true });
+        } catch (err: any) {
+            res.status(500).json({ ok: false, error: err?.message || 'Could not save the clip.' });
+        }
+    });
+
+    // Show / hide on the public library.
+    router.post('/api/admin/llm/clips/:clipId/visibility', async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        const clipId = String((req.params || {}).clipId || '');
+        const visible = Number((req.body || {}).visible) === 1 || (req.body || {}).visible === true;
+        const ok = llmRepo?.setClipPublicVisible ? llmRepo.setClipPublicVisible(clipId, visible) : false;
+        if (!ok) return res.status(404).json({ ok: false, error: 'Clip not found.' });
+        res.json({ ok: true, visible: visible ? 1 : 0 });
+    });
+
+    // One-click revert: restore the before-state of a logged edit, and log the
+    // revert itself as another history row (so nothing is ever lost).
+    router.post('/api/admin/llm/clips/:clipId/revert', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            const clipId = String((req.params || {}).clipId || '');
+            const editId = Number((req.body || {}).editId);
+            const row = llmRepo?.getClip ? llmRepo.getClip(clipId) : null;
+            if (!row) return res.status(404).json({ ok: false, error: 'Clip not found.' });
+            const edit = llmRepo?.getClipEdit ? llmRepo.getClipEdit(editId) : null;
+            if (!edit || String(edit.clip_id || '') !== clipId) {
+                return res.status(400).json({ ok: false, error: 'That history entry does not belong to this clip.' });
+            }
+            const before = { title: row.title ?? null, caption: row.caption ?? null, description: row.description ?? null, tags: row.tags ?? null };
+            let tagsBefore: string[] | null = null;
+            try { tagsBefore = String(edit.tags_before || '').trim() ? JSON.parse(String(edit.tags_before)) : null; } catch { tagsBefore = null; }
+            const updated = llmRepo.updateClipEditable(clipId, {
+                title: edit.title_before ?? null,
+                caption: edit.caption_before ?? null,
+                description: edit.description_before ?? null,
+                tags: tagsBefore !== null ? (Array.isArray(tagsBefore) ? tagsBefore : String(tagsBefore)) : null,
+            });
+            if (!updated) return res.status(400).json({ ok: false, error: 'Could not revert.' });
+            llmRepo.addClipEdit({
+                clipId, editor: 'warden', action: 'revert', before,
+                after: { title: updated.title ?? null, caption: updated.caption ?? null, description: updated.description ?? null, tags: updated.tags ?? null },
+            });
+            res.json({ ok: true, revertedTo: editId });
+        } catch (err: any) {
+            res.status(500).json({ ok: false, error: err?.message || 'Could not revert.' });
+        }
+    });
 
     // --- OAuth callback reference ----------------------------------------------------
     // Every redirect URI in one copy-pasteable list, fed from

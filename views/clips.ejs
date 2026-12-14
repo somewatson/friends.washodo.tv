@@ -21,25 +21,140 @@
             <% if (!clips.length) { %>
                 <div class="empty-state"><div class="icon">✂️</div><h3>No saved clips yet</h3><p>When the crew saves clips, they'll show up here.</p></div>
             <% } else { %>
+                <% var hasSortCtl = (typeof sortOptions !== 'undefined' && sortOptions.length); %>
+                <% var hasTagCtl = (typeof tags !== 'undefined' && tags.length); %>
+                <% if (hasSortCtl || hasTagCtl) { %>
+                <div class="clips-sortbar">
+                    <form method="get" action="/clips" class="clips-sort-form">
+                        <% if (hasSortCtl) { %>
+                        <label for="clip-sort" class="post-muted">Sort by</label>
+                        <select id="clip-sort" name="sort" class="clips-sort-select" onchange="this.form.submit();">
+                            <% sortOptions.forEach(function (o) { %>
+                                <option value="<%= o.value %>" <%= (typeof sort !== 'undefined' && sort === o.value) ? 'selected' : '' %>><%= o.label %></option>
+                            <% }); %>
+                        </select>
+                        <% } %>
+                        <% if (hasTagCtl) { %>
+                        <label for="clip-tag" class="post-muted">Tag</label>
+                        <span class="tag-combo" data-tag-combo>
+                            <input id="clip-tag" type="text" name="tag" value="<%= typeof tag !== 'undefined' ? tag : '' %>" placeholder="filter by tag…" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="clip-tag-suggest">
+                            <ul id="clip-tag-suggest" class="tag-combo-list" hidden></ul>
+                        </span>
+                        <% } %>
+                        <% if (typeof tag !== 'undefined' && tag) { %><a href="/clips" class="post-muted" title="Clear the tag filter">✕ clear tag</a><% } %>
+                        <% if (hasSortCtl || hasTagCtl) { %><noscript><button type="submit" class="btn-primary">Apply</button></noscript><% } %>
+                    </form>
+                </div>
+                <% } %>
                 <div class="clips-grid">
                     <% clips.forEach(function (c) { %>
-                        <a class="clip-lib-card" href="<%= c.permalink %>">
-                            <% if (c.thumbnail) { %><img class="clip-lib-thumb" src="<%= c.thumbnail %>" alt="" loading="lazy"><% } %>
-                            <div class="clip-lib-body">
-                                <div class="clip-lib-channel">#<%= c.channel %></div>
-                                <div class="clip-lib-title"><%= c.title || '(untitled clip)' %></div>
-                                <% if (c.caption) { %><div class="post-muted clip-lib-caption"><%= String(c.caption).slice(0, 90) %><%= String(c.caption).length > 90 ? '…' : '' %></div><% } %>
-                                <div class="post-muted clip-lib-meta">
-                                    by <strong><%= c.creator || '?' %></strong>
-                                    <% if (c.clippedAt) { %> · <%= new Date(c.clippedAt).toLocaleDateString() %><% } %>
+                        <div class="clip-lib-card">
+                            <a class="clip-lib-main" href="<%= c.permalink %>">
+                                <% if (c.thumbnail) { %><img class="clip-lib-thumb" src="<%= c.thumbnail %>" alt="" loading="lazy"><% } %>
+                                <div class="clip-lib-body">
+                                    <div class="clip-lib-channel">#<%= c.channel %></div>
+                                    <div class="clip-lib-title"><%= c.title || '(untitled clip)' %></div>
+                                    <% if (c.caption) { %><div class="post-muted clip-lib-caption"><%= String(c.caption).slice(0, 90) %><%= String(c.caption).length > 90 ? '…' : '' %></div><% } %>
+                                    <div class="post-muted clip-lib-meta">
+                                        by <strong><%= c.creator || '?' %></strong>
+                                        <% if (c.clippedAt) { %> · <%= new Date(c.clippedAt).toLocaleDateString() %><% } %>
+                                        <% if (c.viewCount >= 100) { %> · <strong><%= Number(c.viewCount).toLocaleString() %></strong> views<% } %>
+                                        <% if (c.commentCount) { %> · <strong><%= c.commentCount %></strong> <%= c.commentCount === 1 ? 'comment' : 'comments' %><% } %>
+                                    </div>
                                 </div>
-                            </div>
-                        </a>
+                            </a>
+                            <% if (c.tags && c.tags.length) { %>
+                                <div class="clip-lib-tags">
+                                    <% c.tags.forEach(function (t) { %>
+                                        <a class="clip-tag-chip" href="/clips?tag=<%= encodeURIComponent(t) %><%= (typeof sort !== 'undefined' && sort && sort !== 'newest') ? '&sort=' + encodeURIComponent(sort) : '' %>"><%= t %></a>
+                                    <% }); %>
+                                </div>
+                            <% } %>
+                        </div>
                     <% }) %>
                 </div>
             <% } %>
         </div>
     </main>
+
+    <script>
+    // Tag filter autocomplete: type to narrow the known tags, arrow through the
+    // suggestions, Enter or click applies the filter (plain GET submit — works
+    // with JS off too, minus the suggestions).
+    (function () {
+        var combo = document.querySelector('[data-tag-combo]');
+        if (!combo) return;
+        var input = combo.querySelector('input[name="tag"]');
+        var list = combo.querySelector('.tag-combo-list');
+        var form = combo.closest('form');
+        if (!input || !list) return;
+        var ALL_TAGS = (<%- JSON.stringify(typeof tags !== 'undefined' ? tags : []) %>).map(String).filter(Boolean).sort();
+        var matches = [];
+        var active = -1;
+
+        function show(items) {
+            matches = items || [];
+            active = -1;
+            list.innerHTML = '';
+            var any = false;
+            matches.forEach(function (t) {
+                var li = document.createElement('li');
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = t;
+                btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+                btn.addEventListener('click', function () { pick(t); });
+                li.appendChild(btn);
+                list.appendChild(li);
+                any = true;
+            });
+            list.hidden = !any;
+            input.setAttribute('aria-expanded', any ? 'true' : 'false');
+        }
+
+        function pick(tag) {
+            input.value = tag;
+            list.hidden = true;
+            input.setAttribute('aria-expanded', 'false');
+            if (form) form.submit();
+        }
+
+        function filter() {
+            var q = input.value.toLowerCase().trim();
+            if (!q) return show([]);
+            var pref = [], cont = [];
+            ALL_TAGS.forEach(function (t) {
+                if (t === q) pref.unshift(t);
+                else if (t.indexOf(q) === 0 && pref.indexOf(t) === -1) pref.push(t);
+                else if (t.indexOf(q) !== -1 && cont.indexOf(t) === -1) cont.push(t);
+            });
+            show(pref.concat(cont).slice(0, 8));
+        }
+
+        function highlight() {
+            var items = list.querySelectorAll('button');
+            items.forEach(function (b, i) {
+                b.classList.toggle('is-active', i === active);
+                if (i === active) b.scrollIntoView({ block: 'nearest' });
+            });
+        }
+
+        input.addEventListener('input', filter);
+        input.addEventListener('focus', filter);
+        input.addEventListener('click', filter);
+        input.addEventListener('keydown', function (e) {
+            if (e.key === 'ArrowDown' && !list.hidden) { e.preventDefault(); active = Math.min(matches.length - 1, active + 1); highlight(); }
+            else if (e.key === 'ArrowUp' && !list.hidden) { e.preventDefault(); active = Math.max(0, active - 1); highlight(); }
+            else if (e.key === 'Enter' && !list.hidden && active >= 0) { e.preventDefault(); pick(matches[active]); }
+            else if (e.key === 'Escape') { list.hidden = true; input.setAttribute('aria-expanded', 'false'); }
+        });
+        document.addEventListener('click', function (e) {
+            if (!combo.contains(e.target)) { list.hidden = true; input.setAttribute('aria-expanded', 'false'); }
+        });
+        list.hidden = true;
+    })();
+    </script>
+
     <%- include('partials/footer') %>
 </body>
 </html>

@@ -4231,6 +4231,114 @@ a.feed-actor-clear:hover {
     padding: 0 var(--spacing-gutter) var(--spacing-xl);
 }
 
+.clips-sortbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 14px;
+}
+
+.clips-sort-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.clips-sort-select {
+    padding: 8px 10px;
+    font-size: 0.9em;
+    color: var(--color-on-background);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.clip-lib-tags {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 0 14px 12px;
+}
+
+.clip-tag-chip {
+    font-size: 0.74em;
+    font-weight: 600;
+    color: var(--color-secondary, inherit);
+    background: rgb(169 112 255 / 10%);
+    border: 1px solid rgb(169 112 255 / 30%);
+    border-radius: 999px;
+    padding: 2px 10px;
+    text-decoration: none;
+}
+
+.clip-tag-chip:hover {
+    background: rgb(169 112 255 / 22%);
+}
+
+/* Tag-filter autocomplete (replaces the dropdown — free text with suggestions). */
+.tag-combo {
+    position: relative;
+    display: inline-block;
+}
+
+/* The public sheet already styles inputs via many earlier element selectors
+   (e.g. .auth-field input:focus); this control is scope-limited to .tag-combo
+   so the lower-specificity match is intentional. */
+/* stylelint-disable-next-line no-descending-specificity */
+.tag-combo input {
+    padding: 8px 10px;
+    font-size: 0.9em;
+    min-width: 170px;
+    color: var(--color-on-background);
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 8px;
+}
+
+/* stylelint-disable-next-line no-descending-specificity */
+.tag-combo input:focus,
+.tag-combo input:focus-visible {
+    outline: 2px solid rgb(169 112 255 / 45%);
+    outline-offset: 1px;
+}
+
+.tag-combo-list {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 30;
+    min-width: 190px;
+    max-height: 220px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+.tag-combo-list button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    font-size: 0.85em;
+    color: var(--color-on-background);
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.tag-combo-list button:hover,
+.tag-combo-list button.is-active {
+    background: rgb(169 112 255 / 14%);
+}
+
 .clips-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -4238,7 +4346,8 @@ a.feed-actor-clear:hover {
 }
 
 .clip-lib-card {
-    display: block;
+    display: flex;
+    flex-direction: column;
     margin: 0;
     color: inherit;
     text-decoration: none;
@@ -4247,6 +4356,12 @@ a.feed-actor-clear:hover {
     border: 1px solid var(--color-outline-variant);
     border-radius: 12px;
     transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.clip-lib-main {
+    display: block;
+    color: inherit;
+    text-decoration: none;
 }
 
 .clip-lib-card:hover {

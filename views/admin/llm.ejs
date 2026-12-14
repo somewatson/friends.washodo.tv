@@ -314,12 +314,12 @@
                     </div>
                     <div class="input-wrapper">
                         <label style="font-weight:600;">Don&rsquo;t flag moderators / crew</label>
-                        <label class="toggle"><input type="checkbox" name="exempt_mods" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.exemptMods ? 'checked' : '') : 'checked' %>><span class="toggle-slider"></span></label>
+                        <label class="switch"><input type="checkbox" name="exempt_mods" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.exemptMods ? 'checked' : '') : 'checked' %>><span class="slider"></span></label>
                         <span style="font-size:0.82em; color:#6b7280; display:block;">Messages from channel moderators, the broadcaster, and Whisp staff are excluded from analysis — mods don&rsquo;t get flagged.</span>
                     </div>
                     <div class="input-wrapper">
                         <label style="font-weight:600;">Skip already-deleted messages</label>
-                        <label class="toggle"><input type="checkbox" name="drop_deleted_flags" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.dropDeletedFlags ? 'checked' : '') : 'checked' %>><span class="toggle-slider"></span></label>
+                        <label class="switch"><input type="checkbox" name="drop_deleted_flags" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.dropDeletedFlags ? 'checked' : '') : 'checked' %>><span class="slider"></span></label>
                         <span style="font-size:0.82em; color:#6b7280; display:block;">If a channel&rsquo;s mods already removed the message (their bot, a timeout, a purge), no flag is raised and spam batches drop it. Off = keep an audit card even for removed messages.</span>
                     </div>
                     <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save moderation settings</button>

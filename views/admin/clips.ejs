@@ -158,11 +158,15 @@
                             <option value="missing" <%= (typeof caption !== 'undefined' && caption === 'missing') ? 'selected' : '' %>>Missing caption</option>
                         </select>
                     </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Tag
+                        <input type="text" name="tag" value="<%= typeof tag !== 'undefined' ? tag : '' %>" placeholder="filter by tag… (e.g. funny)" style="min-width:150px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
+                    </label>
                     <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Sort
                         <select name="sort" style="min-width:130px;">
                             <option value="newest" <%= (typeof sort === 'undefined' || sort === 'newest') ? 'selected' : '' %>>Newest</option>
                             <option value="oldest" <%= (typeof sort !== 'undefined' && sort === 'oldest') ? 'selected' : '' %>>Oldest</option>
                             <option value="views" <%= (typeof sort !== 'undefined' && sort === 'views') ? 'selected' : '' %>>Most viewed</option>
+                            <option value="comments" <%= (typeof sort !== 'undefined' && sort === 'comments') ? 'selected' : '' %>>Most commented</option>
                             <option value="title" <%= (typeof sort !== 'undefined' && sort === 'title') ? 'selected' : '' %>>Title A–Z</option>
                             <option value="channel" <%= (typeof sort !== 'undefined' && sort === 'channel') ? 'selected' : '' %>>Channel A–Z</option>
                         </select>
@@ -178,11 +182,17 @@
                 </form>
                 <div class="clips-grid" id="clips-grid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(310px,100%),1fr)); gap:14px;">
                     <% clips.forEach(function (c) { %>
-                        <div class="card clip-card" data-channel="<%= c.channel %>" data-title="<%= c.title || '' %>" data-creator="<%= c.creator || '' %>" data-views="<%= Number(c.views) || 0 %>" data-clipped-at="<%= c.clipped_at || '' %>" data-caption="<%= (c.caption && String(c.caption).trim()) ? '1' : '0' %>" data-spike="<%= c.spike_hour != null ? '1' : '0' %>" style="margin:0; display:flex; flex-direction:column;">
+                        <div class="card clip-card" data-channel="<%= c.channel %>" data-title="<%= c.title || '' %>" data-creator="<%= c.creator || '' %>" data-views="<%= Number(c.views) || 0 %>" data-comments="<%= Number(c.comment_count) || 0 %>" data-tags="<%= String(c.tags || '') %>" data-clipped-at="<%= c.clipped_at || '' %>" data-caption="<%= (c.caption && String(c.caption).trim()) ? '1' : '0' %>" data-spike="<%= c.spike_hour != null ? '1' : '0' %>" style="margin:0; display:flex; flex-direction:column;">
                             <% if (c.thumbnail) { %><a href="<%= c.url || '#' %>" target="_blank" rel="noopener" title="Open the clip on Twitch"><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover; display:block; cursor:pointer;"></a><% } %>
                             <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
                                 <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %>
-                                    <% if (c.url) { %> <a href="<%= c.url %>" target="_blank" rel="noopener" style="font-size:0.8em; font-weight:500; text-decoration:none;" title="Open the clip on Twitch">▶ Watch</a><% } %></div>
+                                    <% if (c.url) { %> <a href="<%= c.url %>" target="_blank" rel="noopener" style="font-size:0.8em; font-weight:500; text-decoration:none;" title="Open the clip on Twitch">▶ Watch</a><% } %>
+                                    <span style="flex:1;"></span>
+                                    <label class="switch" style="transform:scale(0.78); transform-origin:right; width:40px; height:20px;" title="Show / hide on the public library">
+                                        <input type="checkbox" <%= Number(c.public_visible) === 1 ? 'checked' : '' %> data-change-action data-url="/api/admin/llm/clips/<%= c.clip_id %>/visibility" data-params='<%- JSON.stringify({ visible: "__CHECKED__" }) %>' data-redirect="<%= typeof currentUrl !== 'undefined' ? currentUrl : '/warden/clips' %>"><span class="slider"></span>
+                                    </label>
+                                    <a class="btn" style="padding:3px 8px; font-size:0.75rem; text-decoration:none;" href="/warden/clips/<%= c.clip_id %>">✏️ Edit</a>
+                                </div>
                                 <div style="font-size:0.95em; color:#374151;"><%= c.title || '(untitled clip)' %></div>
                                 <% if (c.caption) { %><div style="font-size:0.9em; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %><% if (c.description) { %><div style="margin-top:6px; font-size:0.88em; color:#374151;"><%= c.description %></div><% } %></div><% } %>
                                 <% if (c.tags) { var tg = (function () { try { return JSON.parse(c.tags) || []; } catch (_e) { return []; } })(); if (tg.length) { %>
@@ -190,6 +200,7 @@
                                 <% } } %>
                                 <div style="font-size:0.82em; color:#6b7280;">
                                     by <strong><%= c.creator || '?' %></strong> · <strong><%= Number(c.views || 0).toLocaleString() %></strong> views
+                                    <% if (Number(c.comment_count) > 0) { %> · <strong><%= Number(c.comment_count) %></strong> <%= Number(c.comment_count) === 1 ? 'comment' : 'comments' %><% } %>
                                     <% if (c.clipped_at) { %> · <em data-utc="<%= c.clipped_at %>">…</em><% } %>
                                     <% if (c.caption_model) { %><div>· <%= c.caption_model %><% if (c.caption_tokens_in != null || c.caption_tokens_out != null) { %> · <%= (c.caption_tokens_in != null ? c.caption_tokens_in : '?') %> prompt / <%= (c.caption_tokens_out != null ? c.caption_tokens_out : '?') %> gen<% } %><% if (c.caption_ms != null) { %> · <%= c.caption_ms %>ms<% } %><% if (c.caption_predicted_per_s != null) { %> · <%= Number(c.caption_predicted_per_s).toFixed(0) %> gen tok/s<% } %></div><% if (c.caption_images) { %><div style="margin-top:2px;">🖼 <%= c.caption_images %></div><% } %><% } %>
                                 </div>
@@ -548,14 +559,24 @@
         const channelSel = form.querySelector('select[name="channel"]');
         const captionSel = form.querySelector('select[name="caption"]');
         const sortSel = form.querySelector('select[name="sort"]');
+        const tagInput = form.querySelector('input[name="tag"]');
         const spikeBox = form.querySelector('input[name="spike"]');
         const cards = Array.prototype.slice.call(grid.querySelectorAll('.clip-card'));
+
+        function cardHasTag(card, tag) {
+            if (!tag) return true;
+            try {
+                const arr = JSON.parse(card.getAttribute('data-tags') || '[]');
+                return Array.isArray(arr) && arr.some(function (t) { return String(t).toLowerCase().indexOf(tag) !== -1; });
+            } catch (e) { return false; }
+        }
 
         function applyFilters() {
             const q = (qInput ? qInput.value : '').trim().toLowerCase();
             const channel = channelSel ? channelSel.value : '';
             const caption = captionSel ? captionSel.value : 'all';
             const spike = spikeBox ? spikeBox.checked : false;
+            const tag = (tagInput ? tagInput.value : '').trim().toLowerCase();
 
             let visible = 0;
             cards.forEach(function (card) {
@@ -566,7 +587,8 @@
                     (!q || channelTxt.indexOf(q) !== -1 || titleTxt.indexOf(q) !== -1 || creatorTxt.indexOf(q) !== -1) &&
                     (!channel || channelTxt === channel.toLowerCase()) &&
                     (caption === 'all' || (caption === 'captioned' ? card.getAttribute('data-caption') === '1' : card.getAttribute('data-caption') !== '1')) &&
-                    (!spike || card.getAttribute('data-spike') === '1');
+                    (!spike || card.getAttribute('data-spike') === '1') &&
+                    cardHasTag(card, tag);
                 card.style.display = show ? '' : 'none';
                 if (show) visible += 1;
             });
@@ -585,7 +607,7 @@
                 if (empty) empty.remove();
                 applySort();
             }
-            syncUrl(q, channel, caption, sortSel ? sortSel.value : 'newest', spike);
+            syncUrl(q, channel, caption, sortSel ? sortSel.value : 'newest', spike, tag);
         }
 
         function applySort() {
@@ -598,6 +620,8 @@
                         return (av.call(a, 'data-clipped-at') || '').localeCompare(av.call(b, 'data-clipped-at') || '');
                     case 'views':
                         return (Number(bv.call(b, 'data-views')) || 0) - (Number(av.call(a, 'data-views')) || 0);
+                    case 'comments':
+                        return (Number(bv.call(b, 'data-comments')) || 0) - (Number(av.call(a, 'data-comments')) || 0);
                     case 'title':
                         return (av.call(a, 'data-title') || '').localeCompare(av.call(b, 'data-title') || '', undefined, { sensitivity: 'base' });
                     case 'channel':
@@ -611,13 +635,14 @@
             visible.forEach(function (c) { grid.appendChild(c); });
         }
 
-        function syncUrl(q, channel, caption, sort, spike) {
+        function syncUrl(q, channel, caption, sort, spike, tag) {
             const params = new URLSearchParams();
             if (q) params.set('q', q);
             if (channel) params.set('channel', channel);
             if (caption && caption !== 'all') params.set('caption', caption);
             if (sort && sort !== 'newest') params.set('sort', sort);
             if (spike) params.set('spike', '1');
+            if (tag) params.set('tag', tag);
             const qs = params.toString();
             const target = '/warden/clips' + (qs ? '?' + qs : '');
             if (window.location.pathname + window.location.search !== target) window.history.replaceState(null, '', target);
@@ -625,6 +650,7 @@
 
         form.addEventListener('submit', function (e) { e.preventDefault(); applyFilters(); });
         if (qInput) qInput.addEventListener('input', debounce(applyFilters, 200));
+        if (tagInput) tagInput.addEventListener('input', debounce(applyFilters, 150));
         [channelSel, captionSel, sortSel].forEach(function (el) { if (el) el.addEventListener('change', applyFilters); });
         if (spikeBox) spikeBox.addEventListener('change', applyFilters);
         applyFilters();

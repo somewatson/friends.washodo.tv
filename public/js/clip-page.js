@@ -1,7 +1,7 @@
 /**
- * Public clip page: player tabs, the Twitch-embed / saved-MP4 toggle, the
- * copy-link button, the in-page frame lightbox (zoom — same behaviour as the
- * warden side), and the comment thread (submit / delete / load more).
+ * Public clip page: the Twitch-embed player, the copy-link button, the in-page
+ * frame lightbox (zoom — same behaviour as the warden side), and the comment
+ * thread (submit / delete / load more).
  * Mirrors the feed's interactions.js conventions: reads the clip id and CSRF
  * token from data-* attributes on the page root and posts JSON with the
  * X-CSRF-Token header. No dependencies, no framework.
@@ -35,28 +35,6 @@
         if (!page) return;
         var clipId = page.getAttribute('data-clip');
         var csrf = page.getAttribute('data-csrf') || '';
-
-        // --- Player tabs: Twitch embed (default) / saved MP4 ------------------
-        var player = page.querySelector('[data-clip-player]');
-        if (player) {
-            player.addEventListener('click', function (e) {
-                var tab = e.target.closest ? e.target.closest('[data-clip-tab]') : null;
-                if (!tab) return;
-                var name = tab.getAttribute('data-clip-tab');
-                [].forEach.call(player.querySelectorAll('[data-clip-tab]'), function (t) {
-                    var active = t === tab;
-                    t.classList.toggle('is-active', active);
-                    t.setAttribute('aria-selected', active ? 'true' : 'false');
-                });
-                [].forEach.call(player.querySelectorAll('[data-clip-pane]'), function (p) {
-                    p.classList.toggle('is-active', p.getAttribute('data-clip-pane') === name);
-                    p.hidden = p.getAttribute('data-clip-pane') !== name;
-                });
-                if (typeof window.trackSiteEvent === 'function') {
-                    window.trackSiteEvent('Clip Player Tab', { tab: name });
-                }
-            });
-        }
 
         // --- Copy link ----------------------------------------------------------
         var share = page.querySelector('.clip-share');
