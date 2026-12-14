@@ -903,7 +903,7 @@ export class ChatIntelligenceService {
         const hours = Math.min(2160, Math.max(1, Number(opts.hours) || settingHours || 48));
         // Persist an explicitly-chosen window so the cron uses the same one.
         if (opts.hours) await this.stateRepo?.setBotSetting?.('clip_crawl_window_hours', String(hours)).catch(() => null);
-        const perChannel = Math.min(20, Math.max(1, Number(opts.perChannel) || 10));
+        const perChannel = Math.min(100, Math.max(1, Number(opts.perChannel) || 10));
         const flags = Number(opts.captions) === 1 || opts.captions === true;
         const onProgress = opts.onProgress || (() => {});
         const channels = await this.eligibleChannels();
@@ -926,7 +926,13 @@ export class ChatIntelligenceService {
             onProgress({ channelIndex: i + 1, currentChannel: channel, entries, captions, fallbackLatest });
             if (!broadcasterId) continue;
             try {
-                let clips = await this.twitch?.getClips?.(broadcasterId, { first: perChannel, startedAt }).catch(() => []) || [];
+                // Helix orders clips by VIEW COUNT (never chronological), so pull
+                // a generous in-window batch, re-sort it newest-first, then cap at
+                // perChannel — otherwise fresh low-view clips miss the cut.
+                const fetched = await this.twitch?.getClips?.(broadcasterId, { first: 100, startedAt }).catch(() => []) || [];
+                let clips = [...(fetched || [])]
+                    .sort((a: any, b: any) => new Date(String(b?.created_at || '')).getTime() - new Date(String(a?.created_at || '')).getTime())
+                    .slice(0, perChannel);
                 let viaFallback = false;
                 if (!clips.length) {
                     // Nothing in the window → the MOST RECENT clip regardless of

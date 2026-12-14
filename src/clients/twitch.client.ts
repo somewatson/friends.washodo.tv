@@ -245,20 +245,38 @@ export class TwitchClient {
 
   /**
    * Recent clips for a broadcaster (GET /helix/clips with the app access token).
+   * The endpoint orders clips by VIEW COUNT — it is never guaranteed
+   * chronological — so callers that need newest-first must constrain the call
+   * with `startedAt` and sort the returned set themselves. `maxTotal` enables
+   * cursor pagination when one page's worth may not cover the requested window
+   * (Helix caps `first` at 100; there is no server-side date sort).
    * Returns [] on API failure so the crawl degrades silently.
    */
-  async getClips(broadcasterId: string, opts: { first?: number, startedAt?: string } = {}): Promise<any[]> {
+  async getClips(broadcasterId: string, opts: { first?: number, startedAt?: string, maxTotal?: number } = {}): Promise<any[]> {
     if (!broadcasterId) return [];
+    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(opts.first) || 100)));
+    const maxTotal = Math.min(10000, Math.max(pageSize, Math.floor(Number(opts.maxTotal) || 0) || pageSize));
+    const maxPages = Math.max(1, Math.ceil(maxTotal / pageSize));
+    const out: any[] = [];
     try {
-      const data = await this.request('https://api.twitch.tv/helix/clips', {
-        params: {
-          broadcaster_id: String(broadcasterId),
-          first: Math.min(20, Math.max(1, Number(opts.first) || 10)),
-          ...(opts.startedAt ? { started_at: String(opts.startedAt) } : {}),
-        },
-        timeout: 10000,
-      });
-      return data?.data || [];
+      let cursor = '';
+      for (let page = 0; page < maxPages; page += 1) {
+        const data = await this.request('https://api.twitch.tv/helix/clips', {
+          params: {
+            broadcaster_id: String(broadcasterId),
+            first: pageSize,
+            ...(opts.startedAt ? { started_at: String(opts.startedAt) } : {}),
+            ...(cursor ? { after: cursor } : {}),
+          },
+          timeout: 10000,
+        });
+        const batch = data?.data || [];
+        out.push(...batch);
+        if (!batch.length || out.length >= maxTotal) break;
+        cursor = String(data?.pagination?.cursor || '');
+        if (!cursor) break;
+      }
+      return out.slice(0, maxTotal);
     } catch (error: any) {
       Logger.debug('TwitchClient', `getClips(${broadcasterId}) failed | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
       return [];

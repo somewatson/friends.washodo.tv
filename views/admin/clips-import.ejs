@@ -31,6 +31,13 @@
                     </label>
                     <button class="btn-primary" id="imp-load">Load clips</button>
                     <button class="btn" id="imp-all" style="display:none;">Import all on this page</button>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Window
+                        <select id="imp-window" style="min-width:130px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
+                            <option value="7">Last 7 days</option>
+                            <option value="30" selected>Last 30 days</option>
+                            <option value="90">Last 90 days</option>
+                        </select>
+                    </label>
                     <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Sort by
                         <select id="imp-sort" style="min-width:140px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
                             <option value="newest" selected>Most recent</option>
@@ -42,7 +49,7 @@
                     <span class="imp-status" style="font-size:0.85em; color:#6b7280;"></span>
                 </div>
                 <p style="font-size:0.82em; color:#6b7280; margin:8px 0 0; line-height:1.6;">
-                    Shows the streamer's recent clips from the Twitch API (up to 20), <strong>sorted by most recent by default</strong> — reorder with the sort menu. Green cards are already in the library. After importing, open the clip on the clips page to caption it and save it to Copyparty — that last step is what makes it show on the public page.
+                    Shows the streamer's clips from the selected window straight from the Twitch API (up to ~300, newest first — the API serves view-count order, so the server pulls the whole window and re-sorts it). Green cards are already in the library. After importing, open the clip on the clips page to caption it and save it to Copyparty — that last step is what makes it show on the public page.
                 </p>
             </div>
 
@@ -60,6 +67,7 @@
         var loadBtn = document.getElementById('imp-load');
         var allBtn = document.getElementById('imp-all');
         var sortSel = document.getElementById('imp-sort');
+        var windowSel = document.getElementById('imp-window');
         var status = document.querySelector('.imp-status');
         var results = document.getElementById('imp-results');
         var currentStreamer = '';
@@ -115,7 +123,7 @@
             var grid = '<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr)); gap:14px;">';
             grid += currentClips.length
                 ? sortedClips().map(card).join('')
-                : '<div class="empty-state" style="grid-column:1/-1;"><div class="icon">✂️</div><h3>No clips found</h3><p>This streamer has no recent clips right now (Twitch serves the last ~30 days).</p></div>';
+                : '<div class="empty-state" style="grid-column:1/-1;"><div class="icon">✂️</div><h3>No clips found</h3><p>No clips in the selected window — try a wider one (7 → 30 → 90 days).</p></div>';
             grid += '</div>';
             results.innerHTML = grid;
             allBtn.style.display = currentClips.some(function (c) { return !c.inLibrary; }) ? '' : 'none';
@@ -125,13 +133,14 @@
             var streamer = (sel.value || '').trim().toLowerCase() || (custom.value || '').trim().toLowerCase().replace(/^#/, '');
             if (!streamer) { notify('Pick a streamer or type a username.', 'error'); return; }
             currentStreamer = streamer;
+            var days = windowSel ? (windowSel.value || 30) : 30;
             setBusy(loadBtn, true, 'Load clips');
             status.textContent = 'Loading clips for @' + streamer + '…';
             results.innerHTML = '';
-            api(API + '?streamer=' + encodeURIComponent(streamer), 'GET')
+            api(API + '?streamer=' + encodeURIComponent(streamer) + '&days=' + encodeURIComponent(days), 'GET')
                 .then(function (d) {
                     render(d.clips || []);
-                    status.textContent = (d.clips || []).length + ' clip(s) for @' + d.streamer;
+                    status.textContent = (d.clips || []).length + ' clip(s) for @' + d.streamer + ' in the last ' + (d.days || days) + ' day(s).';
                 })
                 .catch(function (err) {
                     status.textContent = err.message;
@@ -198,6 +207,7 @@
         loadBtn.addEventListener('click', load);
         custom.addEventListener('keydown', function (e) { if (e.key === 'Enter') load(); });
         sel.addEventListener('change', load);
+        if (windowSel) windowSel.addEventListener('change', load);
         if (sortSel) sortSel.addEventListener('change', function () { render(currentClips); });
     })();
     </script>

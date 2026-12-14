@@ -775,14 +775,36 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     // List a streamer's recent Twitch clips (live from the API) with an
     // inLibrary flag so the page can show already-imported state.
+    // The Twitch endpoint orders clips by view count (never chronology), so we
+    // pull the whole requested window (paginated to CLIP_BROWSE_MAX), sort by
+    // created_at descending ourselves, and cache briefly per (broadcaster,
+    // window) so streamer-select reloads don't re-hit Twitch on every load.
+    // `clips` reflects the date window; the lighter inLibrary lookups are
+    // recomputed live for every request so a just-imported clip updates at once.
+    const CLIP_BROWSE_TTL = 60000;
+    const CLIP_BROWSE_MAX = 300;
+    const CLIP_BROWSE_DAYS = 30;
+    const clipBrowseCache = new Map<string, { fetchedAt: number, clips: any[] }>();
     router.get('/api/admin/twitch/clips', async (req, res) => {
         try {
             const username = String((req.query || {}).streamer || '').trim().toLowerCase().replace(/^#/, '');
             if (!username) return res.status(400).json({ ok: false, error: 'Pick a streamer first.' });
+            const days = Math.min(90, Math.max(1, Math.floor(Number((req.query || {}).days) || CLIP_BROWSE_DAYS)));
             const users = await twitch.getUsers([username]).catch(() => []);
             const user = (users || [])[0];
             if (!user || !String(user.id || '')) return res.status(404).json({ ok: false, error: `Couldn't find @${username} on Twitch.` });
-            const clips = await twitch.getClips(String(user.id), { first: 20 }).catch(() => []);
+            const cacheKey = `${String(user.id)}:${days}`;
+            const cached = clipBrowseCache.get(cacheKey);
+            const clips = (cached && Date.now() - cached.fetchedAt < CLIP_BROWSE_TTL)
+                ? cached.clips
+                : await (async () => {
+                    const startedAt = new Date(Date.now() - days * 86400000).toISOString();
+                    const fetched = await twitch.getClips(String(user.id), { first: 100, startedAt, maxTotal: CLIP_BROWSE_MAX }).catch(() => []);
+                    const sorted = (fetched || []).sort((a: any, b: any) => new Date(String(b?.created_at || '')).getTime() - new Date(String(a?.created_at || '')).getTime());
+                    const snap = [...sorted];
+                    clipBrowseCache.set(cacheKey, { fetchedAt: Date.now(), clips: snap });
+                    return snap;
+                })();
             const llmRepo = (mainApp as any)?.llmRepo;
             const list = (clips || []).map((c: any) => ({
                 clipId: String(c.id || ''),
@@ -794,7 +816,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 clippedAt: String(c.created_at || ''),
                 inLibrary: llmRepo?.clipExists ? Boolean(llmRepo.clipExists(String(c.id || ''))) : false,
             }));
-            res.json({ ok: true, streamer: username, broadcasterId: String(user.id), clips: list });
+            res.json({ ok: true, streamer: username, broadcasterId: String(user.id), days, total: (clips || []).length, clips: list });
         } catch (err: any) {
             res.status(500).json({ ok: false, error: err?.message || 'Could not load clips.' });
         }
