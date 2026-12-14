@@ -221,6 +221,16 @@ export function condenseTranscript(segments: Array<Record<string, any>>, maxLine
     return out;
 }
 
+/**
+ * Prompt rule shared by the recap-speech summarizer and the caption jobs:
+ * whisper transcribes chat the streamer READS ALOUD too, so attribution must
+ * never assume "the streamer said it" — cross-check the captured chat, and stay
+ * unattributed when there is no matching chat (speech may be chat read aloud,
+ * a Discord call, or game audio).
+ */
+const SPEECH_ATTRIBUTION_RULE =
+    'SPEECH ATTRIBUTION: parts of the transcript may be the STREAMER READING CHAT ALOUD (streamers often read viewer messages on stream). If a transcript line closely matches a chat message you are given (same wording, around the same moment), it is that viewer\'s message being read aloud — say the streamer READ THAT CHAT MESSAGE and credit the user (e.g. \'read @name\'s chat: "…"\'); NEVER present chat-read text as the streamer\'s own words. If a transcript line has NO matching chat, do not attribute the speech to the streamer at all (it could be chat read aloud, a Discord call, or game audio) — describe the moment neutrally, e.g. "the moment includes \'…\'", instead of assigning it to a speaker.';
+
 export class ChatIntelligenceService {
     /** Endpoint → time when it may be tried again after a failed health check. */
     private healthFailAt = new Map<string, number>();
@@ -881,12 +891,17 @@ export class ChatIntelligenceService {
 
     /** One short LLM call: a past-tense sentence per moment, quoting the
      *  transcript — nothing beyond what is actually spoken. */
-    private async summarizeRecapSpeech(channel: string, items: Array<{ stamp: string, text: string }>): Promise<Array<{ idx: number, note: string }> | null> {
+    private async summarizeRecapSpeech(channel: string, items: Array<{ stamp: string, text: string, chatLines?: Array<string> }>): Promise<Array<{ idx: number, note: string }> | null> {
         if (!this.llm.isConfigured()) return null;
         const primary = this.llm.endpoint('primary');
         if (!primary) return null;
-        const userContent = `Channel: #${String(channel || '').replace(/^#/, '')}\n\n${items.map((it, i) => `[${i + 1}] ${it.stamp} · ${it.text.slice(0, 220)}`).join('\n')}`;
-        const systemPrompt = 'You summarize what a streamer SAID in 1-3 short moments of a stream recap. For each moment write ONE concise past-tense sentence about what was spoken, quoting a short key phrase in double quotes. ONLY quote/paraphrase what is actually in the transcript text — never add words that are NOT in it. IMPORTANT: the streamer\'s name and gender are UNKNOWN. Never use gendered pronouns (he/she/him/her) and never guess a name or anything about the person — refer only as "the streamer" or, better, phrase the sentence without a subject (e.g. \'"these things suck", over the off-road vehicles\').';
+        const userContent = `Channel: #${String(channel || '').replace(/^#/, '')}\n\n${items.map((it, i) => {
+            const chat = Array.isArray(it.chatLines) && it.chatLines.length
+                ? `\nchat visible at that moment: ${it.chatLines.slice(0, 8).join(' · ')}`
+                : '\n(no chat captured at that moment)';
+            return `[${i + 1}] ${it.stamp} · ${it.text.slice(0, 220)}${chat}`;
+        }).join('\n')}`;
+        const systemPrompt = 'You summarize what was SAID in 1-3 short moments of a stream recap. For each moment write ONE concise past-tense sentence about what was spoken, quoting a short key phrase in double quotes. ONLY quote/paraphrase what is actually in the transcript text — never add words that are NOT in it. IMPORTANT: the streamer\'s name and gender are UNKNOWN. Never use gendered pronouns (he/she/him/her) and never guess a name or anything about the person — refer only as "the streamer" or, better, phrase the sentence without a subject (e.g. \'"these things suck", over the off-road vehicles\'). ' + SPEECH_ATTRIBUTION_RULE;
         try {
             const result = await this.llm.complete(primary, {
                 systemPrompt,
@@ -983,13 +998,19 @@ export class ChatIntelligenceService {
         const durSec = parseTwitchDuration(vod.duration);
         if (!Number.isFinite(anchorMs) || anchorMs <= 0 || durSec <= 0) return null;
 
-        const items: Array<{ ts: number, highlight: string, stamp: string, text: string, note: string | null }> = [];
+        const items: Array<{ ts: number, highlight: string, stamp: string, text: string, note: string | null, chatLines?: Array<string> }> = [];
         for (const p of picks) {
             const secAbs = (p.ts - anchorMs) / 1000;
             if (secAbs < -10 || secAbs > durSec + 10) continue; // not covered by this VOD
             const out = await this.transcribeVodSlice(String(vod.id), Math.max(0, Math.floor(secAbs - pad)), Math.min(durSec, Math.ceil(secAbs + pad)));
             if (!out) continue;
-            items.push({ ts: p.ts, highlight: p.highlight, stamp: out.stamp, text: out.text, note: null });
+            const chatNear = this.llmRepo?.listMessagesBetween
+                ? (this.llmRepo.listMessagesBetween(channel, new Date(p.ts - 20 * 1000).toISOString(), new Date(p.ts + 20 * 1000).toISOString(), 8) || [])
+                : [];
+            items.push({
+                ts: p.ts, highlight: p.highlight, stamp: out.stamp, text: out.text, note: null,
+                chatLines: chatNear.map((cm: any) => `@${String(cm.username || '?')}: ${String(cm.message || '').slice(0, 160)}`),
+            });
             if (items.length >= momentCount) break;
         }
         if (!items.length) return null;
@@ -1001,7 +1022,7 @@ export class ChatIntelligenceService {
                 if (it) it.note = n.note;
             }
         }
-        return JSON.stringify(items);
+        return JSON.stringify(items.map((it) => ({ ts: it.ts, highlight: it.highlight, stamp: it.stamp, text: it.text, note: it.note })));
     }
 
     /** Backfill speech for a STORED recap (the /warden/recaps "Add speech"
@@ -1049,19 +1070,25 @@ export class ChatIntelligenceService {
         }
         if (!covering) return { ok: false, error: 'no VOD covers this recap window (too old or removed)' };
 
-        const items: Array<{ ts: number, highlight: string, stamp: string, text: string, note: string | null }> = [];
+        const items: Array<{ ts: number, highlight: string, stamp: string, text: string, note: string | null, chatLines?: Array<string> }> = [];
         for (const p of picks) {
             const secAbs = (p.ts - covering.anchorMs) / 1000;
             if (secAbs < -10 || secAbs > covering.durSec + 10) continue;
             const out = await this.transcribeVodSlice(covering.id, Math.max(0, Math.floor(secAbs - pad)), Math.min(covering.durSec, Math.ceil(secAbs + pad)));
             if (!out) continue;
-            items.push({ ts: p.ts, highlight: p.highlight, stamp: out.stamp, text: out.text, note: null });
+            const chatNear = this.llmRepo?.listMessagesBetween
+                ? (this.llmRepo.listMessagesBetween(channel, new Date(p.ts - 20 * 1000).toISOString(), new Date(p.ts + 20 * 1000).toISOString(), 8) || [])
+                : [];
+            items.push({
+                ts: p.ts, highlight: p.highlight, stamp: out.stamp, text: out.text, note: null,
+                chatLines: chatNear.map((cm: any) => `@${String(cm.username || '?')}: ${String(cm.message || '').slice(0, 160)}`),
+            });
             if (items.length >= momentCount) break;
         }
         if (!items.length) return { ok: false, error: 'nothing transcribable in those moments (quiet?)' };
         const notes = await this.summarizeRecapSpeech(channel, items);
         if (notes) for (const n of notes) { const it = items[n.idx - 1]; if (it) it.note = n.note; }
-        const speech = JSON.stringify(items);
+        const speech = JSON.stringify(items.map((it) => ({ ts: it.ts, highlight: it.highlight, stamp: it.stamp, text: it.text, note: it.note })));
         this.llmRepo.setRecapSpeech?.(Number(row.id), speech);
         return { ok: true, moments: items.length, speech };
     }
@@ -1544,6 +1571,7 @@ export class ChatIntelligenceService {
                 "NAMES ARE PEOPLE: a name in the title (e.g. 'Will') is a person's name, never a modal verb or idiom. Never reinterpret it.",
                 'Only describe what the chat context + clip support. No fake events. If context is thin, keep both generic about the moment.',
                 "If a whisper transcript is included, match the caption to what is AUDIBLY said — never invent lines the chat implies, and prefer the transcript over the clip title when they conflict.",
+                SPEECH_ATTRIBUTION_RULE,
                 'caption: the short punchy hook (under 140 characters).',
                 'description: a fuller 2-3 sentence expanded description (under 600 characters) of what happened and why it is a moment — written so it works on its own without the hook.',
                 'Return caption + description + 1-3 hashtag-free tags.',
@@ -1715,6 +1743,7 @@ export class ChatIntelligenceService {
             'Ground the caption in what the whisper transcript and chat actually say. Describe what really happened/said — never invent lines, moments, or people.',
             "NAMES ARE PEOPLE: a name in the text (e.g. 'Will') is a person's name, never a modal verb or idiom.",
             "PRONOUNS UNKNOWN: the streamer's gender is never known — do not use he/she for them; refer neutrally (\"the streamer\") or by names that appear in the transcript/chat only.",
+            SPEECH_ATTRIBUTION_RULE,
             'If the transcript is thin or has silence, keep it about what you can support; do not fabricate.',
             'caption: the short punchy hook (under 140 characters).',
             'description: a fuller 2-3 sentence description (under 600 characters) that works on its own.',

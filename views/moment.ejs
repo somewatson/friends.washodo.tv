@@ -46,10 +46,7 @@
                         <div style="padding:8px 12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                             <% if (typeof currentUser !== 'undefined' && currentUser) { %>
                                 <a class="btn-plain" href="<%= m.video_url %>" download>⬇ Download mp4</a>
-                            <% } else { %>
-                                <span class="post-muted">⬇ Download is for signed-in visitors — <a class="post-link" href="/login?next=<%= encodeURIComponent(permalink) %>">Sign in</a>.</span>
                             <% } %>
-                            <% if (m.folder_url) { %><a class="post-muted" href="<%= m.folder_url %>" target="_blank" rel="noopener">file folder ↗</a><% } %>
                         </div>
                     </div>
                 <% } else { %>

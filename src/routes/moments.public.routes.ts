@@ -52,7 +52,7 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             const secs = Math.max(0, Math.floor(Number(row.start_seconds) || 0));
             const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
             const vodId = String(row.vod_id || '');
-            return vodId ? { url: `https://www.twitch.tv/videos/${vodId}?t=${h}h${m}m${s}s`, label: `⏱ watch the VOD at ${h ? `${h}h ` : ''}${m}m ${s}s` } : null;
+            return vodId ? { url: `https://www.twitch.tv/videos/${vodId}?t=${h}h${m}m${s}s`, label: `⏱ Watch the VOD at ${h ? `${h}h ` : ''}${m}m ${s}s` } : null;
         })();
         let chat: Array<{ u: string | null, m: string, html: string }> = [];
         try {
