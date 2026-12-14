@@ -249,3 +249,60 @@ describe('clip_entries + chat reads', () => {
         expect(probe.output).toContain('{"note":"hi"}');
     });
 });
+
+describe('clean window + spam batching', () => {
+    it('excludes deleted, moderator, and exempt-bot messages from the analysis window', async () => {
+        const { llm, state } = await freshRepos();
+        const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+        state.insertChatMessage({ msg_id: 'keep1', channel: 'alice', user_id: 'u1', username: 'bob', message: 'hi', tmi_sent_ts: base });
+        state.insertChatMessage({ msg_id: 'mod1', channel: 'alice', user_id: 'u2', username: 'erin', message: 'mod note', tmi_sent_ts: base + 60000, moderator: true });
+        state.insertChatMessage({ msg_id: 'bot1', channel: 'alice', user_id: 'u3', username: 'Nightbot', message: '!uptime response', tmi_sent_ts: base + 120000 });
+        state.insertChatMessage({ msg_id: 'del1', channel: 'alice', user_id: 'u4', username: 'spammer', message: 'win a gift', tmi_sent_ts: base + 180000 });
+        await state.markChatMessageDeleted('del1', 'alice');
+
+        const clean = llm.listMessagesSince('alice', null, 50, { excludedUsernames: ['nightbot'] });
+        expect(clean.map((m) => m.msg_id)).toEqual(['keep1']);
+
+        // Turning the exclusions off reveals everything again (raw read).
+        const raw = llm.listMessagesSince('alice', null, 50, {
+            excludeDeleted: false, excludeMods: false, excludedUsernames: [],
+        });
+        expect(raw).toHaveLength(4);
+        expect(state.isMessageDeleted('del1')).toBe(true);
+        expect(state.isMessageDeleted('keep1')).toBe(false);
+    });
+
+    it('retires a whole user when a ban/timeout purges their chat', async () => {
+        const { llm, state } = await freshRepos();
+        const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+        for (let i = 0; i < 3; i++) {
+            state.insertChatMessage({ msg_id: `s${i}`, channel: 'alice', user_id: '999', username: 'spammer', message: `spam ${i}`, tmi_sent_ts: base + i * 60000 });
+        }
+        state.insertChatMessage({ msg_id: 's-k', channel: 'alice', user_id: '1', username: 'bob', message: 'hi', tmi_sent_ts: base + 999 * 60000 });
+        const n = await state.markUserMessagesDeleted('alice', '999', 'spammer');
+        expect(n).toBe(3);
+        expect(llm.listMessagesSince('alice', null, 50)).toHaveLength(1); // only bob survives
+    });
+
+    it('selects, counts, and batch-marks pending spam flags (dedupe via batched)', async () => {
+        const { llm } = await freshRepos();
+        llm.insertFlag({ channel: 'alice', msg_id: 'm1', username: 'x', category: 'spam_or_scam', ruleViolation: true, confidence: 0.9 });
+        llm.insertFlag({ channel: 'alice', msg_id: 'm2', username: 'y', category: 'spam_or_scam', ruleViolation: true, confidence: 0.7 });
+        llm.insertFlag({ channel: 'alice', msg_id: 'm3', username: 'z', category: 'harassment', ruleViolation: true, confidence: 0.8 });
+        llm.insertFlag({ channel: 'bob', msg_id: 'm4', username: 'w', category: 'spam_or_scam', ruleViolation: true, confidence: 0.95 });
+
+        expect(llm.countPendingBatchFlags('alice', ['spam_or_scam'])).toBe(2);
+        const pending = llm.listPendingBatchFlags({ limit: 10, categories: ['spam_or_scam'] });
+        expect(pending).toHaveLength(3); // alice×2 + bob×1 (harassment excluded)
+
+        const aliceIds = pending.filter((f) => f.channel === 'alice').map((f) => Number(f.id));
+        llm.markFlagsBatched(aliceIds, { server_url: 'http://mm', channel_id: 'c', post_id: 'p' });
+        const again = llm.listPendingBatchFlags({ limit: 10, categories: ['spam_or_scam'] });
+        expect(again).toHaveLength(1); // alice fully batched → only bob remains
+        expect(again[0]!.channel).toBe('bob');
+        expect(llm.countPendingBatchFlags('alice', ['spam_or_scam'])).toBe(0);
+        const flagged = llm.getFlag(aliceIds[0])!;
+        expect(Number(flagged.batched)).toBe(1);
+        expect(String(flagged.mm_post)).toContain('"post_id":"p"');
+    });
+});

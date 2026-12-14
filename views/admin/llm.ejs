@@ -289,6 +289,44 @@
             </div>
 
             <div class="card">
+                <h3 style="margin:0 0 4px;">🛡️ Moderation</h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">Who and what gets flagged, and how spam reaches the crew. Most streamers&rsquo; own mod bots already delete spam — flags for removed messages, moderators, and known moderator bots are skipped, and spam accumulates into <strong>one</strong> per-channel batch card instead of an instant card per message.</p>
+                <form class="form-group" data-form="record" data-redirect="/warden/llm" action="/api/admin/llm/settings" method="post">
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Exempt bot usernames (comma-separated)</label>
+                        <input name="exempt_bot_usernames" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings && analysisSettings.exemptBots && analysisSettings.exemptBots.length) ? analysisSettings.exemptBots.join(', ') : 'nightbot, sery_bot, moobot, streamlabs, streamelements, fossabot, wizebot, own3d, pretzelrocks, snipbot' %>">
+                        <span style="font-size:0.82em; color:#6b7280;">Messages from these accounts are never flagged and never counted in stats (nightbot command replies, sery_bot link checks, etc.). Leave empty to reset to the default suite.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Batch these categories (comma-separated)</label>
+                        <input name="flag_batch_categories" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings && analysisSettings.batchCategories && analysisSettings.batchCategories.length) ? analysisSettings.batchCategories.join(', ') : 'spam_or_scam' %>">
+                        <span style="font-size:0.82em; color:#6b7280;">Flags in these categories accumulate into the per-channel &ldquo;Spam batch&rdquo; card instead of posting instantly.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Batch window (minutes)</label>
+                        <input name="flag_batch_minutes" type="number" min="1" max="1440" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? analysisSettings.batchMinutes : 30 %>">
+                        <span style="font-size:0.82em; color:#6b7280;">How long a spam flag waits before its batch flush. Longer = fewer cards, but slower to see a spam run.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Max flags per batch card</label>
+                        <input name="flag_batch_max" type="number" min="3" max="100" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? analysisSettings.batchMax : 12 %>">
+                        <span style="font-size:0.82em; color:#6b7280;">Once a channel accumulates this many pending spam flags, its batch flushes <strong>immediately</strong> (a raid surfaces fast instead of waiting out the window).</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Don&rsquo;t flag moderators / crew</label>
+                        <label class="toggle"><input type="checkbox" name="exempt_mods" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.exemptMods ? 'checked' : '') : 'checked' %>><span class="toggle-slider"></span></label>
+                        <span style="font-size:0.82em; color:#6b7280; display:block;">Messages from channel moderators, the broadcaster, and Whisp staff are excluded from analysis — mods don&rsquo;t get flagged.</span>
+                    </div>
+                    <div class="input-wrapper">
+                        <label style="font-weight:600;">Skip already-deleted messages</label>
+                        <label class="toggle"><input type="checkbox" name="drop_deleted_flags" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.dropDeletedFlags ? 'checked' : '') : 'checked' %>><span class="toggle-slider"></span></label>
+                        <span style="font-size:0.82em; color:#6b7280; display:block;">If a channel&rsquo;s mods already removed the message (their bot, a timeout, a purge), no flag is raised and spam batches drop it. Off = keep an audit card even for removed messages.</span>
+                    </div>
+                    <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save moderation settings</button>
+                </form>
+            </div>
+
+            <div class="card">
                 <h3 style="margin:0 0 4px;">▶️ Run a job</h3>
                 <p style="color:#6b7280; margin:0 0 14px;">Handy for testing once you point an endpoint at a real server. Each button fires the same code the cron uses.</p>
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">

@@ -53,6 +53,21 @@ export function mmAttachments(opts: MmAttachment | MmAttachment[]): object[] {
         });
 }
 
+/**
+ * Wrap every URL in `text` in inline backticks so Mattermost renders it as
+ * monospace text instead of auto-linking it. Used on moderation cards whose
+ * quoted chat lines can contain spam/self-promotion links — a reviewer must
+ * never be handed a *clickable* dangerous link. Pure + idempotent: a URL that
+ * is already inside a code span is left alone; trailing sentence punctuation
+ * (`,`, `.`, `)`, …) is left outside the backticks so quotes read naturally.
+ */
+export function mmEscapeLinks(text: string): string {
+    return String(text || '').replace(
+        /(?<!`)(https?:\/\/[^\s`<>]+[^\s`<>.,;:!?)]|www\.[^\s`<>]+[^\s`<>.,;:!?)])(?!`)/gi,
+        (m: string) => `\`${m}\``,
+    );
+}
+
 /** First line of a string (for attachment titles that must stay short). */
 export function mmShortTitle(text: string, max = 140): string {
     const line = String(text || '').split(/\r?\n/)[0] || 'Message';

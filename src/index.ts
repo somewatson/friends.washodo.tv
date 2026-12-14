@@ -52,6 +52,8 @@ export class WashodoWardApp {
     private broadcastJobs: Map<number, any> = new Map();
     private youtubeDigestJob: any = null;
     private memberDigestJob: any = null;
+    /** Last "still live" recap flush (the digest window gate in runCheck). */
+    private lastStillLiveFlushAt = 0;
 
     /**
      * Schedule (or reschedule) the daily YouTube digest from the DB settings.
@@ -455,16 +457,28 @@ export class WashodoWardApp {
                 await stateManager.setLive(username, currentlyLive);
             }
 
-            // Grouped "still live" recap (recurring reminders only). Fresh
-            // go-lives and never-recorded streamers were already dispatched as
-            // first pings above — every candidate here carries a notification
-            // record, so the per-target due-check (recurringMinutes / 24/7 cap)
-            // decides cadence and a recap can never be someone's first ping.
+            // Grouped "still live" recap (recurring reminders only) — dispatched
+            // on a DIGEST FLUSH WINDOW, not every 5-min tick. Each streamer's
+            // recurring cooldown (default 4h; 24h for 24/7) expires on its own
+            // clock, so per-tick dispatch produces a "★ 1" drip with the same
+            // schedule boilerplate — instead we flush every
+            // `still_live_batch_minutes` (default 30) and let remindStillLive's
+            // per-streamer due-check group whoever is due into ONE "★ N" message
+            // per target. Fresh go-lives and never-recorded streamers were
+            // already dispatched as first pings above — a recap is never
+            // someone's first ping, so delaying the recap never delays a ping.
             if (liveCandidates.length) {
-                await Promise.allSettled([
-                    mattermostNotifier.remindStillLive(liveCandidates, assembled?.mattermost || '', tuning),
-                    discordNotifier.remindStillLive(liveCandidates, assembled?.discord || '', tuning),
-                ]);
+                const stillLiveMinutes = Math.min(1440, Math.max(1, Number((await stateRepo?.getBotSetting?.('still_live_batch_minutes').catch(() => null))?.value) || 30));
+                const now = Date.now();
+                if (now - this.lastStillLiveFlushAt >= stillLiveMinutes * 60000) {
+                    this.lastStillLiveFlushAt = now;
+                    await Promise.allSettled([
+                        mattermostNotifier.remindStillLive(liveCandidates, assembled?.mattermost || '', tuning),
+                        discordNotifier.remindStillLive(liveCandidates, assembled?.discord || '', tuning),
+                    ]);
+                } else if (process.env.DEBUG === 'true') {
+                    Logger.debug('STREAMER_CHECK', `Still-live recap deferred (${Math.round((now - this.lastStillLiveFlushAt) / 60000)}m/${stillLiveMinutes}m into the flush window).`);
+                }
             }
         } catch (error) {
             Logger.error('STREAMER_CHECK', 'Error during check cycle', error);
@@ -724,6 +738,14 @@ export class WashodoWardApp {
                 chatIntelligence.runAnalysis()
                     .then((r) => Logger.info('ChatIntelligence', `Analysis run done | Context: ${JSON.stringify(r)}`))
                     .catch((err: any) => Logger.error('ChatIntelligence', `Analysis run failed | Context: ${err?.message || err}`));
+            });
+            // Spam-batch flush on its own cadence (the analysis run already
+            // flushes at the end, this catches raids landing between runs).
+            const flagBatchInterval = process.env.FLAG_BATCH_INTERVAL || '*/30 * * * *';
+            cron.schedule(flagBatchInterval, () => {
+                chatIntelligence.flushFlagBatches()
+                    .then((n) => { if (n > 0) Logger.info('ChatIntelligence', `Scheduled spam-batch flush posted ${n} card(s).`); })
+                    .catch((err: any) => Logger.error('ChatIntelligence', `Scheduled spam-batch flush failed | Context: ${err?.message || err}`));
             });
             cron.schedule('10 0 * * *', () => {
                 chatIntelligence.runDailyStats()

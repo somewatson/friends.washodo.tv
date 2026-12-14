@@ -225,6 +225,8 @@ export class LlmRepository {
             if (!have.has('reviewed_by')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN reviewed_by TEXT');
             if (!have.has('reviewed_at')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN reviewed_at TEXT');
             if (!have.has('mm_post')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN mm_post TEXT');
+            // 1 = this flag was included in a posted spam batch (never re-posted).
+            if (!have.has('batched')) this.db.exec('ALTER TABLE chat_flags ADD COLUMN batched INTEGER DEFAULT 0');
         } catch { /* concurrent migration */ }
 
         this.db.exec(`
@@ -902,26 +904,41 @@ export class LlmRepository {
 
     // ----- chat_messages reads (same DB; newest-first, bounded) -----------------
 
-    /** Captured messages for a channel since an ISO timestamp (newest-first). */
-    listMessagesSince(channel: string, sinceIso: string | null, limit = 1000): Array<Record<string, any>> {
+    /** Captured messages for a channel since an ISO timestamp (newest-first).
+     *  `opts` filter the "clean window": messages removed by a channel mod
+     *  (`deleted_at`), moderator/crew messages (`moderator`), and known
+     *  moderator-bot usernames (nightbot, sery_bot, …) are skipped by default —
+     *  the analysis/stats reads want real human chatter, never noise the
+     *  streamer's own moderation already handled. */
+    listMessagesSince(channel: string, sinceIso: string | null, limit = 1000, opts: { excludeDeleted?: boolean; excludeMods?: boolean; excludedUsernames?: string[] } = {}): Array<Record<string, any>> {
         if (!this.db) return [];
         const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
         if (!ch) return [];
         const lim = Math.min(5000, Math.max(1, Number(limit) || 1000));
+        const filters: string[] = [];
+        const fparams: any[] = [];
+        if (opts.excludeDeleted !== false) filters.push('deleted_at IS NULL');
+        if (opts.excludeMods !== false) filters.push('COALESCE(moderator, 0) = 0');
+        const bots = (opts.excludedUsernames || [])
+            .map((u) => String(u).toLowerCase().trim())
+            .filter(Boolean);
+        if (bots.length) {
+            filters.push(`LOWER(username) NOT IN (${bots.map(() => '?').join(',')})`);
+            fparams.push(...bots);
+        }
+        const filterSql = filters.length ? ` AND ${filters.join(' AND ')}` : '';
         const sql = sinceIso
-            ? 'SELECT * FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts >= ? ORDER BY tmi_sent_ts DESC LIMIT ?'
-            : 'SELECT * FROM chat_messages WHERE channel = ? ORDER BY tmi_sent_ts DESC LIMIT ?';
-        const params: any[] = sinceIso
-            ? [ch, new Date(sinceIso).getTime(), lim]
-            : [ch, lim];
+            ? `SELECT * FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts >= ?${filterSql} ORDER BY tmi_sent_ts DESC LIMIT ?`
+            : `SELECT * FROM chat_messages WHERE channel = ?${filterSql} ORDER BY tmi_sent_ts DESC LIMIT ?`;
+        const params: any[] = sinceIso ? [ch, new Date(sinceIso).getTime(), ...fparams, lim] : [ch, ...fparams, lim];
         try {
             return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
         } catch {
             // Fallback for rows with NULL tmi_sent_ts (older captures): use created_at.
             const sql2 = sinceIso
-                ? 'SELECT * FROM chat_messages WHERE channel = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?'
-                : 'SELECT * FROM chat_messages WHERE channel = ? ORDER BY created_at DESC LIMIT ?';
-            const params2: any[] = sinceIso ? [ch, sinceIso, lim] : [ch, lim];
+                ? `SELECT * FROM chat_messages WHERE channel = ? AND created_at >= ?${filterSql} ORDER BY created_at DESC LIMIT ?`
+                : `SELECT * FROM chat_messages WHERE channel = ?${filterSql} ORDER BY created_at DESC LIMIT ?`;
+            const params2: any[] = sinceIso ? [ch, sinceIso, ...fparams, lim] : [ch, ...fparams, lim];
             return (this.db.prepare(sql2).all(...params2) as unknown as Array<Record<string, any>>) || [];
         }
     }
@@ -967,5 +984,61 @@ export class LlmRepository {
             'SELECT 1 FROM chat_flags WHERE channel = ? AND msg_id = ? AND category = ? AND verdict = \'pending\' LIMIT 1'
         ).get(ch, String(msgId), String(category)) as { 1: number } | undefined;
         return Boolean(row);
+    }
+
+    // ----- spam batching -------------------------------------------------------
+
+    /** Pending spam flags not yet included in a posted batch, per channel (A–Z
+     *  then confidence DESC). The flush job groups these into one
+     *  "Spam batch — #channel" card per channel. */
+    listPendingBatchFlags(opts: { limit?: number; categories?: string[]; channel?: string | null } = {}): Array<Record<string, any>> {
+        if (!this.db) return [];
+        const categories = (opts.categories || []).map((c: any) => String(c).trim()).filter(Boolean);
+        const limit = Math.min(200, Math.max(1, Number(opts.limit) || 50));
+        const where: string[] = ["verdict = 'pending'", 'COALESCE(batched, 0) = 0', 'rule_violation = 1'];
+        const params: any[] = [];
+        if (categories.length) {
+            where.push(`category IN (${categories.map(() => '?').join(',')})`);
+            params.push(...categories);
+        }
+        if (opts.channel) {
+            where.push('channel = ?');
+            params.push(String(opts.channel).toLowerCase().replace(/^#/, '').trim());
+        }
+        const sql = `SELECT * FROM chat_flags WHERE ${where.join(' AND ')} ORDER BY channel COLLATE NOCASE ASC, confidence DESC, id ASC LIMIT ?`;
+        params.push(limit);
+        try {
+            return (this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>) || [];
+        } catch {
+            return [];
+        }
+    }
+
+    /** How many pending batchable (spam) flags one channel is carrying right
+     *  now — the raid-flush check (flush immediately past the card cap). */
+    countPendingBatchFlags(channel: string, categories: string[]): number {
+        if (!this.db) return 0;
+        const cats = (categories || []).map((c: any) => String(c).trim()).filter(Boolean);
+        if (!cats.length || !channel) return 0;
+        const row = this.db.prepare(
+            `SELECT COUNT(*) AS c FROM chat_flags WHERE verdict = 'pending' AND COALESCE(batched, 0) = 0 AND rule_violation = 1 AND channel = ? AND category IN (${cats.map(() => '?').join(',')})`
+        ).get(String(channel).toLowerCase().replace(/^#/, '').trim(), ...cats) as { c: number } | undefined;
+        return Number(row?.c || 0);
+    }
+
+    /** Mark a set of flags as included in a posted batch (+ remember which MM
+     *  thread hosts the batch card so the warden UI can reply in-thread). */
+    markFlagsBatched(ids: number[], mmPost: { server_url: string, channel_id: string, post_id: string } | null): void {
+        if (!this.db || !ids || !ids.length) return;
+        const json = mmPost ? JSON.stringify(mmPost) : null;
+        const upd = this.db.prepare('UPDATE chat_flags SET batched = 1, mm_post = COALESCE(?, mm_post) WHERE id = ?');
+        for (const id of ids) upd.run(json, Number(id));
+    }
+
+    /** message row by msg_id (flag-time re-checks: still present? mod? bot?). */
+    getChatMessageByMsgId(msgId: string | null): Record<string, any> | null {
+        if (!this.db || !msgId) return null;
+        const row = this.db.prepare('SELECT * FROM chat_messages WHERE msg_id = ?').get(String(msgId)) as Record<string, any> | undefined;
+        return row || null;
     }
 }

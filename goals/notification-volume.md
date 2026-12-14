@@ -45,7 +45,12 @@ platform (each Discord server + Mattermost): names/links, single message.
 (`bot_settings.always_on_notify_minutes`, default 1440). **Both env vars
 removed** (.env.example + code). Recurring messages are **grouped per server**:
 `remindStillLive()` lists every due streamer in ONE message per target and
-records each (no per-streamer pings).
+records each (no per-streamer pings). Because each streamer's recurring
+cooldown expires on its own clock, the recap is dispatched on a **digest flush
+window** (`bot_settings.still_live_batch_minutes`, default 30): runCheck only
+calls `remindStillLive()` when the window has elapsed, so staggered due-times
+land in ONE "★ N" message with the schedule block once — not a "★ 1" drip —
+and groups without delaying any first ping.
 
 **Admin panel** — "Live alert volume" card on `/warden/bot`, all in
 `bot_settings` (effective next cycle, no env, no restart):

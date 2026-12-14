@@ -9,7 +9,7 @@ import { LlmClient } from './llm.client';
 import { MattermostNotifier } from './mattermost.notifier';
 import { CopypartyClient } from './copyparty.client';
 import { getEnvPrefix } from '../utils/env';
-import { mmAttachments, mmColor, mmField } from '../utils/mattermostAttachments';
+import { mmAttachments, mmColor, mmField, mmEscapeLinks } from '../utils/mattermostAttachments';
 import {
     WindowMessage,
     buildSystemPrompt,
@@ -40,6 +40,8 @@ export interface AnalysisRunSummary {
     flagsAdded: number;
     droppedFlags: number;
     alertsSent: number;
+    /** Spam-batch cards posted by the trailing flush (0 when batching is idle). */
+    batchesPosted: number;
 }
 
 /** Min message volume for a window to be worth analyzing. */
@@ -171,6 +173,9 @@ export class ChatIntelligenceService {
     /** Per-target throttle for the 'file upload blocked' errors-channel alert. */
     private uploadWarnedAt = new Map<string, number>();
     private _cp?: CopypartyClient;
+    /** In-process guard so overlapping ticks (analysis trailing flush + the
+     *  dedicated batch cron) can't double-post the same spam batch. */
+    private batchFlushRunning = false;
 
     /** Lazy Copyparty client (reads DB config + .env password per call). */
     private cp(): CopypartyClient {
@@ -215,7 +220,20 @@ export class ChatIntelligenceService {
     }
 
     /** One shared analysis config (bot_settings) — no per-channel tuning. */
-    private async analysisSettings(): Promise<{ windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[] }> {
+    private async analysisSettings(): Promise<{
+        windowMinutes: number;
+        maxMessages: number;
+        rulesText: string;
+        categoriesJson: string;
+        glossaryJson: string | null;
+        nonFlagCategories: string[];
+        exemptBots: string[];
+        exemptMods: boolean;
+        dropDeletedFlags: boolean;
+        batchCategories: string[];
+        batchMinutes: number;
+        batchMax: number;
+    }> {
         const g = async (key: string): Promise<string> =>
             String((await this.stateRepo?.getBotSetting?.(key).catch(() => null))?.value || '');
         const windowMinutes = Math.min(1440, Math.max(5, Number(await g('llm_window_minutes')) || 60));
@@ -233,7 +251,39 @@ export class ChatIntelligenceService {
         } catch { /* older comma-list form */ }
         if (!nonFlagCategories.length && nonFlagRaw) nonFlagCategories = nonFlagRaw.split(',').map((s) => s.trim()).filter(Boolean);
         if (!nonFlagCategories.length) nonFlagCategories = ['question_to_streamer'];
-        return { windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson, nonFlagCategories };
+        // Moderation-bot usernames exempt from flagging. Seeded with the usual
+        // Twitch suite; the crew can extend (or shrink) via exempt_bot_usernames.
+        const DEFAULT_EXEMPT_BOTS = ['nightbot', 'sery_bot', 'moobot', 'streamlabs', 'streamelements', 'fossabot', 'wizebot', 'own3d', 'pretzelrocks', 'snipbot'];
+        const botsRaw = (await g('exempt_bot_usernames')).trim();
+        let exemptBots: string[] = [];
+        try {
+            const parsed = JSON.parse(botsRaw);
+            exemptBots = Array.isArray(parsed) ? parsed.map((x: any) => String(x)) : [];
+        } catch { /* older comma-list form */ }
+        if (!exemptBots.length && botsRaw) exemptBots = botsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+        exemptBots = (exemptBots.length ? exemptBots : DEFAULT_EXEMPT_BOTS)
+            .map((u) => String(u).toLowerCase().replace(/^@/, '').trim())
+            .filter(Boolean);
+        // Spam batching: which categories accumulate into the per-channel digest
+        // instead of posting an instant card, how long a batch may wait, and how
+        // many flags cap one card (beyond that, flush immediately — a raid).
+        let batchCategories: string[] = [];
+        try {
+            const parsed = JSON.parse((await g('flag_batch_categories')).trim() || '[]');
+            batchCategories = Array.isArray(parsed) ? parsed.map((x: any) => String(x)) : [];
+        } catch { /* not JSON */ }
+        if (!batchCategories.length) batchCategories = ['spam_or_scam'];
+        const batchMinutes = Math.min(1440, Math.max(1, Number(await g('flag_batch_minutes')) || 30));
+        const batchMax = Math.min(100, Math.max(3, Number(await g('flag_batch_max')) || 12));
+        return {
+            windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson, nonFlagCategories,
+            exemptBots,
+            exemptMods: String(await g('exempt_mods')) !== '0',
+            dropDeletedFlags: String(await g('drop_deleted_flags')) !== '0',
+            batchCategories,
+            batchMinutes,
+            batchMax,
+        };
     }
 
     private ffmpegCache: { at: number, ok: boolean } | null = null;
@@ -332,7 +382,7 @@ export class ChatIntelligenceService {
     async runAnalysis(): Promise<AnalysisRunSummary> {
         if (!this.llm.isConfigured()) {
             Logger.info('ChatIntelligence', 'Analysis skipped: no enabled primary LLM endpoint configured.');
-            return { disabled: true, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0 };
+            return { disabled: true, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0, batchesPosted: 0 };
         }
         const primary = this.llm.endpoint('primary')!;
         const primaryKey = String(primary.name || 'primary');
@@ -343,13 +393,13 @@ export class ChatIntelligenceService {
         const cooldownUntil = this.healthFailAt.get(primaryKey) || 0;
         if (Date.now() < cooldownUntil) {
             Logger.info('ChatIntelligence', `Analysis skipped: ${primaryKey} still cooling down after a failed health check.`);
-            return { disabled: false, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0 };
+            return { disabled: false, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0, batchesPosted: 0 };
         }
         const health = await this.llm.healthCheck(primary);
         if (!health.ok) {
             this.healthFailAt.set(primaryKey, Date.now() + this.healthCooldownMs);
             Logger.warn('ChatIntelligence', `Analysis skipped: ${primaryKey} unreachable (${health.detail}). Paused ${Math.round(this.healthCooldownMs / 60000)} min.`);
-            return { disabled: false, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0 };
+            return { disabled: false, channelsAnalyzed: 0, recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, alertsSent: 0, batchesPosted: 0 };
         }
 
         const channels = await this.eligibleChannels();
@@ -377,8 +427,16 @@ export class ChatIntelligenceService {
             }
         }
 
+        // Trailing spam-batch flush: any channel whose accumulated spam is due
+        // (timer elapsed or raid threshold) posts ONE "Spam batch — #channel"
+        // card now instead of N instant ones.
+        const batchesPosted = await this.flushFlagBatches({ settings }).catch((err: any) => {
+            Logger.warn('ChatIntelligence', `Spam-batch flush failed | Context: ${err?.message || err}`);
+            return 0;
+        });
+
         const alertsSent = 0; // per-flag cards replace the old batched alert
-        return { disabled: false, channelsAnalyzed, recapsAdded, flagsAdded, droppedFlags, alertsSent };
+        return { disabled: false, channelsAnalyzed, recapsAdded, flagsAdded, droppedFlags, alertsSent, batchesPosted };
     }
 
     /**
@@ -388,14 +446,21 @@ export class ChatIntelligenceService {
      */
     private async analyzeChannel(
         channel: string,
-        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[] },
+        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[]; exemptBots: string[]; exemptMods: boolean; dropDeletedFlags: boolean; batchCategories: string[]; batchMinutes: number; batchMax: number },
         primary: any,
         perChannelFlags: Map<string, number>,
         source?: MmThreadRef,
     ): Promise<{ recapsAdded: number, flagsAdded: number, droppedFlags: number, posted: MmThreadRef[] }> {
-        // Window: the newest N messages within window_minutes.
+        // Window: the newest N messages within window_minutes. The read is the
+        // "clean window" — messages the channel's own mods already deleted, mod
+        // messages, and known moderator bots are excluded up front, so the LLM
+        // never wastes a window slot (or a flag) on noise the stream handled.
         const cutoffIso = new Date(Date.now() - settings.windowMinutes * 60000).toISOString();
-        const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, settings.maxMessages);
+        const rows = this.llmRepo.listMessagesSince(channel, cutoffIso, settings.maxMessages, {
+            excludeDeleted: settings.dropDeletedFlags,
+            excludeMods: settings.exemptMods,
+            excludedUsernames: settings.exemptBots,
+        });
         if (!rows.length || rows.length < MIN_WINDOW_MESSAGES) {
             return { recapsAdded: 0, flagsAdded: 0, droppedFlags: 0, posted: [] };
         }
@@ -470,9 +535,25 @@ export class ChatIntelligenceService {
             }
             const msg = byId.get(f.id);
             const msgId = msg?.msg_id || null;
+            const username = String(msg?.username || '').toLowerCase();
+            // Belt-and-braces re-checks (the window was already clean, but the
+            // channel's mod bot could have deleted the message — or a moderator
+            // bot could have been added to the exempt list — between the window
+            // read and this insert).
+            if (settings.dropDeletedFlags && msgId && this.stateRepo?.isMessageDeleted?.(msgId)) {
+                dropped.push(`deleted ${String(f.category || '?')} (${msgId})`);
+                Logger.debug('ChatIntelligence', `Flag skipped — message deleted | Context: { channel: ${channel}, msg_id: ${msgId} }`);
+                continue;
+            }
+            if (username && settings.exemptBots.includes(username)) {
+                dropped.push(`exempt bot @${username} (${String(f.category || '?')})`);
+                Logger.debug('ChatIntelligence', `Flag skipped — exempt bot | Context: { channel: ${channel}, user: @${username} }`);
+                continue;
+            }
             // Idempotency: a pending flag for the same message+category exists
             // (from an earlier run of the same window) → skip.
             if (this.llmRepo.flagExists(channel, msgId, f.category)) continue;
+            const isBatchable = settings.batchCategories.includes(String(f.category || '').toLowerCase());
             const flagId = this.llmRepo.insertFlag({
                 channel,
                 msg_id: msgId,
@@ -487,8 +568,10 @@ export class ChatIntelligenceService {
             });
             flagsAdded += 1;
             perChannelFlags.set(channel, (perChannelFlags.get(channel) || 0) + 1);
-            // Each NEW flag posts its own card (the data, not a "go look" link).
-            if (flagId != null) {
+            // Batchable categories (spam) accumulate — the flush job posts ONE
+            // "Spam batch — #channel" card per cadence window, not an instant
+            // card per message. Everything else keeps its immediate card.
+            if (flagId != null && !isBatchable) {
                 const row = this.llmRepo.getFlag(flagId);
                 if (row) {
                     const rr = await this.postFlagCard(row, source).catch(() => [] as MmThreadRef[]);
@@ -555,14 +638,19 @@ export class ChatIntelligenceService {
         const kindLabel = violation ? 'Flag' : 'Notable Chat';
         const base = `${getEnvPrefix()}${violation ? '🛡️' : '✨'} ${kindLabel} #${flag.id} — #${String(flag.channel || '?')}`;
         const sourceLink = source ? await this.notifier.permalinkOf(source.server_url, source.channel_id, source.post_id).catch(() => null) : null;
+        // Quoted chat text can carry spam/self-promotion links — backtick them
+        // so Mattermost never renders a clickable link inside a moderation card.
+        const quote = mmEscapeLinks(String(flag.message || flag.evidence || '').slice(0, 300));
+        const evidence = mmEscapeLinks(String(flag.evidence || '').slice(0, 300));
+        const why = mmEscapeLinks(String(flag.reason || '').slice(0, 300));
         const att: object[] = mmAttachments({
             color: mmColor(violation ? 'red' : 'green'),
             title: `${kindLabel} #${flag.id} · #${String(flag.channel)} · @${String(flag.username || '?')}`,
             text: [
-                `“${String(flag.message || flag.evidence || '').slice(0, 300)}”`,
+                `“${quote}”`,
                 '',
-                `**Evidence:** ${String(flag.evidence || '').slice(0, 300)}`,
-                `**Why:** ${String(flag.reason || '').slice(0, 300)}`,
+                `**Evidence:** ${evidence}`,
+                `**Why:** ${why}`,
                 ...(violation ? [] : ['', '_Notable moment in chat — no rule violation. No action needed unless you want to review it._']),
             ].join('\n'),
             fields: [
@@ -589,6 +677,110 @@ export class ChatIntelligenceService {
         if (r0) this.llmRepo.setFlagMmPost(Number(flag.id), r0);
         const label = `${violation ? '🛡️' : '✨'} ${kindLabel} #${flag.id} — #${String(flag.channel || '?')}`;
         return (roots || []).map((r) => ({ server_url: r.server_url, channel_id: r.channel_id, post_id: r.post_id, label }));
+    }
+
+    /**
+     * Flush due spam batches: every channel whose accumulated batchable flags
+     * are old enough (flag_batch_minutes — the "delay flagging" window) OR past
+     * the per-card cap (flag_batch_max — a spam raid) posts ONE combined
+     * "Spam batch — #channel" card instead of an instant card per message.
+     * Messages the channel's mods deleted while the batch waited are dropped
+     * here (and auto-dismissed with a reason — the stream already handled them).
+     * Called at the end of every analysis run AND on its own cron. Returns how
+     * many batch cards were posted.
+     */
+    async flushFlagBatches(opts: { settings?: any } = {}): Promise<number> {
+        if (this.batchFlushRunning) return 0;
+        const settings = opts.settings || await this.analysisSettings().catch(() => null);
+        if (!settings || !settings.batchCategories || !settings.batchCategories.length) return 0;
+        const pending = this.llmRepo?.listPendingBatchFlags?.({ limit: 200, categories: settings.batchCategories }) || [];
+        if (!pending.length) return 0;
+        const byChannel = new Map<string, Array<Record<string, any>>>();
+        for (const f of pending) {
+            const ch = String(f?.channel || '').toLowerCase().replace(/^#/, '').trim();
+            if (!ch) continue;
+            const list = byChannel.get(ch) || [];
+            list.push(f);
+            byChannel.set(ch, list);
+        }
+        this.batchFlushRunning = true;
+        let posted = 0;
+        try {
+            for (const [ch, flags] of byChannel) {
+                const ts = flags.map((f) => new Date(String(f?.created_at || '')).getTime()).filter((t) => Number.isFinite(t));
+                const oldest = ts.length ? Math.min(...ts) : Date.now();
+                // Timer OR raid: the batch goes out as soon as it's either old
+                // enough or big enough — never both waiting forever.
+                const due = flags.length >= settings.batchMax
+                    || Date.now() - oldest >= settings.batchMinutes * 60000;
+                if (!due) continue;
+                const out = await this.postBatchCard(ch, flags, settings).catch((err: any) => {
+                    Logger.warn('ChatIntelligence', `Spam batch failed for #${ch} | Context: ${err?.message || err}`);
+                    return null;
+                });
+                if (!out) continue;
+                const included = (out.included || []).map((f: any) => Number(f?.id)).filter((n: number) => Number.isFinite(n) && n > 0);
+                this.llmRepo?.markFlagsBatched?.(included, out.root || null);
+                posted += 1;
+                Logger.info('ChatIntelligence',
+                    `Spam batch posted for #${ch} | Context: { flags: ${included.length}, droppedDeleted: ${out.droppedDeleted || 0}, categories: [${settings.batchCategories.join(', ')}] }`);
+            }
+        } finally {
+            this.batchFlushRunning = false;
+        }
+        return posted;
+    }
+
+    /** Post one combined "Spam batch — #channel" card to the shared moderation
+     *  channel. Flags whose message was deleted during the wait are dropped
+     *  from the card and auto-dismissed (the stream's mods already handled
+     *  them). Returns the included flags + the batch thread root (so the flush
+     *  can mark them batched and the warden UI can reply in-thread). */
+    private async postBatchCard(channel: string, flags: Array<Record<string, any>>, settings: any):
+        Promise<{ included: Array<Record<string, any>>, droppedDeleted: number, root: { server_url: string, channel_id: string, post_id: string } | null }> {
+        const included: Array<Record<string, any>> = [];
+        let droppedDeleted = 0;
+        const base = this.siteBase();
+        for (const f of flags) {
+            const msgId = String(f?.msg_id || '');
+            if (msgId && this.stateRepo?.isMessageDeleted?.(msgId)) {
+                droppedDeleted += 1;
+                this.llmRepo?.setFlagReview?.(Number(f?.id), 'dismissed', 'Message deleted by channel mods before the batch flush.', 'auto-batch');
+                continue;
+            }
+            included.push(f);
+        }
+        if (!included.length) return { included: [], droppedDeleted, root: null };
+        const lines = included.map((f: any) => {
+            const who = `@${String(f?.username || '?')}`;
+            const quote = mmEscapeLinks(String(f?.message || f?.evidence || '').slice(0, 160));
+            const why = String(f?.reason || f?.category || '').slice(0, 90);
+            const conf = Number(f?.confidence ?? 0).toFixed(2);
+            const manage = `${base}/warden/moderation/flag/${Number(f?.id)}`;
+            return `- **${who}** — “${quote}”\n  ${why} · *${conf}* · [Manage #${f?.id}](${manage})`;
+        });
+        const more = flags.length > included.length ? `\n_${flags.length - included.length} flag(s) dropped — removed by channel mods during the wait._` : '';
+        const att: object[] = mmAttachments({
+            color: mmColor('red'),
+            title: `🛡️ Spam batch — #${String(channel || '?')} (${included.length})`,
+            text: `${lines.join('\n')}${more}`,
+            fields: [
+                mmField('Category', (settings.batchCategories || []).join(', '), true),
+                mmField('Channel', `#${String(channel || '?')}`, true),
+                mmField('Queue', `${base}/warden/moderation`, false),
+                mmField('Links', 'URLs in the quotes are shown as code — unclickable.', false),
+            ],
+        });
+        const { roots } = await this.notifier.postToActionThreaded(
+            'moderation',
+            `${getEnvPrefix()}🛡️ Spam batch — #${String(channel || '?')} (${included.length})`,
+            att,
+            `${getEnvPrefix()}Spam batch — #${String(channel || '?')} · ${included.length} flag(s) reviewable\n_(reply in this thread with \`@wardbot !safe\` / \`@wardbot !dismiss\` / \`@wardbot !review\`)\nEach flag keeps its own Manage link — open one to act on that message._`,
+            [],
+            { kind: 'batch', channel: String(channel || ''), count: included.length },
+        );
+        const root = roots && roots[0] ? { server_url: roots[0].server_url, channel_id: roots[0].channel_id, post_id: roots[0].post_id } : null;
+        return { included, droppedDeleted, root };
     }
 
     /** Post one channel recap to the shared 'moderation' channel, threaded.
@@ -671,12 +863,17 @@ export class ChatIntelligenceService {
     async runDailyStats(): Promise<{ channels: number }> {
         const channels = await this.eligibleChannels();
         const sinceIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+        // Stats count real human chatter: deleted + mod/crew messages and known
+        // moderator bots are excluded exactly like the analysis window.
+        const settings = await this.analysisSettings().catch(() => null);
         let done = 0;
         for (const s of channels) {
             const channel = String(s.username || '').toLowerCase().replace(/^#/, '').trim();
             if (!channel) continue;
             try {
-                const rows = this.llmRepo.listMessagesSince(channel, sinceIso, 5000);
+                const rows = this.llmRepo.listMessagesSince(channel, sinceIso, 5000, {
+                    excludedUsernames: settings?.exemptBots || [],
+                });
                 const stats = countWindowStats(rows);
                 this.llmRepo.upsertChannelStats({
                     channel,

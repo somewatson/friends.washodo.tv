@@ -177,6 +177,9 @@ export class StreamerStateRepository {
                 source_id TEXT,
                 tmi_sent_ts INTEGER,
                 bot_reply TEXT,
+                badges TEXT,
+                moderator INTEGER DEFAULT 0,
+                deleted_at TEXT,
                 created_at TEXT
             )
         `);
@@ -564,10 +567,28 @@ export class StreamerStateRepository {
 
         // Chat capture: bot's reply text, tagged when the runner answers a message.
         const chatColumns = this.db.prepare('PRAGMA table_info(chat_messages)').all() as any[];
-        if (!chatColumns.map((c: any) => c.name).includes('bot_reply')) {
+        const haveCol = (name: string) => chatColumns.map((c: any) => c.name).includes(name);
+        if (!haveCol('bot_reply')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding bot_reply column to chat_messages...');
             try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN bot_reply TEXT'); } catch { /* concurrent migration */ }
         }
+        // Chat moderation: raw badges JSON + a computed "is a channel moderator/crew"
+        // flag (from tmi message tags) so the analysis window can exclude mods and
+        // moderator bots, and a deleted_at stamp so already-removed messages are
+        // never flagged. Additive ALTERs — older DBs created the table pre-column.
+        if (!haveCol('badges')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding badges column to chat_messages...');
+            try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN badges TEXT'); } catch { /* concurrent migration */ }
+        }
+        if (!haveCol('moderator')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding moderator column to chat_messages...');
+            try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN moderator INTEGER DEFAULT 0'); } catch { /* concurrent migration */ }
+        }
+        if (!haveCol('deleted_at')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding deleted_at column to chat_messages...');
+            try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN deleted_at TEXT'); } catch { /* concurrent migration */ }
+        }
+        try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_messages_clean ON chat_messages (channel, moderator, deleted_at)'); } catch { /* index best-effort */ }
 
         // Normalize tracked_entities.order_index so the admin drag-reorder is reliable.
         // Legacy rows can all share order_index 0 (added before the column existed or via
@@ -1106,13 +1127,15 @@ export class StreamerStateRepository {
         source_room_id?: string | null,
         source_id?: string | null,
         tmi_sent_ts?: number | null,
+        badges?: string | null,
+        moderator?: boolean | number | null,
     }) {
         if (!this.db) throw new Error('Database not initialized');
         const m = msg || {} as any;
         this.db.prepare(`
             INSERT OR IGNORE INTO chat_messages
-                (msg_id, room_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (msg_id, room_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, badges, moderator, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             String(m.msg_id || ''),
             m.room_id ?? null,
@@ -1125,6 +1148,8 @@ export class StreamerStateRepository {
             m.source_room_id ?? null,
             m.source_id ?? null,
             m.tmi_sent_ts ?? null,
+            m.badges ?? null,
+            m.moderator ? 1 : 0,
             new Date().toISOString(),
         );
     }
@@ -1144,7 +1169,7 @@ export class StreamerStateRepository {
         const limit = Math.min(Math.max(1, Number(opts.limit) || 50), 200);
 
         const placeholders = channels.map(() => '?').join(',');
-        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, bot_reply, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
+        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, bot_reply, badges, moderator, deleted_at, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
         const params: any[] = [...channels];
         if (opts.beforeRowId) { sql += ' AND rowid < ?'; params.push(Number(opts.beforeRowId)); }
         if (opts.afterRowId) { sql += ' AND rowid > ?'; params.push(Number(opts.afterRowId)); }
@@ -1171,6 +1196,54 @@ export class StreamerStateRepository {
     async tagChatMessageReply(msgId: string, reply: string | null): Promise<void> {
         if (!this.db) return;
         this.db.prepare('UPDATE chat_messages SET bot_reply = ? WHERE msg_id = ?').run(reply || null, msgId);
+    }
+
+    /**
+     * Stamp a captured chat row as deleted (a channel mod — or the streamer's
+     * own mod bot — removed it). Twitch broadcasts "messagedeleted" with the
+     * target-msg-id to every viewer in the room, so an anonymous reader sees
+     * deletions too. Keyed on msg_id alone (a Twitch message UUID — globally
+     * unique, and shared-chat mirrors store once under the SOURCE room, which
+     * may differ from the room the deletion arrived on). Idempotent: the first
+     * stamp wins; the analysis window drops deleted rows so an already-handled
+     * message is never flagged. Returns how many rows were stamped.
+     */
+    async markChatMessageDeleted(msgId: string, _channel?: string | null): Promise<number> {
+        if (!this.db || !msgId) return 0;
+        const res = this.db.prepare('UPDATE chat_messages SET deleted_at = ? WHERE msg_id = ? AND deleted_at IS NULL')
+            .run(new Date().toISOString(), String(msgId));
+        return Number(res.changes || 0);
+    }
+
+    /**
+     * Mark every non-deleted message from a user in a channel as deleted —
+     * used when a mod bans/timeouts a user WITHOUT a target-msg-id (a purge:
+     * CLEARCHAT carries the username + reason but no per-message ids). This is
+     * how a spam raid's whole history gets retired in one shot.
+     */
+    async markUserMessagesDeleted(channel: string, userId: string | null, username?: string | null): Promise<number> {
+        if (!this.db) return 0;
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch) return 0;
+        const stamp = new Date().toISOString();
+        let res;
+        if (userId) {
+            res = this.db.prepare('UPDATE chat_messages SET deleted_at = ? WHERE channel = ? AND user_id = ? AND deleted_at IS NULL')
+                .run(stamp, ch, String(userId));
+        } else if (username) {
+            res = this.db.prepare('UPDATE chat_messages SET deleted_at = ? WHERE channel = ? AND LOWER(username) = LOWER(?) AND deleted_at IS NULL')
+                .run(stamp, ch, String(username));
+        } else {
+            return 0;
+        }
+        return Number(res.changes || 0);
+    }
+
+    /** Has this captured message been removed? (flag-time re-check.) */
+    isMessageDeleted(msgId: string): boolean {
+        if (!this.db || !msgId) return false;
+        const row = this.db.prepare('SELECT deleted_at FROM chat_messages WHERE msg_id = ?').get(String(msgId)) as { deleted_at?: string | null } | undefined;
+        return Boolean(row && row.deleted_at);
     }
 
     /**

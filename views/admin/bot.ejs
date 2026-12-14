@@ -39,6 +39,10 @@
                     <label style="font-size:0.85rem; color:#374151;">24/7 cap (min)
                         <input type="number" name="alwaysOnMinutes" value="<%= volume.alwaysOnMinutes %>" min="30" max="10080" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                     </label>
+                    <label style="font-size:0.85rem; color:#374151;">Still-live recap window (min)
+                        <input type="number" name="stillLiveBatchMin" value="<%= typeof stillLiveBatchMinutes !== 'undefined' ? stillLiveBatchMinutes : 30 %>" min="1" max="1440" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" title="Still-live recaps are dispatched as ONE grouped '★ N' message per flush window instead of one '★ 1' message per streamer per tick. A streamer's own recap cadence (recurring / 24/7 cap) is unchanged — only the grouping window grows.">
+                        <span style="display:block; font-size:0.74rem; color:#6b7280; margin-top:2px;">Groups staggered &ldquo;still live&rdquo; recaps into one ★ N message per window (default 30 min).</span>
+                    </label>
                     <% var savedCrew = String(volume.crewChannel || '').trim(); %>
                     <div style="grid-column:1/-1; padding:10px 12px; border-radius:8px; background:rgba(169,112,255,0.06); border:1px solid rgba(169,112,255,0.25);">
                         <input type="hidden" name="crewChannel" value="<%= savedCrew %>">

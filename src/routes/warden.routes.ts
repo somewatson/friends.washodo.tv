@@ -461,6 +461,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         await (mainApp as any)?.chatIntelligence?.ensureDefaultRules?.().catch(() => null);
         const g = async (key: string): Promise<string> =>
             String((await stateRepo.getBotSetting(key).catch(() => null))?.value || '');
+        // bot_settings stores lists either as JSON arrays or plain comma lists —
+        // one tolerant parse for both (used for non-flag, exempt-bot, batch cats).
+        const parseList = (raw: string): string[] => {
+            const t = String(raw || '').trim();
+            if (!t) return [];
+            try { const p = JSON.parse(t); return Array.isArray(p) ? p.map(String) : []; } catch { /* fallthrough */ }
+            return t.split(',').map((s) => String(s).trim()).filter(Boolean);
+        };
         let nonFlagCategories: string[] = ['question_to_streamer'];
         try {
             const nfRaw = (await g('non_flag_categories')).trim();
@@ -474,6 +482,12 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             emoteGlossary: (await g('channel_emote_glossary')).trim(),
             rulesText: (await g('channel_rules_default')).trim(),
             nonFlagCategories,
+            exemptBots: parseList(await g('exempt_bot_usernames')),
+            exemptMods: String(await g('exempt_mods')) !== '0',
+            dropDeletedFlags: String(await g('drop_deleted_flags')) !== '0',
+            batchCategories: parseList(await g('flag_batch_categories')),
+            batchMinutes: Number(await g('flag_batch_minutes')) || 30,
+            batchMax: Number(await g('flag_batch_max')) || 12,
         };
         // Chatbot + runner status so the page can say what runs and what can't.
         const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
@@ -569,6 +583,19 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 try { JSON.parse(glossary); } catch { return res.status(400).json({ error: 'Emote glossary must be valid JSON, e.g. {"Pog": "hype moment"}' }); }
             }
             await stateRepo.setBotSetting('channel_emote_glossary', glossary && glossary !== '{}' ? glossary : '');
+            // Moderation knobs: mod/bot exemption + deleted-drop + spam batching.
+            const toList = (v: any): string[] => Array.isArray(v)
+                ? v.map((x: any) => String(x)).filter(Boolean)
+                : String(v || '').split(',').map((s: any) => String(s).trim()).filter(Boolean);
+            const chk = (v: any): '0' | '1' => (v === undefined || v === '' || v === '0' || v === false) ? '0' : '1';
+            const exemptBots = toList(b.exempt_bot_usernames);
+            await stateRepo.setBotSetting('exempt_bot_usernames', JSON.stringify(exemptBots));
+            await stateRepo.setBotSetting('exempt_mods', chk(b.exempt_mods));
+            await stateRepo.setBotSetting('drop_deleted_flags', chk(b.drop_deleted_flags));
+            const batchCategories = toList(b.flag_batch_categories);
+            await stateRepo.setBotSetting('flag_batch_categories', JSON.stringify(batchCategories.length ? batchCategories : ['spam_or_scam']));
+            await stateRepo.setBotSetting('flag_batch_minutes', String(Math.min(1440, Math.max(1, Math.round(Number(b.flag_batch_minutes)) || 30))));
+            await stateRepo.setBotSetting('flag_batch_max', String(Math.min(100, Math.max(3, Math.round(Number(b.flag_batch_max)) || 12))));
             res.json({ ok: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save analysis settings', details: error.message });
@@ -1399,6 +1426,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             welcomeSettings,
             welcomeFlavorOn,
             volume: await loadLiveAlertsTuning(stateRepo),
+            stillLiveBatchMinutes: Number((await stateRepo.getBotSetting('still_live_batch_minutes').catch(() => null))?.value) || 30,
             mattermostConfigs,
             crewRows,
             chatbot,
@@ -1440,6 +1468,11 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const alwaysOn = n(body.alwaysOnMinutes); if (alwaysOn !== null) patch.alwaysOnMinutes = alwaysOn;
             if (body.crewChannel !== undefined) patch.crewChannel = String(body.crewChannel).trim();
             await saveLiveAlertsTuning(stateRepo, patch);
+            // Still-live recap digest window (the "★ N" grouping gate in runCheck).
+            if (body.stillLiveBatchMin !== undefined) {
+                const m = Math.min(1440, Math.max(1, Math.round(Number(body.stillLiveBatchMin)) || 30));
+                await stateRepo.setBotSetting('still_live_batch_minutes', String(m));
+            }
             res.json({ ok: true });
         } catch (err: any) {
             res.status(400).json({ error: `Could not save tuning: ${err?.message || err}` });

@@ -97,6 +97,21 @@ function mentionsBot(text: string, login: string, userId: string | null): boolea
 }
 
 /**
+ * Is this message from a channel moderator / Whisp staff / the broadcaster?
+ * Twitch sends the user's current badges on EVERY message (per-message truth,
+ * works anonymous, no API call). Stored at capture time so the analysis window
+ * can exclude mods — "mods don't get flagged".
+ */
+function tagsAreModerator(tags: any): boolean {
+    if (!tags) return false;
+    const userType = String(tags['user-type'] || '');
+    if (['mod', 'global_mod', 'admin', 'staff'].includes(userType)) return true;
+    const badges = tags?.badges && typeof tags.badges === 'object' ? tags.badges : {};
+    const has = (n: string) => badges[n] != null && String(badges[n]) !== '0';
+    return has('moderator') || has('broadcaster') || has('staff') || has('admin') || has('global_mod');
+}
+
+/**
  * Refresh the joined channels from the DB (tracked Twitch streamers), pace the
  * joins (~1 join / 600ms stays well under the 20 joins/10s limit) and keep the
  * chat_bot participation map in sync.
@@ -211,6 +226,8 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                 source_room_id: sourceRoomId,
                 source_id: sourceId,
                 tmi_sent_ts: tags?.['tmi-sent-ts'] != null ? Number(tags['tmi-sent-ts']) : null,
+                badges: tags?.badges && typeof tags.badges === 'object' ? JSON.stringify(tags.badges) : null,
+                moderator: tagsAreModerator(tags),
             });
         } catch (error: any) {
             Logger.debug('ChatRunner', `Could not store chat message | Context: ${error?.message}`);
@@ -372,6 +389,42 @@ async function connectClient(): Promise<void> {
     c.on('userstate' as any, (channel: string, state: any) => trackUserState(channel, state));
     c.on('reward-redeemed' as any, async (...args: any[]) => {
         await onRewardRedeemed(String(args[0] || ''), String(args[1] || ''), String(args[2] || ''), args[3] || {});
+    });
+    // Moderation observation: stamp captured rows as deleted so the analysis
+    // window drops messages the streamer's own mod bot already handled. Reactive
+    // to when a message is removed — no chat-back, no action, just the stamp.
+    c.on('messagedeleted' as any, (channel: string, username: string, deletedMessage: string, userstate: any) => {
+        const msgId = String(userstate?.['target-msg-id'] || '');
+        const room = String(channel || '').replace(/^#/, '').toLowerCase();
+        if (!msgId || !room) return;
+        stateRepo.markChatMessageDeleted(msgId, room)
+            .then((n) => {
+                if (n > 0) Logger.debug('ChatRunner', `Message deleted in #${room} | Context: { msg_id: ${msgId}, user: ${String(username || '?')} }`);
+            })
+            .catch((error: any) => Logger.debug('ChatRunner', `Delete stamp failed | Context: ${error?.message || error}`));
+    });
+    // A ban/timeout without a target-msg-id is a PURGE — Twitch retires the
+    // (recent) messages of that user, not a single message. Mark them all
+    // deleted so a spammer's whole history drops out of the analysis windows.
+    c.on('ban' as any, (channel: string, username: string, reason: string, userstate: any) => {
+        const room = String(channel || '').replace(/^#/, '').toLowerCase();
+        if (!room) return;
+        const userId = userstate?.['target-user-id'] != null ? String(userstate['target-user-id']) : null;
+        stateRepo.markUserMessagesDeleted(room, userId, username)
+            .then((n) => {
+                if (n > 0) Logger.debug('ChatRunner', `Purge (#${room} banned @${String(username || '?')}) retired ${n} message(s).`);
+            })
+            .catch((error: any) => Logger.debug('ChatRunner', `Purge stamp failed | Context: ${error?.message || error}`));
+    });
+    c.on('timeout' as any, (channel: string, username: string, reason: string, duration: number, userstate: any) => {
+        const room = String(channel || '').replace(/^#/, '').toLowerCase();
+        if (!room) return;
+        const userId = userstate?.['target-user-id'] != null ? String(userstate['target-user-id']) : null;
+        stateRepo.markUserMessagesDeleted(room, userId, username)
+            .then((n) => {
+                if (n > 0) Logger.debug('ChatRunner', `Purge (#${room} timed out @${String(username || '?')}) retired ${n} message(s).`);
+            })
+            .catch((error: any) => Logger.debug('ChatRunner', `Purge stamp failed | Context: ${error?.message || error}`));
     });
     c.on('connected', (addr: string, port: number) => {
         connected = true;

@@ -20,6 +20,7 @@
             <span class="status-pill" style="--pill-color:#a970ff;"><%= f.category %></span>
             <span class="status-pill" style="--pill-color:<%= accent %>;"><%= kindPill %></span>
             <span class="status-pill" style="--pill-color:<%= f.verdict === 'pending' ? '#b45309' : f.verdict === 'review' ? '#b60076' : '#16a34a' %>;"><%= f.verdict %></span>
+            <% if (Number(f.batched) === 1) { %><span class="status-pill" style="--pill-color:#0d9488;" title="Included in a posted 'Spam batch' Mattermost card — still waiting on a human verdict here.">batched</span><% } %>
             <span style="color:#9ca3af;">conf <%= Number(f.confidence).toFixed(2) %></span>
             <%# Deep link to the per-flag detail view (the MM card link target). %>
             <a href="/warden/moderation/flag/<%= f.id %>" style="color:#a970ff; text-decoration:none; font-weight:600;">Open →</a>

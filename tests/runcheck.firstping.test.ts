@@ -139,4 +139,17 @@ describe('runCheck — first ping vs "still live" recap', () => {
         const candidates = h.dc.remindStillLive.mock.calls[0][0];
         expect(candidates).toEqual([expect.objectContaining({ user_login: 'omegamixed' })]);
     });
+
+    it('still-live recap is dispatched on the digest window, not every 5-min tick', async () => {
+        const h = build({ previouslyLive: true, notified: ['omegamixed'], batchEnabled: false });
+        await run(h);
+        expect(h.mm.remindStillLive).toHaveBeenCalledTimes(1);
+
+        // A second check inside the default 30-min window must NOT re-dispatch
+        // (lastStillLiveFlushAt persists on the app instance) — this is what
+        // stops the "★ 1 every tick" drip from the plan.
+        await run(h);
+        expect(h.mm.remindStillLive).toHaveBeenCalledTimes(1);
+        expect(h.dc.remindStillLive).toHaveBeenCalledTimes(1);
+    });
 });

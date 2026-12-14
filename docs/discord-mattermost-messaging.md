@@ -150,6 +150,10 @@ await axios.post(`${DISCORD_BOT_URL}/send`, {
 - **One message = one purpose.** Separating “went live” from “still live” from “digest”
   happens through action channels (`live`, `youtube`, `moderation`, `errors`), not by
   stuffing everything into one card.
+- **Never make a spam link clickable.** Chat quotes in moderation cards (single flags
+  *and* spam-batch cards) run through `mmEscapeLinks` — URLs render as inline code
+  (`` `https://…` ``), never as auto-linked hyperlinks a reviewer could fat-finger.
+  The same raw text stays intact in SQLite + the warden UI.
 - **Twitch stays plain text** — never send embeds/attachments syntax into Twitch chat.
 
 ---
