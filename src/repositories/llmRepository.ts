@@ -397,10 +397,24 @@ export class LlmRepository {
                 chat_snippet TEXT, chat_count INTEGER,
                 chat_offset_seconds INTEGER DEFAULT 0,
                 transcript TEXT, transcript_at TEXT,
+                mm_posted_at TEXT,
                 created_by TEXT, created_at TEXT
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_channel ON internal_clips (channel, created_at)');
+        // Older DBs may have internal_clips without the later columns.
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(internal_clips)').all() as any[];
+            const have = new Set((cols || []).map((c: any) => c && c.name));
+            const add: Array<[string, string]> = [
+                ['transcript', 'TEXT'],
+                ['transcript_at', 'TEXT'],
+                ['mm_posted_at', 'TEXT'],
+            ];
+            for (const [name, def] of add) {
+                if (!have.has(name)) this.db.exec(`ALTER TABLE internal_clips ADD COLUMN ${name} ${def}`);
+            }
+        } catch { /* concurrent migration */ }
 
         // Public comments on saved clips (logged-in writers; public readers).
         this.db.exec(`
@@ -1085,6 +1099,7 @@ export class LlmRepository {
         chatSnippet?: string | null; chatCount?: number | null;
         chatOffsetSeconds?: number | null;
         transcript?: string | null; transcriptAt?: string | null;
+        mmPostedAt?: string | null;
         createdBy?: string | null;
     }): void {
         if (!this.db) return;
@@ -1099,8 +1114,8 @@ export class LlmRepository {
                 video_url, poster_url, folder_url,
                 wall_clock_start, wall_clock_end,
                 chat_snippet, chat_count, chat_offset_seconds,
-                transcript, transcript_at, created_by, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                transcript, transcript_at, mm_posted_at, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 vod_id = COALESCE(excluded.vod_id, vod_id),
                 vod_title = COALESCE(excluded.vod_title, vod_title),
@@ -1124,6 +1139,7 @@ export class LlmRepository {
                 chat_offset_seconds = COALESCE(excluded.chat_offset_seconds, chat_offset_seconds),
                 transcript = COALESCE(excluded.transcript, transcript),
                 transcript_at = COALESCE(excluded.transcript_at, transcript_at),
+                mm_posted_at = COALESCE(excluded.mm_posted_at, mm_posted_at),
                 created_by = COALESCE(excluded.created_by, created_by)
         `).run(
             id,
@@ -1150,6 +1166,7 @@ export class LlmRepository {
             num(e.chatOffsetSeconds),
             e.transcript || null,
             e.transcriptAt || null,
+            e.mmPostedAt || null,
             e.createdBy || null,
             new Date().toISOString(),
         );
@@ -1178,6 +1195,13 @@ export class LlmRepository {
     getInternalClip(id: string): Record<string, any> | null {
         if (!this.db) return null;
         const row = this.db.prepare('SELECT * FROM internal_clips WHERE id = ?').get(String(id || '')) as Record<string, any> | undefined;
+        return row || null;
+    }
+
+    /** Find an internal clip by its Scribe job id (webhook fast-path). */
+    getInternalClipByJobId(jobId: string): Record<string, any> | null {
+        if (!this.db || !jobId) return null;
+        const row = this.db.prepare('SELECT * FROM internal_clips WHERE job_id = ? LIMIT 1').get(String(jobId)) as Record<string, any> | undefined;
         return row || null;
     }
 

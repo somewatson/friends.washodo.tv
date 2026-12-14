@@ -742,6 +742,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try { crawls = (mainApp as any)?.chatIntelligence?.recentCrawls?.(8) || []; } catch { crawls = []; }
         const clipsConnectUrl = new TwitchClipsService(stateRepo).authorizeUrl();
         const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
+        // Whisper-transcript-in-captions toggle (bot_settings; '0'/'1', default on).
+        const transcriptToggle = String((await stateRepo.getBotSetting('clip_caption_use_transcript').catch(() => null))?.value || '1') === '1' ? '1' : '0';
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
             clips, channels, activeChannel: channel, q, spike, caption, sort, tag, pub,
@@ -749,8 +751,16 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             sortOptions: LlmRepository.CLIP_SORT_OPTIONS,
             clipsCount, missingCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
-            editors, clipsConnectUrl, clipsRedirectUri, crawls, copyparty,
+            editors, clipsConnectUrl, clipsRedirectUri, crawls, copyparty, transcriptToggle,
         });
+    }));
+
+    // Toggle whisper-transcript grounding for clip captions (bot_settings).
+    router.post('/api/admin/llm/settings/transcript-in-captions', requireAuth(async (req, res) => {
+        const v = String((req.body || {}).value || '');
+        if (v !== '0' && v !== '1') return res.status(400).json({ ok: false, error: 'value must be "0" or "1"' });
+        await stateRepo?.setBotSetting?.('clip_caption_use_transcript', v).catch(() => null);
+        res.json({ ok: true, value: v });
     }));
 
     // --- Import Twitch clips: browse a streamer's clips and click to import -----

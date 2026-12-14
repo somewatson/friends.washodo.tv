@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { Logger } from '../services/logger.service';
+import { ScribeClient } from '../services/scribe.client';
+import { reconcileScribeJob, maybePostInternalClipCard } from '../services/clip.studio.service';
 
 /**
  * Scribe (the self-hosted clip/VOD cutter worker) webhook receiver.
@@ -10,13 +12,15 @@ import { Logger } from '../services/logger.service';
  * `X-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>` (signed with
  * SCRIBE_WEBHOOK_SECRET). Public by design (same as /api/webhooks/ko-fi):
  * authenticity comes from the signature, verified against the raw body bytes
- * that express.json captured via its `verify` hook (res.body stays parsed for
- * any later handler; req.rawBody holds the exact bytes Scribe signed).
+ * that express.json captured via its `verify` hook (req.rawBody holds the
+ * exact bytes Scribe signed).
  *
- * Webhooks are a *hint* — the ordinary flow polls Scribe's /v1/jobs/{id} and
- * the webhook only fast-paths completion (Phase 3: reconcile the internal_clips
- * row here). Delivery semantics per the Scribe README: any 2xx stops retries,
- * delivery is attempted up to 4 times with backoff.
+ * Webhooks are a HINT — the ordinary flow polls /v1/jobs/{id} and this only
+ * fast-paths the reconcile: when the payload carries an internal_clip_id (or
+ * maps to a row by job id), the row is finalized + the MM card posted here so
+ * nobody has to wait for a poll. Any failure is logged and swallowed; the
+ * poll path stays the source of truth. Delivery semantics per the README:
+ * any 2xx stops retries (up to 4 deliveries with backoff).
  */
 
 /** Constant-time verify of Scribe's X-Signature-256 over the raw body bytes. */
@@ -32,7 +36,7 @@ export function verifyScribeSignature(rawBody: Buffer | string, header: string |
     }
 }
 
-export function createScribeRouter(): Router {
+export function createScribeRouter(deps: { mainApp?: any } = {}): Router {
     const router = Router();
 
     router.post('/hooks/scribe', (req, res) => {
@@ -53,9 +57,32 @@ export function createScribeRouter(): Router {
             ? ((req as any).rawBody as Buffer).length
             : Buffer.byteLength(JSON.stringify(req.body || {}));
         Logger.info('ScribeWebhook', `Verified ${event || 'job'} webhook | Context: { event: ${event}, job: ${jobId}, bytes: ${bytes} }`);
-        // Phase 3: reconcile the internal_clips row here (fast-path). Until
-        // then the poller in scribe.client/clip.studio remains the source of
-        // truth, and this receiver only acknowledges delivery.
+
+        // Fast-path: finalize the internal clip this job belongs to (best-effort;
+        // the poll path stays the source of truth).
+        try {
+            const payload = (req.body || {}) as any;
+            const job = payload?.job || null;
+            const llmRepo = deps?.mainApp?.llmRepo;
+            if (job?.id && llmRepo?.getInternalClipByJobId) {
+                const clipId = job?.metadata?.internal_clip_id ? String(job.metadata.internal_clip_id) : '';
+                const row = clipId ? llmRepo.getInternalClip(clipId) : llmRepo.getInternalClipByJobId(String(job.id));
+                if (row) {
+                    void (async () => {
+                        await reconcileScribeJob(new ScribeClient(), llmRepo, row, job).catch(() => null);
+                        const fresh = llmRepo.getInternalClip(String(row.id)) || row;
+                        await maybePostInternalClipCard({
+                            notifier: deps?.mainApp?.mattermostNotifier,
+                            llmRepo,
+                            row: fresh,
+                        }).catch(() => null);
+                        Logger.debug('ScribeWebhook', `Fast-path finalized internal clip | Context: { id: ${row.id}, job: ${job.id} }`);
+                    })();
+                }
+            }
+        } catch (err: any) {
+            Logger.debug('ScribeWebhook', `Fast-path reconcile skipped | Context: ${err?.message || err}`);
+        }
         return res.json({ ok: true });
     });
 

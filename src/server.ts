@@ -534,7 +534,7 @@ export class ApiServer {
         // Scribe (clip/VOD cutter worker) webhook receiver — /hooks/scribe.
         // HMAC-verified against SCRIBE_WEBHOOK_SECRET; public by design
         // (Scribe signs its payloads; see src/routes/scribe.routes.ts).
-        this.app.use(createScribeRouter());
+        this.app.use(createScribeRouter({ mainApp: this.mainApp }));
         // Warden "VOD Clips" — internal cut UX over the Scribe worker.
         this.app.use(createVodClipsRouter({ stateRepo: this.stateRepo, twitch: this.twitch, mainApp: this.mainApp }));
         

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ScribeClient } from '../services/scribe.client';
 import { parseTwitchDuration } from '../utils/twitchTime';
+import { reconcileScribeJob, maybePostInternalClipCard } from '../services/clip.studio.service';
 
 /**
  * Warden "VOD Clips" — cut internal (Washodo Friends) clips from a streamer's
@@ -36,57 +37,6 @@ function statusStyle(status: string): { color: string; label: string } {
         case 'uploading': return { color: '#38bdf8', label: 'uploading' };
         default: return { color: '#f59e0b', label: status || 'queued' };
     }
-}
-
-/**
- * Write-through reconcile: pull the live Scribe job for a row, persist status
- * transitions, and on first completion store the Copyparty permalinks + the
- * wall-clock/chat snapshot. Called on reads (page render + job poll) so no
- * background finisher is needed; Scribe's own retention is never referenced.
- */
-async function reconcile(scribe: ScribeClient, llmRepo: any, row: Record<string, any>): Promise<void> {
-    if (!row?.job_id) return;
-    const job = await scribe.getJob(String(row.job_id));
-    if (!job) return;
-    const update: Record<string, string | number | null> = { id: String(row.id), channel: String(row.channel), jobId: String(row.job_id) };
-    if (String(job.status || '') !== String(row.status || '')) update.status = String(job.status || '');
-    if (typeof job.progress === 'number') update.progress = job.progress;
-    if (job.status === 'failed') {
-        update.errorCode = job.error_code || null;
-        update.error = job.error || null;
-    }
-    if (job.status === 'completed') {
-        const files = Array.isArray(job.result?.files) ? job.result.files : [];
-        const video = files.find((f: any) => f.kind === 'video');
-        const poster = files.find((f: any) => f.kind === 'image');
-        if (!row.video_url) update.videoUrl = video?.remote_url || video?.url || null;
-        if (!row.poster_url) update.posterUrl = poster?.remote_url || poster?.url || null;
-        if (!row.folder_url) update.folderUrl = job.result?.upload?.folder_url || null;
-
-        // Wall-clock anchor + chat context around the cut (once).
-        if (!row.wall_clock_start && llmRepo?.listMessagesBetween) {
-            const src = job.result?.source || {};
-            const anchor = src.published_at || (src.timestamp ? new Date(Number(src.timestamp) * 1000).toISOString() : null);
-            const startSec = Number(row.start_seconds) || 0;
-            const endSec = Number(row.end_seconds) || startSec + 30;
-            if (anchor) {
-                const anchorMs = new Date(anchor).getTime();
-                const fromMs = anchorMs + startSec * 1000;
-                const toMs = anchorMs + endSec * 1000 + 60000; // include the moment's reaction
-                const fromIso = new Date(fromMs).toISOString();
-                const toIso = new Date(toMs).toISOString();
-                const msgs = llmRepo.listMessagesBetween(String(row.channel), fromIso, toIso, 30);
-                update.wallClockStart = fromIso;
-                update.wallClockEnd = toIso;
-                update.chatCount = msgs.length;
-                update.chatSnippet = JSON.stringify(msgs.map((m: any) => ({
-                    u: m.username, m: String(m.message || '').slice(0, 200), t: m.tmi_sent_ts,
-                })));
-            }
-        }
-    }
-    const keys = Object.keys(update).filter((k) => k !== 'id' && k !== 'channel' && k !== 'jobId');
-    if (keys.length) llmRepo.upsertInternalClip(update);
 }
 
 /** Human labels/enrichment for the view (non-secret). */
@@ -132,7 +82,11 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         for (const row of clips) {
             const st = String(row.status || '');
             if (row.job_id && st !== 'completed' && st !== 'failed' && st !== 'cancelled') {
-                await reconcile(sc, repo, row).catch(() => null);
+                await reconcileScribeJob(sc, repo, row).catch(() => null);
+                if (String(row.status || '') === 'completed') {
+                    const fresh = repo?.getInternalClip(String(row.id || '')) || row;
+                    await maybePostInternalClipCard({ notifier: (mainApp as any)?.mattermostNotifier, llmRepo: repo, row: fresh }).catch(() => null);
+                }
             }
         }
         res.render('admin/vod-clips', {
@@ -247,8 +201,9 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const repo = llmRepo();
         const row = repo?.getInternalClip(String(req.params.id || ''));
         if (!row) return res.status(404).json({ ok: false, error: 'internal clip not found' });
-        await reconcile(scribe(), repo, row).catch(() => null);
+        await reconcileScribeJob(scribe(), repo, row).catch(() => null);
         const fresh = repo?.getInternalClip(String(req.params.id || '')) || row;
+        await maybePostInternalClipCard({ notifier: (mainApp as any)?.mattermostNotifier, llmRepo: repo, row: fresh }).catch(() => null);
         const job = fresh?.job_id ? await scribe().getJob(String(fresh.job_id)).catch(() => null) : null;
         const st = statusStyle(String(fresh.status || ''));
         return res.json({ ok: true, row: fresh, job, pillColor: st.color, pillLabel: st.label });

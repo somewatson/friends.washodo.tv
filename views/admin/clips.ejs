@@ -153,6 +153,16 @@
                 </div>
             <% } %>
 
+            <div class="card" style="margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                <div style="font-size:0.9em;">🎙 <strong>Whisper transcript in captions</strong>
+                    <div style="font-size:0.8em; color:#6b7280; margin-top:2px;">When on (and Scribe is healthy), clip captions are grounded in what was actually said — fetched on demand, audio-only. <code>clip_caption_use_transcript</code></div>
+                </div>
+                <span class="toggle-item" style="display:inline-flex; align-items:center; gap:8px;">
+                    <label class="switch"><input type="checkbox" id="xtranscript-toggle" <%= (typeof transcriptToggle !== 'undefined' && transcriptToggle === '1') ? 'checked' : '' %>><span class="slider"></span></label>
+                    <span class="toggle-label" id="xtranscript-state" style="font-size:0.85em; color:#6b7280; min-width:56px;"><%= (typeof transcriptToggle !== 'undefined' && transcriptToggle === '1') ? 'on' : 'off' %></span>
+                </span>
+            </div>
+
             <% if (!clips.length) { %>
                 <div class="card">
                     <div class="empty-state"><div class="icon">✂️</div><h3>No clips captured yet</h3><p>The clip crawl runs daily at 03:30 UTC (or hit <code>Run a job → Crawl clips</code> on Chat Intelligence).</p></div>
@@ -882,6 +892,23 @@
             })();
         });
     }
+    // Whisper-transcript toggle: persist via bot_settings (default on).
+    document.addEventListener('change', function (e) {
+        var t = e.target && e.target.id === 'xtranscript-toggle' ? e.target : null;
+        if (!t) return;
+        var state = document.getElementById('xtranscript-state');
+        fetch('/api/admin/llm/settings/transcript-in-captions', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value: t.checked ? '1' : '0' }),
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d || d.ok !== true) { t.checked = !t.checked; if (state) state.textContent = 'error'; return; }
+                if (state) state.textContent = t.checked ? 'on' : 'off';
+            })
+            .catch(function () { t.checked = !t.checked; if (state) state.textContent = 'error'; });
+    });
     </script>
 
     <%- include('partials/footer') %>
