@@ -247,13 +247,21 @@ export class TwitchClient {
    * Recent clips for a broadcaster (GET /helix/clips with the app access token).
    * The endpoint orders clips by VIEW COUNT — it is never guaranteed
    * chronological — so callers that need newest-first must constrain the call
-   * with `startedAt` and sort the returned set themselves. `maxTotal` enables
-   * cursor pagination when one page's worth may not cover the requested window
-   * (Helix caps `first` at 100; there is no server-side date sort).
-   * Returns [] on API failure so the crawl degrades silently.
+   * with `startedAt` and sort the returned set themselves. Callers MUST also
+   * pass `endedAt` (usually "now"): without it Twitch's implicit window is
+   * [started_at, started_at + 1 week], so "last 30 days" would silently fetch
+   * clips from 3–4 weeks ago (see Get Clips reference, ended_at). `maxTotal`
+   * enables cursor pagination when one page's worth may not cover the requested
+   * window (Helix caps `first` at 100; there is no server-side date sort).
+   * The returned set is filtered to the requested window so cursor pages that
+   * leak outside it can't inflate lists/counts. Returns [] on API failure so
+   * the crawl degrades silently.
    */
-  async getClips(broadcasterId: string, opts: { first?: number, startedAt?: string, maxTotal?: number } = {}): Promise<any[]> {
+  async getClips(broadcasterId: string, opts: { first?: number, startedAt?: string, endedAt?: string, maxTotal?: number } = {}): Promise<any[]> {
     if (!broadcasterId) return [];
+    const startMs = opts.startedAt ? new Date(opts.startedAt).getTime() : null;
+    const endMs = opts.endedAt ? new Date(opts.endedAt).getTime()
+      : (startMs != null ? Date.now() : null);
     const pageSize = Math.min(100, Math.max(1, Math.floor(Number(opts.first) || 100)));
     const maxTotal = Math.min(10000, Math.max(pageSize, Math.floor(Number(opts.maxTotal) || 0) || pageSize));
     const maxPages = Math.max(1, Math.ceil(maxTotal / pageSize));
@@ -266,6 +274,7 @@ export class TwitchClient {
             broadcaster_id: String(broadcasterId),
             first: pageSize,
             ...(opts.startedAt ? { started_at: String(opts.startedAt) } : {}),
+            ...(opts.endedAt ? { ended_at: String(opts.endedAt) } : {}),
             ...(cursor ? { after: cursor } : {}),
           },
           timeout: 10000,
@@ -276,7 +285,21 @@ export class TwitchClient {
         cursor = String(data?.pagination?.cursor || '');
         if (!cursor) break;
       }
-      return out.slice(0, maxTotal);
+      // Belt-and-braces window filter: Twitch's cursor pages can leak clips
+      // outside the requested date window (which is what made "last 30 days"
+      // report MORE results than "last 90 days"). Drop anything outside the
+      // window so lists + totals always reflect the caller's window.
+      let result: any[] = out;
+      if (startMs != null || endMs != null) {
+        result = out.filter((c: any) => {
+          const t = new Date(String(c?.created_at || '')).getTime();
+          if (!Number.isFinite(t)) return true; // undateable → keep
+          if (startMs != null && t < startMs) return false;
+          if (endMs != null && t > endMs) return false;
+          return true;
+        });
+      }
+      return result.slice(0, maxTotal);
     } catch (error: any) {
       Logger.debug('TwitchClient', `getClips(${broadcasterId}) failed | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
       return [];

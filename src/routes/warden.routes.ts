@@ -799,7 +799,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
                 ? cached.clips
                 : await (async () => {
                     const startedAt = new Date(Date.now() - days * 86400000).toISOString();
-                    const fetched = await twitch.getClips(String(user.id), { first: 100, startedAt, maxTotal: CLIP_BROWSE_MAX }).catch(() => []);
+                    // endedAt is REQUIRED: without it Twitch's implicit window is
+                    // [started_at, started_at + 1 week] — "last 30 days" used to
+                    // fetch clips from 3–4 weeks ago and "last 90 days" from
+                    // 11–12 weeks ago (long purged), so the wider window returned
+                    // FEWER clips than the narrower one.
+                    const endedAt = new Date().toISOString();
+                    const fetched = await twitch.getClips(String(user.id), { first: 100, startedAt, endedAt, maxTotal: CLIP_BROWSE_MAX }).catch(() => []);
                     const sorted = (fetched || []).sort((a: any, b: any) => new Date(String(b?.created_at || '')).getTime() - new Date(String(a?.created_at || '')).getTime());
                     const snap = [...sorted];
                     clipBrowseCache.set(cacheKey, { fetchedAt: Date.now(), clips: snap });

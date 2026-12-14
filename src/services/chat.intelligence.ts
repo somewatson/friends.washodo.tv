@@ -918,6 +918,10 @@ export class ChatIntelligenceService {
         const errors: string[] = [];
         const clipCaptions = new Map<string, string[]>(); // run-level dedupe per channel
         const startedAt = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+        // endedAt must be explicit: without it Twitch's window is
+        // [started_at, started_at + 1 week], so windows wider than 7 days would
+        // fetch a stale week near the window's start (mostly purged clips).
+        const endedAt = new Date().toISOString();
         onProgress({ totalChannels: channels.length });
         for (let i = 0; i < channels.length; i += 1) {
             const s = channels[i];
@@ -927,9 +931,10 @@ export class ChatIntelligenceService {
             if (!broadcasterId) continue;
             try {
                 // Helix orders clips by VIEW COUNT (never chronological), so pull
-                // a generous in-window batch, re-sort it newest-first, then cap at
-                // perChannel — otherwise fresh low-view clips miss the cut.
-                const fetched = await this.twitch?.getClips?.(broadcasterId, { first: 100, startedAt }).catch(() => []) || [];
+                // a generous in-window batch (explicit startedAt→endedAt), re-sort
+                // it newest-first, then cap at perChannel — otherwise fresh
+                // low-view clips miss the cut.
+                const fetched = await this.twitch?.getClips?.(broadcasterId, { first: 100, startedAt, endedAt }).catch(() => []) || [];
                 let clips = [...(fetched || [])]
                     .sort((a: any, b: any) => new Date(String(b?.created_at || '')).getTime() - new Date(String(a?.created_at || '')).getTime())
                     .slice(0, perChannel);
