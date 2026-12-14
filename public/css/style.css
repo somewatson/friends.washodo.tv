@@ -4075,6 +4075,14 @@ a.feed-actor-clear:hover {
     padding: 2px 10px;
 }
 
+/* A human reviewed/edited this caption — a confirm-green pill that reads as
+   "trusted" next to the plain auto-generated one. */
+.clip-summary-note-reviewed {
+    color: #14532d;
+    background: #bbf7d0;
+    border: 1px solid #4ade80;
+}
+
 .clip-summary-lead {
     font-size: 1.02rem;
     font-weight: 600;

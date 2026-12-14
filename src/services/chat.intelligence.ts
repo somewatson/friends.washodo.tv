@@ -1438,8 +1438,10 @@ export class ChatIntelligenceService {
         return { ok: out.ok, ...(out.caption ? { caption: out.caption } : {}) };
     }
 
-    /** Kick off an async, streaming re-caption so the UI can show live progress. */
-    async startRecaptionJob(clipId: string, source?: MmThreadRef): Promise<{ ok: boolean, jobId: string, error?: string }> {
+    /** Kick off an async, streaming re-caption so the UI can show live progress.
+     *  `hint` (optional) is operator guidance injected into the prompt — e.g.
+     *  "Will drinks the cursed milk and everyone loses it". */
+    async startRecaptionJob(clipId: string, source?: MmThreadRef, hint?: string): Promise<{ ok: boolean, jobId: string, error?: string }> {
         const row = this.llmRepo.getClip(String(clipId || ''));
         if (!row) return { ok: false, jobId: '', error: 'clip not found' };
         if (!this.llm.isConfigured()) return { ok: false, jobId: '', error: 'LLM not configured' };
@@ -1493,9 +1495,11 @@ export class ChatIntelligenceService {
                 const keepDistinct = differentFrom.length
                     ? `\nPreviously captioned clips in this stream: ${differentFrom.map((c) => `"${c.slice(0, 80)}"`).join(', ')}. If this clip shows a DIFFERENT moment, write a clearly different caption.`
                     : '';
+                const cleanHint = String(hint || '').trim().slice(0, 300);
                 const userContent = [
                     `Channel: #${channel}`,
                     `Clip title (the clip-maker's framing — NOT a reliable description of what's on screen): ${String(row.title || '(untitled)').slice(0, 200)}`,
+                    ...(cleanHint ? [`OPERATOR HINT — the human running this knows what's going on; make the caption match this: ${cleanHint}`] : []),
                     ...(row.url ? [`Clip link: ${row.url}`] : []),
                     `Creator: ${row.creator || '?'} · Views: ${Number(row.views) || 0}`,
                     `Chat in the ~10 min before this clip (${spike} messages):`,

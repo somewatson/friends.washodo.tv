@@ -13,6 +13,7 @@
                 <h2>✂️ Edit clip</h2>
                 <p>
                     <strong>#<%= clip.channel %></strong>
+                    <% if (Number(clip.hand_reviewed) === 1) { %><span class="status-pill" style="--pill-color:#16a34a;">hand reviewed</span><% } %>
                     <% if (clip.clipped_at) { %> · clipped <%= new Date(clip.clipped_at).toLocaleDateString() %><% } %>
                     <% if (Number(clip.views) > 0) { %> · <%= Number(clip.views).toLocaleString() %> views<% } %>
                     <% if (typeof twitchUrl !== 'undefined' && twitchUrl) { %> · <a href="<%= twitchUrl %>" target="_blank" rel="noopener">watch on Twitch ↗</a><% } %>
@@ -49,6 +50,21 @@
                     </div>
                     <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save edits</button>
                 </form>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">🔄 Re-caption with a hint <span style="font-weight:400; font-size:0.85em;">(optional)</span></h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">
+                    The caption is just off? Tell the model what's going on — the hint is woven into the re-caption prompt
+                    (e.g. <em>"Will drinks the cursed milk and everyone loses it"</em>). Leave it empty for a plain re-caption.
+                    The new caption overwrites the current one and lands in the edit history on the next save.
+                </p>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <input id="recap-hint" type="text" maxlength="300" placeholder="Hint (optional) — what's going on in this clip?"
+                        style="flex:1 1 260px; min-width:0; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; font-size:0.9rem;">
+                    <button class="btn-primary" type="button" id="recap-run" style="padding:8px 14px;">Re-caption</button>
+                </div>
+                <div id="recap-status" style="font-size:0.85em; color:#6b7280; margin-top:10px;"></div>
             </div>
 
             <div class="card">
@@ -113,6 +129,68 @@
             </div>
         </div>
     </div>
+    <script>
+    // "Re-caption with a hint" card: POST { hint } → the async caption job,
+    // then poll /api/admin/llm/jobs/:runId for progress, reload when done.
+    (function () {
+        var runBtn = document.getElementById('recap-run');
+        var hintEl = document.getElementById('recap-hint');
+        var statusEl = document.getElementById('recap-status');
+        if (!runBtn || !hintEl || !statusEl) return;
+        var clipId = '<%= clipId %>';
+        runBtn.addEventListener('click', function () {
+            if (runBtn.disabled) return;
+            var hint = hintEl.value || '';
+            runBtn.disabled = true;
+            runBtn.textContent = 'Generating…';
+            statusEl.textContent = hint ? 'queued… (hint included)' : 'queued…';
+            fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/caption', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hint: hint }),
+            })
+                .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+                .then(function (r) {
+                    if (!r.ok || !r.d.jobId) throw new Error((r.d && r.d.error) || 'could not start');
+                    return r.d.jobId;
+                })
+                .then(function (jobId) { return pollCaptionJob(jobId); })
+                .then(function () { statusEl.textContent = '✓ done — reloading…'; setTimeout(function () { window.location.reload(); }, 700); })
+                .catch(function (err) {
+                    runBtn.disabled = false;
+                    runBtn.textContent = 'Re-caption';
+                    statusEl.textContent = (err && err.message) || 'failed to start';
+                });
+        });
+        function pollCaptionJob(jobId) {
+            return new Promise(function (resolve, reject) {
+                var attempts = 0;
+                (function tick() {
+                    fetch('/api/admin/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                        .then(function (r) { return r.json(); })
+                        .then(function (d) {
+                            var job = d && d.job;
+                            if (!job) { attempts += 1; return schedule(); }
+                            var tok = job.streamChars > 0 ? Math.max(1, Math.round(job.streamChars / 3.5)) : 0;
+                            if (job.status === 'running') {
+                                statusEl.textContent = (job.stage === 'llm' ? 'generating' : 'preparing') + (tok ? ' · ~' + tok + ' tokens' : '…');
+                                return schedule();
+                            }
+                            if (job.status === 'error') return reject(new Error(job.error || 'failed'));
+                            if (job.status === 'done') { statusEl.textContent = 'done — reloading…'; return resolve(); }
+                            return schedule();
+                        })
+                        .catch(function (err) { attempts += 1; if (attempts > 15) { reject(err); return; } schedule(); });
+                    function schedule() {
+                        if (attempts > 600) { reject(new Error('timed out waiting for the caption job')); return; }
+                        setTimeout(tick, 700);
+                    }
+                })();
+            });
+        }
+    })();
+    </script>
+
     <%- include('partials/footer') %>
 </body>
 </html>

@@ -58,7 +58,7 @@ beforeEach(async () => {
     });
     llm.upsertClip({
         clip_id: 'a2', channel: 'alice', title: 'Saved one', url: 'https://clips.twitch.tv/a2',
-        creator: 'bob', cpUrl: 'https://cp.example/Washodobot/Dev/Clips/a2.mp4', cpUploadedAt: '2026-01-03T00:00:00.000Z',
+        creator: 'bob', caption: 'carol clutch the save', cpUrl: 'https://cp.example/Washodobot/Dev/Clips/a2.mp4', cpUploadedAt: '2026-01-03T00:00:00.000Z',
     });
 });
 
@@ -126,6 +126,9 @@ describe('clip library (repo + public routes)', () => {
         expect(res.text).toContain('clips.twitch.tv/embed');
         expect(res.text).not.toContain('https://cp.example/Washodobot/Dev/Clips/a2.mp4');
         expect(res.text).toContain('nice save');
+        // A never-edited clip carries the plain "automatically generated" note.
+        expect(res.text).toContain('automatically generated');
+        expect(res.text).not.toContain('Hand Reviewed');
         // Unsaved clip gets the same embed-only treatment, never a Copyparty URL.
         const unsaved = await request(buildApp()).get('/clip/a1');
         expect(unsaved.status).toBe(200);
@@ -133,6 +136,14 @@ describe('clip library (repo + public routes)', () => {
         expect(unsaved.text).not.toContain('https://cp.example/Washodobot/Dev/Clips/a1.mp4');
         // Unknown clip → 404.
         expect((await request(buildApp()).get('/clip/nope')).status).toBe(404);
+    });
+
+    it('public clip page shows "Hand Reviewed" after a manual edit', async () => {
+        llm.updateClipEditable('a2', { caption: 'The cursed milk moment' });
+        const res = await request(buildApp()).get('/clip/a2');
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('Hand Reviewed');
+        expect(res.text).not.toContain('automatically generated');
     });
 
     it('collection page lists only saved clips, no session needed', async () => {

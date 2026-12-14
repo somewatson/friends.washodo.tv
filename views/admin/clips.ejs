@@ -215,7 +215,7 @@
                         <div class="card clip-card" data-channel="<%= c.channel %>" data-title="<%= c.title || '' %>" data-creator="<%= c.creator || '' %>" data-views="<%= Number(c.views) || 0 %>" data-comments="<%= Number(c.comment_count) || 0 %>" data-tags="<%= String(c.tags || '') %>" data-clipped-at="<%= c.clipped_at || '' %>" data-caption="<%= (c.caption && String(c.caption).trim()) ? '1' : '0' %>" data-spike="<%= c.spike_hour != null ? '1' : '0' %>" data-saved="<%= c.copyparty_saved ? '1' : '0' %>" data-public="<%= Number(c.public_visible) === 1 ? '1' : '0' %>" style="margin:0; display:flex; flex-direction:column;">
                             <% if (c.thumbnail) { %><a href="<%= c.url || '#' %>" target="_blank" rel="noopener" title="Open the clip on Twitch"><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; border-radius:8px 8px 0 0; aspect-ratio:16/9; object-fit:cover; display:block; cursor:pointer;"></a><% } %>
                             <div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">
-                                <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %>
+                                <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %><% if (Number(c.hand_reviewed) === 1) { %> <span class="status-pill" style="--pill-color:#16a34a;" title="A crew member reviewed/edited this clip — not pure AI output anymore.">hand reviewed</span><% } %>
                                     <% if (c.url) { %> <a href="<%= c.url %>" target="_blank" rel="noopener" style="font-size:0.8em; font-weight:500; text-decoration:none;" title="Open the clip on Twitch">▶ Watch</a><% } %>
                                     <span style="flex:1;"></span>
                                     <% if (c.copyparty_saved) { %>
@@ -364,33 +364,61 @@
             .catch(function () { if (host) host.textContent = 'failed to load frames'; });
     });
 
-    // Manual re-caption: async + streaming. Kick it off, then poll the job
-    // endpoint and show a progress bar + live character/token count.
+    // Manual re-caption: async + streaming. Clicking the card's "Re-caption"
+    // button reveals a small inline hint field (optional operator guidance that
+    // is woven into the caption prompt) + Run/Cancel. Run kicks the job off,
+    // then polls the progress endpoint (live token count + bar).
     document.addEventListener('click', function (e) {
         var btn = e.target.closest ? e.target.closest('button[data-recap]') : null;
-        if (!btn) return;
-        var clipId = btn.getAttribute('data-recap');
-        var box = document.querySelector('[data-recap-progress="' + clipId + '"]');
-        if (!box || btn.disabled) return;
-        btn.disabled = true;
-        btn.textContent = 'Generating…';
-        box.hidden = false;
-        box.innerHTML = '<div style="height:8px; background:rgba(0,0,0,0.08); border-radius:4px; overflow:hidden;"><div class="recap-bar" style="height:100%; width:0%; background:#a970ff; transition:width .4s;"></div></div>' +
+        if (btn) {
+            var clipId = btn.getAttribute('data-recap');
+            var box = document.querySelector('[data-recap-progress="' + clipId + '"]');
+            if (!box || box.dataset.open) return;
+            box.dataset.open = '1';
+            box.hidden = false;
+            box.innerHTML = '<div class="recap-hint-row" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                '<input type="text" maxlength="300" placeholder="Hint (optional) — what&#39;s going on? e.g. &quot;Will drinks the cursed milk&quot;"' +
+                ' style="flex:1 1 220px; min-width:0; padding:7px 9px; border:1px solid #c4c7c7; border-radius:6px; font-size:0.85rem;" data-recap-hint="' + clipId + '">' +
+                '<button type="button" class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-recap-run="' + clipId + '">Run</button>' +
+                '<button type="button" class="btn" style="padding:6px 12px; font-size:0.85rem;" data-recap-cancel="' + clipId + '">Cancel</button>' +
+                '</div>';
+            return;
+        }
+        var cancel = e.target.closest ? e.target.closest('button[data-recap-cancel]') : null;
+        if (cancel) {
+            var ccId = cancel.getAttribute('data-recap-cancel');
+            var ccBox = document.querySelector('[data-recap-progress="' + ccId + '"]');
+            if (ccBox) { ccBox.dataset.open = ''; ccBox.hidden = true; ccBox.innerHTML = ''; }
+            return;
+        }
+        var run = e.target.closest ? e.target.closest('button[data-recap-run]') : null;
+        if (!run) return;
+        var clipId2 = run.getAttribute('data-recap-run');
+        var box2 = document.querySelector('[data-recap-progress="' + clipId2 + '"]');
+        var btn2 = document.querySelector('button[data-recap="' + clipId2 + '"]');
+        if (!box2) return;
+        var hintEl = box2.querySelector('[data-recap-hint]');
+        var hint = hintEl ? hintEl.value : '';
+        btn2.disabled = true;
+        btn2.textContent = 'Generating…';
+        box2.innerHTML = '<div style="height:8px; background:rgba(0,0,0,0.08); border-radius:4px; overflow:hidden;"><div class="recap-bar" style="height:100%; width:0%; background:#a970ff; transition:width .4s;"></div></div>' +
                         '<div class="recap-status" style="font-size:0.8em; color:#6b7280; margin-top:4px;">queued…</div>';
-        var bar = box.querySelector('.recap-bar');
-        var status = box.querySelector('.recap-status');
+        var bar = box2.querySelector('.recap-bar');
+        var status = box2.querySelector('.recap-status');
+        if (hint) status.textContent = 'queued… (hint included)';
 
-        fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/caption', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+        fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId2) + '/caption', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hint: hint }) })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
             .then(function (r) {
                 if (!r.ok || !r.d.jobId) throw new Error((r.d && r.d.error) || 'could not start');
                 return r.d.jobId;
             })
             .then(function (jobId) { return pollCaptionJob(jobId, bar, status); })
-            .then(function () { box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">✓ done — reloading…</div>'; setTimeout(function () { window.location.reload(); }, 700); })
+            .then(function () { box2.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">✓ done — reloading…</div>'; setTimeout(function () { window.location.reload(); }, 700); })
             .catch(function (err) {
-                btn.disabled = false;
-                btn.textContent = 'Re-caption';
+                btn2.disabled = false;
+                btn2.textContent = 'Re-caption';
+                box2.dataset.open = '';
                 status.textContent = (err && err.message) || 'failed to start';
             });
     });

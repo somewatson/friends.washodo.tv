@@ -339,6 +339,7 @@ export class LlmRepository {
                 caption_predicted_per_s REAL,
                 caption_ms INTEGER,
                 caption_retries INTEGER DEFAULT 0,
+                hand_reviewed INTEGER DEFAULT 0,
                 transcript TEXT,
                 transcript_at TEXT,
                 transcribe_job_id TEXT,
@@ -364,6 +365,7 @@ export class LlmRepository {
                 ['caption_predicted_per_s', 'REAL'],
                 ['caption_ms', 'INTEGER'],
                 ['caption_retries', 'INTEGER DEFAULT 0'],
+                ['hand_reviewed', 'INTEGER DEFAULT 0'],
                 ['cp_url', 'TEXT'],
                 ['cp_uploaded_at', 'TEXT'],
                 ['public_visible', 'INTEGER DEFAULT 1'],
@@ -1302,7 +1304,7 @@ export class LlmRepository {
         if (!row) return null;
         this.db.prepare(`
             UPDATE clip_entries
-            SET title = ?, caption = ?, description = ?, tags = ?
+            SET title = ?, caption = ?, description = ?, tags = ?, hand_reviewed = 1
             WHERE clip_id = ?
         `).run(
             f.title !== undefined ? (String(f.title).trim() || null) : row.title,

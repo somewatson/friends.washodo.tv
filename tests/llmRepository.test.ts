@@ -197,6 +197,8 @@ describe('clip_entries + chat reads', () => {
         const v1 = llm.updateClipEditable('a', { title: 'Edited', tags: ['funny', ' highlight', 'FUNNY'] });
         expect(v1!.title).toBe('Edited');
         expect(JSON.parse(v1!.tags)).toEqual(['funny', 'highlight']);
+        // Any manual edit marks the clip "hand reviewed" (the public badge).
+        expect(Number(v1!.hand_reviewed)).toBe(1);
         llm.addClipEdit({
             clipId: 'a', editor: 'warden',
             before: { title: 'Original', caption: 'first caption', description: null, tags: null },
@@ -233,6 +235,11 @@ describe('clip_entries + chat reads', () => {
         expect(llm.updateClipEditable('nope', { title: 'x' })).toBeNull();
         const kept = llm.updateClipEditable('a', { title: 'Only title' });
         expect(kept!.caption).toBe('first caption');
+
+        // Sticky: an automatic caption-only re-caption must NOT un-mark a clip
+        // the crew already reviewed (upsertClip never touches hand_reviewed).
+        llm.upsertClip({ clip_id: 'a', channel: 'alice', caption: 'auto v2', captionRetries: 1 });
+        expect(Number(llm.getClip('a')!.hand_reviewed)).toBe(1);
     });
 
     it('stores the full caption telemetry (prompt/output/model/stats/retries)', async () => {

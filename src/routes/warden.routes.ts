@@ -1153,11 +1153,13 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
 
     // Re-caption one clip, as an async streaming job (the per-card button on
     // /warden/clips) — returns a jobId to poll for progress (+ live token count).
+    // `hint` (optional) is operator guidance woven into the caption prompt.
     router.post('/api/admin/llm/clips/:id/caption', async (req, res) => {
         try {
             const im = (mainApp as any)?.chatIntelligence;
             if (!im?.startRecaptionJob) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
-            const out = await im.startRecaptionJob(String((req.params || {}).id || ''));
+            const hint = String((req.body || {}).hint || '').trim().slice(0, 300) || undefined;
+            const out = await im.startRecaptionJob(String((req.params || {}).id || ''), undefined, hint);
             if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start re-caption' });
             res.status(202).json({ ok: true, jobId: out.jobId });
         } catch (error: any) {

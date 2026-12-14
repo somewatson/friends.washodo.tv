@@ -61,7 +61,7 @@
 
                 <% if (clip.caption || clip.description) { %>
                     <div class="clip-summary">
-                        <h2 class="clip-summary-title">📝 What happened in this clip<span class="clip-summary-note">automatically generated</span></h2>
+                        <h2 class="clip-summary-title">📝 What happened in this clip<% if (Number(clip.hand_reviewed) === 1) { %><span class="clip-summary-note clip-summary-note-reviewed">Hand Reviewed</span><% } else { %><span class="clip-summary-note">automatically generated</span><% } %></h2>
                         <% if (clip.caption) { %><p class="clip-summary-lead"><%= clip.caption %></p><% } %>
                         <% if (clip.description) { %><p class="clip-summary-body"><%= clip.description %></p><% } %>
                     </div>
