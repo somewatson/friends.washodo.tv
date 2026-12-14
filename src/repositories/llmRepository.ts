@@ -1352,6 +1352,14 @@ export class LlmRepository {
         return this.getInternalClip(id);
     }
 
+    /** Set the hand-reviewed flag directly (0 after an AI re-caption so the
+     *  pill honestly reads "AI generated" again; 1 after manual edits). */
+    setInternalClipHandReviewed(id: string, value: 0 | 1): boolean {
+        if (!this.db || !id) return false;
+        const r = this.db.prepare('UPDATE internal_clips SET hand_reviewed = ? WHERE id = ?').run(Number(value) ? 1 : 0, String(id));
+        return Number((r as any)?.changes) > 0;
+    }
+
     // ----- clip tags / visibility / manual edits --------------------------------
 
     /** Every distinct tag across all clips, A–Z (toolbar + tag filters).

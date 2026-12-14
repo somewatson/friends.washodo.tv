@@ -427,10 +427,13 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
 
     // LLM caption/description for an internal clip, grounded in its whisper
     // transcript + captured chat (the "✨ Add caption" button on the card).
+    // Optional `hint` (operator guidance) is woven into the prompt, like the
+    // clips re-caption-with-a-hint flow.
     router.post('/api/admin/vod-clips/:id/caption', requireAuth(async (req, res) => {
         const ci = (mainApp as any)?.chatIntelligence;
         if (!ci?.internalClipCaption) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
-        const out = await ci.internalClipCaption(String(req.params.id || ''));
+        const hint = String((req.body || {}).hint || '').trim() || undefined;
+        const out = await ci.internalClipCaption(String(req.params.id || ''), hint);
         if (!out.ok) return res.status(400).json(out);
         return res.json(out);
     }));

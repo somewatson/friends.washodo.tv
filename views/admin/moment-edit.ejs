@@ -69,6 +69,21 @@
                 </div>
             </div>
 
+            <div class="card">
+                <h3 style="margin:0 0 6px;">↻ Re-caption with a hint <span style="font-weight:400; font-size:0.85em;">(optional)</span></h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">
+                    The caption is just off? Tell the model what's going on — the hint is woven into the prompt
+                    (e.g. <em>"Will drinks the cursed milk and everyone loses it"</em>). Leave it empty for a plain re-caption;
+                    the new caption overwrites the current one.
+                </p>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <input id="hint-input" type="text" maxlength="300" placeholder="Hint (optional) — what's going on in this moment?"
+                        style="flex:1 1 260px; min-width:0; padding:9px 10px; border:1px solid #c4c7c7; border-radius:8px; font-size:0.9rem;">
+                    <button class="btn-primary" type="button" id="hint-run" style="padding:8px 14px;">Re-caption</button>
+                </div>
+                <div id="hint-status" style="font-size:0.85em; color:#6b7280; margin-top:10px;"></div>
+            </div>
+
             <% if (chatLines.length) { %>
                 <div class="card">
                     <h3 style="margin:0 0 6px;">💬 Chat around the moment (<%= chatLines.length %>)</h3>
@@ -164,6 +179,22 @@
                     setTimeout(function () { window.location.reload(); }, 700);
                 })
                 .catch(function (err) { cap.disabled = false; capSt.textContent = (err && err.message) || 'failed'; });
+        });
+
+        var hintEl = document.getElementById('hint-input');
+        var hintBtn = document.getElementById('hint-run');
+        var hintSt = document.getElementById('hint-status');
+        if (hintBtn) hintBtn.addEventListener('click', function () {
+            var hint = (hintEl ? hintEl.value : '') || '';
+            hintBtn.disabled = true;
+            hintSt.textContent = hint.trim() ? 'generating (hint included)…' : 'generating…';
+            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/caption', { hint: hint })
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
+                    hintSt.textContent = '✓ caption ready — reloading…';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { hintBtn.disabled = false; hintSt.textContent = (err && err.message) || 'failed'; });
         });
 
         var pub = document.getElementById('pub-toggle');

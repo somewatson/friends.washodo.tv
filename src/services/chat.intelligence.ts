@@ -1707,7 +1707,7 @@ export class ChatIntelligenceService {
     /** LLM caption/description for an INTERNAL (VOD-cut) clip, grounded in the
      *  whisper transcript + captured chat stored on the row. Posts a clips-card
      *  when it succeeds. */
-    async internalClipCaption(clipId: string): Promise<{ ok: boolean, caption?: string, description?: string, error?: string }> {
+    async internalClipCaption(clipId: string, hint?: string): Promise<{ ok: boolean, caption?: string, description?: string, error?: string }> {
         const row = this.llmRepo.getInternalClip(String(clipId || ''));
         if (!row) return { ok: false, error: 'internal clip not found' };
         if (!this.llm.isConfigured()) return { ok: false, error: 'LLM not configured' };
@@ -1737,6 +1737,7 @@ export class ChatIntelligenceService {
             ...(row.vod_title ? [`From stream: ${String(row.vod_title).slice(0, 120)}`] : []),
             `Window: ${formatClock(start)} – ${formatClock(end)} (${Math.max(0, Math.round(end - start))}s)${wallClock ? ` · ~${wallClock}` : ''}`,
             ...(row.vod_url ? [`Source: ${row.vod_url}`] : []),
+            ...(hint && String(hint).trim() ? [`OPERATOR HINT — the human running this knows what's going on; make the caption match this: ${String(hint).trim().slice(0, 300)}`] : []),
             'Chat around the moment:',
             ...(chatLines.length ? chatLines : ['(no captured chat for this moment)']),
             ...(transcriptLines.length ? ['What was said (whisper transcript, auto-generated — may mishear):', ...transcriptLines] : ['(no transcript for this moment)']),
@@ -1779,6 +1780,8 @@ export class ChatIntelligenceService {
                 caption: caption || null, captionDesc: description || null,
                 captionAt: new Date().toISOString(),
             });
+            // Fresh AI output — the "hand reviewed" pill must flip back.
+            this.llmRepo.setInternalClipHandReviewed?.(String(row.id), 0);
             if (caption) {
                 await this.notifier.postToAction('clips', `${getEnvPrefix()}✨ Internal clip caption — #${channel}`, mmAttachments({
                     color: mmColor('purple'),
