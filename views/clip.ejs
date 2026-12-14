@@ -19,7 +19,7 @@
 
             <article class="post-card clip-card">
                 <div class="post-card-head">
-                    <span class="post-author">#<%= clip.channel %></span>
+                    <span class="post-author"><a href="/streamer/<%= encodeURIComponent(String(clip.channel || '').toLowerCase()) %>" style="color:inherit; text-decoration:none;">#<%= clip.channel %></a></span>
                     <span class="post-badge">CLIP</span>
                     <span class="clip-share-wrap">
                         <a class="btn-plain" href="<%= twitchUrl || '#' %>" target="_blank" rel="noopener">▶ Watch on Twitch</a>

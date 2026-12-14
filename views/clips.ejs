@@ -52,7 +52,7 @@
                             <a class="clip-lib-main" href="<%= c.permalink %>">
                                 <% if (c.thumbnail) { %><img class="clip-lib-thumb" src="<%= c.thumbnail %>" alt="" loading="lazy"><% } %>
                                 <div class="clip-lib-body">
-                                    <div class="clip-lib-channel">#<%= c.channel %></div>
+                                    <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(c.channel || '').toLowerCase()) %>" style="color:inherit; text-decoration:none;">#<%= c.channel %></a></div>
                                     <div class="clip-lib-title"><%= c.title || '(untitled clip)' %></div>
                                     <% if (c.caption) { %><div class="post-muted clip-lib-caption"><%= String(c.caption).slice(0, 90) %><%= String(c.caption).length > 90 ? '…' : '' %></div><% } %>
                                     <div class="post-muted clip-lib-meta">
