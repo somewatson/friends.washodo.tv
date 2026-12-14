@@ -931,6 +931,28 @@ export class ApiServer {
                 }
                 const csrfDetail = ensureCsrfCookie(req, res);
 
+                // Their saved clips + published moments for the profile section,
+                // plus counts so the "see all" links show the real totals.
+                const lib = (this.mainApp as any)?.llmRepo;
+                const profileClips = ((lib?.listClips?.({ limit: 6, savedOnly: true, visibleOnly: true, channel: username }) || []) as Array<Record<string, any>>).map((c: any) => ({
+                    id: String(c.clip_id || ''),
+                    title: String(c.title || '(untitled clip)').slice(0, 90),
+                    thumbnail: String(c.thumbnail || ''),
+                    permalink: `${String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '')}/clip/${encodeURIComponent(String(c.clip_id || ''))}`,
+                }));
+                const profileMoments = ((lib?.listPublicMoments?.(8) || []) as Array<Record<string, any>>)
+                    .filter((x: any) => String(x.channel || '').toLowerCase() === String(username).toLowerCase())
+                    .slice(0, 6)
+                    .map((x: any) => ({
+                        id: String(x.id || ''),
+                        title: String(x.title || 'a moment').slice(0, 90),
+                        poster_url: String(x.poster_url || ''),
+                        url: `/moment/${encodeURIComponent(String(x.id || ''))}`,
+                    }));
+                const profileClipCount = ((lib?.listClips?.({ limit: 300, savedOnly: true, visibleOnly: true, channel: username }) || []) as Array<Record<string, any>>).length;
+                const profileMomentCount = ((lib?.listPublicMoments?.(200) || []) as Array<Record<string, any>>)
+                    .filter((x: any) => String(x.channel || '').toLowerCase() === String(username).toLowerCase()).length;
+
                 res.render('streamer-detail', {
                     pageTitle: `${username} | Washodo Stream Status`,
                     description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
@@ -955,6 +977,10 @@ export class ApiServer {
                     youtubeViews,
                     youtubeChannels,
                     links,
+                    profileClips,
+                    profileMoments,
+                    profileClipCount,
+                    profileMomentCount,
                 });
             } catch (error) {
                 Logger.error('Status Page', `Error rendering status page for ${username}:`, error);

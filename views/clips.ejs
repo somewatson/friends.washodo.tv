@@ -14,6 +14,7 @@
             <h1 class="hero-title">Saved Clips</h1>
             <p class="hero-description">
                 Saved moments from the Washodo Friends community — hit a card to watch it, share it, or drop a comment.
+                <% if (typeof channel !== 'undefined' && channel) { %><br>Showing <strong>#<%= channel %></strong> — <a href="/streamer/<%= encodeURIComponent(channel) %>">streamer profile</a> · <a href="/clips">all clips</a><% } %>
             </p>
         </section>
 
@@ -49,10 +50,10 @@
                 <div class="clips-grid">
                     <% clips.forEach(function (c) { %>
                         <div class="clip-lib-card">
+                            <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(c.channel || '').toLowerCase()) %>" class="post-link">#<%= c.channel %></a></div>
                             <a class="clip-lib-main" href="<%= c.permalink %>">
                                 <% if (c.thumbnail) { %><img class="clip-lib-thumb" src="<%= c.thumbnail %>" alt="" loading="lazy"><% } %>
                                 <div class="clip-lib-body">
-                                    <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(c.channel || '').toLowerCase()) %>" style="color:inherit; text-decoration:none;">#<%= c.channel %></a></div>
                                     <div class="clip-lib-title"><%= c.title || '(untitled clip)' %></div>
                                     <% if (c.caption) { %><div class="post-muted clip-lib-caption"><%= String(c.caption).slice(0, 90) %><%= String(c.caption).length > 90 ? '…' : '' %></div><% } %>
                                     <div class="post-muted clip-lib-meta">

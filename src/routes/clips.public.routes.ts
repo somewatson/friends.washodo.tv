@@ -61,7 +61,8 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
             const rawSort = String((req.query || {}).sort || 'newest').toLowerCase();
             const sort = LlmRepository.CLIP_SORT_OPTIONS.some((o) => o.value === rawSort) ? rawSort : 'newest';
             const rawTag = String((req.query || {}).tag || '').toLowerCase().replace(/^#/, '').slice(0, 32).trim();
-            const saved = (llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, visibleOnly: true, sort, tag: rawTag, withCounts: true }) : []) as Array<Record<string, any>>;
+            const channel = String((req.query || {}).channel || '').toLowerCase().replace(/^#/, '').slice(0, 40).trim();
+            const saved = (llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, visibleOnly: true, sort, tag: rawTag, channel, withCounts: true }) : []) as Array<Record<string, any>>;
             const clips = saved.map((c) => ({
                 ...c,
                 tags: parseTags(c.tags),
@@ -82,6 +83,7 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
                 sortOptions: LlmRepository.CLIP_SORT_OPTIONS,
                 tag: rawTag,
                 tags: (llmRepo?.distinctTags ? llmRepo.distinctTags() : []) as string[],
+                channel,
             });
         } catch (err: any) {
             Logger.warn('ClipsPublic', `GET /clips failed | Context: ${err?.message || err}`);

@@ -14,6 +14,7 @@
             <h1 class="hero-title">Moments</h1>
             <p class="hero-description">
                 Moments the crew cut from streams — played right here, with the chat around them. Not Twitch clips: these are ours.
+                <% if (typeof channel !== 'undefined' && channel) { %><br>Showing <strong>#<%= channel %></strong> — <a href="/streamer/<%= encodeURIComponent(channel) %>">streamer profile</a> · <a href="/moments">all moments</a><% } %>
             </p>
         </section>
 
@@ -24,16 +25,15 @@
                 <div class="clips-grid">
                     <% moments.forEach(function (m) { %>
                         <div class="clip-lib-card">
+                            <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(m.channel || '').toLowerCase()) %>" class="post-link">#<%= m.channel %></a></div>
                             <a class="clip-lib-main" href="/moment/<%= encodeURIComponent(String(m.id || '')) %>">
                                 <% if (m.poster_url) { %><img class="clip-lib-thumb" src="<%= m.poster_url %>" alt="" loading="lazy"><% } %>
                                 <div class="clip-lib-body">
-                                    <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(m.channel || '').toLowerCase()) %>" style="color:inherit; text-decoration:none;">#<%= m.channel %></a></div>
                                     <div class="clip-lib-title"><%= m.title || ('#' + m.channel + ' moment') %></div>
                                     <% if (m.caption) { %><div class="post-muted clip-lib-caption"><%= String(m.caption).slice(0, 90) %><%= String(m.caption).length > 90 ? '…' : '' %></div><% } %>
                                     <div class="post-muted clip-lib-meta">
                                         cut from <strong><%= m.vod_title || 'a stream' %></strong>
                                         <% if (m.vod_url) { %> · <a href="<%= m.vod_url %>" target="_blank" rel="noopener" style="color:inherit;">VOD ↗</a><% } %>
-                                        <% if (typeof transcriptLines === 'undefined' && m.transcript) { %> · 🎙 transcribed<% } %>
                                     </div>
                                 </div>
                             </a>

@@ -14,14 +14,17 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
     const getEnv = () => process.env.APP_ENV || 'development';
     const umami = () => process.env.UMAMI_WEBSITE_ID || '';
 
-    router.get('/moments', async (_req, res) => {
-        const moments = (llmRepo()?.listPublicMoments?.(60) || []) as Array<Record<string, any>>;
+    router.get('/moments', async (req, res) => {
+        const channel = String((req.query || {}).channel || '').toLowerCase().replace(/^#/, '').slice(0, 40).trim();
+        let moments = (llmRepo()?.listPublicMoments?.(200) || []) as Array<Record<string, any>>;
+        if (channel) moments = moments.filter((m) => String(m.channel || '').toLowerCase() === channel);
         res.render('moments', {
             env: getEnv(),
             title: 'Moments | Washodo Friends',
             description: 'Moments cut from the Washodo Friends crew’s streams — see what happened, and when chat reacted.',
             umamiWebsiteId: umami(),
-            moments,
+            moments: moments.slice(0, 60),
+            channel,
         });
     });
 

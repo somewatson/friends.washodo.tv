@@ -44,6 +44,35 @@
                 </div>
             </div>
 
+            <% if ((typeof profileClips !== 'undefined' && profileClips.length) || (typeof profileMoments !== 'undefined' && profileMoments.length)) { %>
+                <div class="detail-links" style="margin-top:2px;">
+                    <div class="links-section">
+                        <h3 class="links-title">Clips &amp; Moments
+                            <span style="font-weight:400; font-size:0.82em; color:#6b7280;">
+                                <% if (typeof profileClipCount !== 'undefined' && Number(profileClipCount) > 0) { %><a href="/clips?channel=<%= encodeURIComponent(username) %>">all clips (<%= Number(profileClipCount) %>)</a><% } %>
+                                <% if ((typeof profileMomentCount !== 'undefined' && Number(profileMomentCount) > 0)) { %><% if (Number(profileClipCount) > 0) { %> · <% } %><a href="/moments?channel=<%= encodeURIComponent(username) %>">moments (<%= Number(profileMomentCount) %>)</a><% } %>
+                            </span>
+                        </h3>
+                        <div class="links-grid">
+                            <% (profileClips || []).forEach(function (c) { %>
+                                <a class="link-card" style="text-decoration:none; color:inherit;" href="<%= c.permalink %>">
+                                    <% if (c.thumbnail) { %><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:6px;"><% } %>
+                                    <div style="font-size:0.9em; margin-top:6px;"><%= c.title %></div>
+                                    <div class="yt-meta">✂️ clip</div>
+                                </a>
+                            <% }) %>
+                            <% (profileMoments || []).forEach(function (m) { %>
+                                <a class="link-card" style="text-decoration:none; color:inherit;" href="<%= m.url %>">
+                                    <% if (m.poster_url) { %><img src="<%= m.poster_url %>" alt="" loading="lazy" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:6px;"><% } %>
+                                    <div style="font-size:0.9em; margin-top:6px;"><%= m.title %></div>
+                                    <div class="yt-meta">🎥 moment</div>
+                                </a>
+                            <% }) %>
+                        </div>
+                    </div>
+                </div>
+            <% } %>
+
             <% if ((youtubeChannels && youtubeChannels.length) || (links && links.length)) { %>
                 <div class="detail-links">
                     <% if (youtubeChannels && youtubeChannels.length) { %>
