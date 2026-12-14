@@ -44,6 +44,8 @@
 
     <script>
     // Import-clips page: client-side load/render/import against /api/admin/twitch/clips.
+    // Feedback: buttons go busy while working, the status line shows the step, and
+    // every outcome also lands in a toast (notify).
     (function () {
         var sel = document.getElementById('imp-streamer');
         var custom = document.getElementById('imp-username');
@@ -55,6 +57,13 @@
         var currentClips = [];
 
         var API = '/api/admin/twitch/clips';
+
+        function setBusy(btn, busy, idleLabel) {
+            if (!btn) return;
+            btn.disabled = busy;
+            if (!btn.getAttribute('data-idle-label')) btn.setAttribute('data-idle-label', btn.textContent);
+            btn.textContent = busy ? '…' : (btn.getAttribute('data-idle-label') || idleLabel);
+        }
 
         function card(c) {
             var thumb = c.thumbnail
@@ -89,54 +98,76 @@
 
         function load() {
             var streamer = (sel.value || '').trim().toLowerCase() || (custom.value || '').trim().toLowerCase().replace(/^#/, '');
-            if (!streamer) { status.textContent = 'Pick a streamer or type a username.'; return; }
+            if (!streamer) { notify('Pick a streamer or type a username.', 'error'); return; }
             currentStreamer = streamer;
-            loadBtn.disabled = true;
-            status.textContent = 'Loading…';
+            setBusy(loadBtn, true, 'Load clips');
+            status.textContent = 'Loading clips for @' + streamer + '…';
             results.innerHTML = '';
             api(API + '?streamer=' + encodeURIComponent(streamer), 'GET')
                 .then(function (d) {
                     render(d.clips || []);
                     status.textContent = (d.clips || []).length + ' clip(s) for @' + d.streamer;
                 })
-                .catch(function (err) { status.textContent = err.message; })
-                .finally(function () { loadBtn.disabled = false; });
+                .catch(function (err) {
+                    status.textContent = err.message;
+                    notify(err.message, 'error');
+                })
+                .finally(function () { setBusy(loadBtn, false, 'Load clips'); });
         }
 
         results.addEventListener('click', function (e) {
-            var btn = e.target.closest('[data-import]');
+            var btn = e.target.closest ? e.target.closest('[data-import]') : null;
             if (!btn) return;
             var clipId = btn.getAttribute('data-import');
-            btn.disabled = true;
-            status.textContent = 'Importing…';
+            setBusy(btn, true, 'Import');
+            status.textContent = 'Importing ' + clipId + '…';
             api(API + '/import', 'POST', { clipId: clipId, streamer: currentStreamer })
-                .then(function (d) {
+                .then(function () {
                     currentClips = currentClips.map(function (c) { return c.clipId === clipId ? Object.assign({}, c, { inLibrary: true }) : c; });
                     render(currentClips);
-                    status.textContent = 'Imported ' + clipId + ' — in the library now.';
+                    status.textContent = 'Imported ' + clipId + '.';
+                    notify('Imported ' + clipId + ' — in the library now.', 'success');
                 })
-                .catch(function (err) { status.textContent = err.message; btn.disabled = false; });
+                .catch(function (err) {
+                    status.textContent = err.message;
+                    notify(err.message, 'error');
+                    var stillHere = results.querySelector('[data-import="' + clipId + '"]');
+                    if (stillHere) setBusy(stillHere, false, 'Import');
+                });
         });
 
         allBtn.addEventListener('click', function () {
             var pending = currentClips.filter(function (c) { return !c.inLibrary; });
             if (!pending.length) return;
             allBtn.disabled = true;
-            status.textContent = 'Importing ' + pending.length + ' clip(s)…';
+            var doneIds = [];
             var seq = Promise.resolve();
             pending.forEach(function (c) {
                 seq = seq.then(function () {
                     return api(API + '/import', 'POST', { clipId: c.clipId, streamer: currentStreamer });
+                }).then(function () {
+                    doneIds.push(c.clipId);
+                    allBtn.textContent = 'Importing ' + doneIds.length + '/' + pending.length + '…';
+                    status.textContent = 'Importing ' + doneIds.length + '/' + pending.length + '…';
+                }).catch(function (err) {
+                    notify('Could not import ' + c.clipId + ': ' + err.message, 'error');
                 });
             });
-            seq
-                .then(function () {
-                    currentClips = currentClips.map(function (c) { return Object.assign({}, c, { inLibrary: true }); });
-                    render(currentClips);
-                    status.textContent = 'Imported ' + pending.length + ' clip(s).');
-                })
-                .catch(function (err) { status.textContent = 'Stopped: ' + err.message; render(currentClips); })
-                .finally(function () { allBtn.disabled = false; });
+            seq.then(function () {
+                currentClips = currentClips.map(function (c2) {
+                    return doneIds.indexOf(c2.clipId) !== -1 ? Object.assign({}, c2, { inLibrary: true }) : c2;
+                });
+                render(currentClips);
+                var failed = pending.length - doneIds.length;
+                if (failed > 0) {
+                    status.textContent = 'Imported ' + doneIds.length + '/' + pending.length + ' — ' + failed + ' failed.';
+                    notify('Imported ' + doneIds.length + '/' + pending.length + ' — ' + failed + ' failed.', 'error');
+                } else {
+                    status.textContent = 'Imported ' + doneIds.length + '/' + pending.length + ' clip(s).';
+                    notify('Imported ' + doneIds.length + ' clip(s).', 'success');
+                }
+                allBtn.disabled = false;
+            });
         });
 
         loadBtn.addEventListener('click', load);

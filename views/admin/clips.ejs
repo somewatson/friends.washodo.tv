@@ -12,8 +12,17 @@
             <div class="page-header">
                 <h2>✂️ Clip captions &amp; chat correlation</h2>
                 <p>Recent Twitch clips crawled per channel. Captions summarize the moment from the real chat (plus the poster frame / sampled frames for spike clips); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip. Every caption is posted to the <code>clips</code> Mattermost channel when assigned.</p>
-                <div style="margin-top:10px;">
-                    <a class="btn" href="/warden/clips/import" style="text-decoration:none;">⇩ Import clips from Twitch</a>
+            </div>
+
+            <div class="card" style="margin-bottom:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <div style="min-width:260px; flex:1;">
+                        <h3 style="margin:0 0 4px;">⇩ Import clips from Twitch</h3>
+                        <p style="margin:0; color:#6b7280; font-size:0.9em; line-height:1.6;">
+                            Browse any streamer's recent Twitch clips and click to import them straight into this library — <strong>metadata only</strong> (title, thumbnail, views, date). Once imported, caption a clip with <em>Re-caption</em> or save the MP4 to Copyparty with <em>Fetch video</em> — that last step is what puts it on the <a href="/clips" target="_blank" rel="noopener">public page</a>.
+                        </p>
+                    </div>
+                    <a class="btn-primary" href="/warden/clips/import" style="text-decoration:none; white-space:nowrap;">⇩ Import from Twitch</a>
                 </div>
             </div>
 
