@@ -387,7 +387,7 @@ describe('clip crawl + frame-grab jobs', () => {
         expect(state.clickWorks).toBe(false); // gate still up
     });
 
-    it('hidePlayerChrome: parks the mouse near the player and yields (no throw on a boxless page)', async () => {
+    it('hidePlayerChrome: parks the mouse in a neutral corner + CSS mask, then yields', async () => {
         const svc = new ChatIntelligenceService(makeStateRepo(), makeRepo(), {} as any, {} as any, {});
         const { page, state } = fakeGatePage({});
         page.locator = (sel: string) => {
@@ -396,12 +396,12 @@ describe('clip crawl + frame-grab jobs', () => {
         };
         await (svc as any).hidePlayerChrome(page); // ~2s real sleep inside
         expect(state.moved.length).toBeGreaterThanOrEqual(1);
-        expect(state.moved[0].x).toBeGreaterThan(0);
-        expect(state.moved[0].y).toBeGreaterThan(0);
-        // A page with NO video box → falls back to the corner move (24,24).
+        expect(state.moved[0]).toEqual({ x: 1272, y: 24 }); // neutral corner, far from the player
+        // A page with no video box behaves the same — the mouse park no longer
+        // depends on the player's bounding box.
         const bare = fakeGatePage({});
         bare.page.locator = (sel: string) => (sel === 'video' ? { boundingBox: async () => null } : { count: async () => 0, first: () => ({ count: async () => 0, click: async () => {}, check: async () => {} }), click: async () => {}, check: async () => {} });
         await (svc as any).hidePlayerChrome(bare.page);
-        expect(bare.state.moved[0]).toEqual({ x: 24, y: 24 });
+        expect(bare.state.moved[0]).toEqual({ x: 1272, y: 24 });
     });
 });

@@ -2273,18 +2273,51 @@ export class ChatIntelligenceService {
      *  pauses the video and never hits page links (deliberately no click). */
     private async hidePlayerChrome(page: any): Promise<void> {
         try {
-            const box = await page.locator('video').boundingBox().catch(() => null);
-            if (!box || box.width <= 0 || box.height <= 0) {
-                await page.mouse.move(24, 24).catch(() => { });
-            } else {
-                // Just above the player's top edge (or top-left corner when the
-                // player hugs the top of the page).
-                const x = Math.max(8, Math.min(Math.round(box.x + 16), 1272));
-                const y = Math.max(8, Math.round(Math.max(0, box.y - 34)));
-                await page.mouse.move(x, y).catch(() => { });
-            }
-            await new Promise((r) => setTimeout(r, 2000));
+            // Neutral corner (1272,24 on the 1280×720 viewport) — far from the
+            // player, so a paused/scrubbed player can't keep its controls up
+            // just because the pointer sat "just above the video".
+            await page.mouse.move(1272, 24).catch(() => { });
+            // Belt-and-braces: the CSS mask deterministically removes the
+            // chrome regardless of the player's idle/pause state.
+            await this.maskPlayerChrome(page);
+            await new Promise((r) => setTimeout(r, 2200));
         } catch { /* best-effort */ }
+    }
+
+    /** Force-hide Twitch's player chrome (control bar, seek/progress bar, big
+     *  play button, volume/settings/fullscreen) with an idempotent CSS mask so
+     *  it physically can't render in a frame screenshot — Twitch pins the
+     *  controls when the player is paused, which a mouse-park alone can't
+     *  defeat. Returns how many chrome elements the mask targeted (diag). */
+    private async maskPlayerChrome(page: any): Promise<number> {
+        try {
+            const before = await page.evaluate(() => {
+                const rules = [
+                    '[data-a-target="player-controls"]',
+                    '[data-a-target="player-seek"]',
+                    '[data-a-target="player-play-pause-button"]',
+                    '[data-a-target="player-volume-button"]',
+                    '[data-a-target="player-settings-button"]',
+                    '[data-a-target="player-fullscreen-button"]',
+                    '[data-a-target="player-chrome"]',
+                    '[class*="player-controls" i]',
+                    '[class*="control-bar" i]',
+                ].join(', ');
+                const count = document.querySelectorAll(rules).length;
+                const css = `${rules} { display: none !important; }`;
+                let style = document.getElementById('washodo-frame-mask') as HTMLStyleElement | null;
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'washodo-frame-mask';
+                    style.setAttribute('type', 'text/css');
+                    document.head.appendChild(style);
+                }
+                style.textContent = css;
+                return count;
+            }).catch(() => 0);
+            if (before > 0) Logger.debug('ChatIntelligence', `Frame mask targeted ${before} Twitch chrome element(s).`);
+            return Number(before) || 0;
+        } catch { return 0; }
     }
 
     /**
@@ -2395,10 +2428,14 @@ export class ChatIntelligenceService {
                 const v = document.querySelector('video') as any;
                 if (!v) return;
                 const dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;
+                v.muted = true;
                 v.currentTime = Math.max(0, Math.min(dur, dur * f));
+                // A seek can pause the player — Twitch pins the control bar
+                // while paused, so resume playback right after seeking.
+                try { const p = v.play(); if (p && p.catch) p.catch(() => { /* autoplay best-effort */ }); } catch { /* best effort */ }
             }, frac).catch(() => { /* keep going */ });
             await new Promise((r) => setTimeout(r, 900)); // let the seeked frame decode
-            await this.hidePlayerChrome(page); // hide controls before the shot
+            await this.hidePlayerChrome(page); // hide controls (mouse park + CSS mask) before the shot
             let buf: Buffer | null = null;
             try {
                 const b = await video.screenshot();
@@ -2447,8 +2484,13 @@ export class ChatIntelligenceService {
                     const v = document.querySelector('video') as any;
                     if (!v) return;
                     const dur = (v.duration && isFinite(v.duration)) ? v.duration : 30;
+                    v.muted = true;
                     v.currentTime = Math.max(0, Math.min(dur, dur * f));
+                    // Resume playback after the seek so the player isn't left in
+                    // the paused state that pins its control bar.
+                    try { const p = v.play(); if (p && p.catch) p.catch(() => { /* autoplay best-effort */ }); } catch { /* best effort */ }
                 }, frac).catch(() => { });
+                await this.maskPlayerChrome(page).catch(() => 0); // keep the chrome off across seeks
                 await new Promise((r) => setTimeout(r, 1500));
                 endIndexes.push(cap.length);
             }
