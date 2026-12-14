@@ -66,9 +66,18 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             }
         } catch { /* none */ }
         let transcriptLines: Array<{ stamp: string, text: string, html: string }> = [];
+        let captions: Array<{ s: number, e: number, text: string }> = [];
         try {
             const tr = JSON.parse(String(row.transcript || '{}'));
             if (Array.isArray(tr.segments)) {
+                for (const seg of tr.segments) {
+                    const text = String(seg?.text || '').trim();
+                    if (!text) continue;
+                    const s = Number(seg?.start), e = Number(seg?.end);
+                    if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+                        captions.push({ s, e, text });
+                    }
+                }
                 transcriptLines = tr.segments
                     .filter((s: any) => String(s?.text || '').trim())
                     .slice(0, 20)
@@ -111,6 +120,7 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             watchAt,
             chat,
             transcriptLines,
+            captions,
             csrf,
             permalink: permalinkUrl,
             comments,

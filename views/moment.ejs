@@ -38,16 +38,36 @@
                 </p>
 
                 <% if (m.video_url) { %>
-                    <div class="clip-player">
-                        <video controls playsinline preload="metadata" poster="<%= m.poster_url || '' %>" style="width:100%; aspect-ratio:16/9; display:block; background:#000;" title="<%= m.title || 'Moment' %>">
+                    <div class="clip-player" style="position:relative;">
+                        <video id="moment-video" controls playsinline preload="metadata" poster="<%= m.poster_url || '' %>" style="width:100%; aspect-ratio:16/9; display:block; background:#000;" title="<%= m.title || 'Moment' %>">
                             <source src="<%= m.video_url %>" type="video/mp4">
                             Your browser can’t play this video.
                         </video>
+                        <div id="cap-overlay" hidden style="position:absolute; left:0; right:0; bottom:14px; padding:0 12px; text-align:center; pointer-events:none; z-index:2;">
+                            <span id="cap-text" style="display:inline-block; max-width:92%; background:rgba(0,0,0,.75); color:#fff; padding:6px 12px; border-radius:8px; font-size:1.05rem; line-height:1.4;"></span>
+                        </div>
                         <div style="padding:8px 12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                             <% if (typeof currentUser !== 'undefined' && currentUser) { %>
                                 <a class="btn-plain" href="<%= m.video_url %>" download>⬇ Download mp4</a>
                             <% } %>
+                            <% if (captions && captions.length) { %>
+                                <button type="button" class="btn-plain" id="cc-toggle">💬 CC: Off</button>
+                            <% } %>
                         </div>
+                        <% if (captions && captions.length) { %>
+                            <div style="margin:0 12px 12px;">
+                                <h3 class="post-section-title" style="margin:0 0 6px;">🎙 Transcript <span class="post-muted" style="font-weight:400; font-size:0.85em;">— the current line highlights as it plays; click a line to jump there</span></h3>
+                                <div data-tr-panel style="max-height:220px; overflow:auto; border:1px solid #e2e2e2; border-radius:8px; padding:6px 8px; font-size:0.92rem;"></div>
+                            </div>
+                            <style>
+                                .tr-line { display:block; width:100%; text-align:left; background:none; border:none; cursor:pointer; font:inherit; color:inherit; padding:4px 8px; border-radius:6px; }
+                                .tr-line:hover { background:rgba(0,0,0,.05); }
+                                .tr-line.tr-active { background:rgba(169,112,255,.18); box-shadow: inset 3px 0 0 #a970ff; }
+                                .tr-line .tr-stamp { color:#6b7280; margin-right:6px; font-family:monospace; font-size:0.85em; }
+                            </style>
+                            <script>window.MOMENT_CAPTIONS = <%- JSON.stringify(captions).replace(/</g, '\\u003c') %>;</script>
+                            <script src="/js/transcript-replay.js" defer></script>
+                        <% } %>
                     </div>
                 <% } else { %>
                     <div class="clip-no-video"><p class="post-muted">This moment’s file isn’t on the file server right now.</p></div>
