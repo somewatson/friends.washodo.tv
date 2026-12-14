@@ -12,6 +12,9 @@
             <div class="page-header">
                 <h2>✂️ Clip captions &amp; chat correlation</h2>
                 <p>Recent Twitch clips crawled per channel. Captions summarize the moment from the real chat (plus the poster frame / sampled frames for spike clips); <strong>spike</strong> marks an hour where chat was busy (&ge;10 messages) in the 10 minutes before the clip. Every caption is posted to the <code>clips</code> Mattermost channel when assigned.</p>
+                <div style="margin-top:10px;">
+                    <a class="btn" href="/warden/clips/import" style="text-decoration:none;">⇩ Import clips from Twitch</a>
+                </div>
             </div>
 
             <% if (typeof editors !== 'undefined' && editors) { %>

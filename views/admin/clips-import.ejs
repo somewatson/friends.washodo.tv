@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-clips-import">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>⇩ Import clips from Twitch</h2>
+                <p>
+                    Browse a streamer's recent clips straight from Twitch and click to import them into the Washodo clip library — <strong>metadata only</strong> (title, thumbnail, creator, views, date). Captioning and the Copyparty save stay separate, explicit steps over on the <a href="<%= typeof backUrl !== 'undefined' ? backUrl : '/warden/clips' %>">clips page</a>.
+                </p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Tracked streamer
+                        <select id="imp-streamer" style="min-width:220px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
+                            <option value="">— pick a streamer —</option>
+                            <% (typeof streamers !== 'undefined' ? streamers : []).forEach(function (s) { %>
+                                <option value="<%= s %>"><%= s %></option>
+                            <% }); %>
+                        </select>
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">…or any Twitch user
+                        <input id="imp-username" type="text" placeholder="@username" autocomplete="off" style="min-width:160px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle); color:var(--text-color);">
+                    </label>
+                    <button class="btn-primary" id="imp-load">Load clips</button>
+                    <button class="btn" id="imp-all" style="display:none;">Import all on this page</button>
+                    <span class="imp-status" style="font-size:0.85em; color:#6b7280;"></span>
+                </div>
+                <p style="font-size:0.82em; color:#6b7280; margin:8px 0 0; line-height:1.6;">
+                    Shows the streamer's recent clips from the Twitch API (up to 20). Green cards are already in the library. After importing, open the clip on the clips page to caption it and save it to Copyparty — that last step is what makes it show on the public page.
+                </p>
+            </div>
+
+            <div id="imp-results" style="margin-top:14px;"></div>
+        </div>
+    </div>
+
+    <script>
+    // Import-clips page: client-side load/render/import against /api/admin/twitch/clips.
+    (function () {
+        var sel = document.getElementById('imp-streamer');
+        var custom = document.getElementById('imp-username');
+        var loadBtn = document.getElementById('imp-load');
+        var allBtn = document.getElementById('imp-all');
+        var status = document.querySelector('.imp-status');
+        var results = document.getElementById('imp-results');
+        var currentStreamer = '';
+        var currentClips = [];
+
+        var API = '/api/admin/twitch/clips';
+
+        function card(c) {
+            var thumb = c.thumbnail
+                ? '<a href="' + escapeHtml(c.url) + '" target="_blank" rel="noopener"><img src="' + escapeHtml(c.thumbnail) + '" alt="" loading="lazy" style="width:100%; aspect-ratio:16/9; object-fit:cover; display:block; border-radius:8px 8px 0 0;"></a>'
+                : '';
+            var action = c.inLibrary
+                ? '<span class="status-pill" style="--pill-color:#16a34a;">in library</span>'
+                    + '<a class="btn" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="/warden/clips/' + encodeURIComponent(c.clipId) + '">✏️ Edit</a>'
+                : '<button class="btn-primary" style="padding:6px 12px; font-size:0.8rem" data-import="' + escapeHtml(c.clipId) + '">Import</button>';
+            return '<div class="card" style="margin:0; display:flex; flex-direction:column; overflow:hidden;" data-clip="' + escapeHtml(c.clipId) + '">'
+                + thumb
+                + '<div style="padding:12px 14px; display:flex; flex-direction:column; gap:6px; flex:1;">'
+                + '<div style="font-weight:600; line-height:1.4;">' + escapeHtml(c.title) + '</div>'
+                + '<div style="font-size:0.82em; color:#6b7280;">by <strong>' + escapeHtml(c.creator || '?') + '</strong> · <strong>' + Number(c.views || 0).toLocaleString() + '</strong> views'
+                + (c.clippedAt ? ' · ' + new Date(c.clippedAt).toLocaleDateString() : '') + '</div>'
+                + '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:auto; padding-top:8px;">'
+                + action
+                + '<a class="btn" style="padding:6px 12px; font-size:0.8rem; text-decoration:none;" href="' + escapeHtml(c.url) + '" target="_blank" rel="noopener">▶ Twitch</a>'
+                + '</div></div></div>';
+        }
+
+        function render(clips) {
+            currentClips = clips || [];
+            var grid = '<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr)); gap:14px;">';
+            grid += currentClips.length
+                ? currentClips.map(card).join('')
+                : '<div class="empty-state" style="grid-column:1/-1;"><div class="icon">✂️</div><h3>No clips found</h3><p>This streamer has no recent clips right now (Twitch serves the last ~30 days).</p></div>';
+            grid += '</div>';
+            results.innerHTML = grid;
+            allBtn.style.display = currentClips.some(function (c) { return !c.inLibrary; }) ? '' : 'none';
+        }
+
+        function load() {
+            var streamer = (sel.value || '').trim().toLowerCase() || (custom.value || '').trim().toLowerCase().replace(/^#/, '');
+            if (!streamer) { status.textContent = 'Pick a streamer or type a username.'; return; }
+            currentStreamer = streamer;
+            loadBtn.disabled = true;
+            status.textContent = 'Loading…';
+            results.innerHTML = '';
+            api(API + '?streamer=' + encodeURIComponent(streamer), 'GET')
+                .then(function (d) {
+                    render(d.clips || []);
+                    status.textContent = (d.clips || []).length + ' clip(s) for @' + d.streamer;
+                })
+                .catch(function (err) { status.textContent = err.message; })
+                .finally(function () { loadBtn.disabled = false; });
+        }
+
+        results.addEventListener('click', function (e) {
+            var btn = e.target.closest('[data-import]');
+            if (!btn) return;
+            var clipId = btn.getAttribute('data-import');
+            btn.disabled = true;
+            status.textContent = 'Importing…';
+            api(API + '/import', 'POST', { clipId: clipId, streamer: currentStreamer })
+                .then(function (d) {
+                    currentClips = currentClips.map(function (c) { return c.clipId === clipId ? Object.assign({}, c, { inLibrary: true }) : c; });
+                    render(currentClips);
+                    status.textContent = 'Imported ' + clipId + ' — in the library now.';
+                })
+                .catch(function (err) { status.textContent = err.message; btn.disabled = false; });
+        });
+
+        allBtn.addEventListener('click', function () {
+            var pending = currentClips.filter(function (c) { return !c.inLibrary; });
+            if (!pending.length) return;
+            allBtn.disabled = true;
+            status.textContent = 'Importing ' + pending.length + ' clip(s)…';
+            var seq = Promise.resolve();
+            pending.forEach(function (c) {
+                seq = seq.then(function () {
+                    return api(API + '/import', 'POST', { clipId: c.clipId, streamer: currentStreamer });
+                });
+            });
+            seq
+                .then(function () {
+                    currentClips = currentClips.map(function (c) { return Object.assign({}, c, { inLibrary: true }); });
+                    render(currentClips);
+                    status.textContent = 'Imported ' + pending.length + ' clip(s).');
+                })
+                .catch(function (err) { status.textContent = 'Stopped: ' + err.message; render(currentClips); })
+                .finally(function () { allBtn.disabled = false; });
+        });
+
+        loadBtn.addEventListener('click', load);
+        custom.addEventListener('keydown', function (e) { if (e.key === 'Enter') load(); });
+        sel.addEventListener('change', load);
+    })();
+    </script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

@@ -752,6 +752,89 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // --- Import Twitch clips: browse a streamer's clips and click to import -----
+    // Registered BEFORE /warden/clips/:clipId so "import" is its own page rather
+    // than a clip id (the edit-page route below would otherwise swallow it).
+
+    router.get('/warden/clips/import', requireAuth(async (req, res) => {
+        const streamers = (((await stateRepo?.getStreamers?.().catch(() => [])) || []) as any[])
+            .filter((s: any) => s
+                && String(s.platform || 'twitch') !== 'youtube'
+                && Number(s.is_active) !== 0
+                && Number(s.show_on_page) !== 0
+                && String(s.username || '').trim())
+            .map((s: any) => String(s.username || '').toLowerCase().replace(/^#/, '').trim())
+            .filter(Boolean)
+            .sort((a: string, b: string) => a.localeCompare(b));
+        res.render('admin/clips-import', {
+            env: getEnv(), active: 'clips', pageTitle: 'Import Twitch Clips | Washodo Ward',
+            streamers: [...new Set(streamers)],
+            backUrl: '/warden/clips',
+        });
+    }));
+
+    // List a streamer's recent Twitch clips (live from the API) with an
+    // inLibrary flag so the page can show already-imported state.
+    router.get('/api/admin/twitch/clips', async (req, res) => {
+        try {
+            const username = String((req.query || {}).streamer || '').trim().toLowerCase().replace(/^#/, '');
+            if (!username) return res.status(400).json({ ok: false, error: 'Pick a streamer first.' });
+            const users = await twitch.getUsers([username]).catch(() => []);
+            const user = (users || [])[0];
+            if (!user || !String(user.id || '')) return res.status(404).json({ ok: false, error: `Couldn't find @${username} on Twitch.` });
+            const clips = await twitch.getClips(String(user.id), { first: 20 }).catch(() => []);
+            const llmRepo = (mainApp as any)?.llmRepo;
+            const list = (clips || []).map((c: any) => ({
+                clipId: String(c.id || ''),
+                title: String(c.title || '(untitled clip)').slice(0, 300),
+                url: String(c.url || ''),
+                thumbnail: String(c.thumbnail_url || ''),
+                creator: String(c.creator_name || c.broadcaster_name || '').trim() || null,
+                views: Number(c.view_count) || 0,
+                clippedAt: String(c.created_at || ''),
+                inLibrary: llmRepo?.clipExists ? Boolean(llmRepo.clipExists(String(c.id || ''))) : false,
+            }));
+            res.json({ ok: true, streamer: username, broadcasterId: String(user.id), clips: list });
+        } catch (err: any) {
+            res.status(500).json({ ok: false, error: err?.message || 'Could not load clips.' });
+        }
+    });
+
+    // Import one clip: re-fetch its metadata from Twitch by id, verify it
+    // belongs to the streamer being browsed, then save it to the library
+    // (metadata only — captions and the Copyparty save stay separate steps).
+    router.post('/api/admin/twitch/clips/import', async (req, res) => {
+        try {
+            const llmRepo = (mainApp as any)?.llmRepo;
+            if (!llmRepo?.upsertClip) return res.status(503).json({ ok: false, error: 'Clip library not initialized.' });
+            const clipId = String((req.body || {}).clipId || '');
+            const streamer = String((req.body || {}).streamer || '').trim().toLowerCase().replace(/^#/, '');
+            if (!clipId || !streamer) return res.status(400).json({ ok: false, error: 'clipId and streamer are required.' });
+            const users = await twitch.getUsers([streamer]).catch(() => []);
+            const user = (users || [])[0];
+            if (!user || !String(user.id || '')) return res.status(404).json({ ok: false, error: `Couldn't find @${streamer} on Twitch.` });
+            const clips = await twitch.getClipsById([clipId]).catch(() => []);
+            const clip = (clips || [])[0];
+            if (!clip || !String(clip.id || '')) return res.status(404).json({ ok: false, error: 'That clip no longer exists on Twitch.' });
+            if (String(clip.broadcaster_id || '') !== String(user.id || '')) {
+                return res.status(400).json({ ok: false, error: `That clip doesn't belong to @${streamer} — not importing.` });
+            }
+            llmRepo.upsertClip({
+                clip_id: clipId,
+                channel: streamer,
+                title: String(clip.title || '').trim() || null,
+                url: String(clip.url || '').trim() || null,
+                thumbnail: String(clip.thumbnail_url || '').trim() || null,
+                creator: String(clip.creator_name || clip.broadcaster_name || '').trim() || null,
+                views: Number(clip.view_count) || 0,
+                clippedAt: String(clip.created_at || '') || null,
+            });
+            res.json({ ok: true, clipId, inLibrary: true });
+        } catch (err: any) {
+            res.status(500).json({ ok: false, error: err?.message || 'Could not import the clip.' });
+        }
+    });
+
     // --- Clip edit / history (manual title · caption · description · tags) ------
 
     router.get('/warden/clips/:clipId', requireAuth(async (req, res) => {
