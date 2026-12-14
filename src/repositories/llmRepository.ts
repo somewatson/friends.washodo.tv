@@ -1223,6 +1223,18 @@ export class LlmRepository {
         return Number((r as any)?.changes) > 0;
     }
 
+    /** Overwrite a clip's stored transcript (re-transcribe / manual edit).
+     *  Intentionally NOT COALESCE — this REPLACES the transcript. */
+    setInternalClipTranscript(id: string, transcriptJson: string): boolean {
+        if (!this.db || !id) return false;
+        const r = this.db.prepare('UPDATE internal_clips SET transcript = ?, transcript_at = ? WHERE id = ?').run(
+            String(transcriptJson || '') || null,
+            new Date().toISOString(),
+            String(id),
+        );
+        return Number((r as any)?.changes) > 0;
+    }
+
     // ----- clip tags / visibility / manual edits --------------------------------
 
     /** Every distinct tag across all clips, A–Z (toolbar + tag filters).

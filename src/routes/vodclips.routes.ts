@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { ScribeClient } from '../services/scribe.client';
 import { parseTwitchDuration } from '../utils/twitchTime';
 import { reconcileScribeJob, maybePostInternalClipCard } from '../services/clip.studio.service';
+import { retranscribeInternalClip, transcriptLinesToSegments } from '../services/clip.studio.service';
 
 /**
  * Warden "VOD Clips" — cut internal (Washodo Friends) clips from a streamer's
@@ -257,6 +258,33 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const out = await ci.internalClipCaption(String(req.params.id || ''));
         if (!out.ok) return res.status(400).json(out);
         return res.json(out);
+    }));
+
+    // (Re-)transcribe on demand: a button on the card, exactly like the clips
+    // page's re-caption — audio-only, overwrites the stored transcript.
+    router.post('/api/admin/vod-clips/:id/retranscribe', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const row = repo?.getInternalClip(String(req.params.id || ''));
+        if (!row) return res.status(404).json({ ok: false, error: 'internal clip not found' });
+        const out = await retranscribeInternalClip(scribe(), repo, row)
+            .catch((err: any) => ({ ok: false, error: String(err?.message || err).slice(0, 300) }));
+        return out.ok ? res.json(out) : res.status(400).json(out);
+    }));
+
+    // Manual transcript edit: save the editor's "[mm:ss] text" lines.
+    router.post('/api/admin/vod-clips/:id/transcript', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const row = repo?.getInternalClip(String(req.params.id || ''));
+        if (!row) return res.status(404).json({ ok: false, error: 'internal clip not found' });
+        const lines = Array.isArray((req.body || {}).lines) ? (req.body as any).lines.map(String) : [];
+        let language: string | null = null;
+        try {
+            const cur = JSON.parse(String(row.transcript || '{}'));
+            language = cur?.language || null;
+        } catch { /* keep null */ }
+        const segments = transcriptLinesToSegments(lines);
+        const ok = repo?.setInternalClipTranscript(String(row.id), JSON.stringify({ language, duration: null, segments }));
+        return res.json({ ok: Boolean(ok), segments: segments.length });
     }));
 
     return router;
