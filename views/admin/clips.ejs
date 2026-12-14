@@ -73,6 +73,13 @@
                             <% if (copyparty.configured && !copyparty.verified) { %>
                                 <p style="margin:6px 0 0; font-size:0.85em; color:#b45309;">⚠️ Downloads stay disabled until <strong>Test connection</strong> succeeds — changing the Server/Share resets verification.</p>
                             <% } %>
+                            <% if (copyparty.lastTest) { %>
+                                <% if (copyparty.lastTest.ok) { %>
+                                    <p style="margin:6px 0 0; font-size:0.85em; color:#16a34a;">✓ Last test passed<%= copyparty.lastTest.at ? ' at ' + new Date(copyparty.lastTest.at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '' %>.</p>
+                                <% } else { %>
+                                    <p style="margin:6px 0 0; font-size:0.85em; color:#b60076;">❌ Last connection test failed<%= copyparty.lastTest.at ? ' at ' + new Date(copyparty.lastTest.at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '' %>: <strong><%= copyparty.lastTest.detail %></strong></p>
+                                <% } %>
+                            <% } %>
                         </div>
                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                             <% if (copyparty.serverUrl) { %><a class="btn" style="text-decoration:none;" href="<%= copyparty.serverUrl %>/<%= copyparty.share %>/" target="_blank" rel="noopener" title="Browse the public Copyparty folder for this environment">Open Copyparty folder ↗</a><% } %>

@@ -83,6 +83,28 @@ function bodySnippet(err: any, max = 140): string {
     return txt ? txt.slice(0, max) : '';
 }
 
+/** Human message for an upload/verify failure that separates "the server is
+ *  down / unreachable" from "the server answered with an HTTP status", so the
+ *  Warden UX says what's actually wrong (a bare 502 or ECONNREFUSED doesn't).
+ *  Exported for tests. */
+export function describeHttpError(err: any, serverUrl = ''): string {
+    const status = err?.response?.status;
+    if (Number.isFinite(Number(status))) {
+        return `server answered HTTP ${status}`;
+    }
+    const at = serverUrl ? ` at ${String(serverUrl).replace(/\/+$/, '')}` : '';
+    const code = String(err?.code || '');
+    if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT' || code === 'ECONNABORTED') {
+        return `server is down or not responding (timed out)${at} — is Copyparty running?`;
+    }
+    if (['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN', 'EAI_AGAIN'].includes(code)) {
+        return `server is unreachable (${code})${at} — is Copyparty running and reachable from this app?`;
+    }
+    const msg = String(err?.message || err || '');
+    if (/timeout/i.test(msg)) return `server is down or not responding (timed out)${at} — is Copyparty running?`;
+    return msg.slice(0, 160);
+}
+
 export class CopypartyClient {
     constructor(private stateRepo: any) {}
 
@@ -135,9 +157,10 @@ export class CopypartyClient {
 
     /** Public status for the clips page + gates (never includes the password). */
     async status(): Promise<Record<string, unknown>> {
-        const { ok, cfg, error } = await this.loadConfig();
+        const [cfgResult, lastTest] = await Promise.all([Promise.resolve(this.loadConfig()), this.loadLastTest()]);
+        const { ok, cfg, error } = cfgResult;
         if (!ok || !cfg) {
-            const base: Record<string, unknown> = { configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', authMode: '', envFolder: '' };
+            const base: Record<string, unknown> = { configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', authMode: '', envFolder: '', lastTest };
             return error ? { ...base, error } : base;
         }
         return {
@@ -152,6 +175,7 @@ export class CopypartyClient {
             userSource: cfg.userSource,
             authMode: cfg.authMode,
             envFolder: cfg.envFolder,
+            lastTest,
         };
     }
 
@@ -185,6 +209,8 @@ export class CopypartyClient {
         };
         try {
             await this.stateRepo?.setBotSetting?.('copyparty_config', JSON.stringify(merged));
+            // A changed target invalidates the previous test result too.
+            if (!sameTarget) await this.stateRepo?.setBotSetting?.('copyparty_last_test', '').catch(() => null);
         } catch (err: any) {
             Logger.warn('Copyparty', `saveConfig could not persist | Context: ${err?.message || err}`);
             return { ok: false, error: 'could not save the config' };
@@ -204,6 +230,24 @@ export class CopypartyClient {
             Logger.warn('Copyparty', `setVerifiedAt could not persist | Context: ${err?.message || err}`);
             return false;
         }
+    }
+
+    /** Persist the last Test-connection outcome so the Warden card can keep
+     *  telling the user the server is down even after the toast disappears. */
+    private async rememberLastTest(rec: { ok: boolean, detail: string, at: string }): Promise<void> {
+        try {
+            await this.stateRepo?.setBotSetting?.('copyparty_last_test', JSON.stringify(rec));
+        } catch { /* non-critical */ }
+    }
+
+    private async loadLastTest(): Promise<{ ok: boolean, detail: string, at: string } | null> {
+        try {
+            const raw = String((await this.stateRepo?.getBotSetting?.('copyparty_last_test').catch(() => null))?.value || '').trim();
+            if (!raw) return null;
+            const p = JSON.parse(raw);
+            if (!p || typeof p !== 'object') return null;
+            return { ok: Boolean(p.ok), detail: String(p.detail || ''), at: String(p.at || '') };
+        } catch { return null; }
     }
 
     private authHeaders(cfg: CopypartyConfig): Record<string, string> {
@@ -293,9 +337,9 @@ export class CopypartyClient {
                 bytes: st.size,
             };
         } catch (err: any) {
-            const status = err?.response?.status;
-            const detail = bodySnippet(err);
-            return { ok: false, note: status ? `upload HTTP ${status}${detail ? ` — ${detail}` : ''}` : String(err?.message || err).slice(0, 160) };
+            const description = describeHttpError(err, cfg.serverUrl);
+            const snippet = bodySnippet(err);
+            return { ok: false, note: snippet ? `${description} — ${snippet}` : description };
         }
     }
 
@@ -373,22 +417,33 @@ export class CopypartyClient {
         const { ok, cfg, error } = await this.loadConfig();
         if (!ok || !cfg) return { ok: false, detail: error || 'not configured' };
         const name = `wf-probe-${Date.now().toString(36)}.txt`;
+        const now = () => new Date().toISOString();
         try {
             const res = await axios.put(`${this.serverBase(cfg)}${name}?want=url`, 'copyparty ok', {
                 headers: { ...this.authHeaders(cfg), 'Content-Type': 'text/plain' },
                 timeout: 15000,
             });
-            if (!(res.status >= 200 && res.status < 300)) return { ok: false, detail: `upload HTTP ${res.status}` };
-            await this.deleteRemote(name).catch(() => null);
-            const saved = await this.setVerifiedAt(new Date().toISOString());
-            if (!saved) {
-                return { ok: false, detail: 'upload worked, but the verification state could not be saved — check the server log' };
+            if (!(res.status >= 200 && res.status < 300)) {
+                const detail = `upload HTTP ${res.status}`;
+                await this.rememberLastTest({ ok: false, detail, at: now() });
+                return { ok: false, detail };
             }
-            return { ok: true, detail: `verified — PUT to ${cfg.serverUrl}/${cfg.effectiveShare}/ ${cfg.user ? `as ${cfg.user}` : '(password-only)'} works` };
+            await this.deleteRemote(name).catch(() => null);
+            const saved = await this.setVerifiedAt(now());
+            if (!saved) {
+                const detail = 'upload worked, but the verification state could not be saved — check the server log';
+                await this.rememberLastTest({ ok: false, detail, at: now() });
+                return { ok: false, detail };
+            }
+            const detail = `verified — PUT to ${cfg.serverUrl}/${cfg.effectiveShare}/ ${cfg.user ? `as ${cfg.user}` : '(password-only)'} works`;
+            await this.rememberLastTest({ ok: true, detail, at: now() });
+            return { ok: true, detail };
         } catch (err: any) {
-            const status = err?.response?.status;
-            const detail = bodySnippet(err);
-            return { ok: false, detail: status ? `upload HTTP ${status}${detail ? ` — ${detail}` : ''}` : String(err?.message || err).slice(0, 160) };
+            const detail = describeHttpError(err, cfg.serverUrl);
+            const snippet = bodySnippet(err);
+            const finalDetail = snippet ? `${detail} — ${snippet}` : detail;
+            await this.rememberLastTest({ ok: false, detail: finalDetail, at: now() });
+            return { ok: false, detail: finalDetail };
         }
     }
 
