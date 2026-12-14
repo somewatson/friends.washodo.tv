@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-vod-clips">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>🎥 VOD Clips — cut internal moments</h2>
+                <p>Pick a streamer&rsquo;s VOD, set the window, and Scribe cuts an <strong>internal Washodo Friends clip</strong> (a real MP4, not posted to Twitch) and pushes it to Copyparty. Every window gets the wall-clock times + captured chat around the moment. <a href="/warden/clips">Crawled Twitch clips →</a></p>
+            </div>
+
+            <% var sc = typeof scribe !== 'undefined' ? scribe : {}; %>
+            <div class="card" style="margin-bottom:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                    <div>
+                        <h3 style="margin:0 0 4px;">🧰 Scribe worker <span style="font-weight:400; font-size:0.8em; color:#6b7280;">(clip/VOD cutter + whisper transcription)</span></h3>
+                        <% if (!sc.configured) { %>
+                            <p style="color:#b45309; margin:4px 0 0;">Not configured — set <code>SCRIBE_URL</code> + <code>SCRIBE_API_KEY</code> in <code>.env</code>. Board stays metadata-only until then.</p>
+                        <% } else { %>
+                            <p style="color:#6b7280; margin:4px 0 0;">API <code><%= sc.url %></code><% if (sc.version) { %> · v<%= sc.version %><% } %> · uploads to <code>…/Washodobot/<%= sc.uploadPrefix %>/&lt;clip folder&gt;/</code></p>
+                        <% } %>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <span class="status-pill" style="--pill-color:<%= sc.configured ? '#16a34a' : '#b60076' %>;"><%= sc.configured ? 'configured' : 'not configured' %></span>
+                        <% if (sc.configured) { %>
+                            <span class="status-pill" style="--pill-color:<%= sc.whisperReady ? '#16a34a' : '#b45309' %>;">whisper <%= sc.whisperReady ? 'ready' : 'starting' %></span>
+                            <span class="status-pill" style="--pill-color:<%= sc.copypartyEnabled ? '#16a34a' : '#b45309' %>;">copyparty <%= sc.copypartyEnabled ? 'on' : 'off' %></span>
+                            <span class="status-pill" style="--pill-color:#6b7280;">cookies <%= sc.cookiesEnabled ? 'on' : 'off' %></span>
+                            <% if (sc.ytdlpVersion) { %><span class="status-pill" style="--pill-color:#38bdf8;">yt-dlp <%= sc.ytdlpVersion %></span><% } %>
+                        <% } %>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-bottom:16px;">
+                <h3 style="margin:0 0 4px;">✂️ Cut a moment from a VOD</h3>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-top:10px;">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Streamer
+                        <select id="vc-channel" style="min-width:140px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                            <option value="">— pick a streamer —</option>
+                            <% (typeof streamers !== 'undefined' && streamers || []).forEach(function (s) { %>
+                                <option value="<%= s.username %>"><%= s.username %></option>
+                            <% }) %>
+                        </select>
+                    </label>
+                    <button class="btn-primary" id="vc-load">Load VODs</button>
+                    <button class="btn" id="vc-prev" disabled style="padding:10px 12px;">‹</button>
+                    <button class="btn" id="vc-next" disabled style="padding:10px 12px;">›</button>
+                    <span id="vc-vodcount" style="font-size:0.85em; color:#6b7280;"></span>
+                </div>
+                <div id="vc-vodlist" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr)); gap:10px; margin-top:12px;"></div>
+            </div>
+
+            <div class="card" id="vc-workspace" hidden style="margin-bottom:16px;">
+                <div id="vc-vodstrip" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;"></div>
+                <div style="display:grid; grid-template-columns:minmax(280px,2fr) minmax(240px,1fr); gap:16px;">
+                    <div>
+                        <iframe id="vc-embed" title="Twitch VOD preview" style="width:100%; aspect-ratio:16/9; border:none; border-radius:8px; background:#000;" allowfullscreen></iframe>
+                        <p style="font-size:0.85em; color:#6b7280; margin-top:6px;">Preview the exact frame, then hit <strong>⚡ use this time</strong> to pull the player&rsquo;s current time into <strong>start</strong>.</p>
+                        <button class="btn" id="vc-usenow" style="padding:8px 12px;">⚡ use this time</button>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        <div>
+                            <div style="font-size:0.8em; color:#6b7280; margin-bottom:4px;">⏱ start (accepts <code>1:23:45</code> · <code>83m45s</code> · seconds)</div>
+                            <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                                <button class="btn" data-nudge="-10" style="padding:6px 8px;">≪ −10</button>
+                                <button class="btn" data-nudge="-1" style="padding:6px 8px;">−1</button>
+                                <input id="vc-start" inputmode="text" placeholder="1:23:45" style="width:110px; text-align:center; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                                <button class="btn" data-nudge="1" style="padding:6px 8px;">+1</button>
+                                <button class="btn" data-nudge="10" style="padding:6px 8px;">+10 ≫</button>
+                            </div>
+                        </div>
+                        <div>
+                            <div style="font-size:0.8em; color:#6b7280; margin-bottom:4px;">duration presets (seconds)</div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <% [[30,'30s'],[60,'60s'],[120,'2m'],[300,'5m']].forEach(function (d) { %>
+                                    <button class="btn vc-dur" data-sec="<%= d[0] %>" style="padding:6px 10px;"><%= d[1] %></button>
+                                <% }) %>
+                            </div>
+                        </div>
+                        <div class="toggle-item" style="display:flex; align-items:center; gap:8px;">
+                            <label class="switch"><input type="checkbox" id="vc-exact"><span class="slider"></span></label>
+                            <span class="toggle-label" style="font-size:0.85em; color:#6b7280;">Exact cut <span style="font-size:0.75em;">(frame-accurate re-encode · slower; off = fast keyframe snap)</span></span>
+                        </div>
+                        <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Quality
+                            <select id="vc-quality" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                                <option value="720p" selected>720p (default)</option>
+                                <option value="1080p">Source 1080p</option>
+                                <option value="best">best</option>
+                                <option value="480p">480p</option>
+                            </select>
+                        </label>
+                        <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Title <span style="font-size:0.72em;">(used for the Copyparty file / card)</span>
+                            <input id="vc-title" placeholder="e.g. Squad LMAO moment" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                        </label>
+                        <div id="vc-clock" style="font-size:0.85em; color:#6b7280;"></div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                            <button class="btn-primary" id="vc-cut" <%= sc.configured ? '' : 'disabled' %> title="<%= sc.configured ? 'Submit this window to the Scribe worker' : 'Scribe is not configured' %>">✂️ Cut internal clip</button>
+                            <span id="vc-est" style="font-size:0.8em; color:#6b7280;"></span>
+                        </div>
+                        <div id="vc-progress" hidden></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-bottom:12px;">
+                <h3 style="margin:0;">Recent internal clips</h3>
+                <div style="margin-top:12px; display:flex; flex-direction:column; gap:12px;">
+                    <% if (!clips.length) { %>
+                        <p style="color:#6b7280;">No internal clips yet. Pick a streamer above, set a timestamp, and make your first cut.</p>
+                    <% } %>
+                    <% clips.forEach(function (c) { %>
+                        <% var st = { color: c.status === 'completed' ? '#16a34a' : c.status === 'failed' ? '#b60076' : c.status === 'cancelled' ? '#6b7280' : c.status === 'uploading' ? '#38bdf8' : '#f59e0b', label: c.status || 'queued' }; %>
+                        <div class="vc-clip card" data-id="<%= c.id %>" data-job="<%= c.job_id || '' %>" data-status="<%= c.status || '' %>" style="margin:0; padding:12px; display:grid; grid-template-columns:130px 1fr auto; gap:12px; align-items:start;">
+                            <div>
+                                <% if (c.poster_url) { %><a href="<%= c.video_url || c.poster_url %>" target="_blank" rel="noopener"><img src="<%= c.poster_url %>" alt="" loading="lazy" style="width:130px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);"></a><% } else { %><div style="width:130px; aspect-ratio:16/9; border-radius:6px; border:1px dashed var(--border-color); display:flex; align-items:center; justify-content:center; color:#6b7280; font-size:0.8em;"><%= c.status === 'completed' ? 'poster on Copyparty' : (c.status || '').toUpperCase() %></div><% } %>
+                            </div>
+                            <div style="min-width:0;">
+                                <div style="font-weight:600;"><%= c.title || ('#' + c.channel + ' ' + (c.vod_title || '')) %></div>
+                                <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
+                                    <strong>#<%= c.channel %></strong> · <code><%= fmtDur(c) %></code> cuts <%= fmtClock(c.wall_clock_start) %>–<%= fmtClock(c.wall_clock_end) %> UTC
+                                    <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %> msgs captured<% } %>
+                                    <% if (c.vod_url) { %> · <a href="<%= c.vod_url %>" target="_blank" rel="noopener" style="text-decoration:none;">VOD ↗</a><% } %>
+                                </div>
+                                <% if (c.error || c.error_code) { %><div style="font-size:0.82em; color:#b60076; margin-top:4px;">❌ <%= c.error_code || 'error' %><% if (c.error) { %> — <%= c.error %><% } %></div><% } %>
+                                <% if (c.chat_snippet) { %>
+                                    <details style="font-size:0.85em; margin-top:6px;">
+                                        <summary style="cursor:pointer; color:#a970ff;">💬 chat around the moment</summary>
+                                        <div style="color:#6b7280; padding:4px 0; display:flex; flex-direction:column; gap:2px;"></div>
+                                    </details>
+                                <% } %>
+                                <div class="vc-progress" data-id="<%= c.id %>" style="margin-top:8px;"></div>
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end;">
+                                <span class="status-pill" style="--pill-color:<%= st.color %>;" data-pill><%= st.label %></span>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">▶</a><% } %>
+                                    <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" download>⬇</a><% } %>
+                                    <button class="btn" style="padding:5px 9px; font-size:0.8rem;" data-copy="<%= c.id %>" title="Copy the timestamp text">⧉</button>
+                                    <% if (c.video_url) { %><a class="btn-primary" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">Play</a><% } %>
+                                    <button class="btn-danger" style="padding:5px 9px; font-size:0.8rem;" data-del="<%= c.id %>" title="Delete row + Scribe job (Copyparty files are NOT removed)">🗑</button>
+                                </div>
+                            </div>
+                        </div>
+                    <% }) %>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // --- helpers (mirror clips.ejs conventions) -----------------------------
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function fmtDur(row) {
+        var s = Number(row.start_seconds) || 0, e = Number(row.end_seconds) || 0;
+        return clock(s) + '–' + clock(e) + (e - s ? ' (' + (e - s) + 's)' : '');
+    }
+    function fmtClock(iso) {
+        if (!iso) return '?';
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return '?';
+        return d.toISOString().slice(11, 19);
+    }
+    function clock(s) {
+        s = Math.max(0, Math.floor(s || 0));
+        var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+        var mm = String(m).padStart(2, '0'), ss = String(x).padStart(2, '0');
+        return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
+    }
+    function parseTime(str) {
+        var s = String(str || '').trim();
+        if (!s) return NaN;
+        if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+        var m = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:\.\d+)?$/.exec(s);
+        if (m) return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+        var h = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(s);
+        if (h && (h[1] || h[2] || h[3])) return (Number(h[1]) || 0) * 3600 + (Number(h[2]) || 0) * 60 + (Number(h[3]) || 0);
+        return NaN;
+    }
+
+    // --- state ---------------------------------------------------------------
+    var state = { channel: '', vod: null, cursor: null, anchor: null, dur: 60 };
+
+    // --- VOD list ------------------------------------------------------------
+    function renderVods(vods) {
+        var box = document.getElementById('vc-vodlist');
+        box.innerHTML = '';
+        vods.forEach(function (v) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'card';
+            b.style.cssText = 'margin:0; padding:10px; text-align:left; cursor:pointer; font:inherit; color:inherit;';
+            b.innerHTML = '<div style="font-weight:600; font-size:0.9em;">' + esc(v.title) + '</div>' +
+                '<div style="font-size:0.8em; color:#6b7280; margin-top:4px;">' + esc(v.duration_label) + ' · ' + (v.created_at ? esc(String(v.created_at).slice(0, 10)) : 'date ?') + '</div>';
+            b.addEventListener('click', function () { pickVod(v); });
+            box.appendChild(b);
+        });
+    }
+    function loadVods(dir) {
+        var ch = document.getElementById('vc-channel').value;
+        if (!ch) { alertInline('vc-vodcount', 'Pick a streamer first.'); return; }
+        state.channel = ch;
+        var url = '/api/admin/vod-clips/vods?channel=' + encodeURIComponent(ch) + (dir && state.cursor ? '&cursor=' + encodeURIComponent(state.cursor) : '');
+        fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+            state.cursor = d.cursor || null;
+            document.getElementById('vc-prev').disabled = !(dir === -1 && d.ok);
+            document.getElementById('vc-next').disabled = !d.cursor;
+            renderVods(d.videos || []);
+            document.getElementById('vc-vodcount').textContent = (d.videos || []).length + ' VODs' + (d.cursor ? ' · more ↓' : '');
+        }).catch(function (e) { alertInline('vc-vodcount', 'failed to load VODs: ' + (e && e.message)); });
+    }
+    function pickVod(v) {
+        state.vod = v;
+        state.anchor = v.created_at || null;
+        var ws = document.getElementById('vc-workspace');
+        ws.hidden = false;
+        var host = '<%= typeof host !== "undefined" ? host : "" %>';
+        document.getElementById('vc-embed').src = 'https://player.twitch.tv/?video=' + encodeURIComponent(v.id) + '&parent=' + encodeURIComponent(host) + '&muted=1';
+        document.getElementById('vc-vodstrip').innerHTML =
+            (v.thumbnail ? '<img src="' + esc(v.thumbnail) + '" alt="" style="width:96px; aspect-ratio:16/9; object-fit:cover; border-radius:6px;">' : '') +
+            '<div style="min-width:0;"><div style="font-weight:600;">' + esc(v.title) + '</div>' +
+            '<div style="font-size:0.82em; color:#6b7280;">' + esc(v.duration_label) + ' · http://twitch.tv/videos/' + esc(v.id) + '</div></div>' +
+            '<a class="btn" style="text-decoration:none; padding:8px 10px;" href="' + esc(v.url || '') + '" target="_blank" rel="noopener">open on Twitch ↗</a>';
+        document.getElementById('vc-start').value = '0:30';
+        updateClock();
+    }
+    function alertInline(id, msg) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = msg;
+    }
+
+    // --- window + clock ------------------------------------------------------
+    function curStart() {
+        var p = parseTime(document.getElementById('vc-start').value);
+        return isNaN(p) ? NaN : p;
+    }
+    function updateClock() {
+        var s = curStart();
+        var el = document.getElementById('vc-clock');
+        if (!state.vod) { el.textContent = ''; return; }
+        if (isNaN(s)) { el.textContent = 'start: enter a time'; updateEst(); return; }
+        var e = s + state.dur;
+        var max = Number(state.vod.duration_s) || 0;
+        if (max && e > max) e = max;
+        var txt = 'VOD window: <strong>' + clock(s) + '–' + clock(e) + '</strong> (' + (e - s) + 's)';
+        if (state.anchor) {
+            var a = new Date(state.anchor);
+            if (!isNaN(a.getTime())) {
+                var from = new Date(a.getTime() + s * 1000);
+                var to = new Date(a.getTime() + e * 1000);
+                txt += ' · ⏰ ~' + from.toISOString().slice(11, 19) + '–' + to.toISOString().slice(11, 19) + ' UTC';
+                if (from.toLocaleDateString() !== to.toLocaleDateString()) txt += ' (' + from.toLocaleDateString() + '→' + to.toLocaleDateString() + ')';
+                else txt += ' · ' + from.toLocaleString().replace(/:\d\d /, ' ');
+            }
+        }
+        el.innerHTML = txt;
+        if (max && s > max) el.innerHTML += ' <span style="color:#b60076;">(past the end — Scribe will clamp)</span>';
+        updateEst();
+    }
+    function updateEst() {
+        var s = curStart();
+        var el = document.getElementById('vc-est');
+        if (isNaN(s)) { el.textContent = ''; return; }
+        var secs = Math.min(state.dur, Math.max(0, (Number(state.vod && state.vod.duration_s) || 0) - s));
+        secs = Math.max(0, secs);
+        el.innerHTML = '⤓ est. ' + (document.getElementById('vc-quality').value === '1080p' ? '~8–14' : '~3–7') + ' MB · ~' + Math.max(5, Math.round(secs / 6)) + 's';
+    }
+
+    function nudge(d) {
+        var s = curStart();
+        if (isNaN(s)) return;
+        document.getElementById('vc-start').value = clock(Math.max(0, s + d));
+        updateClock();
+    }
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-nudge]') : null;
+        if (b) nudge(Number(b.getAttribute('data-nudge')));
+        var d = e.target.closest ? e.target.closest('.vc-dur') : null;
+        if (d) { state.dur = Number(d.getAttribute('data-sec')) || 60; updateClock(); }
+    });
+    document.addEventListener('input', function (e) { if (e.target && e.target.id === 'vc-start') updateClock(); });
+
+    // --- use-now / preview-at-start -----------------------------------------
+    // The embed doesn't expose currentTime cross-origin, so instead this
+    // reloads the preview seeked to the CURRENT start field — click after
+    // typing ± a time to verify the exact frame before cutting.
+    document.getElementById('vc-usenow').addEventListener('click', function () {
+        var s = curStart();
+        if (!state.vod || isNaN(s)) return;
+        var host = '<%= typeof host !== "undefined" ? host : "" %>';
+        var secs = Math.max(0, s);
+        var hh = Math.floor(secs / 3600), mm = Math.floor((secs % 3600) / 60), ss = Math.floor(secs % 60);
+        var tt = String(hh || 0) + 'h' + String(mm) + 'm' + String(ss) + 's';
+        document.getElementById('vc-embed').src = 'https://player.twitch.tv/?video=' + encodeURIComponent(state.vod.id) + '&parent=' + encodeURIComponent(host) + '&muted=1&time=' + tt;
+    });
+
+    // --- cut ---------------------------------------------------------------
+    document.getElementById('vc-cut').addEventListener('click', function () {
+        var s = curStart();
+        if (!state.vod || isNaN(s)) return;
+        var body = {
+            channel: state.channel,
+            vodId: state.vod.id,
+            start: s,
+            end: s + state.dur,
+            quality: document.getElementById('vc-quality').value,
+            precise: document.getElementById('vc-exact').checked,
+            title: document.getElementById('vc-title').value.trim(),
+        };
+        var box = document.getElementById('vc-progress');
+        box.hidden = false;
+        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">submitting to Scribe…</div>';
+        fetch('/api/admin/vod-clips', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok) throw new Error((r.d && r.d.error) || 'could not start the cut');
+                return r.d.id;
+            })
+            .then(function (id) {
+                box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">cut started — watching…</div>';
+                return pollJobUntilTerminal(id, box);
+            })
+            .then(function () { window.location.reload(); })
+            .catch(function (err) {
+                box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>';
+            });
+    });
+
+    function pollJobUntilTerminal(id, box) {
+        return new Promise(function (resolve, reject) {
+            var attempts = 0;
+            (function tick() {
+                fetch('/api/admin/vod-clips/jobs/' + encodeURIComponent(id), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) {
+                        var row = d.row || {};
+                        var status = row.status || '';
+                        if (status === 'completed' || status === 'failed' || status === 'cancelled') { resolve(); return; }
+                        var label = status || 'queued';
+                        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">' + esc(label) + (typeof row.progress === 'number' ? ' · ' + Math.round(row.progress * 100) + '%' : '') + '…</div>';
+                        attempts += 1;
+                        setTimeout(tick, 1500);
+                    })
+                    .catch(function (e) { attempts += 1; if (attempts > 90) { reject(e); return; } setTimeout(tick, 1500); });
+            })();
+        });
+    }
+
+    // --- card actions -------------------------------------------------------
+    document.addEventListener('click', function (e) {
+        var copy = e.target.closest ? e.target.closest('[data-copy]') : null;
+        if (copy) {
+            var row = document.querySelector('.vc-clip[data-id="' + copy.getAttribute('data-copy') + '"]');
+            var title = row ? row.querySelector('div[style*="font-weight:600"]') : null;
+            navigator.clipboard && navigator.clipboard.writeText(title ? title.textContent : (copy.getAttribute('data-copy') || '')).catch(function () {});
+            return;
+        }
+        var del = e.target.closest ? e.target.closest('[data-del]') : null;
+        if (del && window.confirm('Delete this internal clip? The Scribe job is removed; files already on Copyparty are NOT touched.')) {
+            fetch('/api/admin/vod-clips/' + encodeURIComponent(del.getAttribute('data-del')), { method: 'DELETE', credentials: 'same-origin' })
+                .then(function () { window.location.reload(); })
+                .catch(function () {});
+        }
+    });
+
+    // --- init ---------------------------------------------------------------
+    document.getElementById('vc-load').addEventListener('click', function () { loadVods(1); });
+    document.getElementById('vc-next').addEventListener('click', function () { loadVods(1); });
+    document.getElementById('vc-prev').addEventListener('click', function () { loadVods(-1); });
+    // Poll any in-flight cards (non-terminal) so progress updates live.
+    document.querySelectorAll('.vc-clip[data-job]').forEach(function (card) {
+        var status = card.getAttribute('data-status') || '';
+        if (['completed', 'failed', 'cancelled'].indexOf(status) !== -1) return;
+        var id = card.getAttribute('data-id');
+        var boxEl = card.querySelector('.vc-progress');
+        (function tick() {
+            fetch('/api/admin/vod-clips/jobs/' + encodeURIComponent(id), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    if (boxEl && d.row) boxEl.textContent = '⏳ ' + esc(d.row.status || '') + (typeof d.row.progress === 'number' ? ' ' + Math.round(d.row.progress * 100) + '%' : '');
+                    if (d.row && ['completed', 'failed', 'cancelled'].indexOf(String(d.row.status)) !== -1) { window.location.reload(); return; }
+                    setTimeout(tick, 2000);
+                })
+                .catch(function () { setTimeout(tick, 3000); });
+        })();
+    });
+    </script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

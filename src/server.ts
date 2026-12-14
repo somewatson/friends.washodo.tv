@@ -34,6 +34,7 @@ import { createGrantsRouter } from './routes/grants.routes';
 import { GrantRepository } from './repositories/grantRepository';
 import { createBillingRouter } from './routes/billing.routes';
 import { createScribeRouter } from './routes/scribe.routes';
+import { createVodClipsRouter } from './routes/vodclips.routes';
 import { ensureCsrfCookie, sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
@@ -261,6 +262,7 @@ export class ApiServer {
         'warden-moderation-flag': '/warden/moderation/flag/1',
         'warden-recaps': '/warden/recaps',
         'warden-clips': '/warden/clips',
+        'warden-vod-clips': '/warden/vod-clips',
         'warden-oauth-callbacks': '/warden/oauth-callbacks',
     };
 
@@ -533,6 +535,8 @@ export class ApiServer {
         // HMAC-verified against SCRIBE_WEBHOOK_SECRET; public by design
         // (Scribe signs its payloads; see src/routes/scribe.routes.ts).
         this.app.use(createScribeRouter());
+        // Warden "VOD Clips" — internal cut UX over the Scribe worker.
+        this.app.use(createVodClipsRouter({ stateRepo: this.stateRepo, twitch: this.twitch, mainApp: this.mainApp }));
         
         // Inject dependencies for API access
         const ytRepo = (this.mainApp as any).ytRepo;
