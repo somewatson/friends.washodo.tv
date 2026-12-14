@@ -22,6 +22,12 @@ export function starCount(count: number): string {
 export interface CooldownTuning {
     recurringMinutes: number;
     alwaysOnMinutes: number;
+    /**
+     * Interval for the channel-owned "friends" recap digest (per-target recap
+     * cadence, kind 'friends'). Optional: callers that only deal with solo
+     * pings / the 24/7 recap don't need it.
+     */
+    friendsDigestMinutes?: number;
 }
 
 const DEFAULT_TUNING: CooldownTuning = {

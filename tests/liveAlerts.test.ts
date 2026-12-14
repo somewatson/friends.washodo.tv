@@ -21,11 +21,13 @@ describe('live-alert tuning', () => {
         const tuning = await loadLiveAlertsTuning(botSettings({
             [LIVE_TUNING_KEYS.recurringMinutes]: '300',
             [LIVE_TUNING_KEYS.alwaysOnMinutes]: '99999',
+            [LIVE_TUNING_KEYS.friendsDigestMinutes]: '99999',
             [LIVE_TUNING_KEYS.batchWindowMin]: 'abc',
             [LIVE_TUNING_KEYS.crewChannel]: '  crew-123 ',
         }));
         expect(tuning.recurringMinutes).toBe(300);
         expect(tuning.alwaysOnMinutes).toBe(10080); // clamped to the max
+        expect(tuning.friendsDigestMinutes).toBe(1440); // clamped to the max
         expect(tuning.batchWindowMin).toBe(15);     // garbage → default
         expect(tuning.crewChannel).toBe('crew-123');
     });
@@ -39,9 +41,10 @@ describe('live-alert tuning', () => {
         const repo = botSettings({});
         await saveLiveAlertsTuning(repo, {
             batchingEnabled: false, batchWindowMin: 10, batchThreshold: 3,
-            recurringMinutes: 360, alwaysOnMinutes: 720, crewChannel: 'crew-id',
+            recurringMinutes: 360, alwaysOnMinutes: 720, friendsDigestMinutes: 480, crewChannel: 'crew-id',
         });
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.recurringMinutes, '360');
+        expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.friendsDigestMinutes, '480');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.crewChannel, 'crew-id');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.batchWindowMin, '10');
     });

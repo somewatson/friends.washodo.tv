@@ -421,8 +421,11 @@ export class MattermostNotifier {
   }
 
   /**
-   * One grouped "still live" recap per assigned 'live' channel (the recurring
-   * path).
+   * SUPERSEDED by the channel-owned digests (remindFriendsDigest / remind247) —
+   * runCheck no longer dispatches this per-streamer-due recap. Kept only for
+   * the current tests / as a revert path.
+   *
+   * One grouped "still live" recap per assigned 'live' channel.
    */
   async remindStillLive(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
     if (!streamers?.length) return;
@@ -462,29 +465,29 @@ export class MattermostNotifier {
   }
 
   /**
-   * One daily grouped recap for always-on (24/7) streams: EVERY live 24/7
-   * streamer is listed in a single message per assigned 'live' channel. The
-   * recap owns its own schedule — per-target `recap_state`, window =
-   * tuning.alwaysOnMinutes (default once per 24h) — so per-streamer cooldowns
-   * don't apply and a stream that never obtained a platform record still
-   * appears. Records each streamer per channel.
+   * One grouped recap per assigned 'live' channel — shared by the daily 24/7
+   * recap (kind '247') and the channel-owned friends digest (kind 'friends'):
+   * EVERY streamer passed is listed together (★ N = the whole list). The
+   * CHANNEL owns the cadence via per-target `recap_state`, so per-streamer
+   * cooldowns don't apply and a stream that never obtained a platform record
+   * still appears. Records each streamer per channel.
    */
-  async remind247(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
+  private async sendGroupedRecap(streamers: any[], scheduleText: string, kind: string, windowMinutes: number, label: string): Promise<void> {
     if (!streamers?.length) return;
     const targets = await this.resolveActionTargets(await this.actionChannelRows('live'));
     if (!targets.length) {
-      Logger.info('MattermostNotifier', '24/7 daily recap skipped: no channels assigned to action "live".');
+      Logger.info('MattermostNotifier', `${label} skipped: no channels assigned to action "live".`);
       return;
     }
     const prefix = getEnvPrefix();
-    const windowMs = Math.max(30, Math.round(Number(tuning?.alwaysOnMinutes) || 0)) * 60000;
+    const windowMs = Math.max(15, Math.round(Number(windowMinutes) || 0)) * 60000;
 
     for (const { server, channelId } of targets) {
       try {
-        const last = await this.stateRepo.getRecapLastSent?.('mattermost', channelId, '247');
+        const last = await this.stateRepo.getRecapLastSent?.('mattermost', channelId, kind);
         if (last && Number.isFinite(new Date(last).getTime()) && Date.now() - new Date(last).getTime() < windowMs) {
           if (process.env.DEBUG === 'true') {
-            Logger.debug('MattermostNotifier', `24/7 daily recap skipped for ${channelId} — within the daily window.`);
+            Logger.debug('MattermostNotifier', `${label} skipped for ${channelId} — within the recap window.`);
           }
           continue;
         }
@@ -498,16 +501,33 @@ export class MattermostNotifier {
         });
         const ok = await this.postRaw(server, channelId, message, attachments);
         if (!ok) continue;
-        await this.stateRepo.setRecapLastSent?.('mattermost', channelId, '247');
+        await this.stateRepo.setRecapLastSent?.('mattermost', channelId, kind);
         for (const s of streamers) {
           await this.stateRepo.recordNotification(s.user_login, 'mattermost', channelId);
         }
         await this.stateRepo.bumpNotificationVolume('mattermost', 'reminder');
-        Logger.info('MattermostNotifier', `24/7 daily recap (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
+        Logger.info('MattermostNotifier', `${label} (${streamers.length}) sent to ${server.label || server.serverUrl}.`);
       } catch (error: any) {
-        Logger.error('MattermostNotifier', `24/7 daily recap failed for ${server.label || server.serverUrl} (${channelId}):`, error);
+        Logger.error('MattermostNotifier', `${label} failed for ${server.label || server.serverUrl} (${channelId}):`, error);
       }
     }
+  }
+
+  /** One daily recap per channel (kind '247') listing EVERY live 24/7 streamer. */
+  async remind247(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
+    const windowMinutes = Math.max(30, Math.round(Number(tuning?.alwaysOnMinutes) || 0)) || 1440;
+    await this.sendGroupedRecap(streamers, scheduleText, '247', windowMinutes, '24/7 daily recap');
+  }
+
+  /**
+   * Channel-owned friends digest (kind 'friends'): one grouped message per
+   * 'live' channel every tuning.friendsDigestMinutes listing EVERY currently-
+   * live non-24/7 streamer. Fresh go-lives still get their solo "now LIVE!"
+   * ping from the check loop; this is the recurring layer.
+   */
+  async remindFriendsDigest(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
+    const windowMinutes = Math.max(15, Math.round(Number(tuning?.friendsDigestMinutes) || 0)) || 240;
+    await this.sendGroupedRecap(streamers, scheduleText, 'friends', windowMinutes, 'Friends digest');
   }
 
   /**

@@ -224,3 +224,70 @@ describe('DiscordNotifier.remind247 — daily all-24/7 recap', () => {
         expect(repo.setRecapLastSent).toHaveBeenCalledWith('discord', 'live-1', '247');
     });
 });
+
+describe('DiscordNotifier.remindFriendsDigest — channel-owned friends digest', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        process.env.DISCORD_BOT_TOKEN = 'token';
+        mockedAxios.post.mockResolvedValue({ data: { success: true } });
+        mockedAxios.get.mockResolvedValue({ data: {} });
+    });
+
+    const TUNING = { recurringMinutes: 240, alwaysOnMinutes: 1440, friendsDigestMinutes: 240 };
+
+    it('never sent → one digest listing EVERY live friend (★ N = all live), recorded per streamer', async () => {
+        const repo = buildRepo(integration); // getRecapLastSent → null (due now)
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remindFriendsDigest(
+            [
+                { user_name: 'Alice', user_login: 'alice', title: 'A' },
+                { user_name: 'Bob', user_login: 'bob', title: 'B' },
+            ],
+            '',
+            TUNING,
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1); // one digest, never one per-streamer ping
+        expect(String((sends[0][1] as any)?.embed?.title)).toContain('Still live ★★ 2');
+        expect(String((sends[0][1] as any)?.embed?.description)).toContain('alice');
+        expect(String((sends[0][1] as any)?.embed?.description)).toContain('bob');
+        expect(repo.recordNotification).toHaveBeenCalledTimes(2);
+        expect(repo.setRecapLastSent).toHaveBeenCalledWith('discord', 'live-1', 'friends');
+    });
+
+    it('within the friends digest window → skipped, nothing recorded', async () => {
+        const repo = buildRepo(integration);
+        repo.getRecapLastSent.mockResolvedValue(new Date().toISOString()); // sent moments ago
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        await notifier.remindFriendsDigest(
+            [{ user_name: 'Alice', user_login: 'alice', title: 'A' }],
+            '',
+            TUNING,
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(0);
+        expect(repo.recordNotification).not.toHaveBeenCalled();
+        expect(repo.setRecapLastSent).not.toHaveBeenCalled();
+    });
+
+    it('fallback window (240) applies when tuning omits friendsDigestMinutes', async () => {
+        const repo = buildRepo(integration);
+        repo.getRecapLastSent.mockResolvedValue(new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString()); // 3h ago
+        const notifier = new DiscordNotifier(repo);
+        await flush();
+        mockedAxios.post.mockClear();
+        // No friendsDigestMinutes on the tuning object → defaults to 240 min, so
+        // a 3h-old recap is due again.
+        await notifier.remindFriendsDigest(
+            [{ user_name: 'Alice', user_login: 'alice', title: 'A' }],
+            '',
+            { recurringMinutes: 240, alwaysOnMinutes: 1440 },
+        );
+        const sends = mockedAxios.post.mock.calls.filter((c) => String(c[0]).endsWith('/send'));
+        expect(sends).toHaveLength(1);
+    });
+});

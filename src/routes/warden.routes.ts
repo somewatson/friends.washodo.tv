@@ -1706,7 +1706,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             welcomeSettings,
             welcomeFlavorOn,
             volume: await loadLiveAlertsTuning(stateRepo),
-            stillLiveBatchMinutes: Number((await stateRepo.getBotSetting('still_live_batch_minutes').catch(() => null))?.value) || 30,
             mattermostConfigs,
             crewRows,
             chatbot,
@@ -1745,13 +1744,9 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const threshold = n(body.batchThreshold); if (threshold !== null) patch.batchThreshold = threshold;
             const recurring = n(body.recurringMinutes); if (recurring !== null) patch.recurringMinutes = recurring;
             const alwaysOn = n(body.alwaysOnMinutes); if (alwaysOn !== null) patch.alwaysOnMinutes = alwaysOn;
+            const friends = n(body.friendsDigestMinutes); if (friends !== null) patch.friendsDigestMinutes = friends;
             if (body.crewChannel !== undefined) patch.crewChannel = String(body.crewChannel).trim();
             await saveLiveAlertsTuning(stateRepo, patch);
-            // Still-live recap digest window (the "★ N" grouping gate in runCheck).
-            if (body.stillLiveBatchMin !== undefined) {
-                const m = Math.min(1440, Math.max(1, Math.round(Number(body.stillLiveBatchMin)) || 30));
-                await stateRepo.setBotSetting('still_live_batch_minutes', String(m));
-            }
             res.json({ ok: true });
         } catch (err: any) {
             res.status(400).json({ error: `Could not save tuning: ${err?.message || err}` });
