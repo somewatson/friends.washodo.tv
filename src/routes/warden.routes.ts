@@ -81,7 +81,7 @@ function mmChannelsError(message: string, err: any): Error {
  *   channel (normalized, no '#'), q (free-text search, ≤ 80 chars),
  *   spike (1/true → boolean), caption (all|captioned|missing), sort (whitelisted).
  */
-function parseClipQuery(query: Record<string, any>): { channel: string; q: string; spike: boolean; caption: 'all' | 'captioned' | 'missing'; sort: string; tag: string } {
+function parseClipQuery(query: Record<string, any>): { channel: string; q: string; spike: boolean; caption: 'all' | 'captioned' | 'missing'; sort: string; tag: string; pub: string } {
     const raw = (k: string) => (Array.isArray(query[k]) ? String(query[k][0]) : String(query[k] || '')).trim();
     const channel = raw('channel').replace(/^#/, '').slice(0, 60);
     const q = raw('q').slice(0, 80);
@@ -93,7 +93,8 @@ function parseClipQuery(query: Record<string, any>): { channel: string; q: strin
     const sorts = ['newest', 'oldest', 'views', 'comments', 'title', 'channel'];
     const sort = sorts.indexOf(raw('sort').toLowerCase()) !== -1 ? raw('sort').toLowerCase() : 'newest';
     const tag = raw('tag').toLowerCase().replace(/^#/, '').slice(0, 32);
-    return { channel, q, spike, caption, sort, tag };
+    const pub = ['shown', 'hidden', 'needs-save'].indexOf(raw('pub').toLowerCase()) !== -1 ? raw('pub').toLowerCase() : '';
+    return { channel, q, spike, caption, sort, tag, pub };
 }
 
 /**
@@ -708,12 +709,18 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     router.get('/warden/clips', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
         const chatIntel = (mainApp as any)?.chatIntelligence;
-        const { channel, q, spike, caption, sort, tag } = parseClipQuery(req.query);
+        const { channel, q, spike, caption, sort, tag, pub } = parseClipQuery(req.query);
         // Per clip, resolve the on-disk video state so each card can show an
         // already-saved pill + "get file" link without a client round-trip.
         // Copyparty saves are the preferred state (cp_url in DB); a local file is
         // the transient pre-save state.
-        const rawClips = llmRepo?.listClips?.({ limit: 200, channel, q, spikeOnly: spike, caption, sort, tag, withCounts: true }) || [];
+        let rawClips = llmRepo?.listClips?.({ limit: 200, channel, q, spikeOnly: spike, caption, sort, tag, withCounts: true }) || [];
+        // The "Public" toolbar filter mirrors exactly what the visitor sees:
+        // shown = saved AND visible, hidden = saved AND not visible, needs save
+        // = not saved yet (a toggle on an unsaved clip would be a lie).
+        if (pub === 'shown') rawClips = rawClips.filter((c: any) => String(c.cp_url || '') && Number(c.public_visible) === 1);
+        else if (pub === 'hidden') rawClips = rawClips.filter((c: any) => String(c.cp_url || '') && Number(c.public_visible) !== 1);
+        else if (pub === 'needs-save') rawClips = rawClips.filter((c: any) => !String(c.cp_url || ''));
         const clips = rawClips.map((c: any) => {
             const v = chatIntel?.getSavedClipVideo?.(String(c.clip_id || '')) || { exists: false, bytes: 0, name: '' };
             return {
@@ -736,7 +743,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const clipsRedirectUri = new TwitchClipsService(stateRepo).redirectUri;
         res.render('admin/clips', {
             env: getEnv(), active: 'clips', pageTitle: 'Clip Captions | Washodo Ward',
-            clips, channels, activeChannel: channel, q, spike, caption, sort, tag,
+            clips, channels, activeChannel: channel, q, spike, caption, sort, tag, pub,
             tags, currentUrl: String(req.originalUrl || '/warden/clips'),
             sortOptions: LlmRepository.CLIP_SORT_OPTIONS,
             clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
