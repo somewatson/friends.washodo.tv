@@ -406,6 +406,7 @@ export class LlmRepository {
                 transcript TEXT, transcript_at TEXT,
                 mm_posted_at TEXT,
                 caption TEXT, caption_desc TEXT, caption_at TEXT,
+                hand_reviewed INTEGER DEFAULT 0,
                 public_visible INTEGER DEFAULT 0, public_at TEXT,
                 created_by TEXT, created_at TEXT
             )
@@ -423,6 +424,7 @@ export class LlmRepository {
                 ['caption', 'TEXT'],
                 ['caption_desc', 'TEXT'],
                 ['caption_at', 'TEXT'],
+                ['hand_reviewed', 'INTEGER DEFAULT 0'],
                 ['public_visible', 'INTEGER DEFAULT 0'],
                 ['public_at', 'TEXT'],
             ];
@@ -1314,6 +1316,27 @@ export class LlmRepository {
             `SELECT * FROM internal_clips WHERE public_visible = 1
              ORDER BY COALESCE(public_at, created_at) DESC LIMIT ?`
         ).all(lim) as unknown as Array<Record<string, any>>;
+    }
+
+    /** Edit the crew-facing fields of an internal clip (title / caption /
+     *  description). Mirror of updateClipEditable: undefined keeps the stored
+     *  value, a defined value replaces it, and ANY manual edit marks the row
+     *  hand_reviewed (so UI can show "AI caption" vs "hand reviewed"). */
+    updateInternalClipEditable(id: string, f: { title?: string | null; caption?: string | null; captionDesc?: string | null } = {}): Record<string, any> | null {
+        if (!this.db) return null;
+        const row = this.getInternalClip(id);
+        if (!row) return null;
+        this.db.prepare(`
+            UPDATE internal_clips
+            SET title = ?, caption = ?, caption_desc = ?, hand_reviewed = 1
+            WHERE id = ?
+        `).run(
+            f.title !== undefined ? (String(f.title).trim() || null) : row.title,
+            f.caption !== undefined ? (String(f.caption).trim() || null) : row.caption,
+            f.captionDesc !== undefined ? (String(f.captionDesc).trim() || null) : row.caption_desc,
+            String(id || ''),
+        );
+        return this.getInternalClip(id);
     }
 
     // ----- clip tags / visibility / manual edits --------------------------------

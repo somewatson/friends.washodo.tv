@@ -170,7 +170,27 @@
                             <div style="min-width:0;">
                                 <div style="font-weight:600;"><%= c.title || ('#' + c.channel + ' ' + (c.vod_title || '')) %></div>
                                 <% if (c.caption) { %>
-                                    <div style="font-size:0.9em; margin-top:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %><% if (c.caption_desc) { %><div style="margin-top:6px; font-size:0.88em; color:#6b7280;"><%= c.caption_desc %></div><% } %></div>
+                                    <div style="font-size:0.9em; margin-top:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">
+                                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                                            <span style="font-weight:600;">💬 <%= c.caption %></span>
+                                            <% if (Number(c.hand_reviewed) === 1) { %><span class="status-pill" style="--pill-color:#16a34a;">hand reviewed</span><% } else { %><span class="status-pill" style="--pill-color:#6b7280;">AI caption</span><% } %>
+                                        </div>
+                                        <% if (c.caption_desc) { %><div style="font-size:0.88em; color:#6b7280;"><%= c.caption_desc %></div><% } %>
+                                    </div>
+                                <% } %>
+                                <% if (c.status === 'completed') { %>
+                                    <details data-editcap="<%= c.id %>" style="font-size:0.85em; border-top:1px solid var(--border-color); padding-top:8px; margin-top:8px;">
+                                        <summary style="cursor:pointer; color:#a970ff;">✏️ edit caption / description<%= Number(c.hand_reviewed) === 1 ? ' (hand reviewed)' : '' %></summary>
+                                        <div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">
+                                            <input data-ec-title="<%= c.id %>" value="<%= c.title || '' %>" placeholder="title" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                                            <textarea data-ec-caption="<%= c.id %>" rows="2" placeholder="caption" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);"><%= c.caption || '' %></textarea>
+                                            <textarea data-ec-desc="<%= c.id %>" rows="3" placeholder="description" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);"><%= c.caption_desc || '' %></textarea>
+                                            <div style="display:flex; gap:8px; align-items:center;">
+                                                <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-ec-save="<%= c.id %>">Save — marks hand reviewed</button>
+                                                <span class="vc-ec-status" data-id="<%= c.id %>" style="font-size:0.8em; color:#6b7280;"></span>
+                                            </div>
+                                        </div>
+                                    </details>
                                 <% } %>
                                 <% if (c.transcript) { var trObj = (function () { try { return JSON.parse(c.transcript) || {}; } catch (_e) { return {}; } })(); var trSegs = Array.isArray(trObj.segments) ? trObj.segments : []; var trLines = trSegs.map(function (seg) { var s = Number(seg.start) || 0; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; var mm = String(m).padStart(2, '0'), ss = String(x).padStart(2, '0'); return '[' + (h ? h + ':' + mm + ':' + ss : mm + ':' + ss) + '] ' + String(seg.text || ''); }).join('\n'); %>
                                     <details class="vc-tr-edit" data-id="<%= c.id %>" style="font-size:0.85em; border-top:1px solid var(--border-color); padding-top:8px; margin-top:8px;">
@@ -718,6 +738,27 @@
                 btn.disabled = false;
                 if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>';
             });
+    });
+    // --- caption edit (marks hand reviewed, like the clips edit page) --------
+    document.addEventListener('click', function (e) {
+        var s = e.target.closest ? e.target.closest('[data-ec-save]') : null;
+        if (!s) return;
+        var id = s.getAttribute('data-ec-save');
+        var box = document.querySelector('details[data-editcap="' + id + '"]');
+        var title = box ? (box.querySelector('[data-ec-title]') || {}).value || '' : '';
+        var caption = box ? (box.querySelector('[data-ec-caption]') || {}).value || '' : '';
+        var desc = box ? (box.querySelector('[data-ec-desc]') || {}).value || '' : '';
+        var st = document.querySelector('.vc-ec-status[data-id="' + id + '"]');
+        s.disabled = true;
+        if (st) st.textContent = 'saving…';
+        fetch('/api/admin/vod-clips/' + encodeURIComponent(id) + '/edit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title, caption: caption, captionDesc: desc }) })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d || d.ok !== true) throw new Error((d && d.error) || 'save failed');
+                if (st) st.textContent = '✓ saved — reloading…';
+                setTimeout(function () { window.location.reload(); }, 700);
+            })
+            .catch(function (err) { s.disabled = false; if (st) st.textContent = (err && err.message) || 'failed'; });
     });
     </script>
 

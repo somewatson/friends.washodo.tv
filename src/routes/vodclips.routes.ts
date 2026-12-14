@@ -310,6 +310,19 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         });
     }));
 
+    // Manual caption/description edit (marks the row hand_reviewed, like clips).
+    router.post('/api/admin/vod-clips/:id/edit', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const body = (req.body || {}) as any;
+        const updated = repo?.updateInternalClipEditable(String(req.params.id || ''), {
+            title: body.title !== undefined ? String(body.title) : undefined,
+            caption: body.caption !== undefined ? String(body.caption) : undefined,
+            captionDesc: body.captionDesc !== undefined ? String(body.captionDesc) : undefined,
+        }) || null;
+        if (!updated) return res.status(404).json({ ok: false, error: 'internal clip not found' });
+        return res.json({ ok: true, row: updated });
+    }));
+
     // ----- progress / status -------------------------------------------------
 
     // Best-effort Copyparty folder deletion for published moments: the app's
