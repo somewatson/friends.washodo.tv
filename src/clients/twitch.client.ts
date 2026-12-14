@@ -330,14 +330,14 @@ export class TwitchClient {
    * Returns { videos, cursor } so callers can page with `after`; [] + null on
    * API failure so the VOD picker degrades silently.
    */
-  async getVideos(broadcasterId: string, opts: { first?: number, cursor?: string | null } = {}): Promise<{ videos: any[], cursor: string | null }> {
+  async getVideos(broadcasterId: string, opts: { first?: number, cursor?: string | null, type?: string } = {}): Promise<{ videos: any[], cursor: string | null }> {
     if (!broadcasterId) return { videos: [], cursor: null };
     try {
       const data = await this.request('https://api.twitch.tv/helix/videos', {
         params: {
           user_id: String(broadcasterId),
           first: Math.min(100, Math.max(1, Number(opts.first) || 20)),
-          type: 'archive',
+          type: String(opts.type || 'archive'),
           ...(opts.cursor ? { after: String(opts.cursor) } : {}),
         },
         timeout: 10000,

@@ -42,6 +42,16 @@ export async function reconcileScribeJob(
         if (!row.poster_url) update.posterUrl = poster?.remote_url || poster?.url || null;
         if (!row.folder_url) update.folderUrl = job.result?.upload?.folder_url || null;
 
+        // Whisper transcript: grab it once from Scribe and keep OUR copy
+        // (Scribe retention deletes its files after RETENTION_HOURS).
+        if (!row.transcript) {
+            const t = await scribe.fetchTranscript(String(job.id)).catch(() => null);
+            if (t && Array.isArray(t.segments) && t.segments.length) {
+                update.transcript = JSON.stringify({ language: t.language ?? null, duration: t.duration ?? null, segments: t.segments });
+                update.transcriptAt = new Date().toISOString();
+            }
+        }
+
         if (!row.wall_clock_start && llmRepo?.listMessagesBetween) {
             const src = job.result?.source || {};
             const anchor = src.published_at || (src.timestamp ? new Date(Number(src.timestamp) * 1000).toISOString() : null);

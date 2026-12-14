@@ -398,6 +398,7 @@ export class LlmRepository {
                 chat_offset_seconds INTEGER DEFAULT 0,
                 transcript TEXT, transcript_at TEXT,
                 mm_posted_at TEXT,
+                caption TEXT, caption_desc TEXT, caption_at TEXT,
                 created_by TEXT, created_at TEXT
             )
         `);
@@ -410,6 +411,9 @@ export class LlmRepository {
                 ['transcript', 'TEXT'],
                 ['transcript_at', 'TEXT'],
                 ['mm_posted_at', 'TEXT'],
+                ['caption', 'TEXT'],
+                ['caption_desc', 'TEXT'],
+                ['caption_at', 'TEXT'],
             ];
             for (const [name, def] of add) {
                 if (!have.has(name)) this.db.exec(`ALTER TABLE internal_clips ADD COLUMN ${name} ${def}`);
@@ -1100,6 +1104,7 @@ export class LlmRepository {
         chatOffsetSeconds?: number | null;
         transcript?: string | null; transcriptAt?: string | null;
         mmPostedAt?: string | null;
+        caption?: string | null; captionDesc?: string | null; captionAt?: string | null;
         createdBy?: string | null;
     }): void {
         if (!this.db) return;
@@ -1114,8 +1119,9 @@ export class LlmRepository {
                 video_url, poster_url, folder_url,
                 wall_clock_start, wall_clock_end,
                 chat_snippet, chat_count, chat_offset_seconds,
-                transcript, transcript_at, mm_posted_at, created_by, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                transcript, transcript_at, mm_posted_at,
+                caption, caption_desc, caption_at, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 vod_id = COALESCE(excluded.vod_id, vod_id),
                 vod_title = COALESCE(excluded.vod_title, vod_title),
@@ -1140,6 +1146,9 @@ export class LlmRepository {
                 transcript = COALESCE(excluded.transcript, transcript),
                 transcript_at = COALESCE(excluded.transcript_at, transcript_at),
                 mm_posted_at = COALESCE(excluded.mm_posted_at, mm_posted_at),
+                caption = COALESCE(excluded.caption, caption),
+                caption_desc = COALESCE(excluded.caption_desc, caption_desc),
+                caption_at = COALESCE(excluded.caption_at, caption_at),
                 created_by = COALESCE(excluded.created_by, created_by)
         `).run(
             id,
@@ -1167,6 +1176,9 @@ export class LlmRepository {
             e.transcript || null,
             e.transcriptAt || null,
             e.mmPostedAt || null,
+            e.caption || null,
+            e.captionDesc || null,
+            e.captionAt || null,
             e.createdBy || null,
             new Date().toISOString(),
         );

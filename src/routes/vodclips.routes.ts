@@ -109,10 +109,19 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const users = await twitch?.getUsers?.([channel]).catch(() => []) || [];
         const uid = users[0]?.id;
         if (!uid) return res.json({ ok: true, videos: [], cursor: null, error: `No Twitch channel for "${channel}"` });
-        const { videos, cursor: nextCursor } = await twitch?.getVideos?.(uid, { first: 25, cursor }).catch(() => ({ videos: [], cursor: null })) || { videos: [], cursor: null };
+        const { videos: archive, cursor: nextCursor } = await twitch?.getVideos?.(uid, { first: 25, cursor }).catch(() => ({ videos: [], cursor: null })) || { videos: [], cursor: null };
+        // Highlights are Twitch's DURABLE videos (they never auto-expire), so
+        // merge them in — without them the picker only shows what survived
+        // the ~14–60 day archive retention. Archive paging stays on `cursor`.
+        const { videos: highlights } = await twitch?.getVideos?.(uid, { first: 25, type: 'highlight' }).catch(() => ({ videos: [], cursor: null })) || { videos: [], cursor: null };
+        const byId = new Map<string, any>();
+        for (const v of [...(archive || []), ...(highlights || [])]) if (v?.id && !byId.has(String(v.id))) byId.set(String(v.id), v);
+        const merged = [...byId.values()].sort(
+            (a: any, b: any) => new Date(String(b.published_at || b.created_at || '')).getTime() - new Date(String(a.published_at || a.created_at || '')).getTime()
+        );
         res.json({
             ok: true,
-            videos: (videos || []).map((v: any) => ({
+            videos: merged.map((v: any) => ({
                 id: String(v.id || ''),
                 title: String(v.title || '(untitled)'),
                 duration_s: parseTwitchDuration(v.duration),
@@ -120,6 +129,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
                 created_at: v.published_at || v.created_at || null,
                 url: v.url || null,
                 thumbnail: v.thumbnail_url || null,
+                kind: String(v.type || 'archive'),
             })),
             cursor: nextCursor,
         });
@@ -145,6 +155,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
 
         const id = `ic_${Date.now()}_${rand8()}`;
         const uploadFolder = `${id}_${rand8()}`;
+        const transcribe = !(req.body?.transcribe === false || req.body?.transcribe === 'false');
         repo?.upsertInternalClip({
             id, channel, vodId, vodUrl: `https://www.twitch.tv/videos/${vodId}`,
             startSeconds: start, endSeconds: end, durationSeconds: end - start,
@@ -154,7 +165,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
             url: `https://www.twitch.tv/videos/${vodId}`,
             start, end,
             media: 'video', quality, precise_cuts: precise,
-            transcribe: false, poster: true,
+            transcribe, poster: true,
             upload: true,
             upload_prefix: String(process.env.SCRIBE_UPLOAD_PREFIX || 'Dev').replace(/^\/+|\/+$/g, '') || 'Dev',
             upload_folder: uploadFolder,
@@ -213,6 +224,16 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const sc = scribe();
         const health = await sc.healthz().catch(() => null);
         return res.json({ ok: true, ...scribeSummary(sc, health) });
+    }));
+
+    // LLM caption/description for an internal clip, grounded in its whisper
+    // transcript + captured chat (the "✨ Add caption" button on the card).
+    router.post('/api/admin/vod-clips/:id/caption', requireAuth(async (req, res) => {
+        const ci = (mainApp as any)?.chatIntelligence;
+        if (!ci?.internalClipCaption) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+        const out = await ci.internalClipCaption(String(req.params.id || ''));
+        if (!out.ok) return res.status(400).json(out);
+        return res.json(out);
     }));
 
     return router;

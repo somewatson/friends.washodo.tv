@@ -11,6 +11,7 @@ import { CopypartyClient } from './copyparty.client';
 import { getEnvPrefix } from '../utils/env';
 import { mmAttachments, mmColor, mmField, mmEscapeLinks } from '../utils/mattermostAttachments';
 import { ScribeClient } from './scribe.client';
+import { formatClock } from '../utils/twitchTime';
 import {
     WindowMessage,
     buildSystemPrompt,
@@ -1436,6 +1437,93 @@ export class ChatIntelligenceService {
         const out = await this.runCaption(primary, row, { retry: true, differentFrom: [String(row.caption || '')].filter(Boolean) });
         if (!out) return { ok: false, error: 'caption job returned nothing (no prior attempt)' };
         return { ok: out.ok, ...(out.caption ? { caption: out.caption } : {}) };
+    }
+
+    /** LLM caption/description for an INTERNAL (VOD-cut) clip, grounded in the
+     *  whisper transcript + captured chat stored on the row. Posts a clips-card
+     *  when it succeeds. */
+    async internalClipCaption(clipId: string): Promise<{ ok: boolean, caption?: string, description?: string, error?: string }> {
+        const row = this.llmRepo.getInternalClip(String(clipId || ''));
+        if (!row) return { ok: false, error: 'internal clip not found' };
+        if (!this.llm.isConfigured()) return { ok: false, error: 'LLM not configured' };
+        const primary = this.llm.endpoint('primary');
+        if (!primary) return { ok: false, error: 'no primary LLM endpoint' };
+
+        const channel = String(row.channel || '').replace(/^#/, '').trim();
+        const title = String(row.title || '').trim() || null;
+        const start = Number(row.start_seconds) || 0;
+        const end = Number(row.end_seconds) || start + 30;
+        const wallClock = row.wall_clock_start ? String(row.wall_clock_start).replace('T', ' ').slice(0, 16) + ' UTC' : null;
+
+        const chatLines: string[] = [];
+        try {
+            const sn = JSON.parse(String(row.chat_snippet || '[]'));
+            if (Array.isArray(sn)) for (const m of sn) chatLines.push(`[${m?.u || '?'}] ${String(m?.m || '').slice(0, 200)}`);
+        } catch { /* snippet malformed */ }
+        let transcriptLines: string[] = [];
+        try {
+            const tr = JSON.parse(String(row.transcript || '{}'));
+            if (tr && Array.isArray(tr.segments)) transcriptLines = condenseTranscript(tr.segments);
+        } catch { /* transcript malformed */ }
+
+        const userContent = [
+            `Channel: #${channel}`,
+            ...(title ? [`Known title/framing: ${title}`] : []),
+            ...(row.vod_title ? [`From stream: ${String(row.vod_title).slice(0, 120)}`] : []),
+            `Window: ${formatClock(start)} – ${formatClock(end)} (${Math.max(0, Math.round(end - start))}s)${wallClock ? ` · ~${wallClock}` : ''}`,
+            ...(row.vod_url ? [`Source: ${row.vod_url}`] : []),
+            'Chat around the moment:',
+            ...(chatLines.length ? chatLines : ['(no captured chat for this moment)']),
+            ...(transcriptLines.length ? ['What was said (whisper transcript, auto-generated — may mishear):', ...transcriptLines] : ['(no transcript for this moment)']),
+        ].join('\n');
+        const systemPrompt = [
+            'You write ONE short fun caption + a longer description + 1-3 plain tag words for an internal Washodo Friends clip — a moment cut from a stream, not posted to Twitch.',
+            'Ground the caption in what the whisper transcript and chat actually say. Describe what really happened/said — never invent lines, moments, or people.',
+            "NAMES ARE PEOPLE: a name in the text (e.g. 'Will') is a person's name, never a modal verb or idiom.",
+            'If the transcript is thin or has silence, keep it about what you can support; do not fabricate.',
+            'caption: the short punchy hook (under 140 characters).',
+            'description: a fuller 2-3 sentence description (under 600 characters) that works on its own.',
+            'Return caption + description + 1-3 hashtag-free tags.',
+        ].join('\n');
+        const schema = {
+            name: 'internal_clip_caption',
+            schema: {
+                type: 'object',
+                properties: {
+                    caption: { type: 'string' },
+                    description: { type: 'string' },
+                    tags: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['caption', 'tags'],
+            },
+        };
+
+        try {
+            const result = await this.llm.complete(primary, { systemPrompt, userContent, jsonSchema: schema, maxTokens: LLM_MAX_OUTPUT_TOKENS });
+            let caption = String(result.data?.caption || '').trim();
+            let description = String(result.data?.description || '').trim();
+            if (!caption || !description) {
+                const fromContent = ChatIntelligenceService.extractTextFields(String(result.content || ''));
+                if (!caption && fromContent.caption) caption = fromContent.caption;
+                if (!description && fromContent.description) description = fromContent.description;
+            }
+            this.llmRepo.upsertInternalClip({
+                id: String(row.id), channel,
+                caption: caption || null, captionDesc: description || null,
+                captionAt: new Date().toISOString(),
+            });
+            if (caption) {
+                await this.notifier.postToAction('clips', `${getEnvPrefix()}✨ Internal clip caption — #${channel}`, mmAttachments({
+                    color: mmColor('purple'),
+                    title: caption.slice(0, 120),
+                    text: `${description}\n\n▶ [Play the clip](${String(row.video_url || row.folder_url || '/warden/vod-clips')})`,
+                })).catch(() => null);
+            }
+            return { ok: true, caption, description };
+        } catch (err: any) {
+            Logger.warn('ChatIntelligence', `Internal clip caption failed (${row.id}) | Context: ${err?.message || err}`);
+            return { ok: false, error: String(err?.message || err).slice(0, 300) };
+        }
     }
 
     /** Kick off an async, streaming re-caption so the UI can show live progress.

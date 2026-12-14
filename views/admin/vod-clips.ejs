@@ -96,6 +96,10 @@
                             <label class="switch"><input type="checkbox" id="vc-exact"><span class="slider"></span></label>
                             <span class="toggle-label" style="font-size:0.85em; color:#6b7280;">Exact cut <span style="font-size:0.75em;">(frame-accurate re-encode · slower; off = fast keyframe snap)</span></span>
                         </div>
+                        <div class="toggle-item" style="display:flex; align-items:center; gap:8px;">
+                            <label class="switch"><input type="checkbox" id="vc-transcribe" checked><span class="slider"></span></label>
+                            <span class="toggle-label" style="font-size:0.85em; color:#6b7280;">Transcribe the audio <span style="font-size:0.75em;">(whisper on Scribe — adds a few GPU seconds; powers "✨ Add caption" + analysis)</span></span>
+                        </div>
                         <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Quality
                             <select id="vc-quality" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
                                 <option value="720p" selected>720p (default)</option>
@@ -131,9 +135,13 @@
                             </div>
                             <div style="min-width:0;">
                                 <div style="font-weight:600;"><%= c.title || ('#' + c.channel + ' ' + (c.vod_title || '')) %></div>
+                                <% if (c.caption) { %>
+                                    <div style="font-size:0.9em; margin-top:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %><% if (c.caption_desc) { %><div style="margin-top:6px; font-size:0.88em; color:#6b7280;"><%= c.caption_desc %></div><% } %></div>
+                                <% } %>
                                 <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
                                     <strong>#<%= c.channel %></strong> · <code><%= fmtDur(c) %></code> cuts <%= fmtClock(c.wall_clock_start) %>–<%= fmtClock(c.wall_clock_end) %> UTC
-                                    <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %> msgs captured<% } %>
+                                    <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %> msgs<% } %>
+                                    <% if (c.transcript) { %> <span class="status-pill" style="--pill-color:#38bdf8;">🎙 transcribed</span><% } %>
                                     <% if (c.vod_url) { %> · <a href="<%= c.vod_url %>" target="_blank" rel="noopener" style="text-decoration:none;">VOD ↗</a><% } %>
                                 </div>
                                 <% if (c.error || c.error_code) { %><div style="font-size:0.82em; color:#b60076; margin-top:4px;">❌ <%= c.error_code || 'error' %><% if (c.error) { %> — <%= c.error %><% } %></div><% } %>
@@ -144,10 +152,12 @@
                                     </details>
                                 <% } %>
                                 <div class="vc-progress" data-id="<%= c.id %>" style="margin-top:8px;"></div>
+                                <div class="vc-caption-progress" data-id="<%= c.id %>" style="margin-top:4px;"></div>
                             </div>
                             <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end;">
                                 <span class="status-pill" style="--pill-color:<%= st.color %>;" data-pill><%= st.label %></span>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <% if (c.status === 'completed') { %><button class="btn" data-caption="<%= c.id %>" style="padding:5px 9px; font-size:0.8rem;" title="Generate an LLM caption grounded in the transcript + chat"><%= c.caption ? '↻ Re-caption' : '✨ Add caption' %></button><% } %>
                                     <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">▶</a><% } %>
                                     <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" download>⬇</a><% } %>
                                     <button class="btn" style="padding:5px 9px; font-size:0.8rem;" data-copy="<%= c.id %>" title="Copy the timestamp text">⧉</button>
@@ -351,6 +361,7 @@
             end: s + state.dur,
             quality: document.getElementById('vc-quality').value,
             precise: document.getElementById('vc-exact').checked,
+            transcribe: document.getElementById('vc-transcribe').checked,
             title: document.getElementById('vc-title').value.trim(),
         };
         var box = document.getElementById('vc-progress');
@@ -433,6 +444,26 @@
                 })
                 .catch(function () { setTimeout(tick, 3000); });
         })();
+    });
+    // --- capture / caption --------------------------------------------------
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('[data-caption]') : null;
+        if (!btn) return;
+        var id = btn.getAttribute('data-caption');
+        var box = document.querySelector('.vc-caption-progress[data-id="' + id + '"]');
+        btn.disabled = true;
+        if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#6b7280;">generating (LLM, grounded in the transcript)…</div>';
+        fetch('/api/admin/vod-clips/' + encodeURIComponent(id) + '/caption', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok) throw new Error((r.d && r.d.error) || 'caption failed');
+                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#16a34a;">✓ caption ready — reloading…</div>';
+                setTimeout(function () { window.location.reload(); }, 700);
+            })
+            .catch(function (err) {
+                btn.disabled = false;
+                if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.8em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>';
+            });
     });
     </script>
 
