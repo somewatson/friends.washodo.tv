@@ -772,6 +772,32 @@ input:checked + .slider::before {
     outline-offset: 2px;
 }
 
+/* Compact switch for dense rows (e.g. the show/hide toggle on clip cards).
+   Uses real dimensions instead of a transform scale so the track/knob stay
+   crisp and vertically aligned next to buttons. */
+.switch-sm {
+    width: 36px;
+    height: 22px;
+    vertical-align: middle;
+}
+
+/* stylelint-disable-next-line no-descending-specificity */
+.switch-sm .slider {
+    inset: 1px 0;
+}
+
+/* stylelint-disable-next-line no-descending-specificity */
+.switch-sm .slider::before {
+    height: 16px;
+    width: 16px;
+    left: 2px;
+    bottom: 1px;
+}
+
+.switch-sm input:checked + .slider::before {
+    transform: translateX(16px);
+}
+
 .toggle-container {
     display: flex;
     align-items: center;

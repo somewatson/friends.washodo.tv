@@ -188,7 +188,7 @@
                                 <div style="font-weight:600; line-height:1.4;">#<%= c.channel %><% if (c.spike_hour != null) { %> <span class="status-pill" style="--pill-color:#38bdf8;">spike ~<%= c.spike_hour %>:00</span><% } %><% if (Number(c.caption_retries) > 0) { %> <span class="status-pill" style="--pill-color:#b45309;">↻ re-caption #<%= c.caption_retries %></span><% } %>
                                     <% if (c.url) { %> <a href="<%= c.url %>" target="_blank" rel="noopener" style="font-size:0.8em; font-weight:500; text-decoration:none;" title="Open the clip on Twitch">▶ Watch</a><% } %>
                                     <span style="flex:1;"></span>
-                                    <label class="switch" style="transform:scale(0.78); transform-origin:right; width:40px; height:20px;" title="Show / hide on the public library">
+                                    <label class="switch switch-sm" title="Show / hide on the public library">
                                         <input type="checkbox" <%= Number(c.public_visible) === 1 ? 'checked' : '' %> data-change-action data-url="/api/admin/llm/clips/<%= c.clip_id %>/visibility" data-params='<%- JSON.stringify({ visible: "__CHECKED__" }) %>' data-redirect="<%= typeof currentUrl !== 'undefined' ? currentUrl : '/warden/clips' %>"><span class="slider"></span>
                                     </label>
                                     <a class="btn" style="padding:3px 8px; font-size:0.75rem; text-decoration:none;" href="/warden/clips/<%= c.clip_id %>">✏️ Edit</a>
