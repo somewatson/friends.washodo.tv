@@ -65,7 +65,6 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
                 });
             }
         } catch { /* none */ }
-        let transcriptLines: Array<{ stamp: string, text: string, html: string }> = [];
         let captions: Array<{ s: number, e: number, text: string }> = [];
         try {
             const tr = JSON.parse(String(row.transcript || '{}'));
@@ -78,16 +77,6 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
                         captions.push({ s, e, text });
                     }
                 }
-                transcriptLines = tr.segments
-                    .filter((s: any) => String(s?.text || '').trim())
-                    .slice(0, 20)
-                    .map((s: any) => {
-                        const secs = Math.max(0, Math.floor(Number(s?.start) || 0));
-                        const h = Math.floor(secs / 3600), m0 = Math.floor((secs % 3600) / 60), s0 = secs % 60;
-                        const pad = (n: number) => String(n).padStart(2, '0');
-                        const text = String(s.text || '').slice(0, 200);
-                        return { stamp: h ? `${h}:${pad(m0)}:${pad(s0)}` : `${pad(m0)}:${pad(s0)}`, text, html: linkMentions(text) };
-                    });
             }
         } catch { /* none */ }
         const csrf = ensureCsrfCookie(req, res);
@@ -119,7 +108,6 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             twitchUrl: `https://www.twitch.tv/${encodeURIComponent(String(row.channel || '').replace(/^#/, '').toLowerCase())}`,
             watchAt,
             chat,
-            transcriptLines,
             captions,
             csrf,
             permalink: permalinkUrl,

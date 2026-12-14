@@ -64,6 +64,8 @@
                                 .tr-line:hover { background:rgba(0,0,0,.05); }
                                 .tr-line.tr-active { background:rgba(169,112,255,.18); box-shadow: inset 3px 0 0 #a970ff; }
                                 .tr-line .tr-stamp { color:#6b7280; margin-right:6px; font-family:monospace; font-size:0.85em; }
+                                .tr-line .tr-mention { color:#8b4dff; text-decoration:none; }
+                                .tr-line .tr-mention:hover { text-decoration:underline; }
                             </style>
                             <script>window.MOMENT_CAPTIONS = <%- JSON.stringify(captions).replace(/</g, '\\u003c') %>;</script>
                             <script src="/js/transcript-replay.js" defer></script>
@@ -86,14 +88,6 @@
                         <summary class="post-muted" style="cursor:pointer;">💬 what chat said around this moment (<%= chat.length %>)</summary>
                         <div style="display:flex; flex-direction:column; gap:3px; margin-top:6px;">
                             <% chat.forEach(function (c) { %><div><strong><%= c.u || '?' %>:</strong> <%- c.html %></div><% }) %>
-                        </div>
-                    </details>
-                <% } %>
-                <% if (typeof transcriptLines !== 'undefined' && transcriptLines.length) { %>
-                    <details class="clip-details" style="margin-top:8px;">
-                        <summary class="post-muted" style="cursor:pointer;">🎙 what was said (<%= transcriptLines.length %> lines)</summary>
-                        <div style="display:flex; flex-direction:column; gap:2px; margin-top:6px; font-family:monospace; font-size:0.9em;">
-                            <% transcriptLines.forEach(function (l) { %><div><span style="color:#6b7280;">[<%= l.stamp %>]</span> <%- l.html %></div><% }) %>
                         </div>
                     </details>
                 <% } %>

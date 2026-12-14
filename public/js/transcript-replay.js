@@ -4,7 +4,9 @@
  * Reads the segment list from window.MOMENT_CAPTIONS ([{s,e,text}], positions in
  * the cut mp4) and syncs it to the inline <video>:
  *   - a clickable transcript panel below the player highlights the CURRENT line
- *     as it plays (auto-scrolls) and seeks the video when a line is clicked;
+ *     as it plays (auto-scrolls) and seeks the video when a line is clicked
+ *     (Enter/Space on a focused row too); @mentions inside a line are linked
+ *     to the streamer profile and keep their own click (no seek);
  *   - a CC overlay on the player shows the current line (off by default,
  *     toggled via the 💬 CC button).
  * No dependencies, no framework.
@@ -27,26 +29,45 @@
         return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
     }
 
-    // Build the panel lines. Each holds its {s,e} and a pre-escaped text node.
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    // Escape first, then turn @mentions into streamer-profile links.
+    function linkify(text) {
+        return esc(text).replace(/@([A-Za-z0-9_]{2,30})/g, function (all, uname) {
+            return '<a href="/streamer/' + encodeURIComponent(String(uname).toLowerCase()) + '" class="tr-mention">' + all + '</a>';
+        });
+    }
+
+    function seekTo(secs) {
+        video.currentTime = Math.min(Math.max(secs, 0), isFinite(video.duration) ? video.duration : secs);
+        if (video.paused) { video.play().catch(function () { /* user gesture */ }); }
+    }
+
+    // Build the panel rows (div[role=button] so a real <a> can nest inside).
     var rows = [];
     if (panel) {
         captions.forEach(function (c, i) {
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'tr-line tr-line-' + i;
-            btn.setAttribute('data-s', String(c.s));
-            btn.setAttribute('data-e', String(c.e));
-            var st = document.createElement('span');
-            st.className = 'tr-stamp';
-            st.textContent = '[' + stamp(c.s) + ']';
-            btn.appendChild(st);
-            btn.appendChild(document.createTextNode(c.text));
-            btn.addEventListener('click', function () {
-                video.currentTime = Math.min(Math.max(c.s, 0), isFinite(video.duration) ? video.duration : c.s);
-                if (video.paused) { video.play().catch(function () { /* user gesture */ }); }
+            var div = document.createElement('div');
+            div.className = 'tr-line tr-line-' + i;
+            div.setAttribute('role', 'button');
+            div.setAttribute('tabindex', '0');
+            div.setAttribute('data-s', String(c.s));
+            div.setAttribute('data-e', String(c.e));
+            div.innerHTML = '<span class="tr-stamp">[' + stamp(c.s) + ']</span> ' + linkify(c.text);
+            div.addEventListener('click', function (ev) {
+                // A mention link keeps its own navigation; everything else seeks.
+                if (ev.target && ev.target.closest && ev.target.closest('a')) return;
+                seekTo(c.s);
             });
-            panel.appendChild(btn);
-            rows.push(btn);
+            div.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); seekTo(c.s); }
+            });
+            panel.appendChild(div);
+            rows.push(div);
         });
     }
 
@@ -58,7 +79,7 @@
         }
         if (rows.length) {
             rows.forEach(function (r, i) { r.classList.toggle('tr-active', i === active); });
-            if (active != null && rows[active] && panel && !panel.hasAttribute('data-following')) {
+            if (active != null && rows[active]) {
                 try { rows[active].scrollIntoView({ block: 'nearest' }); } catch (e) { /* older browsers */ }
             }
         }
