@@ -33,6 +33,7 @@ import { createClipsPublicRouter } from './routes/clips.public.routes';
 import { createGrantsRouter } from './routes/grants.routes';
 import { GrantRepository } from './repositories/grantRepository';
 import { createBillingRouter } from './routes/billing.routes';
+import { createScribeRouter } from './routes/scribe.routes';
 import { ensureCsrfCookie, sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
@@ -281,7 +282,7 @@ export class ApiServer {
         this.app.use(cors({
             origin: ['https://www.washodo.tv', 'http://localhost:3000']
         }));
-        this.app.use(express.json());
+        this.app.use(express.json({ verify: (req, _res, buf) => { ((req as any).rawBody = buf); } }));
 
         // Rehydrate the signed-in user from the `user_session` cookie onto every
         // request (req.user + res.locals.currentUser). Not present during boot
@@ -323,6 +324,7 @@ export class ApiServer {
                 '/robots.txt',
                 '/llms.txt',
                 '/api/webhooks/ko-fi',
+                '/hooks/scribe',
                 // user accounts (browser-visited; the API-key layer must never
                 // 401 them — session/CSRF guards live inside the routers)
                 '/login',
@@ -527,6 +529,10 @@ export class ApiServer {
         // ever fetches our origin, so LAN/dev boxes without public DNS stop
         // logging ERR_NAME_NOT_RESOLVED (the server fetches + caches upstream).
         this.app.use(createAssetRouter());
+        // Scribe (clip/VOD cutter worker) webhook receiver — /hooks/scribe.
+        // HMAC-verified against SCRIBE_WEBHOOK_SECRET; public by design
+        // (Scribe signs its payloads; see src/routes/scribe.routes.ts).
+        this.app.use(createScribeRouter());
         
         // Inject dependencies for API access
         const ytRepo = (this.mainApp as any).ytRepo;

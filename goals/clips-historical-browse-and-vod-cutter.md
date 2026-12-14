@@ -12,7 +12,10 @@ Goal: two on-demand clip capabilities that complement the existing crawl:
 Use case driving Feature B: *"someone doesn't have a clip, but I know the timestamp — I want
 to work on it as a clip in our app and workflow with Mattermost."*
 
-Status: **planned** (Phase 0 spike = download/cut proof, see "Order of work").
+Status: **planned** — architecture settled on the **Scribe worker + Copyparty storage** model.
+Phase 0 spike is **DONE**: a live authenticated round-trip cut (VOD section → 720p mp4 → poster →
+Copyparty upload) was validated 2026-12-14 (see `clips-vod-cutter-ux-spec.md` context + the Scribe
+handoff docs). The app itself runs **no ffmpeg/yt-dlp and stores no media bytes**.
 
 ---
 
@@ -57,9 +60,9 @@ No new dependencies. Adds a "🔎 Browse clips on Twitch" panel to `/warden/clip
   import). Response: `{ imported, duplicates }`.
 - **Search any streamer**: reuse `TwitchClient.searchUsers` (typeahead) so non-tracked channels
   can be browsed too; metadata-only import is safe for that.
-- Optional later: fetch the real MP4 for selected clips via the existing browserless
-  `startVideoDownloadJob` (or the GQL route below) so imports can carry the file, not just
-  metadata — decided in Phase 1+.
+- Optional later: fetch the real MP4 for selected clips via a **Scribe clip job**
+  (`url: clip URL, transcribe: false`) instead of the browserless download, so imports can
+  carry the file, not just metadata — decided in Phase 1+.
 
 ### UI (`views/admin/clips.ejs`, additive panel)
 
@@ -83,64 +86,81 @@ No new dependencies. Adds a "🔎 Browse clips on Twitch" panel to `/warden/clip
 Same SQLite file + migration pattern as `clip_entries`:
 
 ```
-id TEXT PK            -- e.g. wf_<ts>_<rand>
+id TEXT PK            -- e.g. ic_<ts>_<rand>; the stable idempotency_key; the upload_folder is ic_<id>_<8hex> (unguessable — Copyparty share is public-read)
 channel TEXT          -- streamer login
 vod_id TEXT, vod_title TEXT, vod_url TEXT
 start_seconds INTEGER, end_seconds INTEGER, duration_seconds INTEGER
 title TEXT            -- operator-provided name for the internal clip
-status TEXT           -- queued | resolving | downloading | cutting | ready | error
-progress REAL, error TEXT
-file_path TEXT, poster_path TEXT
-chat_snippet TEXT (JSON), chat_count INTEGER
+status TEXT           -- queued | downloading | processing | uploading | ready | error
+progress REAL
+error_code TEXT, error TEXT           -- Scribe error_code + message (UI maps codes, never messages)
+job_id TEXT           -- Scribe job id (polling / progress)
+video_url TEXT, poster_url TEXT, folder_url TEXT   -- Copyparty permalinks (remote_url / upload.folder_url)
 wall_clock_start TEXT, wall_clock_end TEXT   -- computed UTC instants of the cut window
+chat_snippet TEXT (JSON), chat_count INTEGER
 chat_offset_seconds INTEGER DEFAULT 0        -- manual nudge for trimmed VODs
 created_by TEXT, created_at TEXT
 ```
 
 Repo methods: `upsertInternalClip`, `listInternalClips`, `getInternalClip`,
-`deleteInternalClip`, plus a disk-cleanup helper for `data/internal-clips/`.
+`deleteInternalClip`. **No media on Ward's disk** — bytes live on Copyparty; Ward stores
+only metadata + permalinks (no `data/internal-clips/`, no cleanup cron needed).
 
 ### Twitch client (`src/clients/twitch.client.ts`)
 
 - `getVideos(userId, { first, cursor })` — Helix `GET /videos?user_id=&type=archive`,
   cursor-paginated; fields: `id, title, url, created_at, duration ("1h23m45s"),
-  thumbnail_url, muted_segments, viewable`.
+  thumbnail_url, muted_segments, viewable`. Used only for the VOD picker + pre-cut
+  warnings (duration, muted segments); Scribe is the downloader.
 - `parseDuration()` helper (HH:MM:SS / "1h23m45s" → seconds), `src/utils/` or inline.
-- Later (Phase 2+): the raw GQL token calls (see research) for the pure-HTTP download tier.
 
-### New service (`src/services/clip.studio.service.ts`)
+### New service (`src/services/scribe.client.ts` + `clip.studio.service.ts`)
 
-Mirrors the existing crawl/caption job pattern (in-memory job map, `getJob` integration so the
-existing `/api/admin/llm/jobs/:runId` poller works):
+`scribe.client.ts` is a thin HTTP proxy (same shape as `TwitchChatClient`/`DiscordNotifier`):
+`submitJob`, `getJob`, `cancelJob`, `deleteJob`, `healthz`, plus an `error_code` → UX-copy
+mapper. Config comes from `SCRIBE_URL`/`SCRIBE_API_KEY`/`SCRIBE_WEBHOOK_SECRET`/
+`SCRIBE_UPLOAD_PREFIX` in `.env` (prefix is Ward-side config — see `.env.example`).
 
-- `createInternalClip({ channel, vodId, startSec, endSec, title, chatOffsetSec })` → job with
-  stages `resolve → download → cut → chat → publish → ready | error`.
-  1. **resolve** — Helix video meta: duration, `created_at`, muted-segment check. Warn up front
-     when the window overlaps a mute ("audio will be silent") or extends past VOD end.
-  2. **download** — via the tiered downloader (below). Bounded section (~30 s–5 min default),
-     format capped `≤720p`. Output `data/internal-clips/<id>/section.*`.
-  3. **cut** — ffmpeg: fast **stream-copy** pass (`-ss` before `-i`, `-c copy`, keyframe exact)
-     or **frame-accurate re-encode** (`libx264 veryfast`, `aac`, `-movflags +faststart`) — the
-     UI exposes both ("Fast" vs "Exact"). Plus an ffmpeg **poster frame** at `start`.
-  4. **chat** — `wallClockMs = created_at + (startSec + chatOffsetSec) * 1000` → existing
-     `llmRepo.listMessagesBetween(channel, wallClock ± window)` → snippet JSON + count
-     ("no captured chat in this window" when empty — bot wasn't connected or outside the
-     30-day retention).
-  5. **publish** — auto-post the Mattermost card (below).
-- Mini job queue: max 1–2 concurrent cuts (ffmpeg/yt-dlp are heavy; no unbounded fan-out).
-- Failures are human-facing and hand off — e.g. sub-only VOD → error copy suggests cutting in
-  Twitch and importing the clip instead (routes back to Feature A).
+`clip.studio.service.ts` orchestrates a cut by riding Scribe's job lifecycle, so there is
+**no in-app job queue** — Scribe owns queue/progress/retention:
+
+1. **submit** — POST `/v1/jobs` with `url, start, end, quality ("720p"|"best"),
+   precise_cuts (Fast/Exact), transcribe: false, poster: true, upload: true,
+   upload_prefix: SCRIBE_UPLOAD_PREFIX ("Dev" → `…/Washodobot/Dev/<folder>/`),
+   upload_folder = `ic_<id>_<8hex>` (unguessable — the Copyparty share is
+   public-read, so sequential folder names would be enumerable),
+   idempotency_key = the stable clip id, webhook_url, metadata:
+   { internal_clip_id }. A 200 (idempotent hit) resumes the existing job.
+2. **poll** every 2–5s until terminal (the webhook is a hint — polling is the fallback,
+   per the Scribe README).
+3. **finalize (completed)** — read `result.section` (surface `end_clamped` +
+   `warnings`), `files[].remote_url` (`source.mp4`, `poster.jpg`), `upload.folder_url`,
+   `source.published_at`/`timestamp`; write the `internal_clips` row; chat context via
+   `wallClock = published_at + (startSec + chatOffsetSec)` → existing
+   `llmRepo.listMessagesBetween`.
+4. **errors** — map `error_code` → copy (e.g. `subscriber_only` → "cut it in Twitch and
+   import the clip instead"; `out_of_range` → "window past the VOD end"; `upload_failed`
+   → "Copyparty unreachable — files are on Scribe, retry its upload"). Pre-flight:
+   `/healthz` `copyparty_enabled` before requiring `upload: true` (a 422 is mapped too).
+5. **publish** — auto-post the Mattermost card (below).
+
+Re-cut = a NEW clip row/job (the old row keeps its permalink); reusing the same
+`idempotency_key` with a different window would 409.
 
 ### Routes (`src/routes/warden.routes.ts`)
 
 - `GET  /warden/vod-clips` — the page (render).
 - `GET  /api/admin/vod-clips/vods?channel=&cursor=` — paginated VOD list for a streamer.
-- `POST /api/admin/vod-clips` — create internal clip → `202 { ok, jobId }`.
-- `GET  /api/admin/vod-clips/jobs/:runId` — job progress (or reuse the generic job poller).
-- `GET  /warden/clips/data/:id.mp4` — `res.sendFile` (Express gives range requests → seekable
-  `<video>` + Download anchor). Warden session required (mount under `/warden/`, it's in the
-  public prefix list but behind `requireAuth`).
-- `DELETE /api/admin/vod-clips/:id` — delete row + files (confirm dialog).
+- `POST /api/admin/vod-clips` — submit cut → `202 { ok, jobId, id }`.
+- `GET  /api/admin/vod-clips/jobs/:jobId` — job progress (job + local row merged).
+- `POST /api/admin/vod-clips/:id/recut` — new row/job with the tweaked window.
+- `POST /api/admin/vod-clips/:id/cancel` — cancel the Scribe job.
+- `DELETE /api/admin/vod-clips/:id` — delete the row + the Scribe job (Scribe's DELETE
+  removes only its own local files; **Copyparty files are never touched** — note that in
+  the confirm dialog).
+- `GET  /api/admin/scribe/status` — passthrough of Scribe `/healthz` for the status pill.
+- **Playback/download = direct Copyparty `remote_url`s** — no `res.sendFile`/range route
+  in the app at all.
 
 ---
 
@@ -331,40 +351,51 @@ covering your range**, so you never download the whole multi-hour stream.
 
 ---
 
-## Chosen download strategy & de-risking
+## Download & storage strategy (decided: Scribe worker + Copyparty)
 
-**Primary: yt-dlp.** It *is* the GQL approach done properly (token → m3u8 → segments → remux),
-hardened over years and fixed fast when Twitch changes. Writing that ourselves is 1–2 days of
-careful code; an `apk add`/binary + a thin wrapper is the pragmatic default. ``--download-sections``
-behavior on HLS has shifted across versions (transfer not always strictly bounded; cuts land at
-keyframes unless re-encoded) — the spike measures real transferred bytes; a `≤720p` format cap
-bounds even a whole-VOD worst case.
+**The app does no downloading or cutting.** Scribe (the separate self-hosted FastAPI +
+yt-dlp + ffmpeg + whisper service, see the handoff docs) owns download, sectioning,
+poster extraction, transcription, and its own SQLite job queue (restarts-safe, retention,
+cancellation). Ward is a JSON client. This removes the entire in-app tier chain (yt-dlp /
+GQL / browserless / screencast) that earlier drafts considered — validated by the Phase-0
+live round-trip: a mid-VOD 30s section (`transcribe: false`, no GPU) completed in ~6s and
+both `source.mp4` + `poster.jpg` arrived on Copyparty with `remote_url`s.
 
-**Adapter boundary + tier chain** — one interface, three implementations:
+**Storage is Copyparty.** Scribe pushes files (`upload: true`) under
+`COPYPARTY_URL / SCRIBE_UPLOAD_PREFIX / <upload_folder>` — the prefix is **Ward-side config**
+sent per job (Scribe has no prefix setting). Current value: `Dev` → `…/Washodobot/Dev/ic_42/`
+(leading/trailing slashes ignored). Ward persists only metadata + permalinks in SQLite;
+playback/download point straight at Copyparty URLs. Ward never double-uploads (no app-pull
+path) — the README's "pick one path" warning.
 
-```
-downloadSection(vodId, startSec, endSec) → local file
-  Tier 1  yt-dlp  --download-sections "*S-E"  --format "bv*[height<=720]+ba/b"
-  Tier 2  raw GQL (PlaybackAccessToken → usher m3u8 → only needed segments → concat → ffmpeg);
-          OR browserless m3u8 discovery (the proven 'Download video' pattern) if GQL hashes churn
-  Tier 3  CDP screencast (video-only, "no audio" noted) — emergency preview quality only
-```
+**Key Scribe behaviors Ward depends on:**
 
-Tier 2/3 slot in without touching UI/jobs. Sub-only VODs need a logged-in session — out of v1.0
-(stretch: a browserless persistent profile with a subscriber login; the browser is the one tool
-that carries a session).
+- `transcribe: false` cuts never touch the GPU (download → processing → upload → completed;
+  no `waiting`/`transcribing`).
+- `error_code` (machine-readable) + `stage` + `error`; Ward maps codes to UX copy, never
+  parses messages (`subscriber_only`, `not_found`, `geo_restricted`, `live_stream`,
+  `out_of_range`, `too_long`, `upload_failed`, …).
+- `idempotency_key`: 200-with-existing-job on resubmit; **409 on a different request body**
+  (i.e. re-cut = new key/row, per above); bound until delete/retention.
+- `end` past VOD duration → **clamped** (`section.end_clamped` + `requested_end` +
+  `result.warnings`), surfaced as an inline note, not an error.
+- Wall-clock anchor: `source.published_at` / `timestamp` (≈ stream start for past
+  broadcasts) — enables chat correlation without Helix.
+- Scribe retention/DELETE remove only **Scribe-local** files; **Copyparty uploads persist**
+  (Ward owns a small cleanup story for old `ic_*` folders) and `remote_url`s stay valid
+  after the job is deleted.
 
 **Operational guards:**
 
-- **Canary job** — nightly cron: download + cut a 10-second section of a known public VOD,
-  delete it, log only on failure → one throttled alert to the `errors` channel within 24 h of
-  Twitch breaking a tier; operator flips tiers before anyone hits a broken cuts.
-- **TTL handling** — signed m3u8/`nauth` URLs expire quickly → short bounded jobs (default
-  30–60 s), refetch token on 403.
-- **Bounds** — `≤720p` format cap + section window; `data/internal-clips/` cleaned by cron;
-  max 1–2 concurrent jobs; all download traffic server-side (LAN browserless, **never** the
-  ngrok tunnel) per AGENTS rules.
-- **Keep tooling updated** — pin yt-dlp, `yt-dlp -U` on a schedule, `apk upgrade` in deploy.
+- **Status pill / canary** — the warden "Scribe" card polls `/healthz` (versions,
+  `whisper_ready`, `copyparty_enabled`, `cookies_enabled`, queue depth) on a timer; a
+  scheduled nightly "canary cut" (10s of a known public VOD, `upload: false`, then delete)
+  on Scribe's side catches Twitch breakage within 24h and lights the pill.
+- **Pre-flight** — check `copyparty_enabled` before requiring `upload: true` (422 mapped),
+  and surface `cookies_enabled: false` so sub-only paths are known-unavailable.
+- **Config** — `SCRIBE_URL` / `SCRIBE_API_KEY` / `SCRIBE_WEBHOOK_SECRET` /
+  `SCRIBE_UPLOAD_PREFIX` in `.env` (secrets never leave the server; the prefix is
+  env-scoped: `Dev` vs `Prod`).
 
 ---
 
@@ -380,49 +411,56 @@ that carries a session).
 
 ## Order of work
 
-- **Phase 0 — spike (day one, de-risks everything):** on the deployment host, cut a real
-  public VOD with (a) yt-dlp `--download-sections` and (b) tier-2 raw GQL; measure transferred
-  bytes, wall time, audio, cut accuracy; record failure modes (sub-only, region-locked,
-  deleted VOD, TTL). Pick the default tier from data.
+- **Phase 0 — spike: DONE** (2026-12-14). Live Scribe round-trip validated: env wiring,
+  `/healthz`, Bearer auth, mid-VOD 30s section cut (`transcribe: false`, no GPU, ~6s),
+  poster frame, Copyparty push with prefix `Dev`, wall-clock anchor, delete semantics.
+  Artifacts: `/tmp/opencode/scribe-smoke.cjs` (re-runnable) + the Scribe handoff docs.
 - **Phase 1 — Feature A** (browse + import): no new deps, reuses `upsertClip` + embed preview +
   existing caption/MM flow. Includes the universal "Capture" input routing clip URLs.
-- **Phase 2 — Feature B core:** `internal_clips` table → `getVideos` → `ClipStudioService`
-  pipeline (tier 1 + tier 2) → `/warden/vod-clips` page with cutter workspace, progress, job
-  polling, range-serving mp4 + poster.
-- **Phase 3 — workflow polish:** Mattermost auto-post + chat context + offset nudge +
-  optional caption pass + canary job + disk cleanup.
+  (Optional later: fetch clip media via a Scribe clip job instead of the browserless download.)
+- **Phase 2 — Feature B core:** `internal_clips` table → `TwitchClient.getVideos` →
+  `scribe.client.ts` + `clip.studio.service.ts` → routes (`/warden/vod-clips` page,
+  submit/poll/recut/cancel/delete, `/api/admin/scribe/status`) → the cutter workspace
+  (embed preview, ±jog, Fast/Exact, Chat pill, dual-clock) with progress + result card
+  served from Copyparty URLs.
+- **Phase 3 — workflow polish:** `/hooks/scribe` webhook (HMAC-verified, a hint beside
+  polling) · Mattermost auto-post + chat context + offset nudge · Scribe status card +
+  nightly canary · optional caption pass (`transcribe: true` → whisper transcripts power
+  captions/analysis later).
 
 ## Risks & mitigations
 
 | Risk | Level | Mitigation |
 |---|---|---|
-| Twitch breaks a downloader (yt-dlp/GQL hash churn) | **Medium — the one real risk** | Tier chain + canary alert within 24 h + `yt-dlp -U`; update hashes in tier 2 |
-| yt-dlp `--download-sections` transfers more than the window | Low–med | Format cap `≤720p`; spike measures real bytes; whole-VOD fallback is bounded |
-| Keyframe snapping → stutter at cut start | Low (UX-facing) | "Fast copy / Exact" mode; `--force-keyframes-at-cuts`; document the ±0.5 s caveat |
-| Sub-only / region-restricted VODs | Inherent | Pre-flag where known; human error copy that hands off to Feature A / Twitch's own clipping |
+| Scribe down / unreachable (LAN / deploy not up) | Low–med | Status pill polls `/healthz`; fail-fast with "Scribe unavailable"; cuts require Scribe so the degraded state is explicit |
+| Scribe retention deletes its local file while the row still exists | Low | Store `remote_url`s at finalize — Copyparty persists beyond Scribe's retention (README) |
+| Copyparty down → `upload_failed` | Med | Pre-flight `copyparty_enabled`; map to "fix Copyparty, retry via Scribe's POST /upload"; files are still on Scribe |
+| Keyframe snapping → stutter at cut start | Low (UX-facing) | Scribe `precise_cuts` (Exact mode); document the ±0.5 s caveat |
+| Sub-only / region-restricted VODs | Inherent | `cookies_enabled` pill; `subscriber_only`/`geo_restricted` → hand-off copy (cut in Twitch, import the clip) |
+| Idempotency misuse (re-cut with the same key → 409) | Low | Re-cut = new row/key by design; 409 = bug surface |
 | Chat context missing (bot not connected / >30 days) | Expected | 💬 pre-check up front; card works without chat; offset nudge for trimmed VODs |
-| Disk growth (`data/internal-clips/`, `clip-videos/`) | Med | Size-capped files, cleanup cron, delete-with-confirm |
-| ffmpeg/yt-dlp absent on dev host | Ops | Install on dev + add `yt-dlp` to Dockerfile (`RUN apk add --no-cache ffmpeg yt-dlp`) |
-| `chat.intelligence.ts` size cap | Pre-existing | New service file; additive diffs only |
+| Copyparty disk growth (`ic_*` folders never expire) | Med | Ward cleanup story (deleting rows also removes remote via Copyparty); Scribe DELETE never touches Copyparty — say so in the confirm dialog |
+| `chat.intelligence.ts` size cap | Pre-existing | New service files (`scribe.client.ts`, `clip.studio.service.ts`); additive diffs only |
 
 ## Verification
 
-- Phase 0 spike: the four measurements per tier + failure-mode notes (this gates Phase 2).
+- Scribe reachability + one real cut: already validated (Phase 0).
 - `npm run lint` → `npm run build` → `npm test` (against the known pre-existing-failures
   baseline) before any commit.
 - Manual: import a batch on `/warden/clips` → badges flip, captions flow; cut a VOD on
-  `/warden/vod-clips` → embed sync, progress, poster, seekable player, Download, MM card with
-  the mp4, warden link round-trips.
+  `/warden/vod-clips` → embed sync, progress, poster, seekable player, Download (Copyparty
+  URL), MM card with the mp4, warden link round-trips.
 - Visual loop: `body[data-loaded="true"]` + `data-route` on the new page; capture
   `-viewport.png` (and `-1024.png` variant for wide shots) via `local-capture.js`.
-- Canary: force a failure once to confirm the single throttled alert fires.
+- Canary/status: force Scribe down once to confirm the pill flips + a single throttled alert.
 
 ## Notes / guardrails
 
 - Follow AGENTS conventions: explicit HTTP timeouts + backoff, throttled/deduped logging, every
   skip logged at DEBUG/INFO (anti-silent-failure), one command per shell call, no secrets in
-  repo (browserless/yt-dlp config lives in `bot_settings` / `.env`, never committed).
+  repo (`SCRIBE_*` lives in `.env`, never committed; webhook body HMAC-verified with the
+  secret from `.env`).
 - Rights: only download what the community has the rights to (friends' public VODs/clips);
-  the GQL route is unofficial — treat it accordingly.
+  Scribe's `ALLOWED_URL_HOSTS` is already Twitch-only — treat uploads accordingly.
 - Related implemented work: `goals/clips-mm-card-chat-thread-video-download.md` (browserless
   clip download) and `goals/clips-zoom-sort-filter-thread-commands.md`.

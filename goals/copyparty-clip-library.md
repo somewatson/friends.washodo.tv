@@ -125,4 +125,4 @@ Public (people without any session must reach them — **add to the API-key bypa
 ## Related
 
 - `goals/clips-mm-card-chat-thread-video-download.md` — the download pipeline this layers on.
-- `goals/clips-historical-browse-and-vod-cutter.md` — reuses `copyparty.client.ts` for `internal_clips`/VOD cuts (`data/internal-clips/` disk risk).
+- `goals/clips-historical-browse-and-vod-cutter.md` — VOD cuts now reuse the Scribe worker, which pushes straight to Copyparty (`upload_prefix`); Ward stores only permalinks, so the `data/internal-clips/` disk risk is gone — the public library's `/clip/<id>` pages can serve these the same way.
