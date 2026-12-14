@@ -8,11 +8,11 @@ function botSettings(values: Record<string, string>) {
 }
 
 describe('live-alert tuning', () => {
-    it('defaults: batching on, 15/2/3 window, recurring 240, 24/7 1440, no crew channel', async () => {
+    it('defaults: batching on, 15/2 window, recurring 240, 24/7 1440, no crew channel', async () => {
         const tuning = await loadLiveAlertsTuning(botSettings({}));
         expect(tuning).toEqual(LIVE_ALERTS_DEFAULTS);
         expect(LIVE_ALERTS_DEFAULTS).toMatchObject({
-            batchingEnabled: true, batchWindowMin: 15, batchThreshold: 2, soloGraceMin: 3,
+            batchingEnabled: true, batchWindowMin: 15, batchThreshold: 2,
             recurringMinutes: 240, alwaysOnMinutes: 1440, crewChannel: '',
         });
     });
@@ -38,7 +38,7 @@ describe('live-alert tuning', () => {
     it('saves every knob through bot_settings', async () => {
         const repo = botSettings({});
         await saveLiveAlertsTuning(repo, {
-            batchingEnabled: false, batchWindowMin: 10, batchThreshold: 3, soloGraceMin: 1,
+            batchingEnabled: false, batchWindowMin: 10, batchThreshold: 3,
             recurringMinutes: 360, alwaysOnMinutes: 720, crewChannel: 'crew-id',
         });
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.recurringMinutes, '360');

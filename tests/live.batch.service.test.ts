@@ -35,13 +35,28 @@ afterEach(() => {
 });
 
 describe('LiveBatchService', () => {
-    it('flushes a lone streamer after the solo grace', async () => {
+    it('holds a lone streamer for the whole window, then flushes solo', async () => {
         const { svc, flushes } = build();
         await svc.enqueue(ev('alice'));
-        await jest.advanceTimersByTimeAsync(4 * MIN); // past the 3-min grace
+        // No early solo ping while the window is still open.
+        await jest.advanceTimersByTimeAsync(4 * MIN);
+        expect(flushes).toHaveLength(0);
+        await jest.advanceTimersByTimeAsync(12 * MIN); // 16 total → past the 15-min window
         expect(flushes).toHaveLength(1);
         expect(flushes[0].reason).toBe('solo');
         expect(flushes[0].batch.map((b) => b.username)).toEqual(['alice']);
+    });
+
+    it('a collaborator detected on a later check tick still joins the window', async () => {
+        const { svc, flushes, asks } = build();
+        await svc.enqueue(ev('alice'));
+        await jest.advanceTimersByTimeAsync(4 * MIN); // next check cycle, still inside the window
+        await svc.enqueue(ev('bob'));
+        expect(asks).toHaveLength(1);
+        await jest.advanceTimersByTimeAsync(12 * MIN); // 16 total → window closes
+        expect(flushes).toHaveLength(1);
+        expect(flushes[0].reason).toBe('window');
+        expect(flushes[0].batch.map((b) => b.username).sort()).toEqual(['alice', 'bob']);
     });
 
     it('combines 2+ streamers into one batch flush at the window and asks once', async () => {

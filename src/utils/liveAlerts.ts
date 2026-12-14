@@ -8,7 +8,6 @@ export interface LiveAlertsTuning {
     batchingEnabled: boolean;
     batchWindowMin: number;
     batchThreshold: number;
-    soloGraceMin: number;
     recurringMinutes: number;
     alwaysOnMinutes: number;
     /** Mattermost chat id for the collab check; '' = fall back to the first target. */
@@ -19,7 +18,6 @@ export const LIVE_ALERTS_DEFAULTS: LiveAlertsTuning = {
     batchingEnabled: true,
     batchWindowMin: 15,
     batchThreshold: 2,
-    soloGraceMin: 3,
     recurringMinutes: 240,
     alwaysOnMinutes: 1440,
     crewChannel: '',
@@ -31,7 +29,6 @@ export const LIVE_TUNING_KEYS: Record<keyof LiveAlertsTuning, string> = {
     batchingEnabled: 'live_batch_enabled',
     batchWindowMin: 'live_batch_window_min',
     batchThreshold: 'live_batch_threshold',
-    soloGraceMin: 'live_batch_solo_grace_min',
     recurringMinutes: 'recurring_notification_minutes',
     alwaysOnMinutes: 'always_on_notify_minutes',
     crewChannel: 'live_batch_crew_channel',
@@ -51,11 +48,10 @@ export async function loadLiveAlertsTuning(stateRepo: any): Promise<LiveAlertsTu
         return raw !== null && Number.isFinite(n) ? clamp(Math.round(n), lo, hi) : fallback;
     };
 
-    const [enabled, windowMin, threshold, grace, recurring, alwaysOn, crew] = await Promise.all([
+    const [enabled, windowMin, threshold, recurring, alwaysOn, crew] = await Promise.all([
         get(LIVE_TUNING_KEYS.batchingEnabled),
         get(LIVE_TUNING_KEYS.batchWindowMin),
         get(LIVE_TUNING_KEYS.batchThreshold),
-        get(LIVE_TUNING_KEYS.soloGraceMin),
         get(LIVE_TUNING_KEYS.recurringMinutes),
         get(LIVE_TUNING_KEYS.alwaysOnMinutes),
         get(LIVE_TUNING_KEYS.crewChannel),
@@ -65,7 +61,6 @@ export async function loadLiveAlertsTuning(stateRepo: any): Promise<LiveAlertsTu
         batchingEnabled: enabled !== null ? String(enabled).trim() !== '0' : LIVE_ALERTS_DEFAULTS.batchingEnabled,
         batchWindowMin: num(windowMin, LIVE_ALERTS_DEFAULTS.batchWindowMin, 1, 120),
         batchThreshold: num(threshold, LIVE_ALERTS_DEFAULTS.batchThreshold, 2, 20),
-        soloGraceMin: num(grace, LIVE_ALERTS_DEFAULTS.soloGraceMin, 0, 30),
         recurringMinutes: num(recurring, LIVE_ALERTS_DEFAULTS.recurringMinutes, 15, 1440),
         alwaysOnMinutes: num(alwaysOn, LIVE_ALERTS_DEFAULTS.alwaysOnMinutes, 30, 10080),
         crewChannel: String(crew || '').trim(),
@@ -78,7 +73,6 @@ export async function saveLiveAlertsTuning(stateRepo: any, input: Partial<LiveAl
     if (input.batchingEnabled !== undefined) tasks.push(set(LIVE_TUNING_KEYS.batchingEnabled, input.batchingEnabled ? '1' : '0'));
     if (input.batchWindowMin !== undefined) tasks.push(set(LIVE_TUNING_KEYS.batchWindowMin, String(clamp(Math.round(input.batchWindowMin), 1, 120))));
     if (input.batchThreshold !== undefined) tasks.push(set(LIVE_TUNING_KEYS.batchThreshold, String(clamp(Math.round(input.batchThreshold), 2, 20))));
-    if (input.soloGraceMin !== undefined) tasks.push(set(LIVE_TUNING_KEYS.soloGraceMin, String(clamp(Math.round(input.soloGraceMin), 0, 30))));
     if (input.recurringMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.recurringMinutes, String(clamp(Math.round(input.recurringMinutes), 15, 1440))));
     if (input.alwaysOnMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.alwaysOnMinutes, String(clamp(Math.round(input.alwaysOnMinutes), 30, 10080))));
     if (input.crewChannel !== undefined) tasks.push(set(LIVE_TUNING_KEYS.crewChannel, String(input.crewChannel || '').trim()));

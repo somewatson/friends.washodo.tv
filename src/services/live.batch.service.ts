@@ -34,9 +34,11 @@ const L = (mins: number) => mins * 60 * 1000;
  * Batches Twitch go-lives into a single roundup per platform, with a
  * human-in-the-loop "collab check" on Mattermost and Twitch shared-chat
  * detection as free collab evidence:
+ *  - the batch window (batchWindowMin) governs a lone streamer too: they are
+ *    held the whole window so a collaborator detected on a later check tick
+ *    still joins, and only flushed solo when the window closes;
  *  - 2+ helps in the window → crew is asked once (different wording when a
  *    shared-chat session is involved); yes → +15 min (cap 60), no → flush now;
- *  - a lone streamer flushes after the solo grace;
  *  - a NEW member joining a tracked shared-chat session mid-window auto-extends.
  */
 export class LiveBatchService {
@@ -46,7 +48,6 @@ export class LiveBatchService {
     private askedAt = 0;
     private sharedChatDetected = false;
     private sessionMembers = new Map<string, Set<string>>();
-    private soloTimer: NodeJS.Timeout | null = null;
     private batchTimer: NodeJS.Timeout | null = null;
 
     constructor(private deps: LiveBatchDeps) {}
@@ -81,7 +82,6 @@ export class LiveBatchService {
             this.openedAt = Date.now();
             this.windowEnd = this.openedAt + L(tuning.batchWindowMin);
             this.batchTimer = setTimeout(() => void this.flush('window'), this.windowEnd - Date.now());
-            this.soloTimer = setTimeout(() => void this.maybeFlushSolo(), L(tuning.soloGraceMin));
             Logger.info('LIVE_BATCH', `Opened batch window (${tuning.batchWindowMin}m) for ${ev.displayName}.`);
         }
 
@@ -90,7 +90,6 @@ export class LiveBatchService {
 
         // Collab threshold → ask the crew once.
         if (this.queue.length >= tuning.batchThreshold) {
-            if (this.soloTimer) { clearTimeout(this.soloTimer); this.soloTimer = null; }
             await this.maybeAskCrew(tuning);
         }
     }
@@ -116,11 +115,6 @@ export class LiveBatchService {
             this.batchTimer = setTimeout(() => void this.flush('window'), Math.max(1000, next - now));
             Logger.info('LIVE_BATCH', `Window extended to ${Math.round((next - this.openedAt) / 60000)}m (cap ${CREW_WINDOW_CAP_MIN}m).`);
         }
-    }
-
-    private async maybeFlushSolo(): Promise<void> {
-        this.soloTimer = null;
-        if (this.queue.length === 1) await this.flush('solo');
     }
 
     private async maybeAskCrew(tuning: LiveAlertsTuning): Promise<void> {
@@ -170,12 +164,14 @@ export class LiveBatchService {
 
     private async flush(reason: FlushReason): Promise<void> {
         if (this.queue.length === 0) return;
-        if (this.soloTimer) { clearTimeout(this.soloTimer); this.soloTimer = null; }
         if (this.batchTimer) { clearTimeout(this.batchTimer); this.batchTimer = null; }
         const batch = [...this.queue];
         this.resetState();
-        Logger.info('LIVE_BATCH', `Flushing batch (${batch.length}, reason=${reason}).`);
-        await this.deps.onFlush(batch, reason);
+        // A lone streamer is held for the whole window; if nobody joined by the
+        // time it closes, that's a solo flush (kept distinct in the logs).
+        const finalReason: FlushReason = reason === 'window' && batch.length === 1 ? 'solo' : reason;
+        Logger.info('LIVE_BATCH', `Flushing batch (${batch.length}, reason=${finalReason}).`);
+        await this.deps.onFlush(batch, finalReason);
     }
 
     private resetState(): void {
@@ -185,9 +181,7 @@ export class LiveBatchService {
         this.askedAt = 0;
         this.sharedChatDetected = false;
         this.sessionMembers.clear();
-        if (this.soloTimer) clearTimeout(this.soloTimer);
         if (this.batchTimer) clearTimeout(this.batchTimer);
-        this.soloTimer = null;
         this.batchTimer = null;
     }
 }
