@@ -131,6 +131,28 @@
                 </div>
             </div>
 
+            <% var vcStats = (typeof clipsStats !== 'undefined' ? clipsStats : {}); var vcFilter = (typeof clipsFilter !== 'undefined' ? clipsFilter : 'all'); %>
+            <div class="card" style="margin-bottom:12px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    <a class="status-pill" style="--pill-color:<%= vcFilter === 'all' ? '#a970ff' : '#6b7280' %>; text-decoration:none;" href="/warden/vod-clips">all (<%= Number(vcStats.total) || 0 %>)</a>
+                    <a class="status-pill" style="--pill-color:<%= vcFilter === 'needs' ? '#a970ff' : (Number(vcStats.needs) > 0 ? '#f59e0b' : '#16a34a') %>; text-decoration:none;" href="/warden/vod-clips?filter=needs">🎙 needs transcript (<%= Number(vcStats.needs) || 0 %>)</a>
+                    <a class="status-pill" style="--pill-color:<%= vcFilter === 'transcribed' ? '#a970ff' : '#38bdf8' %>; text-decoration:none;" href="/warden/vod-clips?filter=transcribed">transcribed (<%= Number(vcStats.transcribed) || 0 %>)</a>
+                    <a class="status-pill" style="--pill-color:<%= vcFilter === 'quiet' ? '#a970ff' : '#6b7280' %>; text-decoration:none;" href="/warden/vod-clips?filter=quiet">quiet (<%= Number(vcStats.quiet) || 0 %>)</a>
+                    <a class="status-pill" style="--pill-color:<%= vcFilter === 'ready' ? '#a970ff' : '#6b7280' %>; text-decoration:none;" href="/warden/vod-clips?filter=ready">✨ public-ready (<%= Number(vcStats.ready) || 0 %>)</a>
+                    <span style="flex:1;"></span>
+                    <button class="btn-primary" id="vc-transcribe-missing" <%= Number(vcStats.needs) > 0 ? '' : 'disabled' %> title="Transcribe every completed clip that still needs one (sequential, ≤ 10 min of audio)">🎙 Transcribe missing (<%= Number(vcStats.needs) || 0 %>)</button>
+                    <button class="btn" id="vc-select-toggle">Select…</button>
+                </div>
+                <div id="vc-selectbar" hidden style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <span id="vc-selected-count" style="font-size:0.85em; color:#6b7280;">0 selected</span>
+                    <button class="btn" id="vc-select-all" style="padding:6px 10px; font-size:0.85rem;">Select all</button>
+                    <button class="btn" id="vc-select-none" style="padding:6px 10px; font-size:0.85rem;">Select none</button>
+                    <button class="btn-primary" id="vc-transcribe-selected" style="padding:6px 12px; font-size:0.85rem;" disabled>Transcribe selected</button>
+                    <span style="font-size:0.8em; color:#6b7280;">click a card to toggle it (only cut &amp; ready clips count).</span>
+                </div>
+                <div id="vc-batch-progress" style="margin-top:10px;"></div>
+            </div>
+
             <div class="card" style="margin-bottom:12px;">
                 <h3 style="margin:0;">Recent internal clips</h3>
                 <div style="margin-top:12px; display:flex; flex-direction:column; gap:12px;">
@@ -517,7 +539,101 @@
     var vcCapGo = document.getElementById('vc-capture-go');
     if (vcCapGo) vcCapGo.addEventListener('click', captureInput);
 
-    // --- transcribe / transcript-edit / caption ------------------------------
+    // --- catch-up: batch transcribe + select mode ----------------------------
+    var batchSel = new Set();
+    var selectMode = false;
+
+    function pollBatchBox(runId, box) {
+        return new Promise(function (resolve, reject) {
+            var attempts = 0;
+            (function tick() {
+                fetch('/api/admin/vod-clips/transcribe-batch/' + encodeURIComponent(runId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) {
+                        var j = d.job;
+                        if (!j) { attempts += 1; setTimeout(tick, 1200); return; }
+                        if (j.status === 'running') {
+                            if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">' + j.done + '/' + j.total + ' · transcribed ' + j.transcribed + ' · quiet ' + j.quiet + (j.failed.length ? ' · failed ' + j.failed.length : '') + (j.currentId ? ' · ' + esc(j.currentId) : '') + '…</div>';
+                            setTimeout(tick, 1400);
+                            return;
+                        }
+                        var tail = '';
+                        if (j.failed && j.failed.length) tail = '<div style="font-size:0.8em; color:#b45309; margin-top:4px;">failed:<br>' + j.failed.slice(0, 5).map(function (f) { return esc(f.id) + ' — ' + esc(f.error); }).join('<br>') + (j.failed.length > 5 ? '<br>…' : '') + '</div>';
+                        if (box) box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#16a34a;">✓ done — ' + j.transcribed + ' transcribed · ' + j.quiet + ' quiet · ' + j.failed.length + ' failed — reloading…</div>' + tail;
+                        resolve();
+                        setTimeout(function () { window.location.reload(); }, 900);
+                    })
+                    .catch(function (e) { attempts += 1; if (attempts > 200) { reject(e); return; } setTimeout(tick, 1200); });
+            })();
+        });
+    }
+    function startBatch(ids, box) {
+        box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">starting…</div>';
+        var url = ids ? '/api/admin/vod-clips/transcribe-batch' : '/api/admin/vod-clips/transcribe-missing';
+        var payload = ids ? { ids: Array.from(ids) } : { limit: 20 };
+        fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok || !r.d.runId) throw new Error((r.d && r.d.error) || 'could not start the batch');
+                return pollBatchBox(r.d.runId, box);
+            })
+            .catch(function (err) { box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">' + esc((err && err.message) || 'failed') + '</div>'; });
+    }
+    var tmBtn = document.getElementById('vc-transcribe-missing');
+    if (tmBtn) tmBtn.addEventListener('click', function () { startBatch(null, document.getElementById('vc-batch-progress')); });
+
+    function refreshSelectionUI() {
+        var bar = document.getElementById('vc-selectbar');
+        var count = document.getElementById('vc-selected-count');
+        if (count) count.textContent = batchSel.size + ' selected';
+        var btn = document.getElementById('vc-transcribe-selected');
+        if (btn) btn.disabled = !(batchSel.size > 0);
+        document.querySelectorAll('.vc-clip').forEach(function (card) {
+            var id = card.getAttribute('data-id') || '';
+            var picked = batchSel.has(id);
+            var action = card.querySelector('.vc-pick-badge');
+            if (picked) {
+                card.style.outline = '2px solid #a970ff';
+                card.style.outlineOffset = '1px';
+                if (!action) {
+                    action = document.createElement('span');
+                    action.className = 'vc-pick-badge';
+                    action.textContent = '✓';
+                    action.style.cssText = 'position:absolute; top:8px; right:8px; width:22px; height:22px; border-radius:50%; background:#a970ff; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; z-index:2;';
+                    if (card.style.position !== 'absolute') card.style.position = 'relative';
+                    card.appendChild(action);
+                }
+            } else {
+                card.style.outline = '';
+                if (action) action.remove();
+            }
+        });
+    }
+    var selBtn = document.getElementById('vc-select-toggle');
+    if (selBtn) selBtn.addEventListener('click', function () {
+        selectMode = !selectMode;
+        selBtn.textContent = selectMode ? 'Done selecting' : 'Select…';
+        var bar = document.getElementById('vc-selectbar');
+        if (bar) bar.hidden = !selectMode;
+    });
+    document.addEventListener('click', function (e) {
+        if (!selectMode) return;
+        var card = e.target.closest ? e.target.closest('.vc-clip[data-id]') : null;
+        if (!card) return;
+        var t = e.target;
+        if (t && (t.closest('button') || t.closest('a') || t.closest('summary'))) return; // buttons/links keep their own behavior
+        var id = card.getAttribute('data-id');
+        if (batchSel.has(id)) batchSel.delete(id); else batchSel.add(id);
+        refreshSelectionUI();
+    });
+    var selAll = document.getElementById('vc-select-all');
+    if (selAll) selAll.addEventListener('click', function () { batchSel.clear(); document.querySelectorAll('.vc-clip[data-id]').forEach(function (c) { batchSel.add(c.getAttribute('data-id')); }); refreshSelectionUI(); });
+    var selNone = document.getElementById('vc-select-none');
+    if (selNone) selNone.addEventListener('click', function () { batchSel.clear(); refreshSelectionUI(); });
+    var selT = document.getElementById('vc-transcribe-selected');
+    if (selT) selT.addEventListener('click', function () { startBatch(batchSel, document.getElementById('vc-batch-progress')); });
+
+    // --- capture / caption --------------------------------------------------
     document.addEventListener('click', function (e) {
         var rtBtn = e.target.closest ? e.target.closest('[data-rt]') : null;
         if (rtBtn) {

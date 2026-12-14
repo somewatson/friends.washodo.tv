@@ -40,6 +40,59 @@ function statusStyle(status: string): { color: string; label: string } {
     }
 }
 
+/** In-memory progress for the "catch up on transcriptions" batch (mirrors the
+ *  crawl/caption job maps): one sequential queue, polled by the page. */
+interface TranscribeBatchJob {
+    runId: string;
+    status: 'running' | 'done';
+    startedAt: number;
+    updatedAt: number;
+    total: number;
+    done: number;
+    transcribed: number;
+    quiet: number;
+    failed: Array<{ id: string, error: string }>;
+    currentId: string | null;
+}
+const transcribeBatches = new Map<string, TranscribeBatchJob>();
+
+async function startTranscribeBatch(ids: string[], llmRepo: any): Promise<{ ok: boolean, runId?: string, error?: string }> {
+    if (!Array.isArray(ids) || !ids.length) return { ok: false, error: 'no clips to transcribe' };
+    const sc = new ScribeClient();
+    if (!sc.isConfigured()) return { ok: false, error: 'Scribe is not configured (SCRIBE_URL / SCRIBE_API_KEY)' };
+    const runId = `tb_${Date.now()}_${rand8()}`;
+    const job: TranscribeBatchJob = {
+        runId, status: 'running', startedAt: Date.now(), updatedAt: Date.now(),
+        total: ids.length, done: 0, transcribed: 0, quiet: 0, failed: [], currentId: null,
+    };
+    transcribeBatches.set(runId, job);
+    (async () => {
+        for (const id of ids) {
+            job.currentId = id;
+            job.updatedAt = Date.now();
+            const row = llmRepo?.getInternalClip?.(id);
+            if (!row) {
+                job.failed.push({ id, error: 'clip not found' });
+            } else {
+                const out = await retranscribeInternalClip(sc, llmRepo, row)
+                    .catch((err: any) => ({ ok: false as const, error: String(err?.message || err).slice(0, 200) }));
+                if (out.ok) {
+                    if (Number(out.segments) > 0) job.transcribed += 1;
+                    else job.quiet += 1;
+                } else {
+                    job.failed.push({ id, error: String(out.error || 'transcribe failed').slice(0, 200) });
+                }
+            }
+            job.done += 1;
+            job.updatedAt = Date.now();
+        }
+        job.status = 'done';
+        job.currentId = null;
+        job.updatedAt = Date.now();
+    })();
+    return { ok: true, runId };
+}
+
 /** Human labels/enrichment for the view (non-secret). */
 function scribeSummary(sc: ScribeClient, health: any): Record<string, any> {
     return {
@@ -78,13 +131,16 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
 
         const sc = scribe();
         const health = await sc.healthz().catch(() => null);
-        const clips = (repo?.listInternalClips?.({ limit: 60 }) || []) as Array<Record<string, any>>;
+        const stats = (repo?.internalClipStats?.() || { total: 0, needs: 0, transcribed: 0, quiet: 0, ready: 0 }) as Record<string, number>;
+        const filterRaw = String(req.query.filter || '');
+        const filter = ['needs', 'transcribed', 'quiet', 'ready'].includes(filterRaw) ? filterRaw : 'all';
+        const clips = (repo?.listInternalClips?.({ limit: 120, transcriptState: filter === 'all' ? null : (filter as any) }) || []) as Array<Record<string, any>>;
         // Reconcile any row that still has a live Scribe job (cheap, bounded).
         for (const row of clips) {
             const st = String(row.status || '');
             if (row.job_id && st !== 'completed' && st !== 'failed' && st !== 'cancelled') {
                 await reconcileScribeJob(sc, repo, row).catch(() => null);
-                if (String(row.status || '') === 'completed') {
+                if (String((row as any).status || '') === 'completed') {
                     const fresh = repo?.getInternalClip(String(row.id || '')) || row;
                     await maybePostInternalClipCard({ notifier: (mainApp as any)?.mattermostNotifier, llmRepo: repo, row: fresh }).catch(() => null);
                 }
@@ -96,6 +152,8 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
             pageTitle: 'VOD Clips | Washodo Ward',
             streamers,
             clips,
+            clipsFilter: filter,
+            clipsStats: stats,
             scribe: scribeSummary(sc, health),
             host: String(req.get('host') || ''),
         });
@@ -285,6 +343,38 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const segments = transcriptLinesToSegments(lines);
         const ok = repo?.setInternalClipTranscript(String(row.id), JSON.stringify({ language, duration: null, segments }));
         return res.json({ ok: Boolean(ok), segments: segments.length });
+    }));
+
+    // ----- catch-up: batch-transcribe everything missing / selected ----------
+
+    router.post('/api/admin/vod-clips/transcribe-missing', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const limit = Math.min(25, Math.max(1, Number((req.body || {}).limit) || 20));
+        const rows = (repo?.listInternalClips?.({ limit: 200, transcriptState: 'needs' }) || []) as Array<Record<string, any>>;
+        const ids = rows.filter((r) => String(r.status) === 'completed').slice(0, limit).map((r) => String(r.id));
+        if (!ids.length) return res.json({ ok: false, error: 'no completed clips need a transcription' });
+        const out = await startTranscribeBatch(ids, repo);
+        if (!out.ok) return res.status(400).json(out);
+        return res.status(202).json({ ok: true, runId: out.runId, total: ids.length });
+    }));
+
+    router.post('/api/admin/vod-clips/transcribe-batch', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const ids = Array.isArray((req.body || {}).ids) ? ((req.body as any).ids || []).map(String).filter(Boolean) as string[] : [];
+        const valid = ids.filter((id) => {
+            const r = repo?.getInternalClip(id);
+            return r && String(r.status) === 'completed';
+        });
+        if (!valid.length) return res.status(400).json({ ok: false, error: 'none of the selected clips are cut & ready' });
+        const out = await startTranscribeBatch(valid.slice(0, 25), repo);
+        if (!out.ok) return res.status(400).json(out);
+        return res.status(202).json({ ok: true, runId: out.runId, total: valid.slice(0, 25).length });
+    }));
+
+    router.get('/api/admin/vod-clips/transcribe-batch/:runId', requireAuth(async (req, res) => {
+        const job = transcribeBatches.get(String(req.params.runId || '')) || null;
+        if (!job) return res.status(404).json({ ok: false, error: 'batch job not found' });
+        return res.json({ ok: true, job });
     }));
 
     return router;

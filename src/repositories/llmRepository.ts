@@ -1184,11 +1184,14 @@ export class LlmRepository {
         );
     }
 
-    listInternalClips(opts: { channel?: string | null; q?: string | null; status?: string | null; limit?: number } = {}): Array<Record<string, any>> {
+    listInternalClips(opts: { channel?: string | null; q?: string | null; status?: string | null; transcriptState?: 'needs' | 'transcribed' | 'quiet' | 'ready' | null; limit?: number } = {}): Array<Record<string, any>> {
         if (!this.db) return [];
-        const limit = Math.min(200, Math.max(1, Number(opts.limit) || 50));
+        const limit = Math.min(300, Math.max(1, Number(opts.limit) || 50));
         const where: string[] = [];
         const params: any[] = [];
+        // Internal_clips stores the transcript as a JSON blob; a clip "needs" a
+        // transcription when it never got one OR one came back empty (quiet).
+        const segsNonEmpty = "(COALESCE(json_array_length(json_extract(transcript, '$.segments')), 0) > 0)";
         const channel = String(opts.channel || '').replace(/^#/, '').trim().toLowerCase();
         if (channel) { where.push('LOWER(channel) = ?'); params.push(channel); }
         const q = String(opts.q || '').trim();
@@ -1199,9 +1202,43 @@ export class LlmRepository {
         }
         const status = String(opts.status || '').trim();
         if (status) { where.push('status = ?'); params.push(status); }
+        switch (String(opts.transcriptState || '')) {
+            case 'needs':
+                where.push(`NOT ${segsNonEmpty}`); // never attempted OR quiet
+                break;
+            case 'quiet':
+                where.push(`transcript IS NOT NULL AND transcript <> '' AND NOT ${segsNonEmpty}`);
+                break;
+            case 'transcribed':
+                where.push(segsNonEmpty);
+                break;
+            case 'ready':
+                where.push(`status = 'completed' AND ${segsNonEmpty} AND COALESCE(caption, '') <> ''`);
+                break;
+            default:
+                break;
+        }
         const sql = `SELECT * FROM internal_clips ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ?`;
         params.push(limit);
         return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    /** Transcription/public-ready counts for the catch-up strip on /warden/vod-clips. */
+    internalClipStats(): { total: number; needs: number; transcribed: number; quiet: number; ready: number } {
+        if (!this.db) return { total: 0, needs: 0, transcribed: 0, quiet: 0, ready: 0 };
+        const db = this.db; // narrowed copy so the closure below stays non-null
+        const segsNonEmpty = "(COALESCE(json_array_length(json_extract(transcript, '$.segments')), 0) > 0)";
+        const one = (sql: string): number => {
+            try {
+                const r = db.prepare(sql).get() as { c: number } | undefined;
+                return Number(r?.c) || 0;
+            } catch { return 0; }
+        };
+        const total = one('SELECT COUNT(*) AS c FROM internal_clips');
+        const transcribed = one(`SELECT COUNT(*) AS c FROM internal_clips WHERE ${segsNonEmpty}`);
+        const quiet = one(`SELECT COUNT(*) AS c FROM internal_clips WHERE transcript IS NOT NULL AND transcript <> '' AND NOT ${segsNonEmpty}`);
+        const ready = one(`SELECT COUNT(*) AS c FROM internal_clips WHERE status = 'completed' AND ${segsNonEmpty} AND COALESCE(caption, '') <> ''`);
+        return { total, needs: Math.max(0, total - transcribed), transcribed, quiet, ready };
     }
 
     getInternalClip(id: string): Record<string, any> | null {
