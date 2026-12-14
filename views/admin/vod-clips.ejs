@@ -40,17 +40,26 @@
             <div class="card" style="margin-bottom:16px;">
                 <h3 style="margin:0 0 4px;">✂️ Cut a moment from a VOD</h3>
                 <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-top:10px;">
-                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Streamer
-                        <select id="vc-channel" style="min-width:140px; padding:8px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
-                            <option value="">— pick a streamer —</option>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Streamer (tracked)
+                        <input id="vc-channel" list="vc-streamer-list" placeholder="type to search streamers…" autocomplete="off" style="min-width:200px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                        <datalist id="vc-streamer-list">
                             <% (typeof streamers !== 'undefined' && streamers || []).forEach(function (s) { %>
-                                <option value="<%= s.username %>"><%= s.username %></option>
+                                <option value="<%= s.username %>"></option>
                             <% }) %>
-                        </select>
+                        </datalist>
                     </label>
                     <button class="btn-primary" id="vc-load">Load VODs</button>
                     <button class="btn" id="vc-prev" disabled style="padding:10px 12px;">‹</button>
                     <button class="btn" id="vc-next" disabled style="padding:10px 12px;">›</button>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Sort
+                        <select id="vc-vodsort" style="min-width:120px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                            <option value="newest" selected>Newest</option>
+                            <option value="oldest">Oldest</option>
+                            <option value="longest">Longest</option>
+                            <option value="shortest">Shortest</option>
+                            <option value="title">Title A–Z</option>
+                        </select>
+                    </label>
                     <span id="vc-vodcount" style="font-size:0.85em; color:#6b7280;"></span>
                 </div>
                 <div id="vc-vodlist" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr)); gap:10px; margin-top:12px;"></div>
@@ -184,34 +193,66 @@
     }
 
     // --- state ---------------------------------------------------------------
-    var state = { channel: '', vod: null, cursor: null, anchor: null, dur: 60 };
+    var state = { channel: '', vod: null, cursor: null, anchor: null, dur: 60, vods: [] };
+    var TRACKED = [ <%- (typeof streamers !== 'undefined' ? streamers : []).map(function (s) { return '"' + String(s.username).replace(/"/g, '\\"') + '"'; }).join(', ') %> ];
+    function thumb(u) {
+        if (!u) return '';
+        return String(u).replace(/%\{width\}/g, '320').replace(/%\{height\}/g, '180');
+    }
+    function tsB(iso) {
+        var d = new Date(iso).getTime();
+        return Number.isFinite(d) ? d : 0;
+    }
 
-    // --- VOD list ------------------------------------------------------------
-    function renderVods(vods) {
+    // --- VOD list (cards + thumbnails + sortable) ---------------------------
+    function renderVods() {
         var box = document.getElementById('vc-vodlist');
         box.innerHTML = '';
-        vods.forEach(function (v) {
+        var sortSel = document.getElementById('vc-vodsort');
+        var key = sortSel ? sortSel.value : 'newest';
+        var arr = state.vods.slice().sort(function (a, b) {
+            if (key === 'oldest') return tsB(a.created_at) - tsB(b.created_at);
+            if (key === 'longest') return (Number(b.duration_s) || 0) - (Number(a.duration_s) || 0);
+            if (key === 'shortest') return (Number(a.duration_s) || 0) - (Number(b.duration_s) || 0);
+            if (key === 'title') return String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' });
+            return tsB(b.created_at) - tsB(a.created_at);
+        });
+        if (!arr.length) {
+            box.innerHTML = '<div class="empty-state" style="grid-column:1/-1;"><div class="icon">🎥</div><h3>No VODs</h3><p>No archives found — private, deleted, or VODs disabled on that channel. Their Twitch clips are still fair game.</p></div>';
+            return;
+        }
+        arr.forEach(function (v) {
+            var t = thumb(v.thumbnail);
             var b = document.createElement('button');
             b.type = 'button';
             b.className = 'card';
-            b.style.cssText = 'margin:0; padding:10px; text-align:left; cursor:pointer; font:inherit; color:inherit;';
-            b.innerHTML = '<div style="font-weight:600; font-size:0.9em;">' + esc(v.title) + '</div>' +
-                '<div style="font-size:0.8em; color:#6b7280; margin-top:4px;">' + esc(v.duration_label) + ' · ' + (v.created_at ? esc(String(v.created_at).slice(0, 10)) : 'date ?') + '</div>';
+            b.style.cssText = 'margin:0; padding:0; text-align:left; cursor:pointer; font:inherit; color:inherit; overflow:hidden; border:none; background:var(--surface-subtle, #fafafa);';
+            b.innerHTML = (t
+                ? '<img src="' + esc(t) + '" alt="" loading="lazy" style="width:100%; aspect-ratio:16/9; object-fit:cover; display:block;">'
+                : '<div style="width:100%; aspect-ratio:16/9; display:flex; align-items:center; justify-content:center; font-size:2rem; background:rgba(169,112,255,0.08);">🎥</div>') +
+                '<div style="padding:8px 10px;">' +
+                '<div style="font-weight:600; font-size:0.85em; line-height:1.35;">' + esc(v.title) + '</div>' +
+                '<div style="font-size:0.75em; color:#6b7280; margin-top:3px;">' + esc(v.duration_label) + ' · ' + (v.created_at ? esc(String(v.created_at).slice(0, 10)) : 'date ?') + '</div>' +
+                '</div>';
             b.addEventListener('click', function () { pickVod(v); });
             box.appendChild(b);
         });
     }
     function loadVods(dir) {
-        var ch = document.getElementById('vc-channel').value;
+        var ch = (document.getElementById('vc-channel').value || '').trim().toLowerCase().replace(/^#/, '');
         if (!ch) { alertInline('vc-vodcount', 'Pick a streamer first.'); return; }
+        if (TRACKED.indexOf(ch) === -1) { alertInline('vc-vodcount', '@' + ch + ' is not a tracked streamer — pick one from the suggestions.'); return; }
         state.channel = ch;
+        document.getElementById('vc-prev').disabled = true;
+        document.getElementById('vc-next').disabled = true;
         var url = '/api/admin/vod-clips/vods?channel=' + encodeURIComponent(ch) + (dir && state.cursor ? '&cursor=' + encodeURIComponent(state.cursor) : '');
         fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
             state.cursor = d.cursor || null;
             document.getElementById('vc-prev').disabled = !(dir === -1 && d.ok);
             document.getElementById('vc-next').disabled = !d.cursor;
-            renderVods(d.videos || []);
-            document.getElementById('vc-vodcount').textContent = (d.videos || []).length + ' VODs' + (d.cursor ? ' · more ↓' : '');
+            state.vods = d.videos || [];
+            renderVods();
+            document.getElementById('vc-vodcount').textContent = state.vods.length + ' VOD(s)' + (d.cursor ? ' · more ↓' : '');
         }).catch(function (e) { alertInline('vc-vodcount', 'failed to load VODs: ' + (e && e.message)); });
     }
     function pickVod(v) {
@@ -222,7 +263,7 @@
         var host = '<%= typeof host !== "undefined" ? host : "" %>';
         document.getElementById('vc-embed').src = 'https://player.twitch.tv/?video=' + encodeURIComponent(v.id) + '&parent=' + encodeURIComponent(host) + '&muted=1';
         document.getElementById('vc-vodstrip').innerHTML =
-            (v.thumbnail ? '<img src="' + esc(v.thumbnail) + '" alt="" style="width:96px; aspect-ratio:16/9; object-fit:cover; border-radius:6px;">' : '') +
+            (thumb(v.thumbnail) ? '<img src="' + esc(thumb(v.thumbnail)) + '" alt="" style="width:96px; aspect-ratio:16/9; object-fit:cover; border-radius:6px;">' : '') +
             '<div style="min-width:0;"><div style="font-weight:600;">' + esc(v.title) + '</div>' +
             '<div style="font-size:0.82em; color:#6b7280;">' + esc(v.duration_label) + ' · http://twitch.tv/videos/' + esc(v.id) + '</div></div>' +
             '<a class="btn" style="text-decoration:none; padding:8px 10px;" href="' + esc(v.url || '') + '" target="_blank" rel="noopener">open on Twitch ↗</a>';
@@ -372,6 +413,10 @@
     document.getElementById('vc-load').addEventListener('click', function () { loadVods(1); });
     document.getElementById('vc-next').addEventListener('click', function () { loadVods(1); });
     document.getElementById('vc-prev').addEventListener('click', function () { loadVods(-1); });
+    var vcChannel = document.getElementById('vc-channel');
+    if (vcChannel) vcChannel.addEventListener('keydown', function (e) { if (e.key === 'Enter') loadVods(1); });
+    var vcSort = document.getElementById('vc-vodsort');
+    if (vcSort) vcSort.addEventListener('change', function () { renderVods(); });
     // Poll any in-flight cards (non-terminal) so progress updates live.
     document.querySelectorAll('.vc-clip[data-job]').forEach(function (card) {
         var status = card.getAttribute('data-status') || '';
