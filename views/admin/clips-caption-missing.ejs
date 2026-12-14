@@ -27,6 +27,27 @@
         .cm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .cm-thumb-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
             font-size: 2rem; }
+        /* Finished cards (live-flipped as the queue completes them). */
+        .cm-card.cm-finished { cursor: default; }
+        .cm-card.cm-finished:hover { border-color: transparent; }
+        .cm-card.cm-done-updated { border-color: rgba(22, 163, 74, .55); background: rgba(22, 163, 74, .06); box-shadow: none; }
+        .cm-card.cm-done-failed { border-color: rgba(220, 38, 38, .5); background: rgba(220, 38, 38, .05); box-shadow: none; }
+        .cm-card.cm-done-skipped { border-color: rgba(107, 114, 128, .45); background: rgba(107, 114, 128, .06); box-shadow: none; }
+        .cm-card.cm-done-updated .cm-ring { background: #16a34a; border-color: #16a34a; }
+        .cm-card.cm-done-failed .cm-ring { background: #dc2626; border-color: #dc2626; }
+        .cm-card.cm-done-skipped .cm-ring { background: #6b7280; border-color: #6b7280; }
+        .cm-card.cm-finished .cm-ring .cm-dot { display: none; }
+        .cm-card.cm-finished .cm-ring .cm-tick { display: block; }
+        .cm-thumb { transition: opacity .15s ease; }
+        .cm-card.cm-finished .cm-thumb { opacity: .55; }
+        /* The card the queue is currently captioning — pulsing sky-blue border +
+         * a small "working" dot, so it's obvious what's happening right now. */
+        .cm-card.cm-working { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, .18);
+            animation: cm-pulse 1.6s ease-in-out infinite; }
+        @keyframes cm-pulse { 0%, 100% { box-shadow: 0 0 0 3px rgba(56, 189, 248, .16); } 50% { box-shadow: 0 0 0 6px rgba(56, 189, 248, .3); } }
+        .cm-working-dot { position: absolute; top: 46px; left: 10px; z-index: 2; width: 14px; height: 14px; border-radius: 50%;
+            background: #38bdf8; display: none; box-shadow: 0 0 0 3px rgba(56, 189, 248, .35); }
+        .cm-card.cm-working .cm-working-dot { display: block; }
     </style>
 </head>
 <body data-loaded="true" data-route="warden-clips-caption-missing">
@@ -63,6 +84,18 @@
                     Enter or Space toggles a focused card. The SQL filter is <code>caption IS NULL or empty</code> — whitespace-only
                     captions count as missing, so they show up here and get replaced. Clips are limited to the newest 300.
                 </p>
+            </div>
+
+            <div id="cm-progress" class="card" style="display:none; margin-top:14px; padding:12px 16px;">
+                <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+                    <strong id="cm-progress-label" style="color:var(--text-color);">Captioning…</strong>
+                    <span id="cm-progress-counts" style="font-size:0.85em; color:#6b7280;"></span>
+                    <span style="flex:1;"></span>
+                    <button class="btn" id="cm-progress-close" type="button" title="Hide (the job keeps running)">✕</button>
+                </div>
+                <div style="margin-top:10px; height:8px; border-radius:999px; background:rgba(169,112,255,.18); overflow:hidden;">
+                    <div id="cm-progress-bar" style="height:100%; width:0%; background:#a970ff; border-radius:999px; transition:width .3s ease;"></div>
+                </div>
             </div>
 
             <div id="cm-results" style="margin-top:14px;"></div>
@@ -115,9 +148,15 @@
         var runBtn = document.getElementById('cm-run');
         var reloadBtn = document.getElementById('cm-reload');
         var status = document.querySelector('.imp-status');
+        var progEl = document.getElementById('cm-progress');
+        var progBar = document.getElementById('cm-progress-bar');
+        var progLabel = document.getElementById('cm-progress-label');
+        var progCounts = document.getElementById('cm-progress-counts');
+        var progClose = document.getElementById('cm-progress-close');
 
         var API_RUN = '/api/admin/llm/clips/caption-missing/run';
         var checked = {}; // clipId → selected
+        var doneState = {}; // clipId → 'updated' | 'failed' | 'skipped' (finished this queue)
 
         // Local copy of admin.js's escapeHtml: this page renders its cards
         // immediately at parse time, BEFORE /admin/admin.js (in the footer) has
@@ -131,24 +170,35 @@
 
         function card(c) {
             var sel = !!checked[c.clipId];
+            var done = doneState[c.clipId];
+            var finished = !!done;
             var thumb = c.thumbnail
                 ? '<div class="cm-thumb"><img src="' + escapeHtml(c.thumbnail) + '" alt="" loading="lazy"></div>'
                 : '<div class="cm-thumb"><div class="cm-thumb-fallback">🎬</div></div>';
             var date = c.clippedAt ? ' · ' + new Date(c.clippedAt).toLocaleDateString() : '';
-            return '<div class="card cm-card' + (sel ? ' cm-selected' : '') + '" data-clip="' + escapeHtml(c.clipId)
-                + '" role="checkbox" aria-checked="' + (sel ? 'true' : 'false') + '" tabindex="0"'
-                + ' title="' + (sel ? 'Click to deselect' : 'Click to select') + '">'
-                + '<span class="cm-ring" aria-hidden="true"><span class="cm-dot"></span><span class="cm-tick">✓</span></span>'
+            var tickTxt = done === 'failed' ? '✗' : '✓';
+            var pillTxt = done === 'updated' ? '✓ captioned'
+                : done === 'failed' ? '✗ failed'
+                : done === 'skipped' ? 'had a caption' : '';
+            var pillColor = done === 'updated' ? '#16a34a' : done === 'failed' ? '#dc2626' : '#6b7280';
+            return '<div class="card cm-card' + (sel ? ' cm-selected' : '')
+                + (finished ? ' cm-finished' + (done === 'updated' ? ' cm-done-updated' : done === 'failed' ? ' cm-done-failed' : ' cm-done-skipped') : '')
+                + '" data-clip="' + escapeHtml(c.clipId)
+                + '" role="checkbox" aria-checked="' + (finished ? 'false' : (sel ? 'true' : 'false')) + '" tabindex="' + (finished ? '-1' : '0') + '"'
+                + ' title="' + (finished ? (done === 'failed' ? 'Caption failed' : 'Captioned') : (sel ? 'Click to deselect' : 'Click to select')) + '">'
+                + '<span class="cm-ring" aria-hidden="true"><span class="cm-dot"></span><span class="cm-tick">' + tickTxt + '</span></span>'
+                + '<span class="cm-working-dot" aria-hidden="true"></span>'
                 + thumb
                 + '<div style="padding:10px 12px; display:flex; flex-direction:column; gap:6px; flex:1;">'
                 + '<div style="font-weight:600; line-height:1.35;">' + escapeHtml(c.title) + '</div>'
                 + '<div style="font-size:0.82em; color:#6b7280;">#' + escapeHtml(c.channel || '?')
                 + (c.creator ? ' · by <strong>' + escapeHtml(c.creator) + '</strong>' : '')
                 + ' · <strong>' + Number(c.views || 0).toLocaleString() + '</strong> views' + date + '</div>'
-                + '<div style="display:flex; gap:8px; align-items:center; margin-top:auto; padding-top:6px;">'
+                + '<div style="display:flex; gap:8px; align-items:center; margin-top:auto; padding-top:6px; flex-wrap:wrap;">'
+                + '<span class="cm-pill status-pill"' + (pillTxt ? ' style="--pill-color:' + pillColor + ';"' : ' style="display:none;"') + '>' + pillTxt + '</span>'
                 + (c.url ? '<a class="btn" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="' + escapeHtml(c.url) + '" target="_blank" rel="noopener">▶ Twitch</a>' : '')
                 + '</div></div>'
-                + '<input type="checkbox" class="cm-check" value="' + escapeHtml(c.clipId) + '"' + (sel ? ' checked' : '')
+                + '<input type="checkbox" class="cm-check" value="' + escapeHtml(c.clipId) + '"' + (sel && !finished ? ' checked' : '')
                 + ' tabindex="-1" aria-hidden="true" style="position:absolute; opacity:0; width:0; height:0; pointer-events:none;">'
                 + '</div>';
         }
@@ -169,7 +219,7 @@
         }
 
         function selectedIds() {
-            return Object.keys(checked).filter(function (k) { return checked[k]; });
+            return Object.keys(checked).filter(function (k) { return checked[k] && !doneState[k]; });
         }
 
         function updateCounts() {
@@ -179,12 +229,83 @@
             runBtn.textContent = 'Caption selected (' + n + ')';
         }
 
+        // Flip one card to its finished state (green ✓ captioned / red ✗ failed /
+        // grey had-a-caption). Idempotent per clip: a card flips exactly once.
+        function markClip(clipId, state) {
+            if (doneState[clipId]) return;
+            doneState[clipId] = state;
+            checked[clipId] = false;
+            var el = results.querySelector('[data-clip="' + CSS.escape(clipId) + '"]');
+            if (!el) return;
+            el.classList.remove('cm-selected');
+            el.classList.add('cm-finished', state === 'updated' ? 'cm-done-updated' : state === 'failed' ? 'cm-done-failed' : 'cm-done-skipped');
+            el.setAttribute('aria-checked', 'false');
+            el.setAttribute('tabindex', '-1');
+            el.setAttribute('title', state === 'failed' ? 'Caption failed' : 'Captioned');
+            var tick = el.querySelector('.cm-tick');
+            if (tick) tick.textContent = state === 'failed' ? '✗' : '✓';
+            var pill = el.querySelector('.cm-pill');
+            if (pill) {
+                pill.style.display = '';
+                pill.textContent = state === 'updated' ? '✓ captioned' : state === 'failed' ? '✗ failed' : 'had a caption';
+                pill.style.setProperty('--pill-color', state === 'updated' ? '#16a34a' : state === 'failed' ? '#dc2626' : '#6b7280');
+            }
+            updateCounts();
+        }
+
+        // Apply every clip the job reports as finished (polled each tick; the
+        // once-guard makes repeat id lists harmless).
+        function markDone(job) {
+            var buckets = [['updatedIds', 'updated'], ['failedIds', 'failed'], ['skippedIds', 'skipped']];
+            for (var i = 0; i < buckets.length; i++) {
+                var ids = job[buckets[i][0]];
+                if (!Array.isArray(ids)) continue;
+                for (var j = 0; j < ids.length; j++) markClip(String(ids[j]), buckets[i][1]);
+            }
+        }
+
+        // Highlight the card the queue is currently captioning (pulsing border +
+        // a working dot). Only one card is "current" at a time.
+        function setWorking(clipId) {
+            var current = results.querySelector('.cm-working');
+            if (current && current.getAttribute('data-clip') !== clipId) current.classList.remove('cm-working');
+            if (!clipId) return;
+            var cardEl = results.querySelector('[data-clip="' + CSS.escape(clipId) + '"]');
+            if (cardEl) cardEl.classList.add('cm-working');
+        }
+
+        // Reflect the job on the progress banner (bar + label + live counts).
+        // Terminated jobs get a final summary; the banner stays visible so the
+        // outcome is never missed (✕ hides it, the job still ran).
+        function updateProg(job) {
+            if (!progEl || !job) return;
+            var total = Number(job.total) || 0;
+            var done = Number(job.done) || 0;
+            var up = Number(job.updated) || 0;
+            var fail = Number(job.failed) || 0;
+            var skip = Number(job.skipped) || 0;
+            var running = String(job.status || 'running') === 'running';
+            progEl.style.display = '';
+            if (progBar) progBar.style.width = (total ? Math.min(100, (done / total) * 100) : 0) + '%';
+            if (progCounts) progCounts.textContent = '✓ ' + up + ' captioned · ✗ ' + fail + ' failed' + (skip ? ' · ' + skip + ' skipped' : '');
+            if (progLabel) {
+                if (!running) {
+                    progLabel.textContent = 'Done — ' + up + ' captioned, ' + fail + ' failed' + (skip ? ', ' + skip + ' skipped' : '') + ' of ' + total + '.';
+                    if (progBar) progBar.style.background = fail ? '#dc2626' : '#16a34a';
+                } else if (done === 0) {
+                    progLabel.textContent = 'Queueing ' + total + ' clip(s)…';
+                } else {
+                    progLabel.textContent = 'Captioning ' + done + '/' + total + (job.currentClip ? ' — ' + job.currentClip : '') + '…';
+                }
+            }
+        }
+
         // Click anywhere on a card (or Enter/Space while it's focused) toggles
         // it — the ring turns into a ✓ and the whole card highlights. Links
-        // (▶ Twitch) keep their own behaviour.
+        // (▶ Twitch) keep their own behaviour; finished cards no longer toggle.
         function toggleCard(cardEl) {
             var clipId = cardEl ? cardEl.getAttribute('data-clip') : '';
-            if (!clipId) return;
+            if (!clipId || doneState[clipId]) return;
             checked[clipId] = !checked[clipId];
             cardEl.classList.toggle('cm-selected', checked[clipId]);
             cardEl.setAttribute('aria-checked', checked[clipId] ? 'true' : 'false');
@@ -211,7 +332,7 @@
         });
 
         selectAll.addEventListener('click', function () {
-            clips.forEach(function (c) { checked[c.clipId] = true; });
+            clips.forEach(function (c) { if (!doneState[c.clipId]) checked[c.clipId] = true; });
             render();
         });
         selectNone.addEventListener('click', function () {
@@ -219,12 +340,21 @@
             render();
         });
         reloadBtn.addEventListener('click', function () { window.location.reload(); });
+        if (progClose) progClose.addEventListener('click', function () {
+            if (progEl) progEl.style.display = 'none'; // hide; the job keeps running
+        });
 
         runBtn.addEventListener('click', function () {
             var ids = selectedIds();
             if (!ids.length) { notify('Pick at least one clip to caption.', 'error'); return; }
             runBtn.disabled = true;
             status.textContent = 'Queueing ' + ids.length + ' clip(s)…';
+            // Show the banner immediately so "something happening" is obvious
+            // even before the first poll response lands.
+            if (progEl) progEl.style.display = '';
+            if (progBar) { progBar.style.width = '0%'; progBar.style.background = '#a970ff'; }
+            if (progLabel) progLabel.textContent = 'Queueing ' + ids.length + ' clip(s)…';
+            if (progCounts) progCounts.textContent = '';
             api(API_RUN, 'POST', { clipIds: ids })
                 .then(function (d) {
                     if (!d || !d.jobId) throw new Error((d && d.error) || 'could not start the job');
@@ -232,6 +362,7 @@
                 })
                 .catch(function (err) {
                     runBtn.disabled = false;
+                    if (progEl) progEl.style.display = 'none';
                     status.textContent = err.message;
                     notify(err.message, 'error');
                     updateCounts();
@@ -245,6 +376,13 @@
                     .then(function (d) {
                         var job = (d && d.job) || {};
                         var st = String(job.status || 'running');
+                        // Every poll flips any freshly-finished cards (the
+                        // per-clip once-guard makes repeat id lists harmless),
+                        // highlights the card currently being captioned, and
+                        // drives the progress banner.
+                        markDone(job);
+                        setWorking(String(job.currentClipId || ''));
+                        updateProg(job);
                         status.textContent = st === 'running'
                             ? 'Captioning ' + (Number(job.done) || 0) + '/' + (Number(job.total) || 0) + (job.currentClip ? ' — ' + job.currentClip : '') + '…'
                             : 'Done: ' + (Number(job.updated) || 0) + ' captioned, ' + (Number(job.failed) || 0) + ' failed, ' + (Number(job.skipped) || 0) + ' skipped of ' + (Number(job.requested) || 0) + '.';
@@ -259,9 +397,9 @@
                             if (failed) msg += ' — ' + failed + ' failed';
                             notify(msg + '.', failed ? 'error' : 'success');
                         }
-                        // The captioned clips drop off the list — refresh so what
-                        // remains is exactly what still needs a caption.
-                        setTimeout(function () { window.location.reload(); }, 1200);
+                        // No reload: finished cards stay on the page as their
+                        // live state (✓ captioned / ✗ failed), and the ones that
+                        // still need a caption remain re-selectable.
                     })
                     .catch(function (err) {
                         clearInterval(timer);

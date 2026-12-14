@@ -98,7 +98,15 @@ interface MissingCaptionJob {
     failed: number;
     /** Clips skipped because they already had a caption when the job ran. */
     skipped: number;
+    /** Clip ids that finished this run, bucketed by outcome — the page flips
+     *  each card live (green ✓ / red ✗ / grey) as they complete. */
+    updatedIds: string[];
+    failedIds: string[];
+    skippedIds: string[];
+    /** Title + id of the clip currently being captioned (the page highlights
+     *  that card). Cleared when the run finishes. */
     currentClip: string;
+    currentClipId: string;
     errors: string[];
     startedAt: number;
     updatedAt: number;
@@ -1931,7 +1939,8 @@ export class ChatIntelligenceService {
         const job: MissingCaptionJob = {
             runId, status: 'running', stage: 'captioning',
             requested: ids.length, total: ids.length, done: 0, updated: 0, failed: 0, skipped: 0,
-            currentClip: '', errors: [], startedAt: Date.now(), updatedAt: Date.now(),
+            updatedIds: [], failedIds: [], skippedIds: [],
+            currentClip: '', currentClipId: '', errors: [], startedAt: Date.now(), updatedAt: Date.now(),
         };
         missingCaptionJobs.set(runId, job);
         (async () => {
@@ -1940,17 +1949,23 @@ export class ChatIntelligenceService {
                     const row = this.llmRepo.getClip(clipId);
                     if (!row) {
                         job.failed += 1;
+                        job.failedIds.push(clipId);
                         if (job.errors.length < 5) job.errors.push(`${clipId}: not found`);
                     } else if (String(row.caption || '').trim()) {
                         job.skipped += 1; // already captioned → never redo here
+                        job.skippedIds.push(clipId);
                     } else {
                         job.currentClip = String(row.title || clipId).slice(0, 120);
+                        job.currentClipId = clipId;
                         const out = await this.runCaption(primary, row, { retry: Boolean(row.caption_prompt), differentFrom: [] });
-                        if (out?.ok) job.updated += 1; else job.failed += 1;
+                        if (out?.ok) { job.updated += 1; job.updatedIds.push(clipId); }
+                        else { job.failed += 1; job.failedIds.push(clipId); }
                     }
                     job.done += 1;
                     job.updatedAt = Date.now();
                 }
+                job.currentClip = '';
+                job.currentClipId = '';
                 job.stage = 'done';
                 job.status = 'done';
             } catch (err: any) {
