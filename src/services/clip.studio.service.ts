@@ -43,8 +43,14 @@ export async function reconcileScribeJob(
         if (!row.folder_url) update.folderUrl = job.result?.upload?.folder_url || null;
 
         // Whisper transcript: grab it once from Scribe and keep OUR copy
-        // (Scribe retention deletes its files after RETENTION_HOURS).
-        if (!row.transcript) {
+        // (Scribe retention deletes its files after RETENTION_HOURS). Only ask
+        // when the job actually transcribed — transcribe:false jobs have no
+        // transcript and would 404 (per the Scribe API contract).
+        const hasTranscript = Boolean(
+            job.result?.transcript?.urls
+            || (Array.isArray(files) && files.some((f: any) => f.kind === 'transcript'))
+        );
+        if (!row.transcript && hasTranscript) {
             const t = await scribe.fetchTranscript(String(job.id)).catch(() => null);
             if (t && Array.isArray(t.segments) && t.segments.length) {
                 update.transcript = JSON.stringify({ language: t.language ?? null, duration: t.duration ?? null, segments: t.segments });
