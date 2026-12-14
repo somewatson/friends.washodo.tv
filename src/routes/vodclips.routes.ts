@@ -135,6 +135,29 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         });
     }));
 
+    // ----- capture-by-link resolution ----------------------------------------
+
+    // Resolve a twitch.tv/videos/<id> link (from the "Capture a moment" box) to
+    // a channel + VOD meta so the workspace opens pre-loaded.
+    router.get('/api/admin/vod-clips/resolve', requireAuth(async (req, res) => {
+        const vid = String(req.query.id || '').trim();
+        if (!vid) return res.status(400).json({ ok: false, error: 'id is required' });
+        const vids = await twitch?.getVideosById?.([vid]).catch(() => []) || [];
+        const v = vids[0];
+        if (!v) return res.status(404).json({ ok: false, error: 'VOD not found — it may be private, deleted, or sub-only' });
+        const mk = (vv: any) => ({
+            id: String(vv.id || ''),
+            title: String(vv.title || '(untitled)'),
+            duration_s: parseTwitchDuration(vv.duration),
+            duration_label: String(vv.duration || ''),
+            created_at: vv.published_at || vv.created_at || null,
+            url: vv.url || null,
+            thumbnail: vv.thumbnail_url || null,
+            kind: String(vv.type || 'archive'),
+        });
+        res.json({ ok: true, channel: String(v.user_login || '').toLowerCase(), vod: mk(v) });
+    }));
+
     // ----- create / recut ----------------------------------------------------
 
     async function submitCut(req: any, res: any, base: { channel: string; vodId: string } | null): Promise<void> {

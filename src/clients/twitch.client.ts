@@ -349,6 +349,23 @@ export class TwitchClient {
     }
   }
 
+  /** VOD metadata for specific video ids (GET /helix/videos?id=…). Used by the
+   *  "Capture a moment" VOD-link jump to resolve an id to a channel + meta. */
+  async getVideosById(ids: string[]): Promise<any[]> {
+    const filtered = [...new Set((ids || []).map((i: any) => String(i || '').trim()).filter(Boolean))];
+    if (!filtered.length) return [];
+    try {
+      const data = await this.request('https://api.twitch.tv/helix/videos', {
+        params: { id: filtered.slice(0, 50) },
+        timeout: 10000,
+      });
+      return data?.data || [];
+    } catch (error: any) {
+      Logger.debug('TwitchClient', `getVideosById failed | Context: ${error?.response?.status} ${error?.response?.data?.message || error?.message}`);
+      return [];
+    }
+  }
+
   /**
    * Official clip-download URL (open-beta helix endpoint): signed temporary
    * files for a clip, usable when the calling user has channel-editor rights

@@ -38,6 +38,16 @@
             </div>
 
             <div class="card" style="margin-bottom:16px;">
+                <div style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">⚡ Capture a moment
+                        <input id="vc-capture" placeholder="paste a VOD link, or @streamer 1:23:45…" autocomplete="off" style="min-width:340px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                    </label>
+                    <button class="btn-primary" id="vc-capture-go">Capture</button>
+                    <span style="font-size:0.8em; color:#6b7280;">Accepts <code>twitch.tv/videos/123?t=1h2m3s</code> → loads that VOD at the time · <code>@streamer 1:23:45</code> → their VODs with the time pre-filled · a bare time → sets start on the current VOD.</span>
+                </div>
+            </div>
+
+            <div class="card" style="margin-bottom:16px;">
                 <h3 style="margin:0 0 4px;">✂️ Cut a moment from a VOD</h3>
                 <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-top:10px;">
                     <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Streamer (tracked)
@@ -129,6 +139,8 @@
                     <% } %>
                     <% clips.forEach(function (c) { %>
                         <% var st = { color: c.status === 'completed' ? '#16a34a' : c.status === 'failed' ? '#b60076' : c.status === 'cancelled' ? '#6b7280' : c.status === 'uploading' ? '#38bdf8' : '#f59e0b', label: c.status || 'queued' }; %>
+                        <% var vcClock = function (iso) { if (!iso) return '?'; var d0 = new Date(iso); return isNaN(d0.getTime()) ? '?' : d0.toISOString().slice(11, 19); };
+                           var vcDur = (function () { var ck = function (x) { var h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), q = x % 60; var mm = String(m).padStart(2, '0'), ss = String(q).padStart(2, '0'); return h ? h + ':' + mm + ':' + ss : mm + ':' + ss; }; return function (r2) { var s = Number(r2.start_seconds) || 0, e = Number(r2.end_seconds) || 0; return ck(s) + '–' + ck(e) + (e - s ? ' (' + (e - s) + 's)' : ''); }; })(); %>
                         <div class="vc-clip card" data-id="<%= c.id %>" data-job="<%= c.job_id || '' %>" data-status="<%= c.status || '' %>" style="margin:0; padding:12px; display:grid; grid-template-columns:130px 1fr auto; gap:12px; align-items:start;">
                             <div>
                                 <% if (c.poster_url) { %><a href="<%= c.video_url || c.poster_url %>" target="_blank" rel="noopener"><img src="<%= c.poster_url %>" alt="" loading="lazy" style="width:130px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);"></a><% } else { %><div style="width:130px; aspect-ratio:16/9; border-radius:6px; border:1px dashed var(--border-color); display:flex; align-items:center; justify-content:center; color:#6b7280; font-size:0.8em;"><%= c.status === 'completed' ? 'poster on Copyparty' : (c.status || '').toUpperCase() %></div><% } %>
@@ -139,7 +151,7 @@
                                     <div style="font-size:0.9em; margin-top:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">💬 <%= c.caption %><% if (c.caption_desc) { %><div style="margin-top:6px; font-size:0.88em; color:#6b7280;"><%= c.caption_desc %></div><% } %></div>
                                 <% } %>
                                 <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
-                                    <strong>#<%= c.channel %></strong> · <code><%= fmtDur(c) %></code> cuts <%= fmtClock(c.wall_clock_start) %>–<%= fmtClock(c.wall_clock_end) %> UTC
+                                    <strong>#<%= c.channel %></strong> · <code><%= vcDur(c) %></code> cuts <%= vcClock(c.wall_clock_start) %>–<%= vcClock(c.wall_clock_end) %> UTC
                                     <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %> msgs<% } %>
                                     <% if (c.transcript) { %> <span class="status-pill" style="--pill-color:#38bdf8;">🎙 transcribed</span><% } %>
                                     <% if (c.vod_url) { %> · <a href="<%= c.vod_url %>" target="_blank" rel="noopener" style="text-decoration:none;">VOD ↗</a><% } %>
@@ -445,7 +457,55 @@
                 .catch(function () { setTimeout(tick, 3000); });
         })();
     });
-    // --- capture / caption --------------------------------------------------
+    // --- capture -------------------------------------------------------------
+    function captureInput() {
+        var raw = (document.getElementById('vc-capture').value || '').trim();
+        if (!raw) { return; }
+        var mob = /twitch\.tv\/videos\/(\d+)/i.exec(raw);
+        var tv = /[?&]t=([^&\s]+)/.exec(raw);
+        if (mob && mob[1]) {
+            var secs = tv ? parseTime(decodeURIComponent(tv[1])) : NaN;
+            fetch('/api/admin/vod-clips/resolve?id=' + encodeURIComponent(mob[1]), { credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    if (!d.ok || !d.vod) { alertInline('vc-vodcount', (d && d.error) || 'could not resolve that VOD'); return; }
+                    state.channel = d.channel || '';
+                    document.getElementById('vc-channel').value = state.channel;
+                    pickVod(d.vod);
+                    if (!isNaN(secs)) { document.getElementById('vc-start').value = clock(Math.max(0, Math.floor(secs))); }
+                    updateClock();
+                    document.getElementById('vc-capture').value = '';
+                })
+                .catch(function (e) { alertInline('vc-vodcount', 'resolve failed: ' + (e && e.message)); });
+            return;
+        }
+        var sp = /^@([a-zA-Z0-9_]+)(?:\s+([0-9hms:.,]+))?$/.exec(raw);
+        if (sp && sp[1]) {
+            document.getElementById('vc-channel').value = sp[1].toLowerCase();
+            if (sp[2]) {
+                var s0 = parseTime(sp[2]);
+                if (!isNaN(s0)) { document.getElementById('vc-start').value = clock(Math.max(0, Math.floor(s0))); }
+            }
+            loadVods(1);
+            document.getElementById('vc-capture').value = '';
+            return;
+        }
+        var bare = parseTime(raw);
+        if (!isNaN(bare)) {
+            if (!state.vod) { alertInline('vc-vodcount', 'choose a VOD first — a bare time needs a moment to attach to'); return; }
+            document.getElementById('vc-start').value = clock(Math.max(0, Math.floor(bare)));
+            updateClock();
+            document.getElementById('vc-capture').value = '';
+            return;
+        }
+        alertInline('vc-vodcount', 'Could not parse that — try a twitch.tv/videos/<id> link, @streamer 1:23:45, or a time.');
+    }
+    var vcCap = document.getElementById('vc-capture');
+    if (vcCap) vcCap.addEventListener('keydown', function (e) { if (e.key === 'Enter') captureInput(); });
+    var vcCapGo = document.getElementById('vc-capture-go');
+    if (vcCapGo) vcCapGo.addEventListener('click', captureInput);
+
+    // --- caption / capture archive -------------------------------------------
     document.addEventListener('click', function (e) {
         var btn = e.target.closest ? e.target.closest('[data-caption]') : null;
         if (!btn) return;
