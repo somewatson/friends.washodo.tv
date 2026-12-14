@@ -446,6 +446,19 @@ export class LlmRepository {
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_comments_clip ON clip_comments (clip_id, id)');
 
+        // Public comments on internal moments (mirror of clip_comments).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS moment_comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                moment_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                hidden INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        `);
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_moment_comments_moment ON moment_comments (moment_id, id)');
+
         // Manual clip edits (title/caption/description/tags) — snapshots for
         // the history + one-click revert on the /warden/clips/<id> detail page.
         this.db.exec(`
@@ -1562,6 +1575,59 @@ export class LlmRepository {
     hideClipComment(id: number): void {
         if (!this.db) return;
         this.db.prepare('UPDATE clip_comments SET hidden = 1 WHERE id = ?').run(Number(id) || 0);
+    }
+
+    // ----- moment_comments (mirror of clip_comments) --------------------------
+
+    listMomentComments(momentId: string, opts: { limit?: number, beforeId?: number | null } = {}): { items: Array<Record<string, any>>, nextBefore: number | null } {
+        if (!this.db) return { items: [], nextBefore: null };
+        const limit = Math.min(50, Math.max(1, Number(opts.limit) || 20));
+        const beforeId = Number.isFinite(Number(opts.beforeId)) ? Number(opts.beforeId) : null;
+        const sql = beforeId
+            ? 'SELECT * FROM moment_comments WHERE moment_id = ? AND hidden = 0 AND id < ? ORDER BY id DESC LIMIT ?'
+            : 'SELECT * FROM moment_comments WHERE moment_id = ? AND hidden = 0 ORDER BY id DESC LIMIT ?';
+        const rows = (beforeId
+            ? this.db.prepare(sql).all(String(momentId || ''), beforeId, limit + 1)
+            : this.db.prepare(sql).all(String(momentId || ''), limit + 1)) as unknown as Array<Record<string, any>>;
+        const hasMore = rows.length > limit;
+        const items = rows.slice(0, limit).map((r) => ({
+            id: Number(r.id), moment_id: String(r.moment_id), user_id: Number(r.user_id),
+            body: String(r.body || ''), created_at: String(r.created_at || ''),
+        }));
+        const last = items[items.length - 1];
+        return { items, nextBefore: hasMore && last ? Number(last.id) : null };
+    }
+
+    countMomentComments(momentId: string): number {
+        if (!this.db) return 0;
+        const row = this.db.prepare('SELECT COUNT(*) AS n FROM moment_comments WHERE moment_id = ? AND hidden = 0').get(String(momentId || '')) as { n: number } | undefined;
+        return Number(row?.n) || 0;
+    }
+
+    addMomentComment(momentId: string, userId: number, body: string): Record<string, any> | null {
+        if (!this.db) return null;
+        const text = String(body || '').slice(0, 500).trim();
+        if (!text) return null;
+        const created = new Date().toISOString();
+        const res = this.db.prepare(
+            'INSERT INTO moment_comments (moment_id, user_id, body, created_at) VALUES (?, ?, ?, ?)'
+        ).run(String(momentId || ''), Number(userId) || 0, text, created);
+        return {
+            id: Number(res.lastInsertRowid || 0),
+            moment_id: String(momentId || ''), user_id: Number(userId) || 0,
+            body: text, created_at: created,
+        };
+    }
+
+    getMomentCommentById(id: number): Record<string, any> | undefined {
+        if (!this.db) return undefined;
+        const row = this.db.prepare('SELECT * FROM moment_comments WHERE id = ?').get(Number(id) || 0) as Record<string, any> | undefined;
+        return row || undefined;
+    }
+
+    hideMomentComment(id: number): void {
+        if (!this.db) return;
+        this.db.prepare('UPDATE moment_comments SET hidden = 1 WHERE id = ?').run(Number(id) || 0);
     }
 
     // ----- chat_messages reads (same DB; newest-first, bounded) -----------------

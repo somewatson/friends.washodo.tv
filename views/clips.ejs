@@ -50,7 +50,6 @@
                 <div class="clips-grid">
                     <% clips.forEach(function (c) { %>
                         <div class="clip-lib-card">
-                            <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(c.channel || '').toLowerCase()) %>" class="post-link">#<%= c.channel %></a></div>
                             <a class="clip-lib-main" href="<%= c.permalink %>">
                                 <% if (c.thumbnail) { %><img class="clip-lib-thumb" src="<%= c.thumbnail %>" alt="" loading="lazy"><% } %>
                                 <div class="clip-lib-body">
@@ -64,6 +63,7 @@
                                     </div>
                                 </div>
                             </a>
+                            <div class="clip-lib-channel" style="margin-top:8px; padding:0 14px 12px;"><a href="/streamer/<%= encodeURIComponent(String(c.channel || '').toLowerCase()) %>" class="post-link">#<%= c.channel %></a></div>
                             <% if (c.tags && c.tags.length) { %>
                                 <div class="clip-lib-tags">
                                     <% c.tags.forEach(function (t) { %>

@@ -366,6 +366,7 @@ export class ApiServer {
                 '/api/stripe/webhook',
                 '/clip/',
                 '/api/clips/',
+                '/api/moments/',
             ];
 
             const isPublic = PUBLIC_ROUTES.includes(req.path) || 

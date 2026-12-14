@@ -1,17 +1,23 @@
 import { Router } from 'express';
+import { csrfMiddleware, ensureCsrfCookie, requireUserApi } from '../services/auth.middleware';
+import { rateLimitAllow } from '../utils/rateLimit';
 
 /**
  * Public "Moments" library — internal VOD clips the operator chose to publish.
- * Deliberately DIFFERENT from the Twitch clip library (/clips): a moment plays
- * INLINE from our Copyparty file (no Twitch embed), and the card leads with
- * provenance ("cut from <stream> · window") + captured chat instead of creator/
- * views. Only rows with public_visible = 1 are ever served.
+ * Page shape + comment thread mirror the clip library (/clip): post-card,
+ * pager, share link, comments (logged-in writers, public readers). The player
+ * differs by design (inline Copyparty <video>, not a Twitch embed) and the
+ * card leads with provenance ("cut from <stream> · window") + captured chat.
+ * Only rows with public_visible = 1 are ever served.
  */
 
 export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
     const router = Router();
     const llmRepo = () => (deps.mainApp as any)?.llmRepo;
+    const userRepo = () => (deps.mainApp as any)?.userRepo;
     const getEnv = () => process.env.APP_ENV || 'development';
+    const base = (): string => String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '');
+    const publicUser = (id: number) => (userRepo()?.getPublicUserById ? userRepo().getPublicUserById(Number(id)) : undefined);
     const umami = () => process.env.UMAMI_WEBSITE_ID || '';
 
     router.get('/moments', async (req, res) => {
@@ -75,11 +81,29 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
                     });
             }
         } catch { /* none */ }
+        const csrf = ensureCsrfCookie(req, res);
+        const permalinkUrl = `${base()}/moment/${encodeURIComponent(String(row.id || ''))}`;
+        const commentData = llmRepo()?.listMomentComments?.(String(row.id || ''), { limit: 20 }) || { items: [], nextBefore: null };
+        const commentTotal = llmRepo()?.countMomentComments?.(String(row.id || '')) || 0;
+        const comments = ((commentData.items || []) as any[]).map((c) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' }));
+        const allMoments = (llmRepo()?.listPublicMoments?.(200) || []) as Array<Record<string, any>>;
+        const idx = allMoments.findIndex((x: any) => String(x.id) === String(row.id));
+        const prev = idx > 0 ? allMoments[idx - 1] : null;
+        const nextM = (idx >= 0 && idx < allMoments.length - 1) ? allMoments[idx + 1] : null;
+        const navPrev = prev
+            ? { href: `/moment/${encodeURIComponent(String(prev.id || ''))}`, label: String(prev.title || 'Previous').slice(0, 40) } : null;
+        const navNext = nextM
+            ? { href: `/moment/${encodeURIComponent(String(nextM.id || ''))}`, label: String(nextM.title || 'Next').slice(0, 40) } : null;
         res.render('moment', {
             env: getEnv(),
             title: `${String(row.title || 'Moment')} | Washodo Friends`,
             description: String(row.caption || row.caption_desc || `#${String(row.channel || '')} — a moment the crew cut from a stream`).slice(0, 200),
+            ogTitle: String(row.title || 'Moment').slice(0, 100),
+            ogDescription: String(row.caption || row.caption_desc || '').slice(0, 200),
+            ogImage: String(row.poster_url || ''),
+            ogUrl: permalinkUrl,
             umamiWebsiteId: umami(),
+            bodyAttrs: ' data-loaded="true" data-route="moment"',
             m: row,
             channel: String(row.channel || '').replace(/^#/, '').toLowerCase(),
             profileUrl: `/streamer/${encodeURIComponent(String(row.channel || '').replace(/^#/, '').toLowerCase())}`,
@@ -87,7 +111,54 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             watchAt,
             chat,
             transcriptLines,
+            csrf,
+            permalink: permalinkUrl,
+            comments,
+            commentTotal,
+            nextBefore: (commentData.nextBefore != null && commentData.nextBefore !== undefined) ? Number(commentData.nextBefore) : null,
+            navPrev,
+            navNext,
         });
+    });
+
+    // ----- comments (mirror the clip library thread) ---------------------------
+
+    router.get('/api/moments/:id/comments', (req, res) => {
+        const id = String(req.params.id || '');
+        if (!llmRepo()?.getInternalClip?.(id)) return res.status(404).json({ error: 'Moment not found.' });
+        const beforeId = Number.isFinite(Number(req.query.before)) ? Number(req.query.before) : null;
+        const { items, nextBefore } = llmRepo()?.listMomentComments?.(id, { beforeId, limit: 20 }) || { items: [], nextBefore: null };
+        res.json({
+            items: (items as any[]).map((c) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' })),
+            nextBefore,
+        });
+    });
+
+    router.post('/api/moments/:id/comments', requireUserApi, csrfMiddleware, (req, res) => {
+        const id = String(req.params.id || '');
+        const userId = Number((req as any).user?.id) || 0;
+        if (!rateLimitAllow(`moment-comment:${userId}`, 20, 60 * 1000)) {
+            return res.status(429).json({ error: "You're commenting a lot — take a breath and try again in a minute." });
+        }
+        const body = String((req.body || {}).body || '').trim();
+        if (!body) return res.status(400).json({ error: "Comment can't be empty." });
+        if (body.length > 500) return res.status(400).json({ error: 'Comments are capped at 500 characters.' });
+        if (!llmRepo()?.getInternalClip?.(id)) return res.status(404).json({ error: 'Moment not found.' });
+        const comment = llmRepo()?.addMomentComment?.(id, userId, body);
+        if (!comment) return res.status(500).json({ error: 'Could not save the comment.' });
+        res.json({ ok: true, comment: { ...comment, authorName: publicUser(userId)?.displayName || 'Member' } });
+    });
+
+    router.post('/api/moments/:id/comments/:commentId/delete', requireUserApi, csrfMiddleware, (req, res) => {
+        const comment = llmRepo()?.getMomentCommentById?.(Number(req.params.commentId));
+        if (!comment || String(comment.moment_id || '') !== String(req.params.id || '')) {
+            return res.status(404).json({ error: 'Comment not found.' });
+        }
+        if (Number(comment.user_id) !== Number((req as any).user?.id)) {
+            return res.status(403).json({ error: 'You can only delete your own comments.' });
+        }
+        if (llmRepo()?.hideMomentComment) llmRepo().hideMomentComment(Number(comment.id));
+        res.json({ ok: true });
     });
 
     return router;

@@ -25,7 +25,6 @@
                 <div class="clips-grid">
                     <% moments.forEach(function (m) { %>
                         <div class="clip-lib-card">
-                            <div class="clip-lib-channel"><a href="/streamer/<%= encodeURIComponent(String(m.channel || '').toLowerCase()) %>" class="post-link">#<%= m.channel %></a></div>
                             <a class="clip-lib-main" href="/moment/<%= encodeURIComponent(String(m.id || '')) %>">
                                 <% if (m.poster_url) { %><img class="clip-lib-thumb" src="<%= m.poster_url %>" alt="" loading="lazy"><% } %>
                                 <div class="clip-lib-body">
@@ -37,6 +36,7 @@
                                     </div>
                                 </div>
                             </a>
+                            <div class="clip-lib-channel" style="margin-top:8px; padding:0 14px 12px;"><a href="/streamer/<%= encodeURIComponent(String(m.channel || '').toLowerCase()) %>" class="post-link">#<%= m.channel %></a></div>
                         </div>
                     <% }) %>
                 </div>

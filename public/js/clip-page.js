@@ -31,10 +31,12 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-        var page = document.querySelector('[data-clip-page]');
+        var page = document.querySelector('[data-clip-page]') || document.querySelector('[data-moment-page]');
         if (!page) return;
-        var clipId = page.getAttribute('data-clip');
+        var isClip = !!page.getAttribute('data-clip-page');
+        var clipId = page.getAttribute('data-clip') || page.getAttribute('data-moment');
         var csrf = page.getAttribute('data-csrf') || '';
+        var commentsApi = '/api/' + (isClip ? 'clips' : 'moments') + '/' + encodeURIComponent(clipId) + '/comments';
 
         // --- Copy link ----------------------------------------------------------
         var share = page.querySelector('.clip-share');
@@ -105,7 +107,7 @@
                 var body = box ? box.value.trim() : '';
                 if (!body) return;
                 form.querySelector('button[type="submit"]').disabled = true;
-                postJson('/api/clips/' + encodeURIComponent(clipId) + '/comments', { body: body }, csrf).then(function (r) {
+                postJson(commentsApi, { body: body }, csrf).then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'Could not post.');
                     var comment = r.d.comment;
                     var list = page.querySelector('.comment-list');
@@ -156,7 +158,7 @@
             var row = page.querySelector('[data-comment="' + id + '"]');
             var statusEl = row && row.querySelector('.comment-status');
             if (statusEl) { statusEl.hidden = true; statusEl.textContent = ''; }
-            postJson('/api/clips/' + encodeURIComponent(clipId) + '/comments/' + encodeURIComponent(id) + '/delete', {}, csrf)
+            postJson(commentsApi + '/' + encodeURIComponent(id) + '/delete', {}, csrf)
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'Could not delete.');
                     if (row) {
@@ -186,7 +188,7 @@
         if (more) {
             more.addEventListener('click', function () {
                 var before = more.getAttribute('data-next');
-                fetch('/api/clips/' + encodeURIComponent(clipId) + '/comments?before=' + encodeURIComponent(before), { credentials: 'same-origin' })
+                fetch(commentsApi + '?before=' + encodeURIComponent(before), { credentials: 'same-origin' })
                     .then(function (r) { return r.json(); })
                     .then(function (d) {
                         var items = (d && d.items) || [];
@@ -202,7 +204,8 @@
             });
         }
 
-        // --- Frame lightbox (zoom) ----------------------------------------------
+        // --- Frame lightbox (zoom) (clips only) ---------------------------------
+        if (isClip) {
         // One shared overlay like the warden side: click a frame thumb → zoom in
         // place; backdrop / ✕ / Esc close; ← / → step through the loaded frames.
         // A single "Frame N" label with the position is shown below the image.
@@ -277,6 +280,7 @@
             else if (e.key === 'ArrowLeft') stepLightbox(-1);
             else if (e.key === 'ArrowRight') stepLightbox(1);
         });
+        }
 
         // --- Prev / next clip via arrow keys -------------------------------------
         // Left/Right hops through the clip library (same order as the pager),
