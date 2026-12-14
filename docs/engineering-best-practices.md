@@ -20,6 +20,10 @@ in this repo.
   download/cut) retired the biggest risk before any UI existed. Then make
   breakage *visible*: a nightly canary (a real 10s cut) + a status pill, so an
   upstream change is noticed within ~24h instead of on a user's request.
+- **Ordered additive migrations.** In `init()`, ALTER new columns BEFORE
+  creating indexes that reference them — an index on a not-yet-existing column
+  fails before the ALTER can run, crash-looping every service that boots
+  against an older DB (prod: `idx_internal_clips_public`).
 - Verification habit: read the worker's API docs/contract as ground truth, and
   probe it (healthz, a tiny real job) rather than trusting assumptions.
 
@@ -83,6 +87,8 @@ in this repo.
 
 - [ ] Read-before-DELETE on remote artifacts; no fetch of what the API says isn't there
 - [ ] Canary / status pill for any external dependency; fail-forward, never silent
+- [ ] New SQLite columns: indexes referencing them are created AFTER the ALTERs
+      (init must survive older DBs)
 - [ ] Prompt: no prior-output anchoring; explicit "do not infer"; multi-source
       grounding; honest attribution
 - [ ] Mirror the canonical sibling page (markup + shared JS), no nested

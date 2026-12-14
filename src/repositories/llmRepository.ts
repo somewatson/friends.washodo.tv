@@ -412,7 +412,6 @@ export class LlmRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_channel ON internal_clips (channel, created_at)');
-        this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_public ON internal_clips (public_visible, public_at)');
         // Older DBs may have internal_clips without the later columns.
         try {
             const cols = this.db.prepare('PRAGMA table_info(internal_clips)').all() as any[];
@@ -431,6 +430,12 @@ export class LlmRepository {
             for (const [name, def] of add) {
                 if (!have.has(name)) this.db.exec(`ALTER TABLE internal_clips ADD COLUMN ${name} ${def}`);
             }
+        } catch { /* concurrent migration */ }
+        // Index AFTER the migration ALTERs: creating an index on columns that an
+        // older DB doesn't have yet fails before the ALTER can run (prod boot
+        // crash-loop — see idx_internal_clips_public).
+        try {
+            this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_public ON internal_clips (public_visible, public_at)');
         } catch { /* concurrent migration */ }
 
         // Public comments on saved clips (logged-in writers; public readers).
