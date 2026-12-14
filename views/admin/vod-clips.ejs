@@ -79,8 +79,8 @@
                 <div id="vc-vodstrip" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;"></div>
                 <div style="display:grid; grid-template-columns:minmax(280px,2fr) minmax(240px,1fr); gap:16px;">
                     <div>
-                        <iframe id="vc-embed" title="Twitch VOD preview" style="width:100%; aspect-ratio:16/9; border:none; border-radius:8px; background:#000;" allowfullscreen></iframe>
-                        <p style="font-size:0.85em; color:#6b7280; margin-top:6px;">Preview the exact frame, then hit <strong>⚡ use this time</strong> to pull the player&rsquo;s current time into <strong>start</strong>.</p>
+                        <div id="vc-embed" title="Twitch VOD preview" style="width:100%; aspect-ratio:16/9; border-radius:8px; background:#000; overflow:hidden;"></div>
+                        <p style="font-size:0.85em; color:#6b7280; margin-top:6px;"><strong>⚡ use this time</strong> pulls the player&rsquo;s current time into <strong>start</strong> (and pauses). The <strong>±</strong> buttons and <strong>▶ preview</strong> push start into the player &mdash; either side can drive.</p>
                         <button class="btn" id="vc-usenow" style="padding:8px 12px;">⚡ use this time</button>
                     </div>
                     <div style="display:flex; flex-direction:column; gap:10px;">
@@ -92,6 +92,13 @@
                                 <input id="vc-start" inputmode="text" placeholder="1:23:45" style="width:110px; text-align:center; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
                                 <button class="btn" data-nudge="1" style="padding:6px 8px;">+1</button>
                                 <button class="btn" data-nudge="10" style="padding:6px 8px;">+10 ≫</button>
+                                <button class="btn" id="vc-preview" style="padding:6px 10px;" title="Jump the player to this start time (Enter in the field does the same)">▶ preview</button>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:8px; margin-top:6px; flex-wrap:wrap;">
+                                <label class="switch" title="While the player plays, mirror its current time into start (paused = no movement; typing in the field is never overwritten)">
+                                    <input type="checkbox" id="vc-follow"><span class="slider"></span>
+                                </label>
+                                <span style="font-size:0.8em; color:#6b7280;">👣 follow the player <span style="font-size:0.72em;">(start mirrors the playhead while playing)</span></span>
                             </div>
                         </div>
                         <div>
@@ -327,13 +334,12 @@
             document.getElementById('vc-vodcount').textContent = state.vods.length + ' VOD(s)' + (d.cursor ? ' · more ↓' : '');
         }).catch(function (e) { alertInline('vc-vodcount', 'failed to load VODs: ' + (e && e.message)); });
     }
-    function pickVod(v) {
+    function pickVod(v, seekTo) {
         state.vod = v;
         state.anchor = v.created_at || null;
         var ws = document.getElementById('vc-workspace');
         ws.hidden = false;
-        var host = '<%= typeof host !== "undefined" ? host : "" %>';
-        document.getElementById('vc-embed').src = 'https://player.twitch.tv/?video=' + encodeURIComponent(v.id) + '&parent=' + encodeURIComponent(host) + '&muted=1';
+        createTwitchPlayer(v, typeof seekTo === 'number' ? seekTo : NaN);
         document.getElementById('vc-vodstrip').innerHTML =
             (thumb(v.thumbnail) ? '<img src="' + esc(thumb(v.thumbnail)) + '" alt="" style="width:96px; aspect-ratio:16/9; object-fit:cover; border-radius:6px;">' : '') +
             '<div style="min-width:0;"><div style="font-weight:600;">' + esc(v.title) + '</div>' +
@@ -387,8 +393,10 @@
     function nudge(d) {
         var s = curStart();
         if (isNaN(s)) return;
-        document.getElementById('vc-start').value = clock(Math.max(0, s + d));
+        var ns = Math.max(0, s + d);
+        document.getElementById('vc-start').value = clock(ns);
         updateClock();
+        playerSeek(ns, false); // both sides drive: ± moves field AND player
     }
     document.addEventListener('click', function (e) {
         var b = e.target.closest ? e.target.closest('[data-nudge]') : null;
@@ -398,18 +406,118 @@
     });
     document.addEventListener('input', function (e) { if (e.target && e.target.id === 'vc-start') updateClock(); });
 
-    // --- use-now / preview-at-start -----------------------------------------
-    // The embed doesn't expose currentTime cross-origin, so instead this
-    // reloads the preview seeked to the CURRENT start field — click after
-    // typing ± a time to verify the exact frame before cutting.
-    document.getElementById('vc-usenow').addEventListener('click', function () {
-        var s = curStart();
-        if (!state.vod || isNaN(s)) return;
+    // --- two-way time control (Twitch JS Embed API) --------------------------
+    // The old iframe could only be reloaded (field -> player). The interactive
+    // embed bridges both ways: "⚡ use this time" pulls the player's current
+    // time into start (and pauses), while ▶ preview / Enter / the ± buttons
+    // push start into the player via seek(). "👣 follow" mirrors the playhead
+    // into start while the video plays (paused or typing never overwrites it).
+    var twitchPlayer = null;   // current Twitch.Player instance
+    var playerReady = false;   // true once READY fired for the current player
+    var follow = false;        // "follow the player" toggle
+    var followTimer = null;
+
+    function loadEmbedScript(cb) {
+        if (window.Twitch && window.Twitch.Player) { cb(); return; }
+        var s = document.createElement('script');
+        s.src = 'https://player.twitch.tv/js/embed/v1.js';
+        s.async = true;
+        s.onload = function () { cb(); };
+        s.onerror = function () { alertInline('vc-vodcount', 'could not load the Twitch embed script — check your connection'); };
+        document.head.appendChild(s);
+    }
+
+    function createTwitchPlayer(v, seekTo) {
         var host = '<%= typeof host !== "undefined" ? host : "" %>';
-        var secs = Math.max(0, s);
-        var hh = Math.floor(secs / 3600), mm = Math.floor((secs % 3600) / 60), ss = Math.floor(secs % 60);
-        var tt = String(hh || 0) + 'h' + String(mm) + 'm' + String(ss) + 's';
-        document.getElementById('vc-embed').src = 'https://player.twitch.tv/?video=' + encodeURIComponent(state.vod.id) + '&parent=' + encodeURIComponent(host) + '&muted=1&time=' + tt;
+        stopFollow();
+        playerReady = false;
+        if (twitchPlayer) {
+            try { if (twitchPlayer.destroy) twitchPlayer.destroy(); } catch (e) { /* ignore */ }
+            twitchPlayer = null;
+        }
+        var el = document.getElementById('vc-embed');
+        el.innerHTML = '';
+        loadEmbedScript(function () {
+            var opts = { video: String(v.id), parent: host, muted: true, width: '100%', height: '100%' };
+            try {
+                twitchPlayer = new window.Twitch.Player(el, opts);
+            } catch (e) {
+                alertInline('vc-vodcount', 'could not start the Twitch player: ' + (e && e.message));
+                return;
+            }
+            twitchPlayer.addEventListener(window.Twitch.Player.READY, function () {
+                playerReady = true;
+                if (typeof seekTo === 'number' && isFinite(seekTo) && seekTo >= 0) {
+                    try { twitchPlayer.seek(seekTo); } catch (e) { /* ignore */ }
+                }
+            });
+            twitchPlayer.addEventListener(window.Twitch.Player.PLAY, function () { if (follow) startFollow(); });
+            twitchPlayer.addEventListener(window.Twitch.Player.PAUSE, function () { stopFollow(); });
+            twitchPlayer.addEventListener(window.Twitch.Player.ENDED, function () { stopFollow(); });
+            twitchPlayer.addEventListener(window.Twitch.Player.ERROR, function () {
+                alertInline('vc-vodcount', 'the player errored — this VOD is likely sub-only/private; use "open on Twitch ↗"');
+            });
+        });
+    }
+
+    function playerSeek(secs, andPlay) {
+        if (!state.vod || !twitchPlayer || !playerReady || isNaN(secs)) return false;
+        secs = Math.max(0, secs);
+        try {
+            twitchPlayer.seek(secs);
+            if (andPlay) twitchPlayer.play();
+            return true;
+        } catch (e) { return false; }
+    }
+
+    function startFollow() {
+        stopFollow();
+        followTimer = setInterval(function () {
+            if (!follow || !twitchPlayer || !playerReady) return;
+            var t = 0;
+            try { t = twitchPlayer.getCurrentTime() || 0; } catch (e) { return; }
+            if (!(isFinite(t) && t >= 0)) return;
+            var input = document.getElementById('vc-start');
+            if (document.activeElement === input) return; // never fight typing
+            input.value = clock(Math.floor(t));
+            updateClock();
+        }, 1000);
+    }
+    function stopFollow() {
+        if (followTimer) { clearInterval(followTimer); followTimer = null; }
+    }
+
+    // Player -> field: freeze the frame and mark it as start.
+    document.getElementById('vc-usenow').addEventListener('click', function () {
+        if (!state.vod || !twitchPlayer) { alertInline('vc-vodcount', 'Load a VOD first.'); return; }
+        if (!playerReady) { alertInline('vc-vodcount', 'the player is still loading — give it a second'); return; }
+        var t = 0;
+        try { t = twitchPlayer.getCurrentTime() || 0; } catch (e) { t = NaN; }
+        if (!(isFinite(t) && t >= 0)) { alertInline('vc-vodcount', 'could not read the player time'); return; }
+        try { twitchPlayer.pause(); } catch (e) { /* ignore */ }
+        document.getElementById('vc-start').value = clock(Math.floor(t));
+        updateClock();
+    });
+
+    // Field -> player: ▶ preview / Enter seek the player.
+    document.getElementById('vc-preview').addEventListener('click', function () {
+        if (!playerSeek(curStart(), true)) alertInline('vc-vodcount', 'Load a VOD first (and wait for the player to be ready).');
+    });
+    document.getElementById('vc-start').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!playerSeek(curStart(), true)) alertInline('vc-vodcount', 'Load a VOD first (and wait for the player to be ready).');
+        }
+    });
+
+    var followBox = document.getElementById('vc-follow');
+    if (followBox) followBox.addEventListener('change', function () {
+        follow = followBox.checked;
+        if (follow) {
+            var playing = false;
+            try { playing = twitchPlayer && playerReady && !twitchPlayer.isPaused(); } catch (e) { /* ignore */ }
+            if (playing) startFollow();
+        } else { stopFollow(); }
     });
 
     // --- cut ---------------------------------------------------------------
@@ -541,7 +649,7 @@
                     if (!d.ok || !d.vod) { alertInline('vc-vodcount', (d && d.error) || 'could not resolve that VOD'); return; }
                     state.channel = d.channel || '';
                     document.getElementById('vc-channel').value = state.channel;
-                    pickVod(d.vod);
+                    pickVod(d.vod, isNaN(secs) ? NaN : Math.max(0, Math.floor(secs)));
                     if (!isNaN(secs)) { document.getElementById('vc-start').value = clock(Math.max(0, Math.floor(secs))); }
                     updateClock();
                     document.getElementById('vc-capture').value = '';
@@ -563,8 +671,10 @@
         var bare = parseTime(raw);
         if (!isNaN(bare)) {
             if (!state.vod) { alertInline('vc-vodcount', 'choose a VOD first — a bare time needs a moment to attach to'); return; }
-            document.getElementById('vc-start').value = clock(Math.max(0, Math.floor(bare)));
+            var bs = Math.max(0, Math.floor(bare));
+            document.getElementById('vc-start').value = clock(bs);
             updateClock();
+            playerSeek(bs, false); // show that spot in the preview
             document.getElementById('vc-capture').value = '';
             return;
         }
