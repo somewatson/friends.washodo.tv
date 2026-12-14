@@ -51,6 +51,7 @@ The "creator-card" from `washodo.tv` is the primary reference:
 - **Interactions**: 
     - **Hover**: Slight lift effect (`transform: translateY(-3px)`).
     - **Links**: Underlined accents with `underline-offset` and color transitions (Sky Blue $\rightarrow$ Purple).
+- **Selectable cards (multi-select pickers)**: when a control means "pick N of these items", the **whole card is the toggle** — click anywhere on it to select/deselect, never a row of visible checkboxes. State is always visible: selected = Purple (`#a970ff`) border + a soft tint/glow with the corner badge filled as a **✓**; unselected = the same badge shows a hollow dot. Keep the real checkbox in the DOM (visually hidden) with `role="checkbox"` + `aria-checked` + `tabindex="0"` so it stays keyboard- and screen-reader-friendly (Tab → Enter/Space), let links inside the card keep their own behaviour (clicking "▶ Twitch" must not toggle), and provide "Select all / none" plus a live "N of M selected" counter. Reference implementation: `views/admin/clips-caption-missing.ejs`.
 
 ## 4. Layout Principles
 - **Grid**: Responsive grid using `repeat(auto-fill, minmax(..., 1fr))` to handle various screen sizes.
