@@ -25,6 +25,8 @@
                             <h3 style="margin:0;">#<%= r.channel %></h3>
                             <span style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                                 <button class="btn-primary" style="padding:8px 14px; font-size:0.85rem;" data-action="post" data-url="/api/admin/llm/analysis/<%= r.channel %>" data-flash="Re-run: {recapsAdded} recap(s), {flagsAdded} flag(s)" data-redirect="/warden/recaps">Re-run recap + rescan</button>
+                                <button class="btn" style="padding:8px 12px; font-size:0.85rem;" data-recap-speech="<%= r.id %>"><%= r.speech ? '↻ Re-transcribe speech' : '🗣 Add speech' %></button>
+                                <span data-recap-speech-status style="font-size:0.8em; color:#6b7280;"></span>
                                 <span style="font-size:0.82em; color:#6b7280;">
                                     <span data-utc="<%= r.created_at %>">—</span>
                                     <% if (r.model) { %> · <code><%= r.model %></code><% } %>
@@ -41,11 +43,40 @@
                                 </ul>
                             <% } %>
                         <% } %>
+                        <% if (r.speech) { var spk = (function () { try { return JSON.parse(r.speech) || []; } catch (_e) { return []; } })(); if (Array.isArray(spk) && spk.length) { %>
+                            <div style="margin-top:8px; font-size:0.9em; background:rgba(56,189,248,0.07); border:1px solid rgba(56,189,248,0.25); border-radius:6px; padding:8px 10px;">
+                                <div style="font-weight:600; margin-bottom:4px;">🗣 What was said</div>
+                                <% spk.forEach(function (m) { %>
+                                    <div style="margin:2px 0;">[<%= m.stamp || '?' %>] <%= m.note ? m.note : ('"' + String(m.text || '').slice(0, 80) + '"') %><% if (m.highlight) { %> <span style="color:#6b7280; font-size:0.85em;">(when chat flagged &ldquo;<%= String(m.highlight).slice(0, 50) %>&rdquo;)</span><% } %></div>
+                                <% }) %>
+                            </div>
+                        <% } } %>
                     </div>
                 <% }) %>
             <% } %>
         </div>
     </div>
+
+    <script>
+    // "Add speech" backfill for a stored recap: whisper pockets around the
+    // recap's own highlights, then reload to show them.
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-recap-speech]') : null;
+        if (!b) return;
+        var id = b.getAttribute('data-recap-speech');
+        var st = b.parentElement.querySelector('[data-recap-speech-status]');
+        b.disabled = true;
+        if (st) st.textContent = 'transcribing (audio-only)…';
+        fetch('/api/admin/recaps/' + encodeURIComponent(id) + '/transcribe', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (r) {
+                if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
+                if (st) st.textContent = '✓ ' + r.d.moments + ' moment(s) — reloading…';
+                setTimeout(function () { window.location.reload(); }, 800);
+            })
+            .catch(function (err) { b.disabled = false; if (st) st.textContent = (err && err.message) || 'failed'; });
+    });
+    </script>
 
     <%- include('partials/footer') %>
 </body>

@@ -679,6 +679,19 @@ export class LlmRepository {
         return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
     }
 
+    getRecapById(id: number): Record<string, any> | null {
+        if (!this.db) return null;
+        const row = this.db.prepare('SELECT * FROM chat_recaps WHERE id = ?').get(Number(id)) as Record<string, any> | undefined;
+        return row || null;
+    }
+
+    /** Backfill a stored recap's speech (the per-card "Add speech" button). */
+    setRecapSpeech(id: number, speechJson: string): boolean {
+        if (!this.db) return false;
+        const r = this.db.prepare('UPDATE chat_recaps SET speech = ? WHERE id = ?').run(String(speechJson || ''), Number(id));
+        return Number((r as any)?.changes) > 0;
+    }
+
     // ----- chat_flags ---------------------------------------------------------
 
     insertFlag(e: {

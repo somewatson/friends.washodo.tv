@@ -919,16 +919,10 @@ export class ChatIntelligenceService {
         }
     }
 
-    /** Grab speech around the chat's top highlights (bounded). Returns a JSON
-     *  string of moments ({ ts, highlight, stamp, text, note }), or null. */
-    private async recapSpeechForWindow(channel: string, msgs: Array<any>, highlights: string[]): Promise<string | null> {
-        if (!this.scribe?.isConfigured?.()) return null;
-        if (!msgs || !msgs.length) return null;
-        const momentCount = Math.min(4, Math.max(1, Number((await this.stateRepo?.getBotSetting?.('recap_speech_moments').catch(() => null))?.value) || 3));
-        const pad = Math.min(300, Math.max(30, Number((await this.stateRepo?.getBotSetting?.('recap_speech_pad_seconds').catch(() => null))?.value) || 60));
-        // 10-minute budget per hour of VOD.
-        if (momentCount * 2 * pad > 600) return null;
-
+    /** Map highlights → message timestamps, topped up with the densest-message
+     *  spikes (falls back to real chat moments when a highlight doesn't match a
+     *  captured line). Shared by the live recap path and the backfill button. */
+    private pickSpeechMoments(msgs: Array<any>, highlights: string[], momentCount: number, pad: number): Array<{ ts: number, highlight: string }> {
         const norm = (s: string) => String(s || '').toLowerCase().replace(/[«»"“”‘’'*_]/g, '').trim();
         const used = new Set<string>();
         const picks: Array<{ ts: number, highlight: string }> = [];
@@ -962,6 +956,20 @@ export class ChatIntelligenceService {
             used.add(String(best.tmi_sent_ts));
             picks.push({ ts: Number(best.tmi_sent_ts), highlight: '' });
         }
+        return picks;
+    }
+
+    /** Grab speech around the chat's top highlights (bounded). Returns a JSON
+     *  string of moments ({ ts, highlight, stamp, text, note }), or null. */
+    private async recapSpeechForWindow(channel: string, msgs: Array<any>, highlights: string[]): Promise<string | null> {
+        if (!this.scribe?.isConfigured?.()) return null;
+        if (!msgs || !msgs.length) return null;
+        const momentCount = Math.min(4, Math.max(1, Number((await this.stateRepo?.getBotSetting?.('recap_speech_moments').catch(() => null))?.value) || 3));
+        const pad = Math.min(300, Math.max(30, Number((await this.stateRepo?.getBotSetting?.('recap_speech_pad_seconds').catch(() => null))?.value) || 60));
+        // 10-minute budget per hour of VOD.
+        if (momentCount * 2 * pad > 600) return null;
+
+        const picks = this.pickSpeechMoments(msgs, highlights, momentCount, pad);
         if (!picks.length) return null;
 
         // The VOD that covers the window (stream-start anchor → VOD-seconds).
@@ -994,6 +1002,68 @@ export class ChatIntelligenceService {
             }
         }
         return JSON.stringify(items);
+    }
+
+    /** Backfill speech for a STORED recap (the /warden/recaps "Add speech"
+     *  button): re-derive the moments from the captured chat of the recap's own
+     *  window + highlights, then grab the whisper pockets from the VOD that
+     *  covered them (paging back through recent archives, not just the newest). */
+    async transcribeRecapSpeech(recapId: number | string): Promise<{ ok: boolean, moments?: number, speech?: string, error?: string }> {
+        const row = this.llmRepo.getRecapById?.(Number(recapId)) || null;
+        if (!row) return { ok: false, error: 'recap not found' };
+        if (!this.scribe?.isConfigured?.()) return { ok: false, error: 'Scribe is not configured' };
+        const channel = String(row.channel || '').replace(/^#/, '').trim().toLowerCase();
+        if (!channel) return { ok: false, error: 'recap has no channel' };
+        const fromIso = String(row.window_start || '');
+        const toIso = String(row.window_end || '');
+        const highlights = (() => { try { return JSON.parse(String(row.highlights || '[]')); } catch { return []; } })();
+        const msgs = (fromIso && toIso) ? (this.llmRepo.listMessagesBetween?.(channel, fromIso, toIso, 500) || []) : [];
+        if (!Array.isArray(msgs) || !msgs.length) return { ok: false, error: 'no captured chat for this recap window' };
+        const momentCount = Math.min(4, Math.max(1, Number((await this.stateRepo?.getBotSetting?.('recap_speech_moments').catch(() => null))?.value) || 3));
+        const pad = Math.min(300, Math.max(30, Number((await this.stateRepo?.getBotSetting?.('recap_speech_pad_seconds').catch(() => null))?.value) || 60));
+        if (momentCount * 2 * pad > 600) return { ok: false, error: 'speech budget would exceed 10 min/hour — lower moments or pad' };
+        const picks = this.pickSpeechMoments(msgs, highlights, momentCount, pad);
+        if (!picks.length) return { ok: false, error: 'no highlight moments to transcribe' };
+
+        const users = (await this.twitch?.getUsers?.([channel]).catch(() => [])) || [];
+        const uid = users[0]?.id;
+        if (!uid) return { ok: false, error: 'could not resolve the channel' };
+
+        // A VOD that covers the recap's window — page back through recent
+        // archives and pick the one whose [start, start+duration] contains a
+        // moment (old recaps need the archive FROM that period, not the newest).
+        let covering: { id: string, anchorMs: number, durSec: number } | null = null;
+        let cursor: string | null = null;
+        for (let page = 0; page < 6 && !covering; page += 1) {
+            const { videos, cursor: c }: { videos: any[], cursor: string | null } = (await this.twitch?.getVideos?.(uid, { first: 25, cursor }).catch(() => ({ videos: [] as any[], cursor: null }))) || { videos: [] as any[], cursor: null };
+            for (const v of videos || []) {
+                const a = new Date(String(v.published_at || v.created_at || '')).getTime();
+                const d = parseTwitchDuration(v.duration);
+                if (!Number.isFinite(a) || a <= 0 || d <= 0) continue;
+                if (picks.some((p) => (p.ts - a) / 1000 >= -10 && (p.ts - a) / 1000 <= d + 10)) {
+                    covering = { id: String(v.id), anchorMs: a, durSec: d };
+                    break;
+                }
+            }
+            cursor = c || null;
+        }
+        if (!covering) return { ok: false, error: 'no VOD covers this recap window (too old or removed)' };
+
+        const items: Array<{ ts: number, highlight: string, stamp: string, text: string, note: string | null }> = [];
+        for (const p of picks) {
+            const secAbs = (p.ts - covering.anchorMs) / 1000;
+            if (secAbs < -10 || secAbs > covering.durSec + 10) continue;
+            const out = await this.transcribeVodSlice(covering.id, Math.max(0, Math.floor(secAbs - pad)), Math.min(covering.durSec, Math.ceil(secAbs + pad)));
+            if (!out) continue;
+            items.push({ ts: p.ts, highlight: p.highlight, stamp: out.stamp, text: out.text, note: null });
+            if (items.length >= momentCount) break;
+        }
+        if (!items.length) return { ok: false, error: 'nothing transcribable in those moments (quiet?)' };
+        const notes = await this.summarizeRecapSpeech(channel, items);
+        if (notes) for (const n of notes) { const it = items[n.idx - 1]; if (it) it.note = n.note; }
+        const speech = JSON.stringify(items);
+        this.llmRepo.setRecapSpeech?.(Number(row.id), speech);
+        return { ok: true, moments: items.length, speech };
     }
 
     private async postRecapCard(recap: Record<string, any>, source?: MmThreadRef): Promise<MmThreadRef[]> {

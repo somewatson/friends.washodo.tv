@@ -706,6 +706,15 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.render('admin/recaps', { env: getEnv(), active: 'recaps', pageTitle: 'Chat Recaps | Washodo Ward', recaps });
     }));
 
+    // Backfill speech for a stored recap (the per-card "Add speech" button).
+    router.post('/api/admin/recaps/:id/transcribe', requireAuth(async (req, res) => {
+        const ci = (mainApp as any)?.chatIntelligence;
+        if (!ci?.transcribeRecapSpeech) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+        const out = await ci.transcribeRecapSpeech(Number((req.params || {}).id))
+            .catch((err: any) => ({ ok: false, error: String(err?.message || err).slice(0, 300) }));
+        return out.ok ? res.json(out) : res.status(400).json(out);
+    }));
+
     router.get('/warden/clips', requireAuth(async (req, res) => {
         const llmRepo = (mainApp as any)?.llmRepo;
         const chatIntel = (mainApp as any)?.chatIntelligence;
