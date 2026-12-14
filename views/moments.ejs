@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+</head>
+<body data-loaded="true" data-route="moments">
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header', { activeNav: 'moments' }) %>
+
+    <main class="page-content">
+        <section class="hero-section">
+            <div class="hero-badge">🎥 Washodo Friends Moments</div>
+            <h1 class="hero-title">Moments</h1>
+            <p class="hero-description">
+                Moments the crew cut from streams — played right here, with the chat around them. Not Twitch clips: these are ours.
+            </p>
+        </section>
+
+        <div class="clips-lib">
+            <% if (!moments.length) { %>
+                <div class="empty-state"><div class="icon">🎥</div><h3>No moments yet</h3><p>When the crew cuts and publishes moments, they'll show up here.</p></div>
+            <% } else { %>
+                <div class="clips-grid">
+                    <% moments.forEach(function (m) { %>
+                        <div class="clip-lib-card">
+                            <a class="clip-lib-main" href="/moment/<%= encodeURIComponent(String(m.id || '')) %>">
+                                <% if (m.poster_url) { %><img class="clip-lib-thumb" src="<%= m.poster_url %>" alt="" loading="lazy"><% } %>
+                                <div class="clip-lib-body">
+                                    <div class="clip-lib-channel">#<%= m.channel %></div>
+                                    <div class="clip-lib-title"><%= m.title || ('#' + m.channel + ' moment') %></div>
+                                    <% if (m.caption) { %><div class="post-muted clip-lib-caption"><%= String(m.caption).slice(0, 90) %><%= String(m.caption).length > 90 ? '…' : '' %></div><% } %>
+                                    <div class="post-muted clip-lib-meta">
+                                        cut from <strong><%= m.vod_title || 'a stream' %></strong>
+                                        <% if (m.vod_url) { %> · <a href="<%= m.vod_url %>" target="_blank" rel="noopener" style="color:inherit;">VOD ↗</a><% } %>
+                                        <% if (typeof transcriptLines === 'undefined' && m.transcript) { %> · 🎙 transcribed<% } %>
+                                    </div>
+                                </div>
+                            </a>
+                        </div>
+                    <% }) %>
+                </div>
+            <% } %>
+        </div>
+    </main>
+</body>
+</html>

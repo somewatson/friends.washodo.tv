@@ -208,8 +208,15 @@
                                     <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" download>⬇</a><% } %>
                                     <button class="btn" style="padding:5px 9px; font-size:0.8rem;" data-copy="<%= c.id %>" title="Copy the timestamp text">⧉</button>
                                     <% if (c.video_url) { %><a class="btn-primary" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">Play</a><% } %>
-                                    <button class="btn-danger" style="padding:5px 9px; font-size:0.8rem;" data-del="<%= c.id %>" title="Delete row + Scribe job (Copyparty files are NOT removed)">🗑</button>
+                                    <button class="btn-danger" style="padding:5px 9px; font-size:0.8rem;" data-del="<%= c.id %>" title="Delete row + Scribe job (Copyparty files are removed only if the clip was public)">🗑</button>
                                 </div>
+                                <% if (c.status === 'completed' && c.video_url) { %>
+                                    <span class="toggle-item" style="display:inline-flex; align-items:center; gap:6px;">
+                                        <span class="toggle-label" style="font-size:0.78em; color:#6b7280;"><%= Number(c.public_visible) === 1 ? 'public on /moments ·' : 'private ·' %></span>
+                                        <label class="switch"><input type="checkbox" data-public="<%= c.id %>" <%= Number(c.public_visible) === 1 ? 'checked' : '' %>><span class="slider"></span></label>
+                                        <% if (Number(c.public_visible) === 1) { %><a class="btn" style="padding:3px 8px; font-size:0.75rem; text-decoration:none;" href="/moment/<%= encodeURIComponent(String(c.id)) %>" target="_blank" rel="noopener">open ↗</a><% } %>
+                                    </span>
+                                <% } %>
                             </div>
                         </div>
                     <% }) %>
@@ -459,11 +466,31 @@
             return;
         }
         var del = e.target.closest ? e.target.closest('[data-del]') : null;
-        if (del && window.confirm('Delete this internal clip? The Scribe job is removed; files already on Copyparty are NOT touched.')) {
+        if (del && window.confirm('Delete this internal clip? The Scribe job is removed — and if it was public, the copy on Copyparty is deleted too (when the file server allows it).')) {
             fetch('/api/admin/vod-clips/' + encodeURIComponent(del.getAttribute('data-del')), { method: 'DELETE', credentials: 'same-origin' })
                 .then(function () { window.location.reload(); })
                 .catch(function () {});
         }
+    });
+
+    // Public /moments toggle: confirm before exposing, revert + show inline on failure.
+    document.addEventListener('change', function (e) {
+        var t = e.target && e.target.hasAttribute && e.target.hasAttribute('data-public') ? e.target : null;
+        if (!t) return;
+        var id = t.getAttribute('data-public');
+        var want = t.checked;
+        if (want && !window.confirm('Make this moment public on /moments? It plays on the public site until you switch it back to private.')) {
+            t.checked = false;
+            return;
+        }
+        t.disabled = true;
+        fetch('/api/admin/vod-clips/' + encodeURIComponent(id) + '/public', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: want ? 1 : 0 }) })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d || d.ok !== true) throw new Error((d && d.error) || 'could not update');
+                window.location.reload();
+            })
+            .catch(function (err) { t.checked = !want; t.disabled = false; alertInline('vc-vodcount', 'public toggle failed: ' + ((err && err.message) || '?')); });
     });
 
     // --- init ---------------------------------------------------------------

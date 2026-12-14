@@ -399,10 +399,12 @@ export class LlmRepository {
                 transcript TEXT, transcript_at TEXT,
                 mm_posted_at TEXT,
                 caption TEXT, caption_desc TEXT, caption_at TEXT,
+                public_visible INTEGER DEFAULT 0, public_at TEXT,
                 created_by TEXT, created_at TEXT
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_channel ON internal_clips (channel, created_at)');
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_internal_clips_public ON internal_clips (public_visible, public_at)');
         // Older DBs may have internal_clips without the later columns.
         try {
             const cols = this.db.prepare('PRAGMA table_info(internal_clips)').all() as any[];
@@ -414,6 +416,8 @@ export class LlmRepository {
                 ['caption', 'TEXT'],
                 ['caption_desc', 'TEXT'],
                 ['caption_at', 'TEXT'],
+                ['public_visible', 'INTEGER DEFAULT 0'],
+                ['public_at', 'TEXT'],
             ];
             for (const [name, def] of add) {
                 if (!have.has(name)) this.db.exec(`ALTER TABLE internal_clips ADD COLUMN ${name} ${def}`);
@@ -1270,6 +1274,25 @@ export class LlmRepository {
             String(id),
         );
         return Number((r as any)?.changes) > 0;
+    }
+
+    /** Toggle the public appearance of an internal clip (the /moments library). */
+    setInternalClipPublic(id: string, visible: boolean): boolean {
+        if (!this.db || !id) return false;
+        const r = this.db.prepare(
+            'UPDATE internal_clips SET public_visible = ?, public_at = COALESCE(?, public_at) WHERE id = ?'
+        ).run(visible ? 1 : 0, visible ? new Date().toISOString() : null, String(id));
+        return Number((r as any)?.changes) > 0;
+    }
+
+    /** Internal clips shown on the public /moments page (newest first). */
+    listPublicMoments(limit = 60): Array<Record<string, any>> {
+        if (!this.db) return [];
+        const lim = Math.min(200, Math.max(1, Number(limit) || 60));
+        return this.db.prepare(
+            `SELECT * FROM internal_clips WHERE public_visible = 1
+             ORDER BY COALESCE(public_at, created_at) DESC LIMIT ?`
+        ).all(lim) as unknown as Array<Record<string, any>>;
     }
 
     // ----- clip tags / visibility / manual edits --------------------------------

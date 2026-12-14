@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import axios from 'axios';
 import { ScribeClient } from '../services/scribe.client';
 import { parseTwitchDuration } from '../utils/twitchTime';
 import { reconcileScribeJob, maybePostInternalClipCard } from '../services/clip.studio.service';
@@ -283,12 +284,57 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
     router.delete('/api/admin/vod-clips/:id', requireAuth(async (req, res) => {
         const repo = llmRepo();
         const row = repo?.getInternalClip(String(req.params.id || ''));
+        let remoteDeleted = false;
         if (row?.job_id) await scribe().deleteJob(String(row.job_id)).catch(() => false);
+        if (row && Number(row.public_visible) === 1 && row.folder_url) {
+            // Published: also remove the Copyparty folder so the file doesn't stay
+            // publicly reachable after the row is gone.
+            remoteDeleted = await tryDeleteCopypartyFolder(String(row.folder_url));
+        }
         const removed = repo?.deleteInternalClip(String(req.params.id || '')) || false;
-        return res.json({ ok: removed });
+        return res.json({ ok: removed, remoteDeleted });
+    }));
+
+    // Public /moments visibility toggle (the "show on public page" switch).
+    router.post('/api/admin/vod-clips/:id/public', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const row = repo?.getInternalClip(String(req.params.id || ''));
+        if (!row) return res.status(404).json({ ok: false, error: 'internal clip not found' });
+        if (!row.video_url) return res.status(400).json({ ok: false, error: 'no video yet — wait for the cut to finish' });
+        const visible = (req.body?.value === true) || String(req.body?.value) === '1';
+        const ok = repo?.setInternalClipPublic(String(row.id), visible) || false;
+        return res.json({
+            ok,
+            visible,
+            url: visible && ok ? `${String(process.env.BASE_URL || '').replace(/\/+$/, '')}/moment/${encodeURIComponent(String(row.id))}` : null,
+        });
     }));
 
     // ----- progress / status -------------------------------------------------
+
+    // Best-effort Copyparty folder deletion for published moments: the app's
+    // row delete removes the DB row + Scribe job, but Copyparty files are a
+    // separate server — those files would stay publicly reachable after the
+    // moment is unpublished/deleted. Attempt a DELETE (PW header like uploads);
+    // when the server refuses, report remoteDeleted:false so the operator knows
+    // the file survives (the unguessable folder URL is still the only way in).
+    async function tryDeleteCopypartyFolder(folderUrl: string): Promise<boolean> {
+        const url = String(folderUrl || '').trim();
+        if (!url) return false;
+        const user = String(process.env.COPYPARTY_USERNAME || '').trim();
+        const pw = String(process.env.COPYPARTY_PASSWORD || '').trim();
+        if (!pw) return false;
+        try {
+            const r = await axios.delete(url, {
+                headers: user ? { PW: pw, 'PW-USER': user } : { PW: pw },
+                timeout: 15000,
+                validateStatus: () => true,
+            });
+            return r.status >= 200 && r.status < 300;
+        } catch {
+            return false;
+        }
+    }
 
     router.get('/api/admin/vod-clips/jobs/:id', requireAuth(async (req, res) => {
         const repo = llmRepo();

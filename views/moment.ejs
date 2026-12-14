@@ -1,0 +1,64 @@
+<% var m = typeof m !== 'undefined' ? m : {}; var wclk = (function () { if (!m.wall_clock_start) return null; var d = new Date(m.wall_clock_start); return isNaN(d.getTime()) ? null : d; })();
+   var windowLabel = (function () { var ck = function (x) { x = Math.max(0, Math.floor(Number(x) || 0)); var h = Math.floor(x / 3600), mm = Math.floor((x % 3600) / 60), q = x % 60; var M = String(mm).padStart(2, '0'), S = String(q).padStart(2, '0'); return h ? h + ':' + M + ':' + S : M + ':' + S; }; return function (r) { return ck(Number(r.start_seconds)) + '–' + ck(Number(r.end_seconds)); }; })(); %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <%- include('partials/head', { title, description, umamiWebsiteId }) %>
+    <meta property="og:title" content="<%= String(m.title || 'Washodo Friends moment').slice(0, 120) %>">
+    <% if (m.caption) { %><meta property="og:description" content="<%= String(m.caption).slice(0, 300) %>"><% } %>
+    <% if (m.poster_url) { %><meta property="og:image" content="<%= m.poster_url %>"><% } %>
+</head>
+<body data-loaded="true" data-route="moment">
+    <%- include('partials/env-banner', { env }) %>
+    <%- include('partials/header', { activeNav: 'moments' }) %>
+
+    <main class="page-content">
+        <section class="hero-section">
+            <div class="hero-badge">🎥 Washodo Friends Moment</div>
+            <h1 class="hero-title"><%= m.title || ('#' + m.channel + ' moment') %></h1>
+            <p class="hero-description"><%= m.caption || 'A moment the crew cut from a stream.' %></p>
+        </section>
+
+        <div class="clips-lib" style="max-width:860px;">
+            <% if (m.video_url) { %>
+                <div style="border-radius:12px; overflow:hidden; background:#000; box-shadow:0 4px 18px rgba(0,0,0,.25);">
+                    <video controls playsinline preload="metadata" poster="<%= m.poster_url || '' %>" style="width:100%; aspect-ratio:16/9; display:block; background:#000;">
+                        <source src="<%= m.video_url %>" type="video/mp4">
+                        Your browser can’t play this video. <a href="<%= m.video_url %>">Download the mp4</a> instead.
+                    </video>
+                </div>
+                <p style="margin-top:8px;"><a class="btn-primary" style="text-decoration:none;" href="<%= m.video_url %>" download>⬇ Download mp4</a></p>
+            <% } else { %>
+                <div class="empty-state"><div class="icon">🎥</div><h3>Video unavailable</h3><p>This moment’s file isn’t on the file server right now.</p></div>
+            <% } %>
+
+            <div style="margin-top:16px; display:flex; flex-direction:column; gap:6px; color:var(--text,#111);">
+                <div class="post-muted">cut from <strong><a href="<%= m.vod_url || '#' %>" target="_blank" rel="noopener"><%= m.vod_title || 'a stream' %> ↗</a></strong>
+                    <% if (typeof m.start_seconds !== 'undefined') { %> · <code><%= windowLabel(m) %></code><% } %>
+                    <% if (wclk) { %> · <em><%= wclk.toLocaleDateString() %> <%= wclk.toLocaleTimeString() %></em><% } %>
+                </div>
+                <% if (String(m.caption_desc || '')) { %><p style="margin:4px 0 0;"><%= m.caption_desc %></p><% } %>
+            </div>
+
+            <% if (chat && chat.length) { %>
+                <details style="margin-top:14px; font-size:0.92em;">
+                    <summary style="cursor:pointer; color:#a970ff;">💬 what chat said around this moment (<%= chat.length %>)</summary>
+                    <div style="display:flex; flex-direction:column; gap:3px; margin-top:6px;">
+                        <% chat.forEach(function (c) { %><div><strong><%= c.u || '?' %>:</strong> <%= c.m %></div><% }) %>
+                    </div>
+                </details>
+            <% } %>
+
+            <% if (typeof transcriptLines !== 'undefined' && transcriptLines.length) { %>
+                <details style="margin-top:10px; font-size:0.92em;">
+                    <summary style="cursor:pointer; color:#a970ff;">🎙 what was said (<%= transcriptLines.length %> lines)</summary>
+                    <div style="display:flex; flex-direction:column; gap:2px; margin-top:6px; font-family:monospace; font-size:0.9em;">
+                        <% transcriptLines.forEach(function (l) { %><div><span style="color:#6b7280;">[<%= l.stamp %>]</span> <%= l.text %></div><% }) %>
+                    </div>
+                </details>
+            <% } %>
+        </div>
+    </main>
+</body>
+</html>

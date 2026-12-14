@@ -30,6 +30,7 @@ import { createOAuthRouter } from './routes/oauth.routes';
 import { createNotificationRouter } from './routes/notification.routes';
 import { createPostRouter } from './routes/post.routes';
 import { createClipsPublicRouter } from './routes/clips.public.routes';
+import { createMomentsPublicRouter } from './routes/moments.public.routes';
 import { createGrantsRouter } from './routes/grants.routes';
 import { GrantRepository } from './repositories/grantRepository';
 import { createBillingRouter } from './routes/billing.routes';
@@ -327,6 +328,7 @@ export class ApiServer {
                 '/llms.txt',
                 '/api/webhooks/ko-fi',
                 '/hooks/scribe',
+                '/moments',
                 // user accounts (browser-visited; the API-key layer must never
                 // 401 them — session/CSRF guards live inside the routers)
                 '/login',
@@ -347,6 +349,7 @@ export class ApiServer {
                 '/api/feed',
                 '/api/chat',
                 '/warden/',
+                '/moment/',
                 '/api/discord/callback',
                 '/api/twitch/callback',
                 '/api/twitch-chatbot', // browser OAuth start for the Twitch chatbot (no X-API-KEY from the browser)
@@ -1756,6 +1759,14 @@ export class ApiServer {
             }));
         } catch (error: any) {
             Logger.error('API Server', 'Failed to mount public clips routes:', error);
+        }
+
+        // Public "Moments" library — internal VOD clips the operator published
+        // (inline playback from Copyparty; only public_visible rows are served).
+        try {
+            this.app.use(createMomentsPublicRouter({ mainApp: this.mainApp }));
+        } catch (error: any) {
+            Logger.error('API Server', 'Failed to mount public moments routes:', error);
         }
 
         this.app.use(express.static('public', {
