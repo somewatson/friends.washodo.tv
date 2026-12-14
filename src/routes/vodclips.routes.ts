@@ -122,6 +122,64 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
 
     // ----- the page ----------------------------------------------------------
 
+    // Detail / edit view for one moment (mirrors the clip edit page).
+    router.get('/warden/vod-clips/:id', requireAuth(async (req, res) => {
+        const repo = llmRepo();
+        const row = repo?.getInternalClip(String(req.params.id || '')) || null;
+        if (!row) return res.status(404).send('Moment not found.');
+        await reconcileScribeJob(scribe(), repo, row).catch(() => null);
+        const cur = repo?.getInternalClip(String(row.id || '')) || row;
+
+        let chatLines: Array<{ u: string, m: string }> = [];
+        try {
+            const sn = JSON.parse(String(cur.chat_snippet || '[]'));
+            if (Array.isArray(sn)) chatLines = sn.slice(0, 30).map((x: any) => ({ u: String(x?.u || ''), m: String(x?.m || '') }));
+        } catch { /* none */ }
+        let transcriptLines: Array<{ stamp: string, text: string }> = [];
+        try {
+            const tr = JSON.parse(String(cur.transcript || '{}'));
+            if (Array.isArray(tr.segments)) {
+                transcriptLines = tr.segments
+                    .map((s: any) => {
+                        const text = String(s?.text || '').trim();
+                        if (!text) return null;
+                        const t = Math.max(0, Math.floor(Number(s?.start) || 0));
+                        const h = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), x = t % 60;
+                        const p = (n: number) => String(n).padStart(2, '0');
+                        return { stamp: h ? `${h}:${p(mm)}:${p(x)}` : `${p(mm)}:${p(x)}`, text };
+                    })
+                    .filter(Boolean) as Array<{ stamp: string, text: string }>;
+            }
+        } catch { /* none */ }
+
+        const capLen = String(cur.caption || '').length;
+        const descLen = String(cur.caption_desc || '').length;
+        const trLen = transcriptLines.map((l) => `[${l.stamp}] ${l.text}`).join('\n').length;
+        const rowsFor = (len: number, min: number, max: number) => Math.min(max, Math.max(min, Math.ceil(len / 62)));
+
+        const secs = Math.max(0, Math.floor(Number(cur.start_seconds) || 0));
+        const hh = Math.floor(secs / 3600), mm2 = Math.floor((secs % 3600) / 60), ss = secs % 60;
+        const watchAt = cur.vod_id
+            ? { url: `https://www.twitch.tv/videos/${encodeURIComponent(String(cur.vod_id))}?t=${hh}h${mm2}m${ss}s` }
+            : null;
+
+        res.render('admin/moment-edit', {
+            env: getEnv(), active: 'vod-clips', pageTitle: 'Edit Moment | Washodo Ward',
+            m: cur,
+            momentId: String(cur.id || ''),
+            channel: String(cur.channel || '').replace(/^#/, '').toLowerCase(),
+            chatLines,
+            transcriptLines,
+            captionRows: rowsFor(capLen, 2, 10),
+            descRows: rowsFor(descLen, 3, 14),
+            transcriptRows: rowsFor(trLen, 5, 18),
+            publicPermalink: cur.id ? `${String(process.env.BASE_URL || '').replace(/\/+$/, '')}/moment/${encodeURIComponent(String(cur.id))}` : null,
+            twitchUrl: cur.channel ? `https://www.twitch.tv/${encodeURIComponent(String(cur.channel).replace(/^#/, '').toLowerCase())}` : null,
+            watchAt,
+            backUrl: '/warden/vod-clips',
+        });
+    }));
+
     router.get('/warden/vod-clips', requireAuth(async (req, res) => {
         const repo = llmRepo();
         let streamers: Array<{ username: string }> = [];
@@ -150,7 +208,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         res.render('admin/vod-clips', {
             env: getEnv(),
             active: 'vod-clips',
-            pageTitle: 'VOD Clips | Washodo Ward',
+            pageTitle: 'Moments | Washodo Ward',
             streamers,
             clips,
             clipsFilter: filter,

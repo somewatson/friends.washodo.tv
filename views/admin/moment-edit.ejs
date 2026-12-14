@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-moment-edit">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <% var windowLabel = (function () { var ck = function (x) { x = Math.max(0, Math.floor(Number(x) || 0)); var h = Math.floor(x / 3600), mm = Math.floor((x % 3600) / 60), q = x % 60; var M = String(mm).padStart(2, '0'), S = String(q).padStart(2, '0'); return h ? h + ':' + M + ':' + S : M + ':' + S; }; return function (r) { return ck(Number(r.start_seconds)) + '–' + ck(Number(r.end_seconds)); }; })(); %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>🎥 Edit moment</h2>
+                <p>
+                    <strong>#<%= channel %></strong>
+                    <% if (Number(m.hand_reviewed) === 1) { %><span class="status-pill" style="--pill-color:#16a34a;">hand reviewed</span><% } else if (m.caption) { %><span class="status-pill" style="--pill-color:#6b7280;">AI caption</span><% } %>
+                    <% if (typeof m.start_seconds !== 'undefined') { %> · window <%= windowLabel(m) %><% } %>
+                    <% if (twitchUrl) { %> · <a href="<%= twitchUrl %>" target="_blank" rel="noopener">watch on Twitch ↗</a><% } %>
+                    <% if (watchAt) { %> · <a href="<%= watchAt.url %>" target="_blank" rel="noopener">VOD at this moment ↗</a><% } %>
+                    <% if (Number(m.public_visible) === 1 && publicPermalink) { %> · <a href="<%= publicPermalink %>" target="_blank" rel="noopener">public page ↗</a><% } %>
+                    · <a href="<%= backUrl %>">← back to moments</a>
+                </p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">✏️ Edit title, caption &amp; description</h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">Saving marks this moment <strong>hand reviewed</strong> (like the clip edit page) — the AI-caption pill flips off the moment it's saved.</p>
+                <form id="moment-edit-form" style="display:flex; flex-direction:column; gap:12px;">
+                    <div style="display:flex; flex-direction:column; gap:4px;">
+                        <label style="font-weight:600;">Title</label>
+                        <input name="title" value="<%= m.title || '' %>" maxlength="300" placeholder="(untitled moment)" style="width:100%; padding:10px 12px; font-size:1rem; border:1px solid #c4c7c7; border-radius:8px; box-sizing:border-box;">
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:4px;">
+                        <label style="font-weight:600;">Caption <span style="font-weight:400; font-size:0.82em; color:#6b7280;">(shown on the cards and the public page)</span></label>
+                        <textarea name="caption" rows="<%= captionRows %>" style="width:100%; min-height:90px; resize:vertical; padding:10px 12px; font-size:0.95rem; line-height:1.5; border:1px solid #c4c7c7; border-radius:8px; box-sizing:border-box;"><%= m.caption || '' %></textarea>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:4px;">
+                        <label style="font-weight:600;">Description <span style="font-weight:400; font-size:0.82em; color:#6b7280;">(the fuller write-up)</span></label>
+                        <textarea name="captionDesc" rows="<%= descRows %>" style="width:100%; min-height:120px; resize:vertical; padding:10px 12px; font-size:0.95rem; line-height:1.5; border:1px solid #c4c7c7; border-radius:8px; box-sizing:border-box;"><%= m.caption_desc || '' %></textarea>
+                    </div>
+                    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                        <button class="btn-primary" type="submit">Save edits</button>
+                        <span id="edit-status" style="font-size:0.85em; color:#6b7280;"></span>
+                    </div>
+                </form>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">🎙 Transcribed speech <span style="font-weight:400; font-size:0.85em;"><%= transcriptLines.length %> lines <%= m.transcript ? '' : '· none yet' %></span></h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">
+                    One line per spoken segment (<code>[mm:ss] text</code>). Fix transcription errors here, then re-caption to pick them up. <strong>Save transcript</strong> rewrites the stored version; <strong>↻ Re-transcribe</strong> runs whisper again on the same window.
+                </p>
+                <textarea id="transcript-box" rows="<%= transcriptRows %>" spellcheck="false" style="width:100%; min-height:140px; resize:vertical; font-family:monospace; font-size:0.9rem; line-height:1.5; padding:10px 12px; border:1px solid #c4c7c7; border-radius:8px; box-sizing:border-box;"><%= transcriptLines.map(function (l) { return '[' + l.stamp + '] ' + l.text; }).join('\n') %></textarea>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+                    <button class="btn-primary" type="button" id="tr-save">Save transcript</button>
+                    <button class="btn" type="button" id="tr-retranscribe">↻ Re-transcribe</button>
+                    <span id="tr-status" style="font-size:0.85em; color:#6b7280;"></span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">✨ Caption / actions</h3>
+                <p style="color:#6b7280; margin:0 0 12px; line-height:1.6;">Generate or refresh the LLM caption (grounded in the transcript + chat).</p>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <button class="btn-primary" type="button" id="cap-run"><%= m.caption ? '↻ Re-caption' : '✨ Add caption' %></button>
+                    <span id="cap-status" style="font-size:0.85em; color:#6b7280;"></span>
+                </div>
+            </div>
+
+            <% if (chatLines.length) { %>
+                <div class="card">
+                    <h3 style="margin:0 0 6px;">💬 Chat around the moment (<%= chatLines.length %>)</h3>
+                    <div style="display:flex; flex-direction:column; gap:2px; margin-top:8px;">
+                        <% chatLines.forEach(function (c) { %><div style="font-size:0.9em;"><strong><%= c.u %></strong>: <%= c.m %></div><% }) %>
+                    </div>
+                </div>
+            <% } %>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">👁 Visibility</h3>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <label class="switch">
+                        <input type="checkbox" <%= Number(m.public_visible) === 1 ? 'checked' : '' %> id="pub-toggle">
+                        <span class="slider"></span>
+                    </label>
+                    <span style="font-size:0.9em;"><%= Number(m.public_visible) === 1 ? 'Shown on the public /moments page' : 'Hidden from the public /moments page' %></span>
+                    <span id="pub-status" style="font-size:0.85em; color:#6b7280;"></span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 6px;">⚠️ Danger zone</h3>
+                <button class="btn-danger" type="button" id="moment-delete">🗑 Delete this moment</button>
+                <span id="del-status" style="font-size:0.85em; color:#6b7280; margin-left:8px;"></span>
+                <p style="color:#6b7280; margin:8px 0 0; font-size:0.85em;">Deletes the row + Scribe job; if it was public, the Copyparty copy is also removed when the file server allows it.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // --- Editable fields save (mirrors the clip edit flow: marks hand reviewed)
+    <% var escJs = function (s) { return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }; %>
+    (function () {
+        var id = '<%= momentId %>';
+        function post(url, body) {
+            return fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+                .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); });
+        }
+        var form = document.getElementById('moment-edit-form');
+        var st = document.getElementById('edit-status');
+        if (form) form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var title = form.querySelector('[name="title"]').value;
+            var caption = form.querySelector('[name="caption"]').value;
+            var captionDesc = form.querySelector('[name="captionDesc"]').value;
+            st.textContent = 'saving…';
+            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/edit', { title: title, caption: caption, captionDesc: captionDesc })
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'save failed');
+                    st.textContent = '✓ saved (hand reviewed) — reloading…';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { st.textContent = (err && err.message) || 'failed'; });
+        });
+
+        var ts = document.getElementById('tr-save');
+        var trSt = document.getElementById('tr-status');
+        if (ts) ts.addEventListener('click', function () {
+            var lines = document.getElementById('transcript-box').value.split('\n');
+            trSt.textContent = 'saving…';
+            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/transcript', { lines: lines })
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'save failed');
+                    trSt.textContent = '✓ transcript saved — reloading…';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { trSt.textContent = (err && err.message) || 'failed'; });
+        });
+
+        var rt = document.getElementById('tr-retranscribe');
+        if (rt) rt.addEventListener('click', function () {
+            rt.disabled = true;
+            trSt.textContent = 'transcribing (whisper, audio-only)…';
+            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/retranscribe', {})
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
+                    trSt.textContent = '✓ ' + (r.d.segments || 0) + ' lines — reloading…';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { rt.disabled = false; trSt.textContent = (err && err.message) || 'failed'; });
+        });
+
+        var cap = document.getElementById('cap-run');
+        var capSt = document.getElementById('cap-status');
+        if (cap) cap.addEventListener('click', function () {
+            cap.disabled = true;
+            capSt.textContent = 'generating…';
+            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/caption', {})
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
+                    capSt.textContent = '✓ caption ready — reloading…';
+                    setTimeout(function () { window.location.reload(); }, 700);
+                })
+                .catch(function (err) { cap.disabled = false; capSt.textContent = (err && err.message) || 'failed'; });
+        });
+
+        var pub = document.getElementById('pub-toggle');
+        var pubSt = document.getElementById('pub-status');
+        if (pub) pub.addEventListener('change', function () {
+            var want = pub.checked;
+            if (want && !window.confirm('Make this moment public on /moments?')) { pub.checked = false; return; }
+            pub.disabled = true;
+            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/public', { value: want ? 1 : 0 })
+                .then(function (r) {
+                    if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
+                    window.location.reload();
+                })
+                .catch(function (err) { pub.disabled = false; pub.checked = !want; pubSt.textContent = (err && err.message) || 'failed'; });
+        });
+
+        var del = document.getElementById('moment-delete');
+        var delSt = document.getElementById('del-status');
+        if (del) del.addEventListener('click', function () {
+            if (!window.confirm('Delete this moment? The Scribe job is removed — and if it was public, its Copyparty copy is deleted too (when the file server allows).')) return;
+            del.disabled = true;
+            fetch('/api/admin/vod-clips/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    if (!d || d.ok !== true) throw new Error((d && d.error) || 'delete failed');
+                    window.location.href = '/warden/vod-clips';
+                })
+                .catch(function (err) { del.disabled = false; delSt.textContent = (err && err.message) || 'failed'; });
+        });
+    })();
+    </script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>
