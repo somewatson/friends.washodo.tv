@@ -264,11 +264,18 @@ export class LlmRepository {
                 window_end TEXT,
                 summary TEXT NOT NULL,
                 highlights TEXT,
+                speech TEXT,
                 model TEXT,
                 created_at TEXT
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_recaps_channel ON chat_recaps (channel, created_at)');
+        try {
+            const cols = this.db.prepare('PRAGMA table_info(chat_recaps)').all() as any[];
+            if (!(cols || []).some((c: any) => c && c.name === 'speech')) {
+                this.db.exec('ALTER TABLE chat_recaps ADD COLUMN speech TEXT');
+            }
+        } catch { /* concurrent migration */ }
 
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS chat_flags (
@@ -637,17 +644,18 @@ export class LlmRepository {
 
     // ----- chat_recaps --------------------------------------------------------
 
-    insertRecap(e: { channel: string; windowStart: string; windowEnd: string; summary: string; highlights?: string[] | null; model?: string | null }): void {
+    insertRecap(e: { channel: string; windowStart: string; windowEnd: string; summary: string; highlights?: string[] | null; speech?: string | null; model?: string | null }): void {
         if (!this.db) return;
         this.db.prepare(`
-            INSERT INTO chat_recaps (channel, window_start, window_end, summary, highlights, model, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chat_recaps (channel, window_start, window_end, summary, highlights, speech, model, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             String(e.channel || '').toLowerCase().replace(/^#/, ''),
             e.windowStart || null,
             e.windowEnd || null,
             String(e.summary || ''),
             Array.isArray(e.highlights) && e.highlights.length ? JSON.stringify(e.highlights) : null,
+            e.speech || null,
             e.model || null,
             new Date().toISOString(),
         );

@@ -38,6 +38,7 @@ export interface ScribeJobResult {
     warnings?: string[];
     files?: ScribeJobFile[];
     upload?: { target?: string; folder_url?: string; files?: string[]; uploaded_at?: string | null };
+    transcript?: { urls?: Record<string, string>; language?: string; duration?: number; segments?: ScribeTranscriptSegment[] } | null;
 }
 
 export interface ScribeJob {
@@ -229,6 +230,13 @@ export class ScribeClient {
         });
         if (!terminal || job.status !== 'completed') {
             Logger.debug('ScribeClient', `transcribeClip(${sub.job.id}) ended ${job.status}${job.error_code ? ' ' + job.error_code : ''}`);
+            return null;
+        }
+        // transcribe jobs that came back without a transcript (silence/music)
+        // have nothing to fetch — skip per the Scribe contract.
+        const files = Array.isArray(job.result?.files) ? job.result.files : [];
+        if (!job.result?.transcript?.urls && !files.some((f: any) => f.kind === 'transcript')) {
+            Logger.debug('ScribeClient', `transcribeClip(${sub.job.id}) produced no transcript (silent window?)`);
             return null;
         }
         return this.fetchTranscript(sub.job.id);

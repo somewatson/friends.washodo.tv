@@ -11,7 +11,7 @@ import { CopypartyClient } from './copyparty.client';
 import { getEnvPrefix } from '../utils/env';
 import { mmAttachments, mmColor, mmField, mmEscapeLinks } from '../utils/mattermostAttachments';
 import { ScribeClient } from './scribe.client';
-import { formatClock } from '../utils/twitchTime';
+import { formatClock, parseTwitchDuration } from '../utils/twitchTime';
 import {
     WindowMessage,
     buildSystemPrompt,
@@ -576,7 +576,14 @@ export class ChatIntelligenceService {
         let flagsAdded = 0;
         const posted: MmThreadRef[] = [];
         if (summary) {
-            this.llmRepo.insertRecap({ channel, windowStart, windowEnd, summary, highlights, model: String(primary.model || '') });
+            // Speech around the chat's top highlights (bounded to ≤10 min of
+            // audio per hour; chat-only when coverage/machinery is unavailable).
+            const speechJson = await this.recapSpeechForWindow(channel, msgs, highlights)
+                .catch((err: any) => {
+                    Logger.debug('ChatIntelligence', `Recap speech skipped (#${channel}) | Context: ${err?.message || err}`);
+                    return null;
+                });
+            this.llmRepo.insertRecap({ channel, windowStart, windowEnd, summary, highlights, speech: speechJson, model: String(primary.model || '') });
             recapsAdded += 1;
             // Post the recap card to the shared 'moderation' channel.
             const rc = this.llmRepo.getLatestRecap(channel);
@@ -845,6 +852,150 @@ export class ChatIntelligenceService {
 
     /** Post one channel recap to the shared 'moderation' channel, threaded.
      *  Returns the posted card threads so a re-scan can link them back. */
+    // --- recap speech (around chat highlights, bounded) ----------------------
+
+    /** Transcribe ONE short pocket of a VOD (audio-only). null on any failure
+     *  or when nothing is spoken (music/silence). */
+    private async transcribeVodSlice(vodId: string, start: number, end: number): Promise<{ text: string; stamp: string } | null> {
+        if (!this.scribe?.isConfigured?.()) return null;
+        const sub = await this.scribe.submitJob({
+            url: `https://www.twitch.tv/videos/${String(vodId)}`,
+            start, end,
+            media: 'none', transcribe: true, upload: false,
+            idempotency_key: `recap_${String(vodId)}_${start}_${Date.now()}`,
+            metadata: { source: 'ward-recap' },
+        });
+        if (!sub.ok || !sub.job?.id) return null;
+        const { job, terminal } = await this.scribe.pollJob(sub.job.id, { timeoutMs: 120000, intervalMs: 1500 });
+        const t = terminal && job.status === 'completed' ? await this.scribe.fetchTranscript(sub.job.id).catch(() => null) : null;
+        await this.scribe.deleteJob(sub.job.id).catch(() => null);
+        if (!t || !Array.isArray(t.segments)) return null;
+        const segs = t.segments.filter((s: any) => String(s?.text || '').trim());
+        if (!segs.length) return null;
+        const text = segs.map((s: any) => String(s.text || '').trim()).join(' ').slice(0, 240);
+        const s0 = Math.max(0, Math.floor(Number(segs[0]?.start) || 0));
+        const h = Math.floor(s0 / 3600), m = Math.floor((s0 % 3600) / 60), s = s0 % 60;
+        const p = (n: number) => String(n).padStart(2, '0');
+        return { text, stamp: h ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}` };
+    }
+
+    /** One short LLM call: a past-tense sentence per moment, quoting the
+     *  transcript — nothing beyond what is actually spoken. */
+    private async summarizeRecapSpeech(channel: string, items: Array<{ stamp: string, text: string }>): Promise<Array<{ idx: number, note: string }> | null> {
+        if (!this.llm.isConfigured()) return null;
+        const primary = this.llm.endpoint('primary');
+        if (!primary) return null;
+        const userContent = items.map((it, i) => `[${i + 1}] ${it.stamp} · ${it.text.slice(0, 220)}`).join('\n');
+        const systemPrompt = 'You summarize what a streamer SAID in 1-3 short moments of a stream recap. For each moment write ONE concise past-tense sentence about what was spoken, quoting a short key phrase in double quotes. ONLY quote/paraphrase what is actually in the transcript text — never add words that are NOT in it.';
+        try {
+            const result = await this.llm.complete(primary, {
+                systemPrompt,
+                userContent,
+                jsonSchema: {
+                    name: 'recap_speech',
+                    schema: {
+                        type: 'object',
+                        properties: {
+                            items: {
+                                type: 'array',
+                                items: {
+                                    type: 'object',
+                                    properties: { idx: { type: 'integer' }, note: { type: 'string' } },
+                                    required: ['idx', 'note'],
+                                },
+                            },
+                        },
+                        required: ['items'],
+                    },
+                },
+                maxTokens: 2048,
+            });
+            return (Array.isArray(result.data?.items) ? result.data.items : [])
+                .map((x: any) => ({ idx: Number(x?.idx), note: String(x?.note || '').slice(0, 240) }))
+                .filter((x: any) => Number.isInteger(x.idx) && x.idx >= 1 && x.idx <= items.length && x.note);
+        } catch (err: any) {
+            Logger.debug('ChatIntelligence', `Recap speech summarizer failed | Context: ${err?.message || err}`);
+            return null;
+        }
+    }
+
+    /** Grab speech around the chat's top highlights (bounded). Returns a JSON
+     *  string of moments ({ ts, highlight, stamp, text, note }), or null. */
+    private async recapSpeechForWindow(channel: string, msgs: Array<any>, highlights: string[]): Promise<string | null> {
+        if (!this.scribe?.isConfigured?.()) return null;
+        if (!msgs || !msgs.length) return null;
+        const momentCount = Math.min(4, Math.max(1, Number((await this.stateRepo?.getBotSetting?.('recap_speech_moments').catch(() => null))?.value) || 3));
+        const pad = Math.min(300, Math.max(30, Number((await this.stateRepo?.getBotSetting?.('recap_speech_pad_seconds').catch(() => null))?.value) || 60));
+        // 10-minute budget per hour of VOD.
+        if (momentCount * 2 * pad > 600) return null;
+
+        const norm = (s: string) => String(s || '').toLowerCase().replace(/[«»"“”‘’'*_]/g, '').trim();
+        const used = new Set<string>();
+        const picks: Array<{ ts: number, highlight: string }> = [];
+        for (const h of highlights || []) {
+            const hn = norm(h).slice(0, 120);
+            const msg = msgs.find((mm) => {
+                const mn = norm(mm?.message);
+                return hn && mn && (mn === hn || mn.includes(hn) || hn.includes(mn));
+            });
+            if (msg && Number.isFinite(Number(msg?.tmi_sent_ts)) && !used.has(String(msg.tmi_sent_ts))) {
+                used.add(String(msg.tmi_sent_ts));
+                picks.push({ ts: Number(msg.tmi_sent_ts), highlight: String(h).slice(0, 160) });
+            }
+        }
+        // Fill up with the densest-message pockets (chat spikes) when fewer than
+        // the highlight mapping matched.
+        while (picks.length < momentCount) {
+            let best: any = null;
+            let bestCount = 0;
+            for (const mm of msgs) {
+                const t = Number(mm?.tmi_sent_ts);
+                if (!Number.isFinite(t) || used.has(String(t))) continue;
+                let c = 0;
+                for (const o of msgs) {
+                    const ot = Number(o?.tmi_sent_ts);
+                    if (Number.isFinite(ot) && Math.abs(ot - t) <= pad * 1000) c += 1;
+                }
+                if (c >= 2 && c > bestCount) { best = mm; bestCount = c; }
+            }
+            if (!best) break;
+            used.add(String(best.tmi_sent_ts));
+            picks.push({ ts: Number(best.tmi_sent_ts), highlight: '' });
+        }
+        if (!picks.length) return null;
+
+        // The VOD that covers the window (stream-start anchor → VOD-seconds).
+        const users = (await this.twitch?.getUsers?.([channel]).catch(() => [])) || [];
+        const uid = users[0]?.id;
+        if (!uid) return null;
+        const { videos } = (await this.twitch?.getVideos?.(uid, { first: 1 }).catch(() => ({ videos: [] as any[], cursor: null }))) || { videos: [] as any[], cursor: null };
+        const vod = videos?.[0];
+        if (!vod) return null;
+        const anchorMs = new Date(String(vod.published_at || vod.created_at || '')).getTime();
+        const durSec = parseTwitchDuration(vod.duration);
+        if (!Number.isFinite(anchorMs) || anchorMs <= 0 || durSec <= 0) return null;
+
+        const items: Array<{ ts: number, highlight: string, stamp: string, text: string, note: string | null }> = [];
+        for (const p of picks) {
+            const secAbs = (p.ts - anchorMs) / 1000;
+            if (secAbs < -10 || secAbs > durSec + 10) continue; // not covered by this VOD
+            const out = await this.transcribeVodSlice(String(vod.id), Math.max(0, Math.floor(secAbs - pad)), Math.min(durSec, Math.ceil(secAbs + pad)));
+            if (!out) continue;
+            items.push({ ts: p.ts, highlight: p.highlight, stamp: out.stamp, text: out.text, note: null });
+            if (items.length >= momentCount) break;
+        }
+        if (!items.length) return null;
+
+        const notes = await this.summarizeRecapSpeech(channel, items);
+        if (notes) {
+            for (const n of notes) {
+                const it = items[n.idx - 1];
+                if (it) it.note = n.note;
+            }
+        }
+        return JSON.stringify(items);
+    }
+
     private async postRecapCard(recap: Record<string, any>, source?: MmThreadRef): Promise<MmThreadRef[]> {
         if (!recap || !recap.channel) return [];
         const highlights = (() => {
@@ -853,11 +1004,24 @@ export class ChatIntelligenceService {
         const hl = Array.isArray(highlights) && highlights.length
             ? `\n\n**Highlights:**\n${highlights.slice(0, 3).map((h: any) => `- ${String(h).slice(0, 200)}`).join('\n')}`
             : '';
+        // Speech around the top moments (from the whisper grab, bounded).
+        let spk = '';
+        try {
+            const speech = (() => { try { return JSON.parse(String(recap.speech || '[]')); } catch { return []; } })();
+            if (Array.isArray(speech) && speech.length) {
+                const lines = speech.slice(0, 4).map((m: any) => {
+                    const note = m?.note ? String(m.note) : (m?.text ? `""${String(m.text).slice(0, 80)}""` : '');
+                    const who = m?.highlight ? ` when chat flagged \`${String(m.highlight).slice(0, 60)}\`` : '';
+                    return `- ${note}${who}`;
+                });
+                if (lines.length) spk = `\n\n**🗣 What was said:**\n${lines.join('\n')}`;
+            }
+        } catch { /* no speech */ }
         const sourceLink = source ? await this.notifier.permalinkOf(source.server_url, source.channel_id, source.post_id).catch(() => null) : null;
         const att: object[] = [{
             color: mmColor('blue'),
             title: `💬 Chat recap — #${String(recap.channel)}`,
-            text: `${String(recap.summary || '').slice(0, 900)}${hl}`,
+            text: `${String(recap.summary || '').slice(0, 900)}${hl}${spk}`,
             fields: [
                 mmField('Channel', `#${String(recap.channel)}`, true),
                 ...(sourceLink ? [mmField('Re-run from', `[this review](${sourceLink})`, false)] : []),
