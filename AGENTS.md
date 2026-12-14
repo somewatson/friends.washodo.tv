@@ -19,7 +19,7 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
 - **Run one command per Shell call.** Compound commands (`cmd1 && cmd2`, `cmd1 | cmd2`, `;` chains) are checked **piece by piece**, and if *any* piece is not allow-listed the whole command prompts. Avoid chaining in the first place; grab output with a single allow-listed filter (`grep *`, `head *`, `tail *`) attached to an allowed command only.
 - **Allowed without prompting**: `git status/diff/log/branch/show/rev-parse/remote/ls-files`, `npm run build`, `npm run lint*`, `npm test`, `npx stylelint *`, `npx eslint *`, `npx htmlhint *`, and read-only inspection: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `tree`, `which`, `du`, `df`, `pwd`, `sort`, `uniq`, `cut`, `tr`, `column`, `jq`, `stat`, `file`, `realpath`, `dirname`, `basename`, `sed -n`, `cd`.
 - **Will prompt (avoid or expect confirmation)**: `node ...`, `npx jest ...`, `echo`, `rm`, `mkdir`, `touch`, `curl`/`wget`, `pkill`/`kill`/`sleep`, `npm run <anything else>`, and any `git push`/`sudo` (denied outright).
-- **Testing**: use `npm test` for the whole suite (allowed). To diagnose a single suite, **read the test file and its target source** rather than running `npx jest <file>` (not allowed). Note: the suite has several pre-existing failures — compare against the last "pre-existing failures" note in this file before assuming a new change broke things.
+- **Testing**: use `npm test` for the whole suite (allowed). To diagnose a single suite, **read the test file and its target source** rather than running `npx jest <file>` (not allowed). The suite runs green — if a test *you* touched fails, it's yours; the known-green baseline is the last full `npm test` run.
 - **Filesystem work** should go through the dedicated tools (`read`, `edit`, `write`, `glob`, `grep`) instead of shell `cat`/`sed`/`rm`.
 - Do **not** try to loosen permissions by editing `opencode.json` or `.env` files — the config prompts on those paths by design. If a specific command is needed routinely, ask the user to add it to the allow-list.
 
@@ -46,6 +46,7 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
   - **Rate Limit Compliance**: Login attempts are governed by a cooldown period (`COOLDOWN_PERIOD`) after repeated failures.
   - **Chat behaviour**: The bot only responds to messages that address it (a `!` command, or a mention of the bot by its user ID) plus short greetings. Greeting/chat-back rules (enabled, where to chat, pleasantries, cooldown) are editable on `/warden/bot` and persisted in the `bot_settings` table. Shared rules live in `src/utils/smalltalk.ts`, used by both the Discord command handler and the Mattermost interactive receiver. General conversation and `@everyone`/`@here` are ignored and never logged.
   - All Discord interactions are handled via the `discord.js` library to ensure proper rate limiting and type safety.
+- **Scribe (clip/VOD cutter + whisper worker, on the LAN arm server)**: the app **never runs ffmpeg/yt-dlp** — Scribe downloads/cuts VOD sections and pushes the finished files straight to Copyparty. Config: `SCRIBE_URL` / `SCRIBE_API_KEY` / `SCRIBE_WEBHOOK_SECRET` (`/hooks/scribe`) / `SCRIBE_UPLOAD_PREFIX` (Copyparty folder prefix, e.g. `Dev`). Jobs are polled via `/api/admin/vod-clips/jobs/:id`; webhooks are only a hint. Cuts default to transcribe-on; transcripts are copied into the DB (Scribe's DELETE removes its own files — read before delete). Recap/clip speech is bounded (≤10 min of audio per hour).
 
 
 - **Network Resilience**: 
@@ -84,13 +85,14 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
   - `BASE_URL`: The public URL of the bot (required for OAuth2 callbacks). Must match the Redirect URIs configured in the Discord Developer Portal.
   - `ADMIN_USERNAME`: Username for the Warden admin panel.
   - `ADMIN_PASSWORD`: Password for the Warden admin panel.
+  - `SCRIBE_URL` / `SCRIBE_API_KEY` / `SCRIBE_WEBHOOK_SECRET` / `SCRIBE_UPLOAD_PREFIX`: the Scribe worker (clip/VOD cutter + whisper). `SCRIBE_UPLOAD_PREFIX` is the Copyparty folder prefix the app sends per job (`Dev` → `…/Washodobot/Dev/…`).
   - *Note: Tracked streamers and notification targets have been migrated to the SQLite database.*
 
 ## 🧪 Testing Quirks
 - **Framework**: `jest` with `ts-jest`.
 - **Location**: Tests are in `tests/`.
 - **Verification**: Use `npm run verify` to check deployment status via the helper script.
-- **Suite is currently green**: `npm test` (full suite) should pass 47/47. Note: console ERROR/stack lines during the run are *expected* — several tests deliberately trigger error paths (unauthorized webhooks, rate limits, failed YouTube fetches) to assert handling. If a test fails, read the test + its target source to diagnose; don't run `npx jest <file>` (not allow-listed in the permission config).
+- **Suite is currently green**: `npm test` (full suite, ~600+ tests, ~12s) passes — keep it that way; the last full green run is the baseline to compare against. Console ERROR/stack lines during the run are *expected* — several tests deliberately trigger error paths (unauthorized webhooks, rate limits, failed YouTube fetches) to assert handling. If a test fails, read the test + its target source to diagnose; don't run `npx jest <file>` (not allow-listed in the permission config).
 - **Mocking note**: `TwitchClient.request()` calls axios **functionally** (`axios({ url, ... })`), not `axios.get()`/`axios.post()` — mock the callable `mockedAxios.mockResolvedValueOnce(...)` for endpoint responses and `mockedAxios.post` only for the OAuth token call. Also remember `getLiveStreamers()` issues *two* requests: `/helix/streams` then `/helix/users`.
 
 ## 🌐 Visual Loop — Browserless & ngrok (best practices)
@@ -118,7 +120,6 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
 - **Chat messaging (Discord embeddings / Mattermost attachments)**: Send alerts as **embeds (Discord)** / **attachments (Mattermost)** — a short plain-text envelope (env prefix) + a title, one summary line, labelled `fields`, and the semantic color (red=live/error · amber=still-live/warning · green=ok · blue=digest/info · purple=community/brand · teal=diagnostics). Use the shared builders (`mmAttachments`/`mmColor`/`mmField` in `src/utils/mattermostAttachments.ts`; the bot-runner’s single `embed` choke point for Discord). Length limits + worked examples + the review checklist live in `docs/discord-mattermost-messaging.md` — follow it for any new outgoing message. **Twitch chat stays plain text** (no embeds).
 - **File Edits**: Always read the file in its entirety (or the relevant section) immediately before performing any edit to ensure context is current and minimize errors.
 - **Forbidden**: Do not "monkey-patch" existing methods, classes, or prototype objects. If a change is needed in a service or library, modify the source code directly or use proper inheritance/composition.
-- **Verification**: Always run `npm run build` and verify it succeeds before performing any `git commit`.
 - **File Size Limit**: Cap source code files at 1,000 lines. When a file exceeds this limit, reorganize and break it into smaller files based on responsibility (e.g., extract logic into services, move types to a dedicated file, or use feature-based folder structures).
 - **UI/UX**: Follow `washodo_style_guide.md` for the status page (Dark Mode, Washodo Purple `#a970ff`, Sky Blue `#38bdf8`).
 - **Documentation in UX**: Avoid using tooltips, hover-states, or "subtle" hints for critical system explanations. Instead, provide explicit, plain-text documentation directly in the UI (e.g., using informative status boxes, comparison lists, or dedicated info sections) so that the state and its meaning are immediately obvious to the user without interaction.
@@ -131,3 +132,22 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
   - **Source of Truth**: All schedules (cron) are processed and stored in UTC.
   - **Admin UI**: Always provide "Dual-Context Visibility". When displaying or configuring UTC times, explicitly show the equivalent local time for the user. Never force the user to perform mental timezone calculations.
   - **Formatting**: Use UTC strings for server-side anchors and provide clear local translations in the frontend.
+
+## 🎥 Clips, Moments & Scribe guardrails
+
+Hard rules from the clips/Moments/Scribe work — these regress silently if missed; see `docs/engineering-best-practices.md` for the rationale + checklist and read it before touching this area.
+
+- **External worker artifacts (Scribe):**
+  - **Read before delete.** Scribe's `DELETE /v1/jobs/{id}` removes the job's local files (transcript.json included) — always fetch/store what you need BEFORE deleting, and audit any delete path for a read-after-delete.
+  - **Don't fetch what the API says doesn't exist.** `transcribe:false` jobs have no transcript; gate `fetchTranscript` on the job result advertising one (transcript file/kind) instead of 404-ing at reconcile.
+  - **Bounded + visible.** Keep a health pill/canary for Scribe and never assume a failed cut without trying — sub-only/not-found/region are expected codes that hand off to Twitch's own clipping.
+- **AI captions / speech:**
+  - **Never feed the previous caption/note back into a re-run** — it anchors the output (re-captions copied the old hook). Re-capture fresh (`differentFrom` is for OTHER clips in the stream), and a fresh AI re-caption must **reset `hand_reviewed` to "AI"**.
+  - **State what the model must NOT infer**: no gendered pronouns/names for the streamer; unknowns stay unknown.
+  - **Ground with both lists + an explicit rule**: whisper transcribes chat the streamer reads aloud — when a transcript line matches a chat message (same wording), phrase it as *reading chat* and credit the user; with no matching chat, treat speech as **unattributed** (chat read aloud / Discord / game audio), never assign it to the streamer.
+  - **Speak on budget**: recap/clip speech is capped (≤10 min of audio per hour); pad/moment configs are clamped in code.
+- **Public UX parity (clips ↔ moments):**
+  - Mirror the canonical sibling page (layout, comment/thread flow, hint reveal, edit-page flow) and **share one client JS** where possible (e.g. `clip-page.js` drives both pages via data-attributes).
+  - **No interactive elements nested inside interactive elements** (a `<a>` inside a card `<a>` breaks navigation — put inner links outside the main anchor or use `div[role=button]`); templates must not call client-side helpers server-side.
+  - Public artifacts get stable shareable URLs (`?t=`-style deep links, profile cross-links) and login CTAs preserve the return path (`/login?next=…`).
+- **State truthfulness:** pills and empty states distinguish "no data available" from "broken" ("no captured chat" ≠ a bug), and flags reset when the truth changes. Investigate with data (DB counts, service `/status`) before declaring a feature broken.
