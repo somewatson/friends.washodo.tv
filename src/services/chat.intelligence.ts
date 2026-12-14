@@ -885,8 +885,8 @@ export class ChatIntelligenceService {
         if (!this.llm.isConfigured()) return null;
         const primary = this.llm.endpoint('primary');
         if (!primary) return null;
-        const userContent = items.map((it, i) => `[${i + 1}] ${it.stamp} · ${it.text.slice(0, 220)}`).join('\n');
-        const systemPrompt = 'You summarize what a streamer SAID in 1-3 short moments of a stream recap. For each moment write ONE concise past-tense sentence about what was spoken, quoting a short key phrase in double quotes. ONLY quote/paraphrase what is actually in the transcript text — never add words that are NOT in it.';
+        const userContent = `Channel: #${String(channel || '').replace(/^#/, '')}\n\n${items.map((it, i) => `[${i + 1}] ${it.stamp} · ${it.text.slice(0, 220)}`).join('\n')}`;
+        const systemPrompt = 'You summarize what a streamer SAID in 1-3 short moments of a stream recap. For each moment write ONE concise past-tense sentence about what was spoken, quoting a short key phrase in double quotes. ONLY quote/paraphrase what is actually in the transcript text — never add words that are NOT in it. IMPORTANT: the streamer\'s name and gender are UNKNOWN. Never use gendered pronouns (he/she/him/her) and never guess a name or anything about the person — refer only as "the streamer" or, better, phrase the sentence without a subject (e.g. \'"these things suck", over the off-road vehicles\').';
         try {
             const result = await this.llm.complete(primary, {
                 systemPrompt,
@@ -1714,6 +1714,7 @@ export class ChatIntelligenceService {
             'You write ONE short fun caption + a longer description + 1-3 plain tag words for an internal Washodo Friends clip — a moment cut from a stream, not posted to Twitch.',
             'Ground the caption in what the whisper transcript and chat actually say. Describe what really happened/said — never invent lines, moments, or people.',
             "NAMES ARE PEOPLE: a name in the text (e.g. 'Will') is a person's name, never a modal verb or idiom.",
+            "PRONOUNS UNKNOWN: the streamer's gender is never known — do not use he/she for them; refer neutrally (\"the streamer\") or by names that appear in the transcript/chat only.",
             'If the transcript is thin or has silence, keep it about what you can support; do not fabricate.',
             'caption: the short punchy hook (under 140 characters).',
             'description: a fuller 2-3 sentence description (under 600 characters) that works on its own.',
