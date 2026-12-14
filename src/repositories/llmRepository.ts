@@ -17,6 +17,7 @@ import { Logger } from '../services/logger.service';
  *  - chat_channel_stats daily deterministic aggregates ("counting in SQL, never in the model")
  *  - clip_entries       crawled Twitch clips + optional LLM captions
  *  - clip_edits         manual title/caption/description/tag edits + history
+ *  - clip_tags          similar-tag merge registry (canonical spellings)
  */
 
 /** Normalize a single clip tag: lowercase, trimmed, stripped of # and special
@@ -31,19 +32,63 @@ function normalizeClipTag(raw: string): string {
         .slice(0, 32);
 }
 
-/** Normalize a list / comma-string of tags into a JSON-array string (or null
- *  for empty). Stored exact-matchable: lowercase + simple chars only. */
-function normalizeClipTags(input: unknown): string | null {
-    let raw: string[] = [];
-    if (Array.isArray(input)) raw = input.map((t) => String(t));
-    else if (typeof input === 'string') raw = String(input).split(',').concat();
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const t of raw) {
-        const s = normalizeClipTag(t);
-        if (s && !seen.has(s)) { seen.add(s); out.push(s); }
+// --- Similar-tag merging ---------------------------------------------------
+// Two tags are "the same" when their merge keys match, so "reaction" ≡
+// "reactions" and "GTA VI" ≡ "GTA6" automatically collapse into one tag.
+// The displayed spelling is folded the same way ("GTA VI" → "gta 6"): per
+// word, roman numerals become digits, "ies" becomes "y", and a plain trailing
+// "s" (plural) is dropped — matching how people actually write clip tags.
+// The KEY (display without spaces) is what's compared and merged on.
+
+/** Roman numerals → digits for merge keys ("GTA VI" ≡ "GTA6"). */
+const TAG_ROMAN: Record<string, string> = {
+    i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6',
+    vii: '7', viii: '8', ix: '9', x: '10', xi: '11', xii: '12',
+};
+
+/** Fold one word: roman→digit, "ies"→"y", drop a plain trailing "s". */
+function foldTagWord(w: string): string {
+    if (TAG_ROMAN[w]) return TAG_ROMAN[w];
+    if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+    if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) return w.slice(0, -1);
+    return w;
+}
+
+/** Canonical display spelling for one raw tag ("Reactions!" → "reaction",
+ *  "GTA VI" → "gta 6"). '' when nothing usable remains. */
+export function clipTagDisplay(raw: string): string {
+    const t = String(raw || '')
+        .toLowerCase()
+        .replace(/^#/, '')
+        .replace(/[^a-z0-9 ]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!t) return '';
+    return t.split(' ').filter(Boolean).map(foldTagWord).join(' ').slice(0, 40);
+}
+
+/** Merge key for a tag: the folded display with spaces removed, so "gta 6"
+ *  and "gta6" collide. '' below 2 chars (too small to be meaningful). */
+export function clipTagKey(raw: string): string {
+    const d = clipTagDisplay(raw);
+    if (!d) return '';
+    const key = d.replace(/ /g, '');
+    return key.length >= 2 ? key : '';
+}
+
+/** Nicest spelling for a merge key: more words ("gta 6" > "gta6"), then
+ *  shorter ("reaction" > "reactions"), then A–Z. Deterministic. */
+function bestTagDisplay(candidates: Iterable<string>): string {
+    let best = '';
+    let bestScore = -1;
+    for (const c of candidates) {
+        const s = String(c || '').trim().toLowerCase();
+        if (!s) continue;
+        const words = s.split(' ').filter(Boolean).length;
+        const score = words * 100000 + Math.max(0, 100 - Math.min(s.length, 100));
+        if (score > bestScore) { best = s; bestScore = score; }
     }
-    return out.length ? JSON.stringify(out) : null;
+    return best;
 }
 
 export interface LlmEndpointRow {
@@ -353,6 +398,24 @@ export class LlmRepository {
             )
         `);
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_edits_clip ON clip_edits (clip_id, id)');
+
+        // Similar-tag merge registry: one canonical spelling per key so
+        // "reaction" ≡ "reactions" and "gta 6" ≡ "gta6" (see mergeClipTags()).
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS clip_tags (
+                key TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                aliases TEXT,
+                updated_at TEXT
+            )
+        `);
+
+        // Converge any pre-existing tags on the canonical spellings
+        // (idempotent; rewrites only rows whose tags actually changed).
+        try {
+            const s = this.syncTagRegistry();
+            if (s.updated > 0) Logger.info('LlmRepository', `Similar-tag backfill merged stored tags | Context: ${JSON.stringify(s)}`);
+        } catch { /* non-fatal */ }
     }
 
     // ----- llm_endpoints ------------------------------------------------------
@@ -820,7 +883,7 @@ export class LlmRepository {
             e.clippedAt || null,
             e.caption || null,
             e.description || null,
-            Array.isArray(e.tags) && e.tags.length ? JSON.stringify(e.tags) : null,
+            this.mergeClipTags(e.tags),
             e.spikeHour ?? null,
             e.captionPrompt ? String(e.captionPrompt).slice(0, 3000) : null,
             e.captionOutput ? String(e.captionOutput).slice(0, 1000) : null,
@@ -894,7 +957,25 @@ export class LlmRepository {
         if (tag) {
             // Tags are a JSON array string; substring match so free-text like
             // "fun" finds "funny" (normalizeClipTag keeps terms simple/lower).
-            where.push('LOWER(COALESCE(tags, \'\')) LIKE ?'); params.push(`%${tag}%`);
+            // Merge-aware: ALSO match every known spelling of the same merge
+            // key, so filtering "gta6" finds clips stored as "gta 6".
+            const key = clipTagKey(tag);
+            const variants = new Set<string>([tag]);
+            if (key) {
+                const reg = this.db.prepare('SELECT name, aliases FROM clip_tags WHERE key = ?').get(key) as { name: string, aliases: string } | undefined;
+                if (reg) {
+                    if (String(reg.name || '').trim()) variants.add(String(reg.name).trim().toLowerCase());
+                    try {
+                        for (const a of JSON.parse(String(reg.aliases || '[]'))) {
+                            const s = String(a).trim().toLowerCase();
+                            if (s) variants.add(s);
+                        }
+                    } catch { /* best-effort alias list */ }
+                }
+            }
+            const likes = [...variants].filter(Boolean).map(() => 'LOWER(COALESCE(tags, \'\')) LIKE ?');
+            where.push(`(${likes.join(' OR ')})`);
+            for (const v of variants) params.push(`%${String(v).toLowerCase()}%`);
         }
         if (opts.spikeOnly) { where.push('spike_hour IS NOT NULL'); }
         const caption = String(opts.caption || 'all');
@@ -925,18 +1006,102 @@ export class LlmRepository {
 
     // ----- clip tags / visibility / manual edits --------------------------------
 
-    /** Every distinct tag across all clips, A–Z (toolbar + tag filters). */
+    /** Every distinct tag across all clips, A–Z (toolbar + tag filters).
+     *  Merge-aware: same-key variants collapse to the registry's canonical
+     *  spelling, so "reaction" and "reactions" list once. */
     distinctTags(): Array<string> {
         if (!this.db) return [];
         const rows = this.db.prepare("SELECT tags FROM clip_entries WHERE COALESCE(tags, '') != ''").all() as unknown as Array<{ tags: string }>;
-        const seen = new Set<string>();
-        for (const r of rows || []) {
+        const reg = new Map<string, string>();
+        for (const r of this.db.prepare('SELECT key, name FROM clip_tags').all() as unknown as Array<{ key: string, name: string }>) {
+            if (r && r.key && r.name) reg.set(String(r.key), String(r.name));
+        }
+        const byKey = new Map<string, string>();
+        for (const row of rows || []) {
             try {
-                const arr = JSON.parse(String(r.tags || '[]'));
-                if (Array.isArray(arr)) for (const t of arr) { const s = String(t).trim().toLowerCase(); if (s) seen.add(s); }
+                const arr = JSON.parse(String(row.tags || '[]'));
+                if (!Array.isArray(arr)) continue;
+                for (const t of arr) {
+                    const name = String(t).trim().toLowerCase();
+                    const key = clipTagKey(name);
+                    if (!name || !key) continue;
+                    byKey.set(key, reg.get(key) || name);
+                }
             } catch { /* legacy malformed json — skip */ }
         }
-        return [...seen].sort((a, b) => a.localeCompare(b));
+        return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+    }
+
+    /** Register one spelling under its merge key, keeping the nicest canonical
+     *  name among every alias seen so far (stability: later writes merge into
+     *  it instead of flip-flopping the display). */
+    private upsertClipTag(name: string): void {
+        if (!this.db) return;
+        const key = clipTagKey(name);
+        if (!key) return;
+        const row = this.db.prepare('SELECT name, aliases FROM clip_tags WHERE key = ?').get(key) as { name: string, aliases: string } | undefined;
+        const now = new Date().toISOString();
+        if (!row) {
+            this.db.prepare('INSERT INTO clip_tags (key, name, aliases, updated_at) VALUES (?, ?, ?, ?)')
+                .run(key, name, JSON.stringify([name]), now);
+            return;
+        }
+        const aliases: string[] = [];
+        try {
+            const parsed = JSON.parse(String(row.aliases || '[]'));
+            if (Array.isArray(parsed)) aliases.push(...parsed.map((a: any) => String(a)));
+        } catch { /* keep the seen-so-far list */ }
+        if (!aliases.includes(name)) aliases.push(name);
+        this.db.prepare('UPDATE clip_tags SET name = ?, aliases = ?, updated_at = ? WHERE key = ?')
+            .run(bestTagDisplay(aliases), JSON.stringify(aliases), now, key);
+    }
+
+    /** Canonical spelling for one raw tag (unknown keys are registered). */
+    private canonicalTag(raw: string): string {
+        const name = clipTagDisplay(raw);
+        const key = clipTagKey(name);
+        if (!this.db || !name || !key) return '';
+        const row = this.db.prepare('SELECT name FROM clip_tags WHERE key = ?').get(key) as { name: string } | undefined;
+        if (row && String(row.name || '').trim()) return String(row.name);
+        this.upsertClipTag(name);
+        return name;
+    }
+
+    /** Merge a raw tag list: one canonical spelling per key, collapse
+     *  same-key variants (plural / roman / case folding), cap at `cap`.
+     *  Returns the stored JSON-array string, or null when nothing remains. */
+    mergeClipTags(input: unknown, cap = 5): string | null {
+        let raw: string[] = [];
+        if (Array.isArray(input)) raw = input.map((t) => String(t));
+        else if (typeof input === 'string') raw = String(input).split(',').map((t) => t.trim());
+        const seen = new Set<string>();
+        const out: string[] = [];
+        const max = Math.max(1, Math.min(20, Number(cap) || 5));
+        for (const r of raw) {
+            const c = this.canonicalTag(r);
+            const k = clipTagKey(c);
+            if (c && k && !seen.has(k)) { seen.add(k); out.push(c); }
+            if (out.length >= max) break;
+        }
+        return out.length ? JSON.stringify(out) : null;
+    }
+
+    /** Converge every stored tags column on the canonical spellings and keep
+     *  the registry in sync. Idempotent — safe to run at every boot. */
+    syncTagRegistry(): { scanned: number, updated: number } {
+        if (!this.db) return { scanned: 0, updated: 0 };
+        const rows = this.db.prepare("SELECT clip_id, tags FROM clip_entries WHERE COALESCE(tags, '') != ''").all() as unknown as Array<{ clip_id: string, tags: string }>;
+        let updated = 0;
+        for (const r of rows || []) {
+            let arr: string[] = [];
+            try { const p = JSON.parse(String(r.tags || '[]')); if (Array.isArray(p)) arr = p.map((t) => String(t)); } catch { continue; }
+            if (!arr.length) continue;
+            const merged = this.mergeClipTags(arr, arr.length);
+            if (merged === null || merged === String(r.tags)) continue;
+            this.db.prepare('UPDATE clip_entries SET tags = ? WHERE clip_id = ?').run(merged, String(r.clip_id || ''));
+            updated += 1;
+        }
+        return { scanned: (rows || []).length, updated };
     }
 
     /** Show / hide a clip on the public library. False when the clip doesn't exist. */
@@ -962,7 +1127,7 @@ export class LlmRepository {
             f.title !== undefined ? (String(f.title).trim() || null) : row.title,
             f.caption !== undefined ? (String(f.caption).trim() || null) : row.caption,
             f.description !== undefined ? (String(f.description).trim() || null) : row.description,
-            f.tags !== undefined ? normalizeClipTags(f.tags) : row.tags,
+            f.tags !== undefined ? this.mergeClipTags(f.tags) : row.tags,
             String(clipId || ''),
         );
         return this.getClip(clipId);

@@ -1,7 +1,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { LlmRepository } from '../src/repositories/llmRepository';
+import { DatabaseSync } from 'node:sqlite';
+import { LlmRepository, clipTagDisplay, clipTagKey } from '../src/repositories/llmRepository';
 import { StreamerStateRepository } from '../src/streamerStateRepository';
 
 const created: string[] = [];
@@ -388,5 +389,57 @@ describe('clean window + spam batching', () => {
         const flagged = llm.getFlag(aliceIds[0])!;
         expect(Number(flagged.batched)).toBe(1);
         expect(String(flagged.mm_post)).toContain('"post_id":"p"');
+    });
+});
+
+describe('similar-tag merging', () => {
+    it('folds plurals, roman numerals and case into one merge key', () => {
+        expect(clipTagKey('reaction')).toBe(clipTagKey('reactions'));
+        expect(clipTagKey('GTA VI')).toBe(clipTagKey('GTA6'));
+        expect(clipTagKey('GTA VI')).toBe('gta6');
+        expect(clipTagDisplay('GTA VI')).toBe('gta 6');
+        expect(clipTagDisplay('Reactions!')).toBe('reaction');
+        expect(clipTagDisplay('parties')).toBe('party');
+        expect(clipTagDisplay('Classroom')).toBe('classroom'); // 'ss' survives
+        expect(clipTagDisplay('')).toBe('');
+    });
+
+    it('merges similar tags across writes, dedupes within a clip, lists canonically', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({ clip_id: 'a', channel: 'alice', title: 'A', tags: ['Reaction', 'GTA VI', 'funny'] });
+        llm.upsertClip({ clip_id: 'b', channel: 'bob', title: 'B', tags: ['reactions', 'GTA6'] });
+        llm.upsertClip({ clip_id: 'c', channel: 'alice', title: 'C', tags: ['REACTION', 'FUNNY'] });
+
+        expect(JSON.parse(llm.getClip('a')!.tags)).toEqual(['reaction', 'gta 6', 'funny']);
+        expect(JSON.parse(llm.getClip('b')!.tags)).toEqual(['reaction', 'gta 6']);
+        expect(JSON.parse(llm.getClip('c')!.tags)).toEqual(['reaction', 'funny']);
+        expect(llm.distinctTags()).toEqual(['funny', 'gta 6', 'reaction']);
+    });
+
+    it('merge-aware tag filter matches every spelling of a key', async () => {
+        const { llm } = await freshRepos();
+        llm.upsertClip({ clip_id: 'a', channel: 'alice', title: 'A', tags: ['gta 6'] });
+        llm.upsertClip({ clip_id: 'b', channel: 'bob', title: 'B', tags: ['reaction'] });
+        expect(llm.listClips({ limit: 10, tag: 'GTA6' }).map((r) => r.clip_id)).toEqual(['a']);
+        expect(llm.listClips({ limit: 10, tag: 'gta vi' }).map((r) => r.clip_id)).toEqual(['a']);
+        expect(llm.listClips({ limit: 10, tag: 'reactions' }).map((r) => r.clip_id)).toEqual(['b']);
+    });
+
+    it('syncTagRegistry backfills pre-existing legacy rows and is idempotent', async () => {
+        const { llm } = await freshRepos();
+        const db = new DatabaseSync(String(process.env.DATABASE_PATH));
+        // Legacy data uses both spellings of each pair (like a live DB would).
+        db.prepare("INSERT INTO clip_entries (clip_id, channel, tags, created_at) VALUES (?, ?, ?, ?)")
+            .run('old1', 'alice', JSON.stringify(['reactions', 'gta vi']), new Date().toISOString());
+        db.prepare("INSERT INTO clip_entries (clip_id, channel, tags, created_at) VALUES (?, ?, ?, ?)")
+            .run('old2', 'bob', JSON.stringify(['GTA6']), new Date().toISOString());
+        db.close();
+
+        const first = llm.syncTagRegistry();
+        expect(first.updated).toBe(2);
+        expect(JSON.parse(llm.getClip('old1')!.tags)).toEqual(['reaction', 'gta 6']);
+        expect(JSON.parse(llm.getClip('old2')!.tags)).toEqual(['gta 6']);
+        expect(llm.distinctTags()).toEqual(['gta 6', 'reaction']);
+        expect(llm.syncTagRegistry().updated).toBe(0); // idempotent
     });
 });
