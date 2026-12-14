@@ -359,7 +359,7 @@ export class MattermostNotifier {
           continue;
         }
     
-        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}`;
+        const message = `${envPrefix}${prefix}🔴 **${streamer.user_name}** ${statusText}${thumbnail ? `\n![Stream Thumbnail](${thumbnail})` : ''}`;
         const scheduleBlock = String(scheduleText || '').trim();
         const attachments = mmAttachments({
           color: mmColor(isRecurring ? 'amber' : 'red'),
@@ -368,7 +368,6 @@ export class MattermostNotifier {
           fields: [
             mmField('Stream', streamer.url || `https://twitch.tv/${streamer.user_login}`, false),
             mmField('Title', streamer.title || 'No title provided', false),
-            ...(thumbnail ? [mmField('Preview', `[thumbnail](${thumbnail})`, false)] : []),
           ],
         });
 
