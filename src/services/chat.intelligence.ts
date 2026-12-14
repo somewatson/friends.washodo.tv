@@ -80,6 +80,32 @@ interface CaptionJob {
 }
 const captionJobs = new Map<string, CaptionJob>();
 
+/** Progress for a background "caption missing clips" batch run (the
+ *  /warden/clips/caption-missing page: operator picks clips → queue → poll). */
+interface MissingCaptionJob {
+    runId: string;
+    status: 'running' | 'done' | 'error';
+    stage: 'captioning' | 'done';
+    /** How many clips the operator asked for. */
+    requested: number;
+    /** = requested (the page uses total to draw a progress bar). */
+    total: number;
+    /** Clips processed so far. */
+    done: number;
+    /** Clips that got a fresh caption. */
+    updated: number;
+    /** Clips that failed or were missing (kept separate from skipped). */
+    failed: number;
+    /** Clips skipped because they already had a caption when the job ran. */
+    skipped: number;
+    currentClip: string;
+    errors: string[];
+    startedAt: number;
+    updatedAt: number;
+    error?: string;
+}
+const missingCaptionJobs = new Map<string, MissingCaptionJob>();
+
 /** Steady progress for a background clip crawl (the UI polls this). */
 interface CrawlJob {
     runId: string;
@@ -1520,6 +1546,8 @@ export class ChatIntelligenceService {
         if (v) return { ...v };
         const w = crawlJobs.get(r);
         if (w) return { ...w };
+        const m = missingCaptionJobs.get(r);
+        if (m) return { ...m };
         return null;
     }
 
@@ -1889,17 +1917,57 @@ export class ChatIntelligenceService {
         }
     }
 
-    /** Re-caption clips that still lack a caption (the bulk button). */
-    async recaptionAllMissing(limit = 20): Promise<{ ok: boolean, updated: number, error?: string }> {
-        if (!this.llm.isConfigured()) return { ok: false, updated: 0, error: 'LLM not configured' };
+    /** Kick off a background job that captions EXACTLY the given clips (the
+     *  "Caption missing" selection page). Only clips without a caption run —
+     *  anything that already has one is skipped defensively (the page filters
+     *  them out, but a clip captioned in another tab must never be redone
+     *  here). Progress is polled via getJob() (stage / done of total). */
+    async startMissingCaptionJob(clipIds: string[]): Promise<{ ok: boolean, jobId: string, error?: string }> {
+        if (!this.llm.isConfigured()) return { ok: false, jobId: '', error: 'LLM not configured' };
+        const ids = [...new Set((clipIds || []).map((s: any) => String(s || '').trim()).filter(Boolean))];
+        if (!ids.length) return { ok: false, jobId: '', error: 'no clips selected' };
         const primary = this.llm.endpoint('primary')!;
-        const clips = this.llmRepo.listClips({ limit: 100 }).filter((c: any) => !String(c.caption || '').trim()).slice(0, Math.min(50, Math.max(1, Number(limit) || 20)));
-        let updated = 0;
-        for (const row of clips) {
-            const out = await this.runCaption(primary, row, { retry: Boolean(row.caption_prompt), differentFrom: [] });
-            if (out?.ok) updated += 1;
-        }
-        return { ok: updated > 0 || clips.length === 0, updated };
+        const runId = `mc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const job: MissingCaptionJob = {
+            runId, status: 'running', stage: 'captioning',
+            requested: ids.length, total: ids.length, done: 0, updated: 0, failed: 0, skipped: 0,
+            currentClip: '', errors: [], startedAt: Date.now(), updatedAt: Date.now(),
+        };
+        missingCaptionJobs.set(runId, job);
+        (async () => {
+            try {
+                for (const clipId of ids) {
+                    const row = this.llmRepo.getClip(clipId);
+                    if (!row) {
+                        job.failed += 1;
+                        if (job.errors.length < 5) job.errors.push(`${clipId}: not found`);
+                    } else if (String(row.caption || '').trim()) {
+                        job.skipped += 1; // already captioned → never redo here
+                    } else {
+                        job.currentClip = String(row.title || clipId).slice(0, 120);
+                        const out = await this.runCaption(primary, row, { retry: Boolean(row.caption_prompt), differentFrom: [] });
+                        if (out?.ok) job.updated += 1; else job.failed += 1;
+                    }
+                    job.done += 1;
+                    job.updatedAt = Date.now();
+                }
+                job.stage = 'done';
+                job.status = 'done';
+            } catch (err: any) {
+                job.status = 'error';
+                job.error = String(err?.message || err).slice(0, 300);
+            } finally {
+                job.updatedAt = Date.now();
+            }
+        })();
+        return { ok: true, jobId: runId };
+    }
+
+    /** Recent "caption missing" runs, newest first (the page shows history). */
+    recentMissingCaptionJobs(limit = 8): Array<Record<string, any>> {
+        return [...missingCaptionJobs.values()]
+            .sort((a, b) => b.startedAt - a.startedAt)
+            .slice(0, Math.max(1, Number(limit) || 8));
     }
 
     /** Captured chat around a clip (the /warden/clips 'Chat around clip' block). */

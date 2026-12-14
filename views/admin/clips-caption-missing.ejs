@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+    <style>
+        /* Whole-card select: click anywhere toggles; selected = purple border +
+         * tint + a filled ring with a ✓ (hollow dot while unselected). */
+        .cm-card { position: relative; cursor: pointer; border: 2px solid transparent;
+            transition: border-color .12s ease, box-shadow .12s ease, background .12s ease; }
+        .cm-card:hover { border-color: rgba(169, 112, 255, .45); }
+        .cm-card.cm-selected { border-color: #a970ff; background: rgba(169, 112, 255, .08);
+            box-shadow: 0 0 0 3px rgba(169, 112, 255, .16); }
+        .cm-ring { position: absolute; top: 10px; right: 10px; z-index: 2;
+            width: 28px; height: 28px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(10, 10, 14, .66); border: 2px solid rgba(255, 255, 255, .9);
+            color: #fff; font-size: 16px; font-weight: 800; line-height: 1;
+            -webkit-user-select: none; user-select: none;
+            transition: background .12s ease, border-color .12s ease; }
+        .cm-ring .cm-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .78); display: block; }
+        .cm-ring .cm-tick { display: none; }
+        .cm-card.cm-selected .cm-ring { background: #a970ff; border-color: #a970ff; }
+        .cm-card.cm-selected .cm-ring .cm-dot { display: none; }
+        .cm-card.cm-selected .cm-ring .cm-tick { display: block; }
+        .cm-thumb { width: 100%; aspect-ratio: 16 / 9; border-radius: 6px 6px 0 0; overflow: hidden;
+            background: linear-gradient(135deg, rgba(169, 112, 255, .28), rgba(56, 189, 248, .18) 55%, rgba(169, 112, 255, .22)); }
+        .cm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .cm-thumb-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+            font-size: 2rem; }
+    </style>
+</head>
+<body data-loaded="true" data-route="warden-clips-caption-missing">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>✍️ Caption missing clips</h2>
+                <p>
+                    Only clips <strong>without a caption yet</strong> are listed (a clip that already has one never appears here).
+                    <strong>Click a card to select or deselect it</strong> — a selected card gets a purple border and a ✓ badge.
+                    When you're happy, send them to the caption queue — the page polls the job and shows progress.
+                    Each clip gets a fresh caption <em>without</em> re-posting to Mattermost; captions land in the library and the
+                    usual cards/captions pages.
+                </p>
+                <p style="font-size:0.85em; color:#6b7280;">
+                    <a href="<%= typeof backUrl !== 'undefined' && backUrl ? backUrl : '/warden/clips' %>">← back to the clips page</a>
+                </p>
+            </div>
+
+            <div class="card">
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <button class="btn" id="cm-select-all" type="button">Select all</button>
+                    <button class="btn" id="cm-select-none" type="button">Select none</button>
+                    <span class="imp-status" style="font-size:0.85em; color:#6b7280;">0 of <%= (typeof clips !== 'undefined' ? clips : []).length %> selected</span>
+                    <span style="flex:1;"></span>
+                    <button class="btn-primary" id="cm-run" type="button" disabled>Caption selected (0)</button>
+                    <button class="btn" id="cm-reload" type="button">↻ Reload list</button>
+                </div>
+                <p style="font-size:0.82em; color:#6b7280; margin:8px 0 0; line-height:1.6;">
+                    Click a card to toggle it · <strong>Select all</strong> / <strong>Select none</strong> are handy shortcuts ·
+                    Enter or Space toggles a focused card. The SQL filter is <code>caption IS NULL or empty</code> — whitespace-only
+                    captions count as missing, so they show up here and get replaced. Clips are limited to the newest 300.
+                </p>
+            </div>
+
+            <div id="cm-results" style="margin-top:14px;"></div>
+
+            <% if (typeof recent !== 'undefined' && recent && recent.length) { %>
+                <div class="card" style="margin-top:20px;">
+                    <h3 style="margin:0 0 10px;">Recent caption-missing runs</h3>
+                    <div class="table-responsive">
+                        <table>
+                            <thead>
+                                <tr><th>When</th><th>Status</th><th>Requested</th><th>Done</th><th>Captioned</th><th>Skipped</th><th>Failed</th><th>Detail</th></tr>
+                            </thead>
+                            <tbody>
+                            <% recent.forEach(function (r) {
+                                var when = r.startedAt ? new Date(r.startedAt).toLocaleString() : '?';
+                                var status = String(r.status || '?');
+                                var pill = status === 'done' ? '#16a34a' : (status === 'error' ? '#b60076' : '#b45309');
+                                var detail = String(r.error || r.currentClip || '').slice(0, 120);
+                            %>
+                                <tr>
+                                    <td style="white-space:nowrap;"><%= when %></td>
+                                    <td><span class="status-pill" style="--pill-color:<%= pill %>;"><%= status %></span></td>
+                                    <td class="text-center"><%= Number(r.requested) || 0 %></td>
+                                    <td class="text-center"><%= Number(r.done) || 0 %></td>
+                                    <td class="text-center"><%= Number(r.updated) || 0 %></td>
+                                    <td class="text-center"><%= Number(r.skipped) || 0 %></td>
+                                    <td class="text-center"><%= Number(r.failed) || 0 %></td>
+                                    <td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><%= detail %></td>
+                                </tr>
+                            <% }); %>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            <% } %>
+        </div>
+    </div>
+
+    <script>
+    // Caption-missing selection page: render the missing-caption clips, let the
+    // operator tick which ones to caption, then send the selection to the queue
+    // and poll the job (GET /api/admin/llm/jobs/:runId) for progress.
+    (function () {
+        // clipsJson is escaped server-side (\u003c etc.) so clip data can never
+        // terminate this <script> block early — no escaping happens in EJS.
+        var clips = <%- typeof clipsJson !== 'undefined' ? clipsJson : '[]' %>;
+        var results = document.getElementById('cm-results');
+        var selectAll = document.getElementById('cm-select-all');
+        var selectNone = document.getElementById('cm-select-none');
+        var runBtn = document.getElementById('cm-run');
+        var reloadBtn = document.getElementById('cm-reload');
+        var status = document.querySelector('.imp-status');
+
+        var API_RUN = '/api/admin/llm/clips/caption-missing/run';
+        var checked = {}; // clipId → selected
+
+        // Local copy of admin.js's escapeHtml: this page renders its cards
+        // immediately at parse time, BEFORE /admin/admin.js (in the footer) has
+        // loaded — relying on the global would throw ReferenceError here and
+        // leave the results area blank.
+        function escapeHtml(v) {
+            return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        function card(c) {
+            var sel = !!checked[c.clipId];
+            var thumb = c.thumbnail
+                ? '<div class="cm-thumb"><img src="' + escapeHtml(c.thumbnail) + '" alt="" loading="lazy"></div>'
+                : '<div class="cm-thumb"><div class="cm-thumb-fallback">🎬</div></div>';
+            var date = c.clippedAt ? ' · ' + new Date(c.clippedAt).toLocaleDateString() : '';
+            return '<div class="card cm-card' + (sel ? ' cm-selected' : '') + '" data-clip="' + escapeHtml(c.clipId)
+                + '" role="checkbox" aria-checked="' + (sel ? 'true' : 'false') + '" tabindex="0"'
+                + ' title="' + (sel ? 'Click to deselect' : 'Click to select') + '">'
+                + '<span class="cm-ring" aria-hidden="true"><span class="cm-dot"></span><span class="cm-tick">✓</span></span>'
+                + thumb
+                + '<div style="padding:10px 12px; display:flex; flex-direction:column; gap:6px; flex:1;">'
+                + '<div style="font-weight:600; line-height:1.35;">' + escapeHtml(c.title) + '</div>'
+                + '<div style="font-size:0.82em; color:#6b7280;">#' + escapeHtml(c.channel || '?')
+                + (c.creator ? ' · by <strong>' + escapeHtml(c.creator) + '</strong>' : '')
+                + ' · <strong>' + Number(c.views || 0).toLocaleString() + '</strong> views' + date + '</div>'
+                + '<div style="display:flex; gap:8px; align-items:center; margin-top:auto; padding-top:6px;">'
+                + (c.url ? '<a class="btn" style="padding:4px 10px; font-size:0.8rem; text-decoration:none;" href="' + escapeHtml(c.url) + '" target="_blank" rel="noopener">▶ Twitch</a>' : '')
+                + '</div></div>'
+                + '<input type="checkbox" class="cm-check" value="' + escapeHtml(c.clipId) + '"' + (sel ? ' checked' : '')
+                + ' tabindex="-1" aria-hidden="true" style="position:absolute; opacity:0; width:0; height:0; pointer-events:none;">'
+                + '</div>';
+        }
+
+        function render() {
+            if (!clips.length) {
+                results.innerHTML = '<div class="card"><div class="empty-state"><div class="icon">🎉</div><h3>Nothing missing</h3><p>Every clip in the library already has a caption. Import more on the clips page to grow it.</p></div></div>';
+                runBtn.disabled = true;
+                runBtn.textContent = 'Caption selected (0)';
+                status.textContent = '0 of 0 selected';
+                return;
+            }
+            var grid = '<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr)); gap:14px;">';
+            clips.forEach(function (c) { grid += card(c); });
+            grid += '</div>';
+            results.innerHTML = grid;
+            updateCounts();
+        }
+
+        function selectedIds() {
+            return Object.keys(checked).filter(function (k) { return checked[k]; });
+        }
+
+        function updateCounts() {
+            var n = selectedIds().length;
+            status.textContent = n + ' of ' + clips.length + ' selected';
+            runBtn.disabled = n === 0;
+            runBtn.textContent = 'Caption selected (' + n + ')';
+        }
+
+        // Click anywhere on a card (or Enter/Space while it's focused) toggles
+        // it — the ring turns into a ✓ and the whole card highlights. Links
+        // (▶ Twitch) keep their own behaviour.
+        function toggleCard(cardEl) {
+            var clipId = cardEl ? cardEl.getAttribute('data-clip') : '';
+            if (!clipId) return;
+            checked[clipId] = !checked[clipId];
+            cardEl.classList.toggle('cm-selected', checked[clipId]);
+            cardEl.setAttribute('aria-checked', checked[clipId] ? 'true' : 'false');
+            cardEl.setAttribute('title', checked[clipId] ? 'Click to deselect' : 'Click to select');
+            var input = cardEl.querySelector('.cm-check');
+            if (input) input.checked = checked[clipId];
+            updateCounts();
+        }
+
+        results.addEventListener('click', function (e) {
+            if (e.target.closest && e.target.closest('a')) return;
+            var cardEl = e.target.closest ? e.target.closest('.cm-card') : null;
+            if (!cardEl) return;
+            toggleCard(cardEl);
+        });
+
+        results.addEventListener('keydown', function (e) {
+            if (e.key !== ' ' && e.key !== 'Enter') return;
+            if (e.target.closest && e.target.closest('a')) return;
+            var cardEl = e.target.closest ? e.target.closest('.cm-card') : null;
+            if (!cardEl) return;
+            e.preventDefault();
+            toggleCard(cardEl);
+        });
+
+        selectAll.addEventListener('click', function () {
+            clips.forEach(function (c) { checked[c.clipId] = true; });
+            render();
+        });
+        selectNone.addEventListener('click', function () {
+            checked = {};
+            render();
+        });
+        reloadBtn.addEventListener('click', function () { window.location.reload(); });
+
+        runBtn.addEventListener('click', function () {
+            var ids = selectedIds();
+            if (!ids.length) { notify('Pick at least one clip to caption.', 'error'); return; }
+            runBtn.disabled = true;
+            status.textContent = 'Queueing ' + ids.length + ' clip(s)…';
+            api(API_RUN, 'POST', { clipIds: ids })
+                .then(function (d) {
+                    if (!d || !d.jobId) throw new Error((d && d.error) || 'could not start the job');
+                    poll(d.jobId);
+                })
+                .catch(function (err) {
+                    runBtn.disabled = false;
+                    status.textContent = err.message;
+                    notify(err.message, 'error');
+                    updateCounts();
+                });
+        });
+
+        function poll(runId) {
+            var tries = 0;
+            var timer = setInterval(function () {
+                api('/api/admin/llm/jobs/' + encodeURIComponent(runId), 'GET')
+                    .then(function (d) {
+                        var job = (d && d.job) || {};
+                        var st = String(job.status || 'running');
+                        status.textContent = st === 'running'
+                            ? 'Captioning ' + (Number(job.done) || 0) + '/' + (Number(job.total) || 0) + (job.currentClip ? ' — ' + job.currentClip : '') + '…'
+                            : 'Done: ' + (Number(job.updated) || 0) + ' captioned, ' + (Number(job.failed) || 0) + ' failed, ' + (Number(job.skipped) || 0) + ' skipped of ' + (Number(job.requested) || 0) + '.';
+                        if (st === 'running') return;
+                        clearInterval(timer);
+                        if (st === 'error') {
+                            status.textContent = 'Job error: ' + (job.error || 'unknown');
+                            notify('Caption job failed: ' + (job.error || 'unknown'), 'error');
+                        } else {
+                            var msg = 'Captioned ' + (Number(job.updated) || 0) + ' clip(s)';
+                            var failed = Number(job.failed) || 0;
+                            if (failed) msg += ' — ' + failed + ' failed';
+                            notify(msg + '.', failed ? 'error' : 'success');
+                        }
+                        // The captioned clips drop off the list — refresh so what
+                        // remains is exactly what still needs a caption.
+                        setTimeout(function () { window.location.reload(); }, 1200);
+                    })
+                    .catch(function (err) {
+                        clearInterval(timer);
+                        status.textContent = err.message;
+                        notify(err.message, 'error');
+                    });
+                tries += 1;
+                if (tries > 400) { clearInterval(timer); status.textContent = 'Job still running — reload the page to check.'; }
+            }, 1500);
+        }
+
+        render();
+    })();
+    </script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

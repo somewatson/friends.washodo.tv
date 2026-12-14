@@ -184,7 +184,10 @@ describe('chat-intelligence admin pages', () => {
         expect(html).toContain('Chat around the clip');
         expect(html).toContain('Inspect prompt &amp; output');
         expect(html).toContain('Re-caption');
-        expect(html).toContain('Re-caption all missing');
+        // The bulk button now routes to the "Caption missing" selection page
+        // (with a count when known) instead of POSTing directly.
+        expect(html).toContain('/warden/clips/caption-missing');
+        expect(html).toContain('Caption missing');
         // The standalone frame-grab step + its log UI render on each card.
         expect(html).toContain('data-frames="c1"');
         expect(html).toContain('🖼 Grab frames');
@@ -205,5 +208,26 @@ describe('chat-intelligence admin pages', () => {
             recaps: [{ channel: 'alice', summary: 'chat talked about RPGs', highlights: JSON.stringify(['big moment']), created_at: '2026-01-01T00:00:00.000Z', model: 'qwen' }],
         });
         expect(html).toContain('Re-run recap + rescan');
+    });
+
+    it('renders the caption-missing page: only uncaptioned clips + queue button', async () => {
+        const clips = [
+            { clipId: 'c1', title: 'Needs a caption', channel: 'alice', creator: 'carol', thumbnail: 'https://example.test/t.png', url: 'https://clips.twitch.tv/c1', views: 12, clippedAt: '2026-01-01T00:00:00.000Z' },
+        ];
+        const html = await render('admin/clips-caption-missing.ejs', {
+            env: 'development', active: 'clips', pageTitle: 'Caption Missing Clips | Washodo Ward',
+            backUrl: '/warden/clips',
+            clips,
+            clipsJson: JSON.stringify(clips).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026'),
+            recent: [
+                { runId: 'mc_1', status: 'done', requested: 2, done: 2, updated: 1, failed: 0, skipped: 1, startedAt: 1735689600000, currentClip: '' },
+            ],
+        });
+        expect(html).toContain('Caption missing clips');
+        expect(html).toContain('Needs a caption');
+        expect(html).toContain('/api/admin/llm/clips/caption-missing/run');
+        expect(html).toContain('Caption selected (');
+        expect(html).toContain('Recent caption-missing runs');
+        expect(html).toContain('Requested');
     });
 });

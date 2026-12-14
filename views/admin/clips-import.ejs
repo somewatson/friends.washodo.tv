@@ -66,6 +66,7 @@
         var custom = document.getElementById('imp-username');
         var loadBtn = document.getElementById('imp-load');
         var allBtn = document.getElementById('imp-all');
+        var ALL_IDLE = 'Import all on this page';
         var sortSel = document.getElementById('imp-sort');
         var windowSel = document.getElementById('imp-window');
         var status = document.querySelector('.imp-status');
@@ -127,6 +128,11 @@
             grid += '</div>';
             results.innerHTML = grid;
             allBtn.style.display = currentClips.some(function (c) { return !c.inLibrary; }) ? '' : 'none';
+            // Any re-render (fresh load, single import, batch finish) restores
+            // the idle label — a finished "Import all" otherwise leaves the
+            // button stuck on "Importing X/Y…" (visible again after a streamer
+            // switch loads a new list).
+            allBtn.textContent = ALL_IDLE;
         }
 
         function load() {
@@ -200,6 +206,7 @@
                     status.textContent = 'Imported ' + doneIds.length + '/' + pending.length + ' clip(s).';
                     notify('Imported ' + doneIds.length + ' clip(s).', 'success');
                 }
+                allBtn.textContent = ALL_IDLE;
                 allBtn.disabled = false;
             });
         });

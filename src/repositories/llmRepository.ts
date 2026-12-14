@@ -979,8 +979,11 @@ export class LlmRepository {
         }
         if (opts.spikeOnly) { where.push('spike_hour IS NOT NULL'); }
         const caption = String(opts.caption || 'all');
-        if (caption === 'captioned') { where.push('COALESCE(caption, \'\') != \'\''); }
-        else if (caption === 'missing') { where.push('COALESCE(caption, \'\') = \'\''); }
+        // TRIM-aware: whitespace-only captions count as missing (matches the
+        // caption job's String(row.caption||'').trim() skip check, so the
+        // "caption missing" page and the queue always agree on what needs one).
+        if (caption === 'captioned') { where.push("COALESCE(TRIM(caption), '') != ''"); }
+        else if (caption === 'missing') { where.push("COALESCE(TRIM(caption), '') = ''"); }
         // The public collection shows only clips saved to Copyparty.
         if (opts.savedOnly) { where.push("COALESCE(cp_url, '') != ''"); }
         // ...and only the ones the crew hasn't hidden from the public page.

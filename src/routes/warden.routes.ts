@@ -734,6 +734,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const tags = llmRepo?.distinctTags?.() || [];
         const copyparty = await (chatIntel?.copypartyStatus ? chatIntel.copypartyStatus() : Promise.resolve({ configured: false, verified: false, verifiedAt: null, serverUrl: '', publicBase: '', share: '', shareBase: '', user: '', userSource: '', envFolder: '' }));
         const clipsCount = ((await stateRepo.getActionChannels('clips').catch(() => [])) || []).length;
+        const missingCount = (llmRepo?.listClips?.({ limit: 300, caption: 'missing' }) || []).length;
         const ffmpeg = await ((mainApp as any)?.chatIntelligence?.ffmpegStatus?.().catch(() => null)) || null;
         const browserless = await ((mainApp as any)?.chatIntelligence?.browserlessStatus?.().catch(() => null)) || null;
         const editors = await ((mainApp as any)?.chatIntelligence?.editorStatus?.().catch(() => null)) || null;
@@ -746,7 +747,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             clips, channels, activeChannel: channel, q, spike, caption, sort, tag, pub,
             tags, currentUrl: String(req.originalUrl || '/warden/clips'),
             sortOptions: LlmRepository.CLIP_SORT_OPTIONS,
-            clipsCount, ffmpegOk: Boolean(ffmpeg?.ok),
+            clipsCount, missingCount, ffmpegOk: Boolean(ffmpeg?.ok),
             browserlessUrlSet: Boolean(browserless?.urlSet), browserlessTokenSet: Boolean(browserless?.tokenSet),
             editors, clipsConnectUrl, clipsRedirectUri, crawls, copyparty,
         });
@@ -770,6 +771,43 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             env: getEnv(), active: 'clips', pageTitle: 'Import Twitch Clips | Washodo Ward',
             streamers: [...new Set(streamers)],
             backUrl: '/warden/clips',
+        });
+    }));
+
+    // --- Caption missing: pick which clips lack a caption, then queue them ----
+    // Registered BEFORE /warden/clips/:clipId too — "caption-missing" must be
+    // its own page, not a clip id (same rule as "import" above).
+
+    router.get('/warden/clips/caption-missing', requireAuth(async (req, res) => {
+        const llmRepo = (mainApp as any)?.llmRepo;
+        // SQL-level filter (caption IS NULL/empty) — clips that already have a
+        // caption never appear here, so the operator only ever sees what still
+        // needs one.
+        const clips = (llmRepo?.listClips?.({ limit: 300, caption: 'missing' }) || [])
+            .map((c: any) => ({
+                clipId: String(c.clip_id || ''),
+                title: String(c.title || '(untitled)').slice(0, 200),
+                channel: String(c.channel || '').toLowerCase().replace(/^#/, ''),
+                creator: String(c.creator || '').trim() || null,
+                thumbnail: String(c.thumbnail || ''),
+                url: String(c.url || ''),
+                views: Number(c.view_count) || 0,
+                clippedAt: String(c.created_at || ''),
+            }));
+        let recent: Array<Record<string, any>>;
+        try { recent = ((mainApp as any)?.chatIntelligence?.recentMissingCaptionJobs?.(8) || []); } catch { recent = []; }
+        // Embed the list as PRE-ESCAPED JSON: `\u003c`/`\u003e`/`\u0026` instead
+        // of raw < > & so a clip title/url can never break OUT of the inline
+        // <script> with a literal `</script>` (which would truncate the script,
+        // dump the rest as HTML, and 404 the stray markup). The browser decodes
+        // the escapes back to the real characters at runtime.
+        const clipsJson = JSON.stringify(clips)
+            .replace(/</g, '\\u003c')
+            .replace(/>/g, '\\u003e')
+            .replace(/&/g, '\\u0026');
+        res.render('admin/clips-caption-missing', {
+            env: getEnv(), active: 'clips', pageTitle: 'Caption Missing Clips | Washodo Ward',
+            clips, clipsJson, recent, backUrl: '/warden/clips',
         });
     }));
 
@@ -883,6 +921,53 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // Literal action routes under /clips/ MUST be registered before the :clipId
+    // POST route below — Express matches in registration order, so otherwise a
+    // literal like "test" is swallowed as a clip id and 404s with "Clip not
+    // found." (same rule as /warden/clips/import and /warden/clips/caption-missing).
+
+    // Push a sample caption through the exact 'clips' channel path (diagnostics).
+    router.post('/api/admin/llm/clips/test', async (req, res) => {
+        try {
+            const notifier = (mainApp as any)?.mattermostNotifier;
+            if (!notifier?.postToActionThreaded) return res.status(503).json({ ok: false, detail: 'Mattermost notifier is not initialized', sent: 0, replies: 0 });
+            const out = await notifier.postToActionThreaded(
+                'clips',
+                '🧪 Test — clips caption post',
+                [{ color: '#0d9488', title: 'Clips channel test', text: '**Generated caption:** a test caption\n\n**Description:** This is a diagnostic post sent from Warden → Clips to verify the channel is wired.' }],
+                '🧪 Clips post internals',
+                [{ color: '#0d9488', title: 'Caption prompt', text: 'system…\nuser…' }],
+            );
+            res.json({
+                ok: out?.sent > 0,
+                sent: out?.sent || 0,
+                replies: out?.replies || 0,
+                detail: out?.sent > 0
+                    ? `delivered to ${out.sent} channel(s) + ${out.replies} thread reply/replies`
+                    : 'no clips channel assigned — set one in Mattermost → Where messages go → Clip captions',
+            });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, sent: 0, replies: 0, detail: error?.message || String(error) });
+        }
+    });
+
+    // Queue a caption job for exactly the clips the operator selected on the
+    // "Caption missing" page — returns a jobId the page polls for progress.
+    router.post('/api/admin/llm/clips/caption-missing/run', async (req, res) => {
+        try {
+            const im = (mainApp as any)?.chatIntelligence;
+            if (!im?.startMissingCaptionJob) return res.status(503).json({ ok: false, error: 'Chat intelligence not initialized' });
+            const raw = Array.isArray((req.body || {}).clipIds) ? (req.body as any).clipIds : [];
+            const clipIds = raw.map((s: any) => String(s || '').trim()).filter(Boolean);
+            if (!clipIds.length) return res.status(400).json({ ok: false, error: 'no clips selected' });
+            const out = await im.startMissingCaptionJob(clipIds);
+            if (!out.ok) return res.status(400).json({ ok: false, error: out?.error || 'could not start caption job' });
+            res.status(202).json({ ok: true, jobId: out.jobId });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: 'Caption job failed', details: error.message });
+        }
+    });
+
     // Save manual edits — snapshots before + after into clip_edits.
     router.post('/api/admin/llm/clips/:clipId', async (req, res) => {
         try {
@@ -976,31 +1061,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json(out);
         } catch (error: any) {
             res.status(500).json({ ok: false, detail: error?.message || String(error), ms: 0 });
-        }
-    });
-
-    // Push a sample caption through the exact 'clips' channel path (diagnostics).
-    router.post('/api/admin/llm/clips/test', async (req, res) => {
-        try {
-            const notifier = (mainApp as any)?.mattermostNotifier;
-            if (!notifier?.postToActionThreaded) return res.status(503).json({ ok: false, detail: 'Mattermost notifier is not initialized', sent: 0, replies: 0 });
-            const out = await notifier.postToActionThreaded(
-                'clips',
-                '🧪 Test — clips caption post',
-                [{ color: '#0d9488', title: 'Clips channel test', text: '**Generated caption:** a test caption\n\n**Description:** This is a diagnostic post sent from Warden → Clips to verify the channel is wired.' }],
-                '🧪 Clips post internals',
-                [{ color: '#0d9488', title: 'Caption prompt', text: 'system…\nuser…' }],
-            );
-            res.json({
-                ok: out?.sent > 0,
-                sent: out?.sent || 0,
-                replies: out?.replies || 0,
-                detail: out?.sent > 0
-                    ? `delivered to ${out.sent} channel(s) + ${out.replies} thread reply/replies`
-                    : 'no clips channel assigned — set one in Mattermost → Where messages go → Clip captions',
-            });
-        } catch (error: any) {
-            res.status(500).json({ ok: false, sent: 0, replies: 0, detail: error?.message || String(error) });
         }
     });
 
@@ -1309,18 +1369,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             return res.json({ ok: false, status, detail: `HTTP ${status} — ${msg}${hint}` });
         } catch (error: any) {
             res.status(500).json({ ok: false, detail: error?.message || String(error) });
-        }
-    });
-
-    // Bulk re-caption of clips that still lack a caption.
-    router.post('/api/admin/llm/clips/re-caption-all', async (req, res) => {
-        try {
-            const im = (mainApp as any)?.chatIntelligence;
-            if (!im?.recaptionAllMissing) return res.status(503).json({ error: 'Chat intelligence not initialized' });
-            const out = await im.recaptionAllMissing(Number((req.body || {}).limit) || 20);
-            res.json(out);
-        } catch (error: any) {
-            res.status(500).json({ error: 'Bulk re-caption failed', details: error.message });
         }
     });
 
