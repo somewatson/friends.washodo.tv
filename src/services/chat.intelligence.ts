@@ -1464,7 +1464,7 @@ export class ChatIntelligenceService {
         return { caption: grab('caption'), description: grab('description') };
     }
 
-    private async runCaption(primary: any, row: Record<string, any>, opts: { retry: boolean, differentFrom: string[] }): Promise<{ ok: boolean, caption?: string } | null> {
+    private async runCaption(primary: any, row: Record<string, any>, opts: { retry: boolean, differentFrom: string[], recaption?: boolean }): Promise<{ ok: boolean, caption?: string } | null> {
         const clipId = String(row.clip_id || '');
         const channel = String(row.channel || '').toLowerCase().replace(/^#/, '').trim();
         if (!clipId || !channel) return null;
@@ -1572,6 +1572,9 @@ export class ChatIntelligenceService {
                 'Only describe what the chat context + clip support. No fake events. If context is thin, keep both generic about the moment.',
                 "If a whisper transcript is included, match the caption to what is AUDIBLY said — never invent lines the chat implies, and prefer the transcript over the clip title when they conflict.",
                 SPEECH_ATTRIBUTION_RULE,
+                ...(opts.recaption ? [
+                    'RE-CAPTION MODE: this is a RE-RUN of the SAME moment, and the previous caption is deliberately NOT shown here. Approach the transcript and chat FRESH: take a different angle than a first-pass might (e.g. what was actually said, what chat reacted to, or the funniest detail), and write a caption + description that are clearly NEW — different hook, different sentence structure, different word choice.',
+                ] : []),
                 'caption: the short punchy hook (under 140 characters).',
                 'description: a fuller 2-3 sentence expanded description (under 600 characters) of what happened and why it is a moment — written so it works on its own without the hook.',
                 'Return caption + description + 1-3 hashtag-free tags.',
@@ -1696,7 +1699,7 @@ export class ChatIntelligenceService {
         if (!row) return { ok: false, error: 'clip not found' };
         if (!this.llm.isConfigured()) return { ok: false, error: 'LLM not configured' };
         const primary = this.llm.endpoint('primary')!;
-        const out = await this.runCaption(primary, row, { retry: true, differentFrom: [String(row.caption || '')].filter(Boolean) });
+        const out = await this.runCaption(primary, row, { retry: true, differentFrom: [], recaption: true });
         if (!out) return { ok: false, error: 'caption job returned nothing (no prior attempt)' };
         return { ok: out.ok, ...(out.caption ? { caption: out.caption } : {}) };
     }
@@ -1843,10 +1846,8 @@ export class ChatIntelligenceService {
                     if (clipFrames.length) this.saveClipFrames(String(row.clip_id || ''), clipFrames);
                 }
                 const chatLines = chatChrono.map((m) => `[${m.username || '?'}] ${String(m.message || '').slice(0, 200)}`);
-                const differentFrom = [String(row.caption || '')].filter(Boolean).slice(-3);
-                const keepDistinct = differentFrom.length
-                    ? `\nPreviously captioned clips in this stream: ${differentFrom.map((c) => `"${c.slice(0, 80)}"`).join(', ')}. If this clip shows a DIFFERENT moment, write a clearly different caption.`
-                    : '';
+                const keepDistinct = ''; // re-cap: never feed the previous caption back in
+                const differentFrom: string[] = []; // (dedupe pass never triggers for re-caps)
                 const cleanHint = String(hint || '').trim().slice(0, 300);
                 const userContent = [
                     `Channel: #${channel}`,
@@ -1863,6 +1864,7 @@ export class ChatIntelligenceService {
                     'The clip title is the clip-maker\'s framing — do not trust it to describe what happens; use the chat context.',
                     "NAMES ARE PEOPLE: a name in the title (e.g. 'Will') is a person's name, never a modal verb or idiom. Never reinterpret it.",
                     'Only describe what the chat context + clip support. No fake events. If context is thin, keep both generic about the moment.',
+                    'RE-CAPTION MODE: this is a RE-RUN of the SAME moment, and the previous caption is deliberately NOT shown here. Approach the chat context FRESH: take a different angle than a first-pass might (e.g. what chat reacted to, or the funniest detail), and write a caption + description that are clearly NEW — different hook, different sentence structure, different word choice.',
                     'caption: the short punchy hook (under 140 characters).',
                     'description: a fuller 2-3 sentence expanded description (under 600 characters) of what happened and why it is a moment — written so it works on its own without the hook.',
                     'Return caption + description + 1-3 hashtag-free tags.',
