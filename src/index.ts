@@ -37,6 +37,7 @@ import { MemberDigestService } from './services/member.digest.service';
 import { GrantService } from './services/grant.service';
 import { StripeService } from './services/stripe.service';
 import { LiveBatchService } from './services/live.batch.service';
+import { runScribeCanary } from './services/clip.studio.service';
 import { filterNotifyEnabled, loadLiveAlertsTuning, LIVE_ALERTS_DEFAULTS } from './utils/liveAlerts';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
@@ -754,6 +755,14 @@ export class WashodoWardApp {
             cron.schedule('30 3 * * *', () => {
                 chatIntelligence.startClipCrawlJob({ perChannel: 25, captions: true, source: 'cron' })
                     .catch((err: any) => Logger.error('ChatIntelligence', `Clip crawl failed | Context: ${err?.message || err}`));
+            });
+            // Scribe canary: nightly probe that performs one real 10s VOD cut
+            // (upload:false, then delete) so a Twitch/yt-dlp breakage lights the
+            // health pill within 24h; alerts only on toolchain-class failures.
+            cron.schedule('45 3 * * *', () => {
+                runScribeCanary({ twitch: twitchClient, stateRepo, llmRepo, notifier: mattermostNotifier })
+                    .then((r: any) => Logger.info('SCRIBE_CANARY', `Canary result | Context: ${r?.detail}`))
+                    .catch((err: any) => Logger.error('SCRIBE_CANARY', `Canary run failed | Context: ${err?.message || err}`));
             });
 
             // Schedule broadcasts once on bootstrap

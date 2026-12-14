@@ -14,6 +14,9 @@ import { mmAttachments, mmColor, mmField } from '../utils/mattermostAttachments'
  *     wall-clock window + the captured-chat snapshot.
  *  2. maybePostInternalClipCard — one-time Mattermost 'clips' card when the
  *     row first completes (guarded by mm_posted_at).
+ *  3. runScribeCanary — nightly probe that actually cuts a 10s slice of a
+ *     tracked streamer's newest VOD (upload:false, then delete) so a Twitch/
+ *     yt-dlp break catches the health pill within 24h.
  */
 
 export async function reconcileScribeJob(
@@ -94,4 +97,84 @@ export async function maybePostInternalClipCard(deps: { notifier?: any; llmRepo:
     } catch (err: any) {
         Logger.debug('ClipStudio', `Internal clip MM card failed | Context: ${err?.message || err}`);
     }
+}
+
+// --- Scribe canary ---------------------------------------------------------
+
+const CANARY_ALERT_COOLDOWN = 6 * 60 * 60 * 1000; // alert the errors channel at most every 6h
+const canaryAlertedAt: Record<string, number> = {};
+
+/**
+ * Nightly probe: actually cut a 10s slice of a tracked streamer's newest VOD
+ * (upload:false, then delete) so a Twitch/yt-dlp breakage lights the health
+ * pill within 24h instead of on a user's cut. Logs its verdict; alerts the
+ * 'errors' channel (throttled) only for genuine toolchain failures —
+ * subscriber-only/not-found just mean "no usable VOD today", no alert.
+ */
+export async function runScribeCanary(deps: {
+    twitch: any;
+    stateRepo: any;
+    llmRepo: any;
+    notifier?: any;
+}): Promise<{ ok: boolean; detail: string }> {
+    const scribe = new ScribeClient();
+    if (!scribe.isConfigured()) return { ok: false, detail: 'Scribe not configured — skip' };
+    if (!deps?.twitch?.getUsers || !deps?.twitch?.getVideos) return { ok: false, detail: 'Twitch client unavailable — skip' };
+    const hz = await scribe.healthz().catch(() => null);
+    if (!hz) return { ok: false, detail: 'Scribe unhealthy/unreachable' };
+
+    // Find the first tracked streamer with an archive VOD.
+    const rows = ((await deps.stateRepo?.getStreamers?.().catch(() => [])) || []) as any[];
+    const usernames = (rows || [])
+        .map((s: any) => String(s?.username || '').replace(/^#/, '').trim().toLowerCase())
+        .filter(Boolean);
+    if (!usernames.length) return { ok: false, detail: 'no tracked streamers' };
+
+    let lastError = '';
+    for (const username of usernames.slice(0, 5)) {
+        const users = (await deps.twitch.getUsers([username]).catch(() => [])) || [];
+        const uid = users[0]?.id;
+        if (!uid) continue;
+        const { videos } = (await deps.twitch.getVideos(uid, { first: 1 }).catch(() => ({ videos: [] as any[], cursor: null })));
+        const vod = videos?.[0];
+        if (!vod) continue;
+        const key = `canary_${new Date().toISOString().slice(0, 10)}`;
+        const sub = await scribe.submitJob({
+            url: `https://www.twitch.tv/videos/${String(vod.id)}`,
+            start: 0, end: 10,
+            media: 'video', quality: '160p', precise_cuts: false,
+            transcribe: false, poster: false, upload: false,
+            idempotency_key: key,
+            metadata: { source: 'ward-canary' },
+        });
+        if (!sub.ok || !sub.job?.id) {
+            lastError = `submit failed: ${sub.error || sub.status}`;
+            continue;
+        }
+        const t0 = Date.now();
+        const { job, terminal } = await scribe.pollJob(sub.job.id, { timeoutMs: 120000, intervalMs: 1500 });
+        await scribe.deleteJob(sub.job.id).catch(() => false);
+        if (terminal && job.status === 'completed') {
+            return { ok: true, detail: `ok — cut 10s of #${username} (${String(vod.id)}) in ${Math.round((Date.now() - t0) / 1000)}s` };
+        }
+        const code = String(job.error_code || '');
+        if (['subscriber_only', 'login_required', 'not_found', 'geo_restricted', 'unavailable', 'live_stream'].includes(code)) {
+            return { ok: false, detail: `${code} on #${username} — not a toolchain break, no alert` };
+        }
+        lastError = `#${username}: ${code || job.error || 'incomplete'}`;
+    }
+    await maybeAlertCanaryFailure(deps.notifier, `Canary failed: ${lastError || 'no VOD candidates'}`);
+    return { ok: false, detail: `failed — ${lastError || 'no VOD candidates'}` };
+}
+
+async function maybeAlertCanaryFailure(notifier: any, detail: string): Promise<void> {
+    if (!notifier?.postToAction) return;
+    const now = Date.now();
+    if (now - (canaryAlertedAt.last || 0) < CANARY_ALERT_COOLDOWN) return;
+    canaryAlertedAt.last = now;
+    await notifier.postToAction('errors', `${getEnvPrefix()}🚨 Scribe canary failed`, mmAttachments({
+        color: mmColor('red'),
+        title: 'Nightly probe caught a problem',
+        text: `${detail}\n\nScribe's VOD cutting pipeline may be broken (Twitch internals changed, network, or the worker is down). Check /healthz and Scribe's logs; wake: the next canary runs tomorrow.`,
+    })).catch(() => null);
 }
