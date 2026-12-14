@@ -3651,6 +3651,24 @@ a.feed-actor-clear:hover {
     resize: vertical;
 }
 
+/* Comment form action row: post button + the Enter/Shift+Enter hint + status,
+   flowing naturally (hint shrinks/stacks on narrow screens). */
+.comment-form-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.comment-form-bar .comment-hint {
+    font-size: 0.8rem;
+}
+
+.comment-form-bar .comment-status {
+    margin: 0;
+    width: 100%;
+}
+
 .comment-row {
     padding: 10px 12px;
     border: 1px solid var(--color-outline-variant);
@@ -3774,6 +3792,57 @@ a.feed-actor-clear:hover {
 }
 /* stylelint-enable no-descending-specificity */
 
+/* Shared public page scaffolding: .page-header headers and .empty-state blocks
+   were only styled in admin.css, but the public /clips and /digest pages use
+   them too. Add public equivalents so those states never render unstyled. */
+.page-header {
+    margin-bottom: var(--spacing-lg);
+    width: 100%;
+}
+
+.page-header h1 {
+    font-family: var(--font-headline);
+    font-size: var(--fs-headline-lg);
+    color: var(--color-on-background);
+    margin: 0 0 4px;
+}
+
+.page-header p {
+    color: var(--color-on-surface-variant);
+}
+
+.empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: var(--spacing-xl) var(--spacing-lg);
+    text-align: center;
+    color: var(--color-on-surface-variant);
+    background: var(--color-surface-container-low);
+    border: 1px dashed var(--color-outline-variant);
+    border-radius: 12px;
+}
+
+.empty-state .icon {
+    font-size: 3rem;
+    margin-bottom: var(--spacing-md);
+    opacity: 0.5;
+}
+
+.empty-state h3 {
+    color: var(--color-on-background);
+    margin: 0 0 8px;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.empty-state p {
+    margin: 0 0 var(--spacing-md);
+    font-size: 1rem;
+    max-width: 400px;
+}
+
 /* Public clip library (/clip, /clips)
    The <video> must never overflow its card: full width up to the container,
    a locked 16:9 box, black letterbox bars, rounded corners. Captured frames
@@ -3791,11 +3860,166 @@ a.feed-actor-clear:hover {
     overflow: hidden;
 }
 
+/* Twitch embed player + saved-MP4 tabs: the embed is the default surface so a
+   view on our site counts as a view on Twitch; the local MP4 stays available
+   via the second tab. Both are locked to a 16:9 box with rounded corners. */
+.clip-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+}
+
+.clip-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 100px;
+    color: var(--color-on-surface-variant);
+    font-family: var(--font-body);
+    font-size: var(--fs-label-md);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.clip-tab.is-active {
+    background: var(--color-secondary);
+    border-color: var(--color-secondary);
+    color: var(--color-on-secondary);
+}
+
+.clip-tab:hover:not(.is-active) {
+    border-color: var(--color-secondary);
+    color: var(--color-secondary);
+}
+
+.clip-pane {
+    display: block;
+}
+
+.clip-pane[hidden] {
+    display: none;
+}
+
+.clip-embed {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 0;
+    border-radius: 8px;
+    background: #000;
+}
+
+/* Share link sits top-right in the clip card head (next to the "#channel CLIP"
+   row) instead of a lone action row under the card — discoverable where people
+   look. The status message appears inline next to the button. */
+.clip-share-wrap {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.clip-share-wrap .post-share-status {
+    white-space: nowrap;
+}
+
+/* On narrow screens let the "#channel CLIP" row and the share link wrap onto
+   two lines instead of squeezing the pill + status into one tight line. */
+.clip-page .post-card-head {
+    flex-wrap: wrap;
+}
+
+/* Prev/next pager: a full-width bar above the clip card — Prev pinned left,
+   Next pinned right — so people keep flowing through clips instead of
+   bouncing back to the grid. */
+.clip-pager {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 0 0 12px;
+}
+
+.clip-pager-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 100px;
+    color: var(--color-on-surface);
+    font-size: 0.85rem;
+    font-weight: 600;
+    transition: all 0.2s ease;
+    max-width: 320px;
+}
+
+.clip-pager-link:hover {
+    border-color: var(--color-secondary);
+    color: var(--color-secondary);
+}
+
+.clip-pager-label {
+    color: var(--color-on-surface-variant);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.clip-pager-link:hover .clip-pager-label {
+    color: var(--color-secondary);
+}
+
+.clip-pager-target {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+/* "Not saved to the library yet" fallback: thumbnail preview so the page
+   never shows a bare text box. */
+.clip-no-video {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 14px;
+    background: var(--color-surface-container-low);
+    border: 1px dashed var(--color-outline-variant);
+    border-radius: 12px;
+}
+
+.clip-no-video-thumb {
+    width: 100%;
+    max-width: 480px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 8px;
+    background: #000;
+}
+
+/* Captured-frames gallery: labelled block + zoom affordance on each thumb. */
+.clip-frames-block {
+    margin-top: 16px;
+}
+
+.clip-frames-label {
+    margin: 0 0 6px;
+}
+
 .clip-frames {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 14px;
 }
 
 .clip-frame {
@@ -3804,6 +4028,262 @@ a.feed-actor-clear:hover {
     aspect-ratio: 16 / 9;
     object-fit: cover;
     border-radius: 6px;
-    border: 1px solid var(--border-color, #e5e7eb);
+    border: 1px solid var(--color-outline-variant);
     background: #000;
+    cursor: zoom-in;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.clip-frame:hover {
+    border-color: var(--color-secondary);
+    box-shadow: 0 0 0 2px var(--color-secondary-fixed-dim);
+    transform: translateY(-1px);
+}
+
+/* Generated summary (LLM caption + description): a soft, clearly-bordered
+   panel so the auto-generated text reads as a distinct block, with an explicit
+   "automatically generated" note (no tooltips — plain visible labelling). */
+.clip-summary {
+    margin-top: 16px;
+    padding: 14px 16px;
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-left: 3px solid var(--color-secondary);
+    border-radius: 10px;
+}
+
+.clip-summary-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0 0 8px;
+    font-family: var(--font-headline);
+    font-size: var(--fs-headline-md);
+    color: var(--color-on-background);
+}
+
+.clip-summary-note {
+    font-family: var(--font-body);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-on-surface-variant);
+    background: var(--color-surface-container-high);
+    border-radius: 999px;
+    padding: 2px 10px;
+}
+
+.clip-summary-lead {
+    font-size: 1.02rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--color-on-background);
+    margin: 0;
+}
+
+.clip-summary-body {
+    margin: 10px 0 0;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: var(--color-on-surface-variant);
+}
+
+/* Clip tags: a visible label + distinct pill chips (the admin-only
+   .status-pill never styled these on the public page). */
+.clip-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px 10px;
+    margin-top: 14px;
+}
+
+.clip-tags-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-on-surface-variant);
+}
+
+.clip-tags-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.clip-tag {
+    padding: 3px 12px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--color-secondary);
+    background: var(--color-secondary-fixed);
+    border: 1px solid var(--color-secondary-fixed-dim);
+}
+
+.clip-tag:hover {
+    background: var(--color-secondary-fixed-dim);
+}
+
+/* Clip frame lightbox (in-page zoom): one shared overlay. Click a frame thumb
+   → zoom in place; backdrop / ✕ / Esc close; ← / → step through the frames. */
+#clip-lightbox {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2200;
+}
+
+#clip-lightbox[hidden] {
+    display: none;
+}
+
+.clip-lightbox-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 78%);
+    backdrop-filter: blur(4px);
+    cursor: zoom-out;
+}
+
+.clip-lightbox-img {
+    position: relative;
+    z-index: 1;
+    max-width: min(92vw, 1200px);
+    max-height: 82vh;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 20px 60px rgb(0 0 0 / 50%);
+    background: #000;
+}
+
+.clip-lightbox-btn {
+    position: fixed;
+    z-index: 2;
+    padding: 10px 14px;
+    font-family: var(--font-body);
+    font-size: 1.2rem;
+    line-height: 1;
+    background: rgb(255 255 255 / 12%);
+    border: 1px solid rgb(255 255 255 / 25%);
+    color: #fff;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.clip-lightbox-btn:hover {
+    background: rgb(255 255 255 / 25%);
+    box-shadow: none;
+    transform: none;
+    opacity: 1;
+}
+
+.clip-lightbox-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.clip-lightbox-close {
+    top: 16px;
+    right: 16px;
+}
+
+.clip-lightbox-prev {
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+.clip-lightbox-next {
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+.clip-lightbox-caption {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    z-index: 2;
+    color: #fff;
+    font-size: 0.9rem;
+    background: rgb(0 0 0 / 55%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid rgb(255 255 255 / 20%);
+    max-width: 80vw;
+    text-align: center;
+}
+
+/* Clips library grid (/clips): card grid + hover lift. The cards no longer
+   carry inline styles — these classes replace them. Hero-section above owns
+   the top spacing (matching /feed, /digest, /chat), so only bottom padding. */
+.clips-lib {
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto;
+    padding: 0 var(--spacing-gutter) var(--spacing-xl);
+}
+
+.clips-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 14px;
+}
+
+.clip-lib-card {
+    display: block;
+    margin: 0;
+    color: inherit;
+    text-decoration: none;
+    overflow: hidden;
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline-variant);
+    border-radius: 12px;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.clip-lib-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px rgb(0 0 0 / 10%);
+    border-color: var(--color-secondary);
+}
+
+.clip-lib-thumb {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    display: block;
+    background: #000;
+}
+
+.clip-lib-body {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.clip-lib-channel {
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--color-on-background);
+}
+
+.clip-lib-title {
+    font-size: 0.95em;
+}
+
+.clip-lib-caption {
+    font-size: 0.85em;
+}
+
+.clip-lib-meta {
+    font-size: 0.8em;
 }

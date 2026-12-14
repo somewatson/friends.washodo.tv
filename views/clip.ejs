@@ -9,13 +9,22 @@
     <%- include('partials/header') %>
 
     <main class="page-content">
-        <div class="post-page clip-page" data-clip-page data-clip="<%= clip.clipId %>" data-csrf="<%= csrf %>">
-            <p class="post-back"><a href="/clips">← Back to all clips</a></p>
+        <div class="post-page clip-page" data-clip-page data-clip="<%= clip.clipId %>" data-csrf="<%= csrf %>"<% if (typeof currentUser !== 'undefined' && currentUser) { %> data-user-id="<%= currentUser.id %>"<% } %>>
+            <% if (navPrev || navNext) { %>
+                <nav class="clip-pager" aria-label="Browse through clips">
+                    <% if (navPrev) { %><a class="clip-pager-link" href="<%= navPrev.href %>" rel="prev" title="Previous clip"><span aria-hidden="true">←</span><span class="clip-pager-label">Prev</span><span class="clip-pager-target"><%= navPrev.label %></span></a><% } %>
+                    <% if (navNext) { %><a class="clip-pager-link" href="<%= navNext.href %>" rel="next" title="Next clip"><span class="clip-pager-target"><%= navNext.label %></span><span class="clip-pager-label">Next</span><span aria-hidden="true">→</span></a><% } %>
+                </nav>
+            <% } %>
 
             <article class="post-card clip-card">
                 <div class="post-card-head">
                     <span class="post-author">#<%= clip.channel %></span>
                     <span class="post-badge">CLIP</span>
+                    <span class="clip-share-wrap">
+                        <button type="button" class="btn-plain clip-share">🔗 Share link</button>
+                        <span class="post-share-status" hidden></span>
+                    </span>
                 </div>
                 <h1 class="clip-title"><%= clip.title || '(untitled clip)' %></h1>
                 <p class="post-muted clip-meta">
@@ -24,14 +33,38 @@
                     <% if (clip.views) { %> · <%= Number(clip.views).toLocaleString() %> views<% } %>
                 </p>
 
-                <% if (videoUrl) { %>
-                    <video class="clip-video" controls preload="metadata" src="<%= videoUrl %>"></video>
+                <% if (twitchEmbedUrl) { %>
+                    <div class="clip-player" data-clip-player>
+                        <div class="clip-tabs" role="tablist" aria-label="Watch this clip">
+                            <button type="button" class="clip-tab is-active" role="tab" aria-selected="true" aria-controls="clip-panel-twitch" data-clip-tab="twitch" id="clip-tab-twitch">▶ Watch on Twitch</button>
+                            <% if (videoUrl) { %>
+                                <button type="button" class="clip-tab" role="tab" aria-selected="false" aria-controls="clip-panel-mp4" data-clip-tab="mp4" id="clip-tab-mp4">💾 Saved MP4</button>
+                            <% } %>
+                        </div>
+
+                        <div class="clip-pane is-active" role="tabpanel" aria-labelledby="clip-tab-twitch" id="clip-panel-twitch" data-clip-pane="twitch">
+                            <iframe class="clip-embed" src="<%= twitchEmbedUrl %>" title="Watch this clip on Twitch" loading="lazy" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+                        </div>
+
+                        <% if (videoUrl) { %>
+                            <div class="clip-pane" role="tabpanel" aria-labelledby="clip-tab-mp4" id="clip-panel-mp4" data-clip-pane="mp4" hidden>
+                                <video class="clip-video" controls preload="metadata" playsinline src="<%= videoUrl %>"<% if (clip.thumbnail) { %> poster="<%= clip.thumbnail %>"<% } %>></video>
+                                <p class="post-muted">
+                                    <a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a>
+                                    · <a href="<%= videoUrl %>" download title="Download the MP4 from Copyparty">⬇ Download MP4</a>
+                                </p>
+                            </div>
+                        <% } %>
+                    </div>
+                <% } else if (videoUrl) { %>
+                    <video class="clip-video" controls preload="metadata" playsinline src="<%= videoUrl %>"<% if (clip.thumbnail) { %> poster="<%= clip.thumbnail %>"<% } %>></video>
                     <p class="post-muted">
                         <a href="<%= twitchUrl %>" target="_blank" rel="noopener">Watch on Twitch ↗</a>
                         · <a href="<%= videoUrl %>" download title="Download the MP4 from Copyparty">⬇ Download MP4</a>
                     </p>
                 <% } else { %>
                     <div class="clip-no-video">
+                        <% if (clip.thumbnail) { %><img class="clip-no-video-thumb" src="<%= clip.thumbnail %>" alt="Thumbnail of <%= clip.title || 'this clip' %>"><% } %>
                         <p><strong>This clip isn't saved to the library yet.</strong></p>
                         <p class="post-muted">Just the thumbnail for now — it plays on Twitch:</p>
                         <p><a class="btn-outline-primary" href="<%= twitchUrl || '#' %>" target="_blank" rel="noopener">▶ Watch on Twitch</a></p>
@@ -39,25 +72,33 @@
                 <% } %>
 
                 <% if (frames.length) { %>
-                    <div class="clip-frames" aria-label="Captured frames">
-                        <% frames.forEach(function (src) { %>
-                            <img class="clip-frame" src="<%= src %>" alt="captured frame" loading="lazy">
-                        <% }); %>
+                    <div class="clip-frames-block">
+                        <p class="post-muted clip-frames-label">Captured frames (<%= frames.length %>) — click to zoom</p>
+                        <div class="clip-frames" aria-label="Captured frames (click to zoom)">
+                            <% frames.forEach(function (src, i) { %>
+                                <img class="clip-frame" src="<%= src %>" alt="captured frame <%= i + 1 %>" loading="lazy"
+                                     data-frame-label="Frame <%= i + 1 %>" title="Frame <%= i + 1 %> — click to zoom">
+                            <% }); %>
+                        </div>
                     </div>
                 <% } %>
 
-                <% if (clip.caption) { %>
-                    <div class="clip-caption">💬 <%= clip.caption %><% if (clip.description) { %><div class="post-muted"><%= clip.description %></div><% } %></div>
+                <% if (clip.caption || clip.description) { %>
+                    <div class="clip-summary">
+                        <h2 class="clip-summary-title">📝 What happened in this clip<span class="clip-summary-note">automatically generated</span></h2>
+                        <% if (clip.caption) { %><p class="clip-summary-lead"><%= clip.caption %></p><% } %>
+                        <% if (clip.description) { %><p class="clip-summary-body"><%= clip.description %></p><% } %>
+                    </div>
                 <% } %>
                 <% if (tags.length) { %>
-                    <div class="clip-tags"><% tags.forEach(function (t) { %><span class="status-pill">&nbsp;<%= t %>&nbsp;</span><% }); %></div>
+                    <div class="clip-tags">
+                        <span class="clip-tags-label">Tags</span>
+                        <div class="clip-tags-list">
+                            <% tags.forEach(function (t) { %><span class="clip-tag"><%= t %></span><% }); %>
+                        </div>
+                    </div>
                 <% } %>
             </article>
-
-            <div class="post-actions">
-                <button type="button" class="btn-plain clip-share">🔗 Copy link</button>
-                <span class="post-share-status" hidden></span>
-            </div>
 
             <section class="comments">
                 <h2 class="post-section-title">Comments<% if (commentTotal) { %> (<%= commentTotal %>)<% } %></h2>
@@ -65,8 +106,11 @@
                 <% if (typeof currentUser !== 'undefined' && currentUser) { %>
                     <form class="comment-form">
                         <textarea name="body" rows="3" maxlength="500" placeholder="Share your take…" aria-label="Write a comment"></textarea>
-                        <button type="submit" class="btn-primary">Comment</button>
-                        <span class="comment-status auth-status" hidden></span>
+                        <div class="comment-form-bar">
+                            <button type="submit" class="btn-primary">Comment</button>
+                            <span class="post-muted comment-hint">Enter to post · Shift+Enter for a new line</span>
+                            <span class="comment-status auth-status" hidden></span>
+                        </div>
                     </form>
                 <% } else { %>
                     <p class="post-muted"><a href="/login?next=<%= permalink %>">Sign in</a> to comment.</p>
@@ -95,6 +139,16 @@
         </div>
     </main>
     <%- include('partials/footer') %>
+
+    <div class="clip-lightbox" id="clip-lightbox" role="dialog" aria-modal="true" aria-label="Clip frame preview" hidden>
+        <div class="clip-lightbox-backdrop" data-lb-close></div>
+        <button type="button" class="clip-lightbox-btn clip-lightbox-close" data-lb-close aria-label="Close">✕</button>
+        <button type="button" class="clip-lightbox-btn clip-lightbox-prev" data-lb-prev aria-label="Previous frame">‹</button>
+        <img class="clip-lightbox-img" alt="clip frame" draggable="false" tabindex="-1">
+        <button type="button" class="clip-lightbox-btn clip-lightbox-next" data-lb-next aria-label="Next frame">›</button>
+        <div class="clip-lightbox-caption"></div>
+    </div>
+
     <script src="/js/clip-page.js" defer></script>
 </body>
 </html>

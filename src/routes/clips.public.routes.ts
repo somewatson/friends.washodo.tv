@@ -27,6 +27,20 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
 
     const base = (): string => String(process.env.BASE_URL || 'https://friends.washodo.tv').replace(/\/+$/, '');
     const permalink = (clipId: string): string => `${base()}/clip/${encodeURIComponent(String(clipId || ''))}`;
+
+    /** Official Twitch clip embed URL. Twitch requires the `parent` query param
+     *  to match the domain that hosts the iframe, so derive it from the request
+     *  host (works for production, staging and localhost dev alike). Playing the
+     *  embed counts as a real view on Twitch — which our self-hosted MP4 player
+     *  never does. autoplay muted (YouTube-style): the clip starts playing
+     *  silently on load so the page feels alive and every visit counts a view;
+     *  the Twitch player's unmute button restores sound on click. Browsers
+     *  block unmuted autoplay anyway, so muted is the only viable start. */
+    const twitchEmbedUrl = (req: Request, clipId: string): string => {
+        const slug = encodeURIComponent(String(clipId || '').trim());
+        const parent = encodeURIComponent(String(req.hostname || 'localhost').toLowerCase());
+        return slug ? `https://clips.twitch.tv/embed?clip=${slug}&parent=${parent}&autoplay=true&muted=true` : '';
+    };
     const safeClipId = (clipId: string): string => String(clipId || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
     const publicUser = (id: number): any => (userRepo?.getPublicUserById ? userRepo.getPublicUserById(Number(id)) : undefined);
     const notFound = (req: Request, res: Response): void => {
@@ -76,6 +90,32 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
 
     // ----- clip landing page ---------------------------------------------------
 
+    /** Neighbours within the public library (same order as /clips: saved,
+     *  newest first, wrapping so browsing never dead-ends). Clips reached by a
+     *  direct permalink that aren't in the saved set get neighbours from the
+     *  full captured list instead, so arrow/pager navigation always has a peer. */
+    const clipNeighbours = (clipId: string): { prev: { href: string, label: string } | null, next: { href: string, label: string } | null } => {
+        const project = (rows: Array<Record<string, any>>): Array<{ id: string, label: string }> =>
+            (rows || []).map((c) => ({
+                id: String(c.clip_id || ''),
+                label: `#${String(c.channel || '')}${String(c.title || '').trim() ? ' · ' + String(c.title).trim().slice(0, 42) : ''}`,
+            }));
+        let list = project((llmRepo?.listClips ? llmRepo.listClips({ limit: 60, savedOnly: true, sort: 'newest' }) : []) as Array<Record<string, any>>);
+        let idx = list.findIndex((x) => x.id === clipId);
+        if (idx === -1) {
+            list = project((llmRepo?.listClips ? llmRepo.listClips({ limit: 300, sort: 'newest' }) : []) as Array<Record<string, any>>);
+            idx = list.findIndex((x) => x.id === clipId);
+        }
+        if (idx === -1 || list.length < 2) return { prev: null, next: null };
+        const wrap = (i: number) => list[(i + list.length) % list.length];
+        const prevClip = wrap(idx - 1);
+        const nextClip = wrap(idx + 1);
+        return {
+            prev: prevClip ? { href: permalink(prevClip.id), label: prevClip.label } : null,
+            next: nextClip ? { href: permalink(nextClip.id), label: nextClip.label } : null,
+        };
+    };
+
     router.get('/clip/:clipId', async (req: Request, res: Response) => {
         try {
             const clipId = String(req.params.clipId || '');
@@ -87,6 +127,7 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
             const { items: comments, nextBefore } = llmRepo?.listClipComments ? llmRepo.listClipComments(clipId, { limit: 20 }) : { items: [] as any[], nextBefore: null };
             const commentTotal = llmRepo?.countClipComments ? llmRepo.countClipComments(clipId) : comments.length;
             const decorated = comments.map((c: any) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' }));
+            const { prev: navPrev, next: navNext } = clipNeighbours(clipId);
 
             res.render('clip', {
                 title: `${String(row.title || 'A clip')} | Washodo Friends`,
@@ -104,7 +145,10 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
                 tags,
                 permalink: permalink(clipId),
                 videoUrl,
+                twitchEmbedUrl: twitchEmbedUrl(req, clipId),
                 frames,
+                navPrev,
+                navNext,
                 comments: decorated,
                 nextBefore,
                 commentTotal,
