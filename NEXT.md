@@ -26,6 +26,8 @@ Verify after deploy: Warden → System shows `…/app/data/streamers.db` + green
 - **Follow on Twitch** button next to Watch (deep link; true 1-click follow needs the Twitch embed/auth — documented).
 - YouTube notification improvements: `YOUTUBE_CHECK_INTERVAL`, admin **⚡ Check now**, lives echoed to Twitch chat.
 - Warden extras: **System DB health card** (writable vs mounted semantics), **YouTube API-key status** box, `check-env` script, visual-loop cleanup (stale scripts/docs deleted), stats-bar order (⋆ Twitch → YouTube → Discord).
+- **Moderation: raid hype is no longer flagged as spam** — the chat-runner records every raid notice (tmi `raided` = `USERNOTICE msg-id=raid`) into `chat_raid_events`; spam-category flags whose message lands inside the configurable **raid-hype window** (default 5 min, `raid_hype_window_minutes` on `/warden/llm`) are dropped with a logged reason. New 🤖 Recent raids readout on `/warden/llm`; full contract in `docs/chat-moderation.md`.
+- Twitch chat: **`gn` added as a goodnight alias** (shared bye rule — works on Twitch/Discord/Mattermost; whole-word anchored, tests added).
 
 ## 2. Suggested next items (ranked)
 

@@ -49,6 +49,12 @@ The Shell tool enforces an allow-list (see `/config/.config/opencode/opencode.js
   - All Discord interactions are handled via the `discord.js` library to ensure proper rate limiting and type safety.
 - **Scribe (clip/VOD cutter + whisper worker, on the LAN arm server)**: the app **never runs ffmpeg/yt-dlp** — Scribe downloads/cuts VOD sections and pushes the finished files straight to Copyparty. Config: `SCRIBE_URL` / `SCRIBE_API_KEY` / `SCRIBE_WEBHOOK_SECRET` (`/hooks/scribe`) / `SCRIBE_UPLOAD_PREFIX` (Copyparty folder prefix, e.g. `Dev`). Jobs are polled via `/api/admin/vod-clips/jobs/:id`; webhooks are only a hint. Cuts default to transcribe-on; transcripts are copied into the DB (Scribe's DELETE removes its own files — read before delete). Recap/clip speech is bounded (≤10 min of audio per hour).
 
+## 🧠 Chat Intelligence & Moderation
+- The chat-intelligence job (main app cron `CHAT_ANALYSIS_INTERVAL`, default every 30 min) recaps each tracked channel and raises moderation flags from a **clean window**: already-deleted messages, mod/staff messages (`exempt_mods`), and known moderator bots (`exempt_bot_usernames`) are excluded up front; "never-flag" categories (`non_flag_categories`, default `question_to_streamer`) are enforced in code.
+- Spam categories (`flag_batch_categories`, default `spam_or_scam`) batch into **one** "Spam batch — #channel" card (flush after `flag_batch_minutes` or at `flag_batch_max`); all other categories post an instant card.
+- **Raid hype ≠ spam**: the chat-runner records every raid notice (tmi `raided` = `USERNOTICE msg-id=raid`) into `chat_raid_events` (48h prune); spam-category flags whose message lands within `raid_hype_window_minutes` (default 5, 0–60) after a raid are **dropped** with a logged reason. A raid grants no immunity for non-spam offenses, and real pre-raid spam still flags.
+- Every dropped flag is logged at DEBUG and counted in the run's `droppedFlags` — no silent skips. Full behavior contract: `docs/chat-moderation.md`. Tune on `/warden/llm` (incl. the 🤖 Recent raids readout); review on `/warden/moderation` (`!safe` / `!dismiss` / `!review` in threads).
+
 
 - **Network Resilience**: 
   - All HTTP calls **must** have explicit timeouts (default 10s).
