@@ -1,4 +1,5 @@
 import { DIGEST_CHANNEL_NAME, LEGACY_LIVE_CHANNEL_NAME, LIVE_CHANNEL_NAME } from '../../utils/discordSetup';
+import { PermissionFlagsBits } from 'discord.js';
 import { Logger } from '../logger.service';
 
 /**
@@ -24,6 +25,18 @@ export interface SetupChannelProvider {
     /** Creates an announcement channel (type 5), falling back to text (type 0). */
     createChannel(name: string, topic: string): Promise<{ id: string }>;
     renameChannel(id: string, name: string): Promise<void>;
+    /**
+     * Apply/refresh the staff-only posting lock on the given channels —
+     * idempotent (deprives @everyone, allows staff roles). Optional so pure
+     * callers/tests without a Discord adapter can keep ignoring permissions.
+     */
+    lockChannels?(channelIds: string[], allowRoleIds: string[]): Promise<void>;
+    /**
+     * Remove the posting lock the bot applied (idempotent + non-destructive:
+     * only the deny/allow bits the lock owns are cleared, never whole
+     * overwrites, so manual server overrides survive).
+     */
+    unlockChannels?(channelIds: string[], allowRoleIds: string[]): Promise<void>;
 }
 
 export type LiveChannelAction = 'created' | 'renamed' | 'remaining_live' | 'remaining_legacy';
@@ -34,11 +47,19 @@ export interface ReconcileResult {
     announcementsChannelId: string;
     liveAction: LiveChannelAction;
     digestAction: DigestChannelAction;
+    /** true when this run applied the staff-only lock to both channels. */
+    lockApplied: boolean;
+}
+
+export interface ReconcileOptions {
+    storedLiveId?: string | null;
+    /** Staff-only posting lock: enabled + explicit extra role ids (blank = auto-detect). */
+    lock?: { enabled: boolean; allowRoleIds?: string[] } | null;
 }
 
 const TEXT_TYPES = new Set([0, 5]);
 
-export async function reconcileChannels(provider: SetupChannelProvider, opts: { storedLiveId?: string | null } = {}): Promise<ReconcileResult> {
+export async function reconcileChannels(provider: SetupChannelProvider, opts: ReconcileOptions = {}): Promise<ReconcileResult> {
     const channels = await provider.listChannels();
     const textChannels = (channels || []).filter((c) => Boolean(c) && TEXT_TYPES.has(c.type));
 
@@ -81,8 +102,17 @@ export async function reconcileChannels(provider: SetupChannelProvider, opts: { 
         digestAction = 'created';
     }
 
-    Logger.info('DISCORD_SETUP', `Reconciled channels: live=${liveAction} (${liveId}), digest=${digestAction} (${digestId}).`);
-    return { liveChannelId: liveId, announcementsChannelId: digestId, liveAction, digestAction };
+    // ----- lock (staff-only posting) ------------------------------------------
+    // Applying is idempotent; clearing is left to an explicit unlock action so
+    // a plain setup never silently wipes manual server permission overrides.
+    let lockApplied = false;
+    if (opts?.lock?.enabled && typeof provider.lockChannels === 'function') {
+        await provider.lockChannels([liveId, digestId], opts.lock.allowRoleIds || []);
+        lockApplied = true;
+    }
+
+    Logger.info('DISCORD_SETUP', `Reconciled channels: live=${liveAction} (${liveId}), digest=${digestAction} (${digestId})${lockApplied ? ', lockApplied' : ''}.`);
+    return { liveChannelId: liveId, announcementsChannelId: digestId, liveAction, digestAction, lockApplied };
 }
 
 /** Adapter used by the bot-runner and the !setup handler (discord.js guild). */
@@ -117,6 +147,70 @@ export function discordJsSetupProvider(guild: any): SetupChannelProvider {
             if (!ch) throw new Error('Channel not found for rename.');
             await ch.setName(name);
         },
+        // ----- staff-only posting lock ----------------------------------------
+        async lockChannels(channelIds, allowRoleIds) {
+            const allowed = await collectStaffRoleIds(guild, allowRoleIds || []);
+            const everyoneId = guild.roles?.everyone?.id ? String(guild.roles.everyone.id) : '';
+            for (const cid of channelIds || []) {
+                const ch = await guild.channels.fetch(String(cid));
+                if (!ch || typeof ch?.permissionOverwrites?.edit !== 'function') continue;
+                if (everyoneId) await ch.permissionOverwrites.edit(everyoneId, LOCK_DENY_PERMS);
+                for (const rid of allowed) await ch.permissionOverwrites.edit(rid, LOCK_ALLOW_PERMS);
+            }
+        },
+        async unlockChannels(channelIds, allowRoleIds) {
+            const allowed = await collectStaffRoleIds(guild, allowRoleIds || []);
+            const everyoneId = guild.roles?.everyone?.id ? String(guild.roles.everyone.id) : '';
+            for (const cid of channelIds || []) {
+                const ch = await guild.channels.fetch(String(cid));
+                if (!ch || typeof ch?.permissionOverwrites?.edit !== 'function') continue;
+                // Clearing only the lock's own bits leaves every other
+                // (possibly manual) overwrite untouched.
+                if (everyoneId) await ch.permissionOverwrites.edit(everyoneId, LOCK_CLEAR_PERMS);
+                for (const rid of allowed) await ch.permissionOverwrites.edit(rid, LOCK_CLEAR_PERMS);
+            }
+        },
     };
 }
+
+/**
+ * Roles allowed to post in a locked channel: any role with a moderation-level
+ * permission (Administrator, Kick/Ban/Timeout Members, Manage Server) plus the
+ * explicit ids from the Warden "moderator role IDs" field. Never @everyone.
+ */
+async function collectStaffRoleIds(guild: any, extraIds: string[]): Promise<string[]> {
+    const allowed = new Set<string>();
+    try {
+        const roles = await guild.roles?.fetch?.();
+        for (const role of Array.from(roles?.values?.() || []) as any[]) {
+            const perms = role?.permissions;
+            if (perms && typeof perms.has === 'function' && MODERATION_PERM_FLAGS.some((f) => perms.has(f))) {
+                allowed.add(String(role.id));
+            }
+        }
+    } catch {
+        /* role fetch failed — fall back to the explicit ids only */
+    }
+    for (const id of extraIds || []) {
+        const t = String(id).trim();
+        if (t) allowed.add(t);
+    }
+    if (guild.roles?.everyone?.id) allowed.delete(String(guild.roles.everyone.id));
+    return Array.from(allowed);
+}
+
+const MODERATION_PERM_FLAGS = [
+    PermissionFlagsBits.Administrator,
+    PermissionFlagsBits.KickMembers,
+    PermissionFlagsBits.BanMembers,
+    PermissionFlagsBits.ModerateMembers,
+    PermissionFlagsBits.ManageGuild,
+];
+
+/** Block posting (but keep reading + reacting) for @everyone. */
+const LOCK_DENY_PERMS: any = { SendMessages: false, CreatePost: false, CreatePublicThreads: false, SendMessagesInThreads: false };
+/** Staff roles keep the same surface open to them. */
+const LOCK_ALLOW_PERMS: any = { SendMessages: true, CreatePost: true, CreatePublicThreads: true, SendMessagesInThreads: true };
+/** null = remove the bit from the overwrite → inherit (back to normal). */
+const LOCK_CLEAR_PERMS: any = { SendMessages: null, CreatePost: null, CreatePublicThreads: null, SendMessagesInThreads: null };
 

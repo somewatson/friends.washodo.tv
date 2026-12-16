@@ -26,6 +26,18 @@ export function isDiscordSetupOwner(userId: string, ownerIds: string[]): boolean
     return ownerIds.includes(String(userId || ''));
 }
 
+/**
+ * Parse the Warden "moderator role IDs" field (comma/space/semicolon-separated
+ * snowflakes) → trimmed non-empty ids. Blank = auto-detect staff by moderation
+ * permissions instead.
+ */
+export function parseDiscordRoleIds(value: string | null | undefined): string[] {
+    return String(value || '')
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
 /** True when the (member) has channel-management rights. */
 export function hasDiscordManagePerms(member: any): boolean {
     try {

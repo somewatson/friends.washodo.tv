@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-discord-messages">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>💬 Discord Messages — <%= serverName %></h2>
+                <p>
+                    Recent posts (last 25) in this server's two channels. You can delete any message — the bot has
+                    Manage Messages (via its Administrator invite), and individual deletion works at any age.
+                </p>
+                <p style="color:#6b7280; font-size:0.9em;">
+                    <a href="/warden/discord">← Back to Discord Integrations</a>
+                    <% if (locked) { %> · <strong style="color:var(--success-color)">🔒 Channels are locked</strong> (only staff + the bot can post)<% } %>
+                    <% if (!locked) { %> · <span style="color:#b45309">Channels are not locked — anyone can post</span><% } %>
+                </p>
+            </div>
+
+            <% if (error) { %>
+                <div class="card" style="padding:14px 16px; border-radius:8px; background:rgb(248 113 113 / 10%); border:1px solid rgb(220 38 38 / 30%); color:var(--danger-color); font-size:0.95em; line-height:1.6;">
+                    ⚠️ <%= error %>
+                </div>
+            <% } %>
+
+            <% (channels || []).forEach(function (ch) { %>
+                <div class="card" style="margin-top:16px;">
+                    <h3 style="margin:0;"><%= ch.name %> <small style="color:#6b7280; font-weight:normal;"><%= ch.id || '' %></small></h3>
+
+                    <% if (ch.error) { %>
+                        <p style="margin:12px 0 0; color:var(--danger-color); font-size:0.9em;">
+                            ⚠️ Could not load messages: <%= ch.error %>
+                        </p>
+                    <% } else if (!ch.messages || !ch.messages.length) { %>
+                        <div class="empty-state" style="margin-top:8px;">
+                            <div class="icon">📭</div>
+                            <h3>No messages captured</h3>
+                            <p>This channel has no recent messages (or nothing synced yet).</p>
+                        </div>
+                    <% } else { %>
+                        <div style="margin-top:12px; display:flex; flex-direction:column; gap:8px;">
+                            <% ch.messages.forEach(function (m) { %>
+                                <div style="display:flex; gap:12px; align-items:flex-start; padding:10px 12px; border:1px solid var(--border-color); border-radius:10px; background:var(--surface-subtle);">
+                                    <% if (m.authorAvatar) { %>
+                                        <img src="<%= m.authorAvatar %>" alt="" style="width:34px; height:34px; border-radius:50%; flex-shrink:0;">
+                                    <% } else { %>
+                                        <div style="width:34px; height:34px; border-radius:50%; background:#374151; color:#d1d5db; display:flex; align-items:center; justify-content:center; font-weight:bold; flex-shrink:0;"><%= String(m.authorName).charAt(0).toUpperCase() %></div>
+                                    <% } %>
+                                    <div style="flex:1; min-width:0;">
+                                        <div style="font-size:0.9em;">
+                                            <strong><%= m.authorName %></strong>
+                                            <span style="color:#6b7280; margin-left:8px; font-size:0.85em;"><%= new Date(m.sentAt).toLocaleString() %></span>
+                                            <% if (m.pinned) { %><span class="pill" style="background:rgb(169 112 255 / 15%); color:#a970ff; border-radius:10px; padding:1px 8px; font-size:0.75em; margin-left:6px;">📌 pinned</span><% } %>
+                                            <% if (m.hasEmbeds) { %><span class="pill" style="background:rgb(56 189 248 / 12%); color:#38bdf8; border-radius:10px; padding:1px 8px; font-size:0.75em; margin-left:6px;">embed</span><% } %>
+                                        </div>
+                                        <div style="margin-top:4px; word-break:break-word; white-space:pre-wrap;"><%= m.content || '(no text)' %></div>
+                                    </div>
+                                    <div style="flex-shrink:0;">
+                                        <button class="btn-danger" data-action="post"
+                                            data-url="/api/admin/discord/messages/delete"
+                                            data-params='<%- JSON.stringify({ channelId: ch.id, messageId: m.id }) %>'
+                                            data-confirm="Delete this message permanently? This cannot be undone."
+                                            data-redirect="/warden/discord/messages?guild=<%= guildId %>">Delete</button>
+                                    </div>
+                                </div>
+                            <% }) %>
+                        </div>
+                    <% } %>
+                </div>
+            <% }) %>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

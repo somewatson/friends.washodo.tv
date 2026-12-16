@@ -15,6 +15,10 @@ const MAX_WORDS = 6;
 const MAX_CHARS = 40;
 
 const GREETING_WORDS = new Set(['hello', 'hi', 'hey', 'yo', 'howdy', 'sup', 'morning', 'afternoon', 'evening', 'gday', 'greetings', 'salutations', 'o7', 'eyo']);
+// "yo" with any number of trailing o's and any mash of yo-blocks (yoo, yooo,
+// yoyo, yoyoyo, yoyoo, …) — anchored + whole-word so yolo/yellow never match.
+// The eyo twin covers the long-o form (eyo, eyoo, eyooo).
+const GREETING_WORD_PATTERNS: RegExp[] = [/^(yo+)+$/, /^eyo+$/];
 const GREETING_PHRASES = ['good morning', 'good afternoon', 'good evening', 'hey there', 'hi there', 'hello there', 'howdy there'];
 
 const THANKS_WORDS = new Set(['thanks', 'thx', 'ty', 'tyvm', 'thanx']);
@@ -119,7 +123,7 @@ export function smalltalkReply(text: string, pleasantries = true): string | null
     if (WELLBEING_PHRASES.some((p) => norm === p || norm.startsWith(p)) && pleasantries) {
         return pick(WELLBEING_REPLIES);
     }
-    if ((first && GREETING_WORDS.has(first)) || GREETING_PHRASES.some((p) => norm.startsWith(p))) {
+    if ((first && (GREETING_WORDS.has(first) || GREETING_WORD_PATTERNS.some((re) => re.test(first)))) || GREETING_PHRASES.some((p) => norm.startsWith(p))) {
         return pick(GREETING_REPLIES);
     }
     return null;

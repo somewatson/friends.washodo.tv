@@ -10,6 +10,16 @@ describe('smalltalkReply (pure rule matcher)', () => {
         expect(smalltalkReply('yo')).toBeTruthy();
     });
 
+    it('greets the yo-family (extra o’s and mashed yo-blocks)', () => {
+        for (const msg of ['yoo', 'yooo', 'yooooo', 'yooooo!', 'yoyo', 'yoyoyo', 'yoyoyoyo', 'yoyoo', 'yooyo', 'eyo', 'eyoo', 'eyooo']) {
+            expect(smalltalkReply(msg)).toBeTruthy();
+        }
+        // Whole-word anchored — near-misses stay unmatched.
+        for (const msg of ['yolo', 'yellow', 'yours', 'y', 'yoink']) {
+            expect(smalltalkReply(msg)).toBeNull();
+        }
+    });
+
     it('answers pleasantries when enabled', () => {
         expect(smalltalkReply('thanks')).toBeTruthy();
         expect(smalltalkReply('bye')).toBeTruthy();

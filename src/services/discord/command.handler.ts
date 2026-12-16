@@ -5,7 +5,7 @@ import { Logger } from '../logger.service';
 import { Smalltalk, loadChatConfig, classifyReply, gifUrlFor } from '../../utils/smalltalk';
 import { respondToCommand } from '../command.responder';
 import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
-import { hasDiscordManagePerms, isDiscordSetupOwner, parseDiscordOwnerIds, SETUP_OWNERS_SETTING_KEY } from '../../utils/discordSetup';
+import { hasDiscordManagePerms, isDiscordSetupOwner, parseDiscordOwnerIds, parseDiscordRoleIds, SETUP_OWNERS_SETTING_KEY } from '../../utils/discordSetup';
 
 export class DiscordCommandHandler {
     private smalltalk = new Smalltalk();
@@ -204,11 +204,21 @@ export class DiscordCommandHandler {
             const integrations = (await this.stateRepo.getDiscordIntegrations?.().catch(() => [])) as any[];
             const existing = (integrations || []).find((i: any) => String(i.guild_id) === String(guild.id));
 
+            // Staff-only posting lock: new guilds default to locked; existing
+            // rows keep their stored state so a plain !setup never surprises.
+            const isNew = !existing;
+            const lockEnabled = isNew ? true : Boolean(existing?.lock_channels);
+            const modRoleIds = parseDiscordRoleIds(existing?.mod_role_ids);
+
             // Idempotent reconcile: legacy 📯-ward-bot → 📯-ward-live, digest created.
-            const result = await reconcileChannels(discordJsSetupProvider(guild), { storedLiveId: existing?.channel_id || null });
+            const result = await reconcileChannels(discordJsSetupProvider(guild), {
+                storedLiveId: existing?.channel_id || null,
+                lock: { enabled: lockEnabled, allowRoleIds: modRoleIds },
+            });
 
             await this.stateRepo.saveDiscordIntegration(guild.id, result.liveChannelId, authorId);
             await this.stateRepo.saveDiscordAnnouncementsChannel(guild.id, result.announcementsChannelId);
+            if (isNew) await this.stateRepo.setDiscordLock(guild.id, true, '').catch(() => { /* non-critical */ });
 
             await this.stateRepo.logDiscordSetup({
                 guildId: guild.id,

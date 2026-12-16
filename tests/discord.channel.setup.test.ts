@@ -1,5 +1,5 @@
 import { reconcileChannels, SetupChannelProvider } from '../src/services/discord/channel.setup';
-import { DIGEST_CHANNEL_NAME, LIVE_CHANNEL_NAME, LEGACY_LIVE_CHANNEL_NAME, parseDiscordOwnerIds, isDiscordSetupOwner, DEFAULT_DISCORD_SETUP_OWNER_ID } from '../src/utils/discordSetup';
+import { DIGEST_CHANNEL_NAME, LIVE_CHANNEL_NAME, LEGACY_LIVE_CHANNEL_NAME, parseDiscordOwnerIds, parseDiscordRoleIds, isDiscordSetupOwner, DEFAULT_DISCORD_SETUP_OWNER_ID } from '../src/utils/discordSetup';
 
 interface Call { kind: string; args: any[]; }
 
@@ -43,7 +43,7 @@ describe('reconcileChannels (two-channel setup)', () => {
             { id: 'digest-1', name: DIGEST_CHANNEL_NAME, type: 0 },
         ]);
         const r = await reconcileChannels(provider);
-        expect(r).toEqual({ liveChannelId: 'live-1', announcementsChannelId: 'digest-1', liveAction: 'remaining_live', digestAction: 'existing' });
+        expect(r).toEqual({ liveChannelId: 'live-1', announcementsChannelId: 'digest-1', liveAction: 'remaining_live', digestAction: 'existing', lockApplied: false });
         expect(provider.calls).toEqual([]);
     });
 
@@ -85,6 +85,120 @@ describe('reconcileChannels (two-channel setup)', () => {
         expect(r.liveChannelId).toBe('live-1');
         expect(r.liveAction).toBe('remaining_live');
         expect(r.announcementsChannelId).toBe(`new-${DIGEST_CHANNEL_NAME}`);
+    });
+
+    it('applies the staff-only lock to both channels when lock.enabled', async () => {
+        const provider = fakeProvider([{ id: 'live-1', name: LIVE_CHANNEL_NAME, type: 0 }]);
+        const locks: Array<{ ids: string[]; roles: string[] }> = [];
+        provider.lockChannels = async (ids, roles) => { locks.push({ ids, roles }); };
+        const r = await reconcileChannels(provider, { lock: { enabled: true, allowRoleIds: ['mod-1', 'mod-2'] } });
+        expect(r.lockApplied).toBe(true);
+        expect(locks).toHaveLength(1);
+        expect(locks[0].ids).toEqual(['live-1', `new-${DIGEST_CHANNEL_NAME}-1`]);
+        expect(locks[0].roles).toEqual(['mod-1', 'mod-2']);
+    });
+
+    it('reapplies the lock idempotently on a re-run (same overwrite set)', async () => {
+        const provider = fakeProvider([
+            { id: 'live-1', name: LIVE_CHANNEL_NAME, type: 0 },
+            { id: 'digest-1', name: DIGEST_CHANNEL_NAME, type: 0 },
+        ]);
+        const lockCalls: Array<{ ids: string[]; roles: string[] }> = [];
+        provider.lockChannels = async (ids, roles) => { lockCalls.push({ ids, roles }); };
+        await reconcileChannels(provider, { lock: { enabled: true, allowRoleIds: ['mod-1'] } });
+        await reconcileChannels(provider, { lock: { enabled: true, allowRoleIds: ['mod-1'] } });
+        expect(lockCalls).toHaveLength(2);
+        expect(lockCalls[0]).toEqual(lockCalls[1]);
+        expect(lockCalls[1].ids).toEqual(['live-1', 'digest-1']);
+    });
+
+    it('does not touch permissions when lock is disabled or omitted', async () => {
+        const provider = fakeProvider([{ id: 'live-1', name: LIVE_CHANNEL_NAME, type: 0 }]);
+        const lockSpy = jest.fn();
+        const unlockSpy = jest.fn();
+        provider.lockChannels = lockSpy;
+        provider.unlockChannels = unlockSpy;
+        const r = await reconcileChannels(provider, { lock: { enabled: false, allowRoleIds: [] } });
+        expect(r.lockApplied).toBe(false);
+        expect(lockSpy).not.toHaveBeenCalled();
+        expect(unlockSpy).not.toHaveBeenCalled(); // clearing is an explicit unlock action
+        await reconcileChannels(provider);
+        expect(lockSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('discordJsSetupProvider lock/unlock', () => {
+    it('locks @everyone and allows moderation-permission roles + explicit ids', async () => {
+        const { discordJsSetupProvider } = require('../src/services/discord/channel.setup') as any;
+        const { PermissionFlagsBits } = require('discord.js');
+
+        const edits: Array<{ target: string; perms: any }> = [];
+        const makeChannel = () => ({
+            permissionOverwrites: {
+                edit: jest.fn(async (target: string, perms: any) => { edits.push({ target, perms }); }),
+            },
+        });
+        const live = makeChannel();
+        const digest = makeChannel();
+
+        const roles = new Map([
+            ['mod-role', { id: 'mod-role', permissions: { has: (f: any) => f === PermissionFlagsBits.KickMembers } }],
+            ['everyone', { id: 'everyone', permissions: { has: () => false } }],
+            ['plain', { id: 'plain', permissions: { has: () => false } }],
+        ]);
+        const guild = {
+            roles: {
+                everyone: { id: 'everyone' },
+                fetch: async () => ({ values: () => roles.values() }),
+            },
+            channels: {
+                fetch: async (id: string) => (id === 'live-1' ? live : id === 'digest-1' ? digest : null),
+            },
+        };
+        const provider = discordJsSetupProvider(guild);
+        await provider.lockChannels(['live-1', 'digest-1'], ['explicit-1']);
+
+        const targetsFor = (ch: any) => ch.permissionOverwrites.edit.mock.calls.map((c: any[]) => c[0]);
+        // @everyone denied on both channels.
+        expect(targetsFor(live)).toEqual(['everyone', 'mod-role', 'explicit-1']);
+        expect(targetsFor(digest)).toEqual(['everyone', 'mod-role', 'explicit-1']);
+        // denied vs allowed payloads are distinct (SendMessages false/true).
+        expect(live.permissionOverwrites.edit.mock.calls[0][1].SendMessages).toBe(false);
+        expect(live.permissionOverwrites.edit.mock.calls[1][1].SendMessages).toBe(true);
+        expect(live.permissionOverwrites.edit.mock.calls[1][1].CreatePublicThreads).toBe(true);
+        // The 'plain' role with no moderation permission is never touched.
+        expect(targetsFor(live)).not.toContain('plain');
+    });
+
+    it('unlock clears only the lock’s own bits (null → inherit)', async () => {
+        const { discordJsSetupProvider } = require('../src/services/discord/channel.setup') as any;
+        const edits: Array<{ target: string; perms: any }> = [];
+        const ch = {
+            permissionOverwrites: {
+                edit: jest.fn(async (target: string, perms: any) => { edits.push({ target, perms }); }),
+            },
+        };
+        const guild = {
+            roles: {
+                everyone: { id: 'everyone' },
+                fetch: async () => ({ values: () => new Map<string, any>([['mod', { id: 'mod', permissions: { has: () => false } }]]).values() }),
+            },
+            channels: { fetch: async () => ch },
+        };
+        const provider = discordJsSetupProvider(guild);
+        await provider.unlockChannels(['live-1'], ['mod']);
+        const editsFor = (t: string) => edits.filter((e) => e.target === t);
+        expect(editsFor('everyone')[0].perms.SendMessages).toBeNull();
+        expect(editsFor('mod')[0].perms.SendMessages).toBeNull();
+    });
+});
+
+describe('parseDiscordRoleIds (moderator role IDs field)', () => {
+    it('parses comma/space/semicolon-separated ids and drops blanks', () => {
+        expect(parseDiscordRoleIds('123, 456 789; 1011')).toEqual(['123', '456', '789', '1011']);
+        expect(parseDiscordRoleIds('')).toEqual([]);
+        expect(parseDiscordRoleIds(null)).toEqual([]);
+        expect(parseDiscordRoleIds('   ')).toEqual([]);
     });
 });
 

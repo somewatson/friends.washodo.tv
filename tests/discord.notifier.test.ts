@@ -72,6 +72,51 @@ describe('DiscordNotifier', () => {
         expect(configs).toHaveLength(1);
         expect(configs[0].token).toBe('token1');
     });
+
+    describe('channel lock + message proxies (→ bot-runner)', () => {
+        it('applyChannelLock posts to /lock-channels with guild + role ids', async () => {
+            mockedAxios.post.mockResolvedValueOnce({ data: { liveChannelId: 'l1', announcementsChannelId: 'd1', lockApplied: true } });
+            const out = await notifier.applyChannelLock('g1', 'mod-1, mod-2', 'tok');
+            expect(mockedAxios.post).toHaveBeenCalledWith(
+                expect.stringContaining('/lock-channels'),
+                { guildId: 'g1', roleIds: 'mod-1, mod-2', token: 'tok' },
+                expect.objectContaining({ timeout: 15000 }),
+            );
+            expect(out).toEqual({ liveChannelId: 'l1', announcementsChannelId: 'd1', lockApplied: true });
+        });
+
+        it('removeChannelLock posts to /unlock-channels', async () => {
+            mockedAxios.post.mockResolvedValueOnce({ data: { liveChannelId: 'l1', announcementsChannelId: 'd1', locked: false } });
+            const out = await notifier.removeChannelLock('g1', '', null);
+            expect(mockedAxios.post).toHaveBeenCalledWith(
+                expect.stringContaining('/unlock-channels'),
+                { guildId: 'g1', roleIds: undefined, token: undefined },
+                expect.objectContaining({ timeout: 15000 }),
+            );
+            expect(out.locked).toBe(false);
+        });
+
+        it('getChannelMessages GETs the bounded listing', async () => {
+            mockedAxios.get.mockResolvedValueOnce({ data: { channelName: '📯-ward-live', messages: [{ id: 'm1', content: 'hi' }] } });
+            const out = await notifier.getChannelMessages('c1', 25);
+            expect(mockedAxios.get).toHaveBeenCalledWith(
+                expect.stringContaining('/channel/c1/messages'),
+                expect.objectContaining({ params: { limit: 25 }, timeout: 10000 }),
+            );
+            expect(out.messages[0].id).toBe('m1');
+        });
+
+        it('deleteChannelMessage posts the delete for one message', async () => {
+            mockedAxios.post.mockResolvedValueOnce({ data: { ok: true } });
+            const out = await notifier.deleteChannelMessage('c1', 'm1');
+            expect(mockedAxios.post).toHaveBeenCalledWith(
+                expect.stringContaining('/channel/c1/messages/m1/delete'),
+                {},
+                expect.objectContaining({ timeout: 10000 }),
+            );
+            expect(out.ok).toBe(true);
+        });
+    });
 });
 
 describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {

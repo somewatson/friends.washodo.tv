@@ -424,6 +424,43 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // Per-guild recent-messages viewer (staff-only posting lock + delete).
+    router.get('/warden/discord/messages', requireAuth(async (req, res) => {
+        const guildId = typeof req.query.guild === 'string' ? String(req.query.guild).trim() : '';
+        if (!guildId) return res.redirect('/warden/discord');
+        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        if (!integration) {
+            Logger.warn('Warden Discord', `Messages page for unknown guild ${guildId} — redirecting.`);
+            return res.redirect('/warden/discord');
+        }
+        const serverName = String(integration.guild_name || integration.serverName || integration.guild_id || guildId);
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.getChannelMessages) {
+            return res.render('admin/discord-messages', {
+                env: getEnv(), active: 'discord', pageTitle: 'Discord Messages | Washodo Ward',
+                guildId, serverName, locked: Boolean(integration.lock_channels), channels: [],
+                error: 'Discord notifier is unavailable — messages could not be loaded.',
+            });
+        }
+        const liveId = String(integration.channel_id || '');
+        const digestId = String(integration.announcements_channel_id || '') || liveId;
+        const load = async (id: string, label: string) => {
+            if (!id) return { id: '', name: label, messages: [], error: 'Not configured yet' };
+            try {
+                const data = await notifier.getChannelMessages(id, 25);
+                return { id, name: data?.channelName || label, messages: data?.messages || [], error: '' };
+            } catch (err: any) {
+                return { id, name: label, messages: [], error: err?.response?.data?.error || err?.message || 'Failed to load' };
+            }
+        };
+        const [live, digest] = await Promise.all([load(liveId, '📯-ward-live'), load(digestId, '📌-ward-digest')]);
+        res.render('admin/discord-messages', {
+            env: getEnv(), active: 'discord', pageTitle: 'Discord Messages | Washodo Ward',
+            guildId, serverName, locked: Boolean(integration.lock_channels),
+            channels: [live, digest], error: null,
+        });
+    }));
+
     router.get('/warden/discord-logs', requireAuth(async (req, res) => {
         const logs = await stateRepo.getDiscordLogs();
         res.render('admin/discord-logs', { env: getEnv(), active: 'discord-logs', pageTitle: 'Discord Logs | Washodo Ward', logs });
@@ -2733,6 +2770,48 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             await stateRepo.toggleDiscordBroadcastNotifications(guildId, Boolean(active));
             res.json({ success: true });
         } catch (error: any) { res.status(500).json({ error: 'Failed to update Discord broadcasts setting', details: error.message }); }
+    });
+
+    // Staff-only posting lock: persist + apply/remove the permission overrides
+    // on the guild's two channels right away (idempotent).
+    router.post('/api/admin/discord/toggle-lock', async (req, res) => {
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.applyChannelLock) return res.status(500).json({ error: 'Discord notifier is unavailable.' });
+        try {
+            const guildId = String((req.body || {}).guildId || '');
+            const active = Number((req.body || {}).active);
+            const roleIds = String((req.body || {}).roleIds || '').trim();
+            if (!guildId || ![0, 1].includes(active)) return res.status(400).json({ error: 'guildId and active (1|0) are required' });
+            const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+            const effective = roleIds || integration?.mod_role_ids || '';
+            if (active === 1) {
+                await notifier.applyChannelLock(guildId, effective || undefined, integration?.bot_token || undefined);
+            } else {
+                await notifier.removeChannelLock(guildId, effective || undefined, integration?.bot_token || undefined);
+            }
+            await stateRepo.setDiscordLock(guildId, active === 1, effective);
+            Logger.info('Warden Discord', `Lock ${active === 1 ? 'applied' : 'removed'} for guild ${guildId}.`);
+            res.json({ success: true, locked: active === 1 });
+        } catch (error: any) {
+            const detail = error?.response?.data?.error || error?.message;
+            res.status(400).json({ error: `Failed to ${Number((req.body || {}).active) === 1 ? 'lock' : 'unlock'} channels: ${detail || 'unknown error'}` });
+        }
+    });
+
+    // Delete a single message from a guild channel (bot has Manage Messages).
+    router.post('/api/admin/discord/messages/delete', async (req, res) => {
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.deleteChannelMessage) return res.status(500).json({ error: 'Discord notifier is unavailable.' });
+        try {
+            const channelId = String((req.body || {}).channelId || '');
+            const messageId = String((req.body || {}).messageId || '');
+            if (!channelId || !messageId) return res.status(400).json({ error: 'channelId and messageId are required' });
+            await notifier.deleteChannelMessage(channelId, messageId);
+            res.json({ ok: true });
+        } catch (error: any) {
+            const detail = error?.response?.data?.error || error?.message;
+            res.status(400).json({ error: `Delete failed: ${detail || 'unknown error'}` });
+        }
     });
 
     // ---- setup permissions (who may run !setup) --------------------------------------

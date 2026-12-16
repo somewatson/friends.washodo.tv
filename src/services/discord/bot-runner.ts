@@ -3,6 +3,7 @@ import { Client, GatewayIntentBits, EmbedBuilder } from 'discord.js';
 import { DiscordSessionManager } from './session.manager';
 import { DiscordCommandHandler } from './command.handler';
 import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
+import { parseDiscordRoleIds } from '../../utils/discordSetup';
 import { getEnvPrefix } from '../../utils/env';
 import { Logger } from '../../services/logger.service';
 import { MattermostNotifier } from '../mattermost.notifier';
@@ -182,7 +183,9 @@ app.post('/create-channel', async (req, res) => {
     }
 });
 
-// Reconcile a guild's two channels (live + digest), idempotent.
+// Reconcile a guild's two channels (live + digest), idempotent. Applies the
+// staff-only posting lock when the guild's row has it on — or when the guild
+// has NO row yet (new setups default to locked per the Warden decision log).
 app.post('/setup-channels', async (req, res) => {
     const { guildId, storedLiveId, token } = req.body || {};
     // Prefer the integration's own bot token (the bot invited to that guild);
@@ -192,8 +195,110 @@ app.post('/setup-channels', async (req, res) => {
     try {
         const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
         if (!guild) throw new Error('Guild not found');
-        const result = await reconcileChannels(discordJsSetupProvider(guild), { storedLiveId: storedLiveId || undefined });
+        const existing = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        const isNew = !existing;
+        const lockEnabled = isNew ? true : Boolean(existing?.lock_channels);
+        const modRoleIds = parseDiscordRoleIds(existing?.mod_role_ids);
+        const result = await reconcileChannels(discordJsSetupProvider(guild), {
+            storedLiveId: storedLiveId || undefined,
+            lock: { enabled: lockEnabled, allowRoleIds: modRoleIds },
+        });
+        // New guilds are created locked — persist that so every later setup
+        // (and the Warden toggle) reads the same truth.
+        if (isNew) await stateRepo.setDiscordLock(guildId, true, '').catch(() => { /* non-critical */ });
         res.json({ guildId, ...result });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Turn the staff-only posting lock ON now (toggle): resolves the two channels
+// (idempotent — stored ids → by-name → create) and applies the overrides.
+app.post('/lock-channels', async (req, res) => {
+    const { guildId, roleIds, token } = req.body || {};
+    const client = token ? sessionManager.clients.get(token) : sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
+        if (!guild) throw new Error('Guild not found');
+        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        const result = await reconcileChannels(discordJsSetupProvider(guild), {
+            storedLiveId: integration?.channel_id || undefined,
+            lock: { enabled: true, allowRoleIds: parseDiscordRoleIds(roleIds ?? integration?.mod_role_ids) },
+        });
+        res.json({ guildId, ...result });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Turn the staff-only posting lock OFF: resolves the two channels, then clears
+// only the lock's own permission bits (anything else survives).
+app.post('/unlock-channels', async (req, res) => {
+    const { guildId, roleIds, token } = req.body || {};
+    const client = token ? sessionManager.clients.get(token) : sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
+        if (!guild) throw new Error('Guild not found');
+        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        const result = await reconcileChannels(discordJsSetupProvider(guild), {
+            storedLiveId: integration?.channel_id || undefined,
+        });
+        const provider = discordJsSetupProvider(guild);
+        await provider.unlockChannels!([result.liveChannelId, result.announcementsChannelId], parseDiscordRoleIds(roleIds ?? integration?.mod_role_ids));
+        res.json({ guildId, ...result, locked: false });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Recent messages for the Warden "Messages" viewer (bounded; never raw
+// message objects — the panel only ever sees plain fields).
+app.get('/channel/:channelId/messages', async (req, res) => {
+    const { channelId } = req.params;
+    const { token } = req.query;
+    const limit = Math.min(Number(req.query.limit) || 25, 50);
+
+    const client = sessionManager.clients.get(token as string);
+    if (!client) return res.status(404).json({ error: 'Bot not found' });
+
+    try {
+        const channel = await withTimeout(client.channels.fetch(channelId), 10000);
+        if (!channel || !channel.isTextBased()) throw new Error('Channel not found or not text-based');
+        const fetched: any = await withTimeout((channel as any).messages.fetch({ limit }) as Promise<any>, 10000);
+        const messages = Array.from(fetched.values())
+            .filter(Boolean)
+            .map((m: any) => ({
+                id: String(m.id),
+                authorId: String(m.author?.id || ''),
+                authorName: m.author?.globalName || m.author?.username || 'Unknown',
+                authorAvatar: m.author?.displayAvatarURL?.() || null,
+                content: String(m.content || ''),
+                sentAt: new Date(m.createdTimestamp || m.createdAt).toISOString(),
+                pinned: Boolean(m.pinned),
+                hasEmbeds: Array.isArray(m.embeds) && m.embeds.length > 0,
+            }));
+        res.json({ channelId, channelName: String((channel as any).name || ''), messages });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Delete a single message from the Warden "Messages" viewer. Individual delete
+// works at any age (bulk is 14-day-capped; not needed to clean up one post).
+app.post('/channel/:channelId/messages/:messageId/delete', async (req, res) => {
+    const { channelId, messageId } = req.params;
+    const { token } = req.body || {};
+    const client = token ? sessionManager.clients.get(token) : sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const channel = await withTimeout(client.channels.fetch(channelId), 10000);
+        if (!channel || !channel.isTextBased()) throw new Error('Channel not found or not text-based');
+        const message: any = await withTimeout((channel as any).messages.fetch(messageId) as Promise<any>, 10000);
+        if (!message) throw new Error('Message not found');
+        await withTimeout(message.delete(), 10000);
+        res.json({ ok: true, channelId, messageId });
     } catch (error: any) {
         res.status(500).json({ error: error.message });
     }

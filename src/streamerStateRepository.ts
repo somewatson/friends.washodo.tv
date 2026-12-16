@@ -466,6 +466,14 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding notify_broadcasts column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN notify_broadcasts INTEGER DEFAULT 1');
         }
+        if (!discordColumnNames.includes('lock_channels')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding lock_channels column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN lock_channels INTEGER DEFAULT 0');
+        }
+        if (!discordColumnNames.includes('mod_role_ids')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding mod_role_ids column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN mod_role_ids TEXT');
+        }
 
         const trackedColumns = this.db.prepare('PRAGMA table_info(tracked_entities)').all() as any[];
         const trackedColumnNames = trackedColumns.map(col => col.name);
@@ -1731,6 +1739,18 @@ export class StreamerStateRepository {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('UPDATE discord_integrations SET announcements_channel_id = ? WHERE guild_id = ?')
             .run(channelId || null, guildId);
+    }
+
+    /**
+     * Lock/unlock a guild's announce channels — only staff roles + the bot may
+     * post (permission overrides are applied by the bot-runner; this row is the
+     * source of truth). `modRoleIds` are explicit extra role IDs (comma- or
+     * space-separated); blank = auto-detect staff by moderation permissions.
+     */
+    async setDiscordLock(guildId: string, lock: boolean, modRoleIds?: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE discord_integrations SET lock_channels = ?, mod_role_ids = ? WHERE guild_id = ?')
+            .run(lock ? 1 : 0, String(modRoleIds || '').trim() || null, guildId);
     }
 
     /** Record a !setup / Warden channel-setup run (audit + "add last user" button). */

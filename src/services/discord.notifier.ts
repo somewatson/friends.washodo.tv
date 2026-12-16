@@ -126,6 +126,37 @@ export class DiscordNotifier {
         return result.liveChannelId;
     }
 
+    /** Apply the staff-only posting lock to a guild's two channels (idempotent). */
+    public async applyChannelLock(guildId: string, roleIds?: string, token?: string | null): Promise<{ liveChannelId: string; announcementsChannelId: string; lockApplied: boolean }> {
+        const response = await axios.post(`${BOT_RUNNER_URL}/lock-channels`, {
+            guildId, roleIds: roleIds || undefined, token: token || undefined,
+        }, { timeout: 15000 });
+        return response.data;
+    }
+
+    /** Remove the staff-only posting lock (only the lock's own bits; idempotent). */
+    public async removeChannelLock(guildId: string, roleIds?: string, token?: string | null): Promise<{ liveChannelId: string; announcementsChannelId: string; locked: boolean }> {
+        const response = await axios.post(`${BOT_RUNNER_URL}/unlock-channels`, {
+            guildId, roleIds: roleIds || undefined, token: token || undefined,
+        }, { timeout: 15000 });
+        return response.data;
+    }
+
+    /** Bounded recent-messages listing for the Warden viewer (plain fields only). */
+    public async getChannelMessages(channelId: string, limit = 25): Promise<{ channelName: string; messages: any[] }> {
+        const response = await axios.get(`${BOT_RUNNER_URL}/channel/${encodeURIComponent(channelId)}/messages`, {
+            params: { limit },
+            timeout: 10000,
+        });
+        return response.data;
+    }
+
+    /** Delete one message by id (individual delete works at any age). */
+    public async deleteChannelMessage(channelId: string, messageId: string): Promise<{ ok: boolean }> {
+        const response = await axios.post(`${BOT_RUNNER_URL}/channel/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/delete`, {}, { timeout: 10000 });
+        return response.data;
+    }
+
     public async createNotificationChannel(guildId: string): Promise<string> {
         return this.findOrCreateAnnouncementChannel(guildId);
     }

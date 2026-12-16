@@ -108,6 +108,9 @@
                     <p style="color:#6b7280; font-size:0.9em; margin:0 0 8px;">
                         <strong>Active</strong> turns the server on/off entirely. The <strong>Go Live</strong>, <strong>YouTube</strong>, and <strong>Broadcasts</strong> toggles pick which message types a server receives (Twitch go-live, YouTube content, scheduled announcements).
                     </p>
+                    <p style="color:#6b7280; font-size:0.9em; margin:0 0 8px;">
+                        <strong>🔒 Locked</strong> (below each row) restricts <code>#📯-ward-live</code> + <code>#📌-ward-digest</code> so <strong>only staff roles and the bot can post</strong> — everyone can still read and react. Discord enforces this server-side (it is not message-deletion). Staff = any role with Kick/Ban/Timeout Members, Manage Server or Administrator, <em>plus</em> any role IDs typed below (optional, comma-separated). The server owner, admin roles and the bot always bypass the lock. Newly set-up servers are locked by default; existing servers opt in with the switch. Flip the switch to apply or remove it instantly — Setup/re-Sync re-applies it idempotently. <strong>💬 Messages</strong> opens the recent posts (last 25 per channel) where a stray message can be deleted with one click.
+                    </p>
                     <div class="table-responsive">
                         <table>
                             <thead><tr><th>Server</th><th>Channel ID</th><th>Members</th><th>Owner</th><th class="text-center">Active</th><th class="text-center">Go Live</th><th class="text-center">YouTube</th><th class="text-center">Broadcasts</th><th>Actions</th></tr></thead>
@@ -152,10 +155,26 @@
                                             <button class="btn-success" data-action="post" data-url="/api/admin/discord/test/<%= d.guild_id %>" data-redirect="/warden/discord">Test</button>
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/setup/<%= d.guild_id %>" data-redirect="/warden/discord">Set up channels</button>
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/sync-channel/<%= d.guild_id %>" data-redirect="/warden/discord">Sync</button>
+                                            <a class="btn-primary" style="display:inline-block; text-decoration:none;" href="/warden/discord/messages?guild=<%= d.guild_id %>">💬 Messages</a>
                                             <% if (d.announcements_channel_id) { %>
                                                 <button class="btn-danger" data-action="post" data-url="/api/admin/discord/channel/<%= d.announcements_channel_id %>/delete" data-confirm="Delete the digest channel for this server? This cannot be undone." data-redirect="/warden/discord">Delete digest</button>
                                             <% } %>
                                             <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-confirm="Remove this Discord integration?" data-redirect="/warden/discord">Remove</button>
+                                        </td>
+                                    </tr>
+                                    <tr class="discord-lock-row">
+                                        <td colspan="9" style="padding:10px 14px; background:var(--surface-subtle); border-bottom:1px solid var(--border-color);">
+                                            <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+                                                <label class="switch" style="margin:0;">
+                                                    <input type="checkbox" data-lock-toggle data-lock-for="<%= d.guild_id %>" <%= d.lock_channels ? 'checked' : '' %>>
+                                                    <span class="slider"></span>
+                                                </label>
+                                                <span style="font-size:0.9em; color:var(--text-color);">
+                                                    <strong>🔒 Locked</strong> — only staff roles + the bot can post (everyone can still read &amp; react)
+                                                </span>
+                                                <input type="text" data-lock-roles="<%= d.guild_id %>" placeholder="Moderator role IDs — optional, blank = auto-detect staff" value="<%= (d.mod_role_ids || '').replace(/"/g, '&quot;') %>" style="flex:1 1 260px; min-width:220px; padding:8px 10px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-subtle); color:var(--text-color); font-family:Menlo, Consolas, monospace; font-size:0.8rem;">
+                                                <span style="font-size:0.85em; color:var(--muted-color);">Role IDs are saved when you flip the switch.</span>
+                                            </div>
                                         </td>
                                     </tr>
                                     <% if (!d.announcements_channel_id) { %>
@@ -258,6 +277,36 @@
                     }
                 });
             }
+
+            // 🔒 Staff-only posting lock: carry this row's moderator role IDs
+            // with the toggle, apply/remove via the runner, then reload.
+            document.querySelectorAll('[data-lock-toggle]').forEach((cb) => {
+                cb.addEventListener('change', async () => {
+                    const guildId = cb.getAttribute('data-lock-for');
+                    const rolesInput = document.querySelector(`[data-lock-roles="${guildId}"]`);
+                    const roleIds = (rolesInput ? rolesInput.value : '').trim();
+                    const active = cb.checked ? 1 : 0;
+                    cb.disabled = true;
+                    try {
+                        const res = await fetch('/api/admin/discord/toggle-lock', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ guildId, active, roleIds }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || 'Could not update the lock');
+                        if (window.notify) {
+                            window.notify(active ? 'Channels locked — only staff + the bot can post now.' : 'Channels unlocked — anyone can post again.', 'success');
+                        }
+                        setTimeout(() => window.location.reload(), 700);
+                    } catch (err) {
+                        cb.checked = !cb.checked;
+                        if (window.notify) window.notify(err.message || 'Could not update the lock', 'error');
+                    } finally {
+                        cb.disabled = false;
+                    }
+                });
+            });
         });
     </script>
 
