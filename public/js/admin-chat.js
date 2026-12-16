@@ -39,7 +39,7 @@
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 if (!d || !d.ok) { putMsg((d && d.error) || 'could not find a VOD for that time', true); return; }
-                window.location.href = '/warden/vod-clips?channel=' + encodeURIComponent(d.channel) +
+                window.location.href = '/warden/moment-editor?channel=' + encodeURIComponent(d.channel) +
                     '&vod=' + encodeURIComponent(d.vod.id) + '&start=' + encodeURIComponent(String(d.startSeconds));
             })
             .catch(function (e) { putMsg('lookup failed: ' + ((e && e.message) || e), true); });

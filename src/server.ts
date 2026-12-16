@@ -264,6 +264,7 @@ export class ApiServer {
         'warden-recaps': '/warden/recaps',
         'warden-clips': '/warden/clips',
         'warden-vod-clips': '/warden/vod-clips',
+        'warden-moment-editor': '/warden/moment-editor',
         'warden-oauth-callbacks': '/warden/oauth-callbacks',
     };
 

@@ -214,9 +214,56 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
             clipsFilter: filter,
             clipsStats: stats,
             scribe: scribeSummary(sc, health),
-            host: String(req.get('host') || ''),
         });
     }));
+
+    // ----- the dedicated cutter page -------------------------------------------
+
+    // /warden/moment-editor?channel=X&vod=ID&start=S — the workspace as its own
+    // page. VOD meta is resolved server-side so the page renders instantly; the
+    // client builds the Twitch embed and owns the two-way time control.
+    router.get('/warden/moment-editor', requireAuth(async (req, res) => {
+        const sc = scribe();
+        const health = await sc.healthz().catch(() => null);
+
+        const channel = String(req.query.channel || '').replace(/^#/, '').trim().toLowerCase();
+        let start = Number(req.query.start);
+        if (!Number.isFinite(start)) start = 30;
+        start = Math.max(0, Math.floor(start));
+        const vid = String(req.query.vod || '').trim();
+
+        let vod: any = null;
+        let vodError: string | null = null;
+        let effectiveChannel = channel;
+        if (vid) {
+            const vids = await twitch?.getVideosById?.([vid]).catch(() => []) || [];
+            const v = vids[0];
+            if (!v) {
+                vodError = 'VOD not found — it may be private, deleted, or sub-only';
+            } else {
+                vod = mkVideo(v);
+                if (!effectiveChannel) {
+                    effectiveChannel = String(v?.user_login || '').toLowerCase();
+                }
+                const dur = Number(vod.duration_s) || 0;
+                if (dur > 0) start = Math.min(start, Math.max(0, dur - 5));
+            }
+        }
+
+        const backUrl = '/warden/vod-clips' + (effectiveChannel ? '?channel=' + encodeURIComponent(effectiveChannel) : '');
+        res.render('admin/moment-editor', {
+            env: getEnv(),
+            active: 'vod-clips',
+            pageTitle: 'Cut a moment | Washodo Ward',
+            channel: effectiveChannel,
+            host: String(req.get('host') || ''),
+            scribe: scribeSummary(sc, health),
+            vod,
+            vodError,
+            start,
+            backUrl,
+        });
+    }));;
 
     // ----- VOD picker --------------------------------------------------------
 

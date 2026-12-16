@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-moment-editor">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <% var sc = typeof scribe !== 'undefined' ? scribe : {}; %>
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2>✂️ Cut a moment</h2>
+                <p>
+                    <a href="<%= backUrl %>">← back to Moments</a>
+                    <% if (vod) { %>
+                        · <strong>#<%= channel %></strong>
+                        · <span style="font-weight:600;"><%= vod.title %></span>
+                        · <span style="color:#6b7280;"><%= vod.duration_label %></span>
+                        · <a href="<%= vod.url || ('https://www.twitch.tv/videos/' + vod.id) %>" target="_blank" rel="noopener">watch on Twitch ↗</a>
+                    <% } %>
+                </p>
+            </div>
+
+            <% if (sc.configured) { %>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin:0 0 14px;">
+                    <span class="status-pill" style="--pill-color:#16a34a;">Scribe: configured</span>
+                    <span class="status-pill" style="--pill-color:<%= sc.whisperReady ? '#16a34a' : '#b45309' %>;">whisper <%= sc.whisperReady ? 'ready' : 'starting' %></span>
+                    <span class="status-pill" style="--pill-color:<%= sc.copypartyEnabled ? '#16a34a' : '#b45309' %>;">copyparty <%= sc.copypartyEnabled ? 'on' : 'off' %></span>
+                    <% if (sc.version) { %><span class="status-pill" style="--pill-color:#6b7280;">v<%= sc.version %></span><% } %>
+                </div>
+            <% } else { %>
+                <div class="card" style="margin:0 0 14px;">
+                    <p style="color:#b45309; margin:0;">Scribe is not configured (<code>SCRIBE_URL</code> / <code>SCRIBE_API_KEY</code> in <code>.env</code>) — you can preview, but cuts can't start until it is.</p>
+                </div>
+            <% } %>
+
+            <% if (!vod) { %>
+                <div class="card">
+                    <div class="empty-state">
+                        <div class="icon">🎥</div>
+                        <h3>No VOD to cut</h3>
+                        <p><% if (vodError) { %><%= vodError %> — <% } %>pick a streamer and a VOD on the <a href="<%= backUrl %>">Moments page</a>, and the editor opens here pre-loaded.</p>
+                    </div>
+                </div>
+            <% } else { %>
+                <div class="card" style="margin-bottom:16px;">
+                    <div id="vc-embed" title="Twitch VOD preview" style="width:100%; aspect-ratio:16/9; min-height:240px; border-radius:8px; background:#000; overflow:hidden;"></div>
+
+                    <div id="win-timeline" style="margin:10px 0 2px; user-select:none;" title="Your cut window (💜) on the full VOD — the ⚫ marker is the player's position">
+                        <div style="position:relative; height:24px; border-radius:6px; background:rgba(0,0,0,.08); border:1px solid var(--border-color,#e4e2dd); overflow:hidden;">
+                            <div id="win-band" style="position:absolute; top:0; bottom:0; background:rgb(169 112 255 / 30%); border-left:2px solid #a970ff; border-right:2px solid #a970ff; left:0; width:0;"></div>
+                            <div id="win-playhead" style="position:absolute; top:-2px; bottom:-2px; width:3px; background:#111; left:0; box-shadow:0 0 3px rgb(0 0 0 / 40%);"></div>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; gap:10px; font-size:0.78em; color:#6b7280; margin-top:4px;">
+                            <span id="win-readout"></span>
+                            <span id="win-total"></span>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+                        <button class="btn" id="vc-usenow" style="padding:8px 14px;" title="Pull the player&rsquo;s current time into start and pause">⚡ use this time</button>
+                        <button class="btn" id="vc-preview" style="padding:8px 14px;" title="Play the exact window — auto-pauses at the end (all in the player, no Scribe)">▶ preview window</button>
+                        <span id="playernote" style="font-size:0.85em; color:#6b7280;"></span>
+                    </div>
+                </div>
+
+                <div class="card" style="margin-bottom:16px;">
+                    <div style="display:flex; flex-direction:column; gap:14px;">
+                        <div>
+                            <div style="font-size:0.8em; color:#6b7280; margin-bottom:4px;">⏱ start <span style="font-size:0.72em;">(accepts <code>1:23:45</code> · <code>83m45s</code> · seconds — typing jumps the player there)</span></div>
+                            <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                                <button class="btn" data-nudge="-10" style="padding:6px 8px;">≪ −10</button>
+                                <button class="btn" data-nudge="-1" style="padding:6px 8px;">−1</button>
+                                <input id="vc-start" inputmode="text" placeholder="1:23:45" autocomplete="off" style="width:110px; text-align:center; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                                <button class="btn" data-nudge="1" style="padding:6px 8px;">+1</button>
+                                <button class="btn" data-nudge="10" style="padding:6px 8px;">+10 ≫</button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div style="font-size:0.8em; color:#6b7280; margin-bottom:4px;">⏲ duration <span style="font-size:0.72em;">(presets fill the field — nudge or type your own)</span></div>
+                            <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                                <% [[30,'30s'],[60,'60s'],[120,'2m'],[300,'5m']].forEach(function (d) { %>
+                                    <button class="btn vc-dur" data-sec="<%= d[0] %>" style="padding:6px 10px;"><%= d[1] %></button>
+                                <% }) %>
+                                <input id="vc-dur" inputmode="text" placeholder="seconds" autocomplete="off" style="width:90px; text-align:center; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                                <button class="btn" data-durnudge="-10" style="padding:6px 8px;">−10</button>
+                                <button class="btn" data-durnudge="-1" style="padding:6px 8px;">−1</button>
+                                <button class="btn" data-durnudge="1" style="padding:6px 8px;">+1</button>
+                                <button class="btn" data-durnudge="10" style="padding:6px 8px;">+10</button>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+                            <div class="toggle-item" style="display:flex; align-items:center; gap:8px;">
+                                <label class="switch"><input type="checkbox" id="vc-exact"><span class="slider"></span></label>
+                                <span class="toggle-label" style="font-size:0.85em; color:#6b7280;">Exact cut <span style="font-size:0.75em;">(frame-accurate re-encode · slower; off = fast keyframe snap)</span></span>
+                            </div>
+                            <div class="toggle-item" style="display:flex; align-items:center; gap:8px;">
+                                <label class="switch"><input type="checkbox" id="vc-transcribe" checked><span class="slider"></span></label>
+                                <span class="toggle-label" style="font-size:0.85em; color:#6b7280;">Transcribe the audio <span style="font-size:0.75em;">(whisper on Scribe — powers "✨ Add caption" + analysis)</span></span>
+                            </div>
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Quality
+                                <select id="vc-quality" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                                    <option value="720p" selected>720p (default)</option>
+                                    <option value="1080p">Source 1080p</option>
+                                    <option value="best">best</option>
+                                    <option value="480p">480p</option>
+                                </select>
+                            </label>
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8em; color:#6b7280;">Title <span style="font-size:0.72em;">(Copyparty file / card)</span>
+                                <input id="vc-title" placeholder="e.g. Squad LMAO moment" style="min-width:220px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                            </label>
+                        </div>
+
+                        <div style="display:flex; flex-direction:column; gap:4px;">
+                            <div id="vc-clock" style="font-size:0.88em; color:#6b7280;"></div>
+                            <div id="vc-chatcheck" style="font-size:0.85em; color:#6b7280;"></div>
+                        </div>
+
+                        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                            <button class="btn-primary" id="vc-cut" <%= sc.configured ? '' : 'disabled' %> title="<%= sc.configured ? 'Submit this window to the Scribe worker' : 'Scribe is not configured' %>">✂️ Cut internal clip</button>
+                            <span id="vc-est" style="font-size:0.8em; color:#6b7280;"></span>
+                        </div>
+                        <div id="vc-progress" hidden></div>
+                    </div>
+                </div>
+            <% } %>
+        </div>
+    </div>
+
+    <script>
+        window.MOMENT_EDITOR = <%- JSON.stringify({ host: host, channel: channel || '', vod: vod || null, vodId: (vod && vod.id) || '', vodError: vodError || null, start: typeof start === 'number' ? start : 30, configured: Boolean(sc.configured) }).replace(/</g, '\\u003c') %>;
+    </script>
+    <script src="/js/moment-editor.js" defer></script>
+
+    <%- include('partials/footer') %>
+</body>
+</html>
