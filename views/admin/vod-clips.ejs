@@ -98,91 +98,39 @@
             </div>
 
             <div class="card" style="margin-bottom:12px;">
-                <h3 style="margin:0;">Recent internal clips</h3>
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:space-between;">
+                    <h3 style="margin:0;">Recent internal clips</h3>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:0.85em; color:#6b7280;">Sort
+                        <select id="vc-listsort" style="padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
+                            <option value="recent" <%= sortViews ? '' : 'selected' %>>Newest</option>
+                            <option value="views" <%= sortViews ? 'selected' : '' %>>👁 Most viewed</option>
+                        </select>
+                    </label>
+                </div>
+                <div style="font-size:0.82em; color:#6b7280; margin-top:8px;">
+                    <% if (umamiViewsOk) { %>
+                        <% if (viewsStats.withViews > 0) { %>👁 <strong><%= viewsStats.total %></strong> pageview<%= viewsStats.total === 1 ? '' : 's' %> across <%= viewsStats.withViews %> moment<%= viewsStats.withViews === 1 ? '' : 's' %><% if (viewsStats.topTitle && viewsStats.topViews > 0) { %> · top: <strong><%= viewsStats.topTitle %></strong> (<%= viewsStats.topViews %>)<% } %> · from Umami — page loads, refreshes included<% } else { %>👁 0 recorded pageviews yet — they land once people open moments (from Umami)<% } %>
+                    <% } else { %>👁 view counts unavailable — set <code>UMAMI_API_KEY</code> in <code>.env</code> + the website in Warden → Umami<% } %>
+                </div>
                 <div style="margin-top:12px; display:flex; flex-direction:column; gap:12px;">
                     <% if (!clips.length) { %>
                         <p style="color:#6b7280;">No internal clips yet. Pick a streamer above, set a timestamp, and make your first cut.</p>
                     <% } %>
-                    <!-- Group by VOD (newest stream first, preserving the list order) -->
-                    <% var vodGroups = []; var vodIdx = {}; %>
-                    <% clips.forEach(function (c) { var kv = String(c.vod_id || ''); if (!Object.prototype.hasOwnProperty.call(vodIdx, kv)) { vodIdx[kv] = vodGroups.length; vodGroups.push({ kv: kv, title: c.vod_title || c.title || ('#' + c.channel), vodUrl: c.vod_url || null, items: [] }); } vodGroups[vodIdx[kv]].items.push(c); }); %>
-                    <% vodGroups.forEach(function (g) { %>
-                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:0.85em; color:#6b7280; margin:2px 0 8px;">
-                            <span style="font-weight:600; color:#a970ff;">🎞 <%= g.kv ? (g.title || 'the stream') : 'Standalone cuts (no VOD link)' %></span>
-                            <span class="status-pill" style="--pill-color:#6b7280;"><%= g.items.length %> cut<%= g.items.length === 1 ? '' : 's' %></span>
-                            <% if (g.vodUrl) { %> · <a href="<%= g.vodUrl %>" target="_blank" rel="noopener" style="text-decoration:none;">VOD ↗</a><% } %>
-                        </div>
-                        <% g.items.forEach(function (c) { %>
-                        <% var st = { color: c.status === 'completed' ? '#16a34a' : c.status === 'failed' ? '#b60076' : c.status === 'cancelled' ? '#6b7280' : c.status === 'uploading' ? '#38bdf8' : '#f59e0b', label: c.status || 'queued' }; %>
-                        <% var vcClock = function (iso) { if (!iso) return '?'; var d0 = new Date(iso); return isNaN(d0.getTime()) ? '?' : d0.toISOString().slice(11, 19); };
-                           var vcDur = (function () { var ck = function (x) { var h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), q = x % 60; var mm = String(m).padStart(2, '0'), ss = String(q).padStart(2, '0'); return h ? h + ':' + mm + ':' + ss : mm + ':' + ss; }; return function (r2) { var s = Number(r2.start_seconds) || 0, e = Number(r2.end_seconds) || 0; return ck(s) + '–' + ck(e) + (e - s ? ' (' + (e - s) + 's)' : ''); }; })(); %>
-                        <div class="vc-clip card" data-id="<%= c.id %>" data-job="<%= c.job_id || '' %>" data-status="<%= c.status || '' %>" style="margin:0; padding:12px; display:grid; grid-template-columns:130px 1fr auto; gap:12px; align-items:start;">
-                            <div>
-                                <% if (c.poster_url) { %><a href="<%= c.video_url || c.poster_url %>" target="_blank" rel="noopener"><img src="<%= c.poster_url %>" alt="" loading="lazy" style="width:130px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);"></a><% } else { %><div style="width:130px; aspect-ratio:16/9; border-radius:6px; border:1px dashed var(--border-color); display:flex; align-items:center; justify-content:center; color:#6b7280; font-size:0.8em;"><%= c.status === 'completed' ? 'poster on Copyparty' : (c.status || '').toUpperCase() %></div><% } %>
+                    <% if (!sortViews) { %>
+                        <!-- Group by VOD (newest stream first, preserving the list order) -->
+                        <% var vodGroups = []; var vodIdx = {}; %>
+                        <% clips.forEach(function (c) { var kv = String(c.vod_id || ''); if (!Object.prototype.hasOwnProperty.call(vodIdx, kv)) { vodIdx[kv] = vodGroups.length; vodGroups.push({ kv: kv, title: c.vod_title || c.title || ('#' + c.channel), vodUrl: c.vod_url || null, items: [] }); } vodGroups[vodIdx[kv]].items.push(c); }); %>
+                        <% vodGroups.forEach(function (g) { %>
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:0.85em; color:#6b7280; margin:2px 0 8px;">
+                                <span style="font-weight:600; color:#a970ff;">🎞 <%= g.kv ? (g.title || 'the stream') : 'Standalone cuts (no VOD link)' %></span>
+                                <span class="status-pill" style="--pill-color:#6b7280;"><%= g.items.length %> cut<%= g.items.length === 1 ? '' : 's' %></span>
+                                <% if (g.vodUrl) { %> · <a href="<%= g.vodUrl %>" target="_blank" rel="noopener" style="text-decoration:none;">VOD ↗</a><% } %>
                             </div>
-                            <div style="min-width:0;">
-                                <div style="font-weight:600;"><%= c.title || ('#' + c.channel + ' ' + (c.vod_title || '')) %></div>
-                                <% if (c.caption) { %>
-                                    <div style="font-size:0.9em; margin-top:6px; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">
-                                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
-                                            <span style="font-weight:600;">💬 <%= c.caption %></span>
-                                            <% if (Number(c.hand_reviewed) === 1) { %><span class="status-pill" style="--pill-color:#16a34a;">hand reviewed</span><% } else { %><span class="status-pill" style="--pill-color:#6b7280;">AI caption</span><% } %>
-                                        </div>
-                                        <% if (c.caption_desc) { %><div style="font-size:0.88em; color:#6b7280;"><%= c.caption_desc %></div><% } %>
-                                    </div>
-                                <% } %>
-                                <% if (c.status === 'completed') { %>
-                                    <a class="btn" href="/warden/vod-clips/<%= encodeURIComponent(String(c.id)) %>" style="margin-top:8px; padding:6px 10px; font-size:0.85rem; text-decoration:none;">✏️ Edit caption / description</a>
-                                <% } %>
-                                <% if (c.transcript) { var trObj = (function () { try { return JSON.parse(c.transcript) || {}; } catch (_e) { return {}; } })(); var trSegs = Array.isArray(trObj.segments) ? trObj.segments : []; var trLines = trSegs.map(function (seg) { var s = Number(seg.start) || 0; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; var mm = String(m).padStart(2, '0'), ss = String(x).padStart(2, '0'); return '[' + (h ? h + ':' + mm + ':' + ss : mm + ':' + ss) + '] ' + String(seg.text || ''); }).join('\n'); %>
-                                    <details class="vc-tr-edit" data-id="<%= c.id %>" style="font-size:0.85em; border-top:1px solid var(--border-color); padding-top:8px; margin-top:8px;">
-                                        <summary style="cursor:pointer; color:#a970ff;">🎙 transcript (<%= trSegs.length %> lines<% if (trObj.language) { %> · <%= trObj.language %><% } %>) — view / edit</summary>
-                                        <textarea data-tr-text rows="6" spellcheck="false" style="width:100%; margin-top:6px; font-family:monospace; font-size:0.85em; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111); box-sizing:border-box;"><%= trLines %></textarea>
-                                        <div style="display:flex; gap:8px; align-items:center; margin-top:6px;">
-                                            <button class="btn-primary" style="padding:6px 12px; font-size:0.85rem;" data-tr-save="<%= c.id %>">Save transcript</button>
-                                            <span class="vc-tr-status" data-id="<%= c.id %>" style="font-size:0.8em; color:#6b7280;"></span>
-                                        </div>
-                                    </details>
-                                <% } %>
-                                <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
-                                    <strong>#<%= c.channel %></strong> · <code><%= vcDur(c) %></code> cuts <%= vcClock(c.wall_clock_start) %>–<%= vcClock(c.wall_clock_end) %> UTC
-                                    <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %> msgs<% } %>
-                                    <% if (c.transcript) { %> <span class="status-pill" style="--pill-color:#38bdf8;">🎙 transcribed</span><% } %>
-                                    <% if (c.vod_url) { %> · <a href="<%= c.vod_url %>" target="_blank" rel="noopener" style="text-decoration:none;">VOD ↗</a><% } %>
-                                </div>
-                                <% if (c.error || c.error_code) { %><div style="font-size:0.82em; color:#b60076; margin-top:4px;">❌ <%= c.error_code || 'error' %><% if (c.error) { %> — <%= c.error %><% } %></div><% } %>
-                                <% if (c.chat_snippet) { %>
-                                    <details style="font-size:0.85em; margin-top:6px;">
-                                        <summary style="cursor:pointer; color:#a970ff;">💬 chat around the moment</summary>
-                                        <div style="color:#6b7280; padding:4px 0; display:flex; flex-direction:column; gap:2px;"></div>
-                                    </details>
-                                <% } %>
-                                <div class="vc-progress" data-id="<%= c.id %>" style="margin-top:8px;"></div>
-                                <div class="vc-rt-progress" data-id="<%= c.id %>" style="margin-top:4px;"></div>
-                                <div class="vc-caption-progress" data-id="<%= c.id %>" style="margin-top:4px;"></div>
-                            </div>
-                            <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end;">
-                                <span class="status-pill" style="--pill-color:<%= st.color %>;" data-pill><%= st.label %></span>
-                                <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <% if (c.status === 'completed') { %><button class="btn" data-rt="<%= c.id %>" style="padding:5px 9px; font-size:0.8rem;" title="Run (or re-run) whisper transcription on the same window — like the clips page's re-caption"><%= c.transcript ? '↻ Re-transcribe' : '🎙 Transcribe' %></button><% } %>
-                                    <% if (c.status === 'completed') { %><button class="btn" data-caption="<%= c.id %>" style="padding:5px 9px; font-size:0.8rem;" title="Generate an LLM caption grounded in the transcript + chat"><%= c.caption ? '↻ Re-caption' : '✨ Add caption' %></button><% } %>
-                                    <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">▶</a><% } %>
-                                    <% if (c.video_url) { %><a class="btn" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" download>⬇</a><% } %>
-                                    <button class="btn" style="padding:5px 9px; font-size:0.8rem;" data-copy="<%= c.id %>" title="Copy the timestamp text">⧉</button>
-                                    <% if (c.video_url) { %><a class="btn-primary" style="padding:5px 9px; font-size:0.8rem; text-decoration:none;" href="<%= c.video_url %>" target="_blank" rel="noopener">Play</a><% } %>
-                                    <button class="btn-danger" style="padding:5px 9px; font-size:0.8rem;" data-del="<%= c.id %>" title="Delete row + Scribe job (Copyparty files are removed only if the clip was public)">🗑</button>
-                                </div>
-                                <% if (c.status === 'completed' && c.video_url) { %>
-                                    <span class="toggle-item" style="display:inline-flex; align-items:center; gap:6px;">
-                                        <span class="toggle-label" style="font-size:0.78em; color:#6b7280;"><%= Number(c.public_visible) === 1 ? 'public on /moments ·' : 'private ·' %></span>
-                                        <label class="switch"><input type="checkbox" data-public="<%= c.id %>" <%= Number(c.public_visible) === 1 ? 'checked' : '' %>><span class="slider"></span></label>
-                                        <% if (Number(c.public_visible) === 1) { %><a class="btn" style="padding:3px 8px; font-size:0.75rem; text-decoration:none;" href="/moment/<%= encodeURIComponent(String(c.id)) %>" target="_blank" rel="noopener">open ↗</a><% } %>
-                                    </span>
-                                <% } %>
-                            </div>
-                        </div>
+                            <% g.items.forEach(function (c) { %><%- include('partials/clip-card', { c: c }) %><% }) %>
                         <% }) %>
-                    <% }) %>
+                    <% } else { %>
+                        <% clips.forEach(function (c) { %><%- include('partials/clip-card', { c: c }) %><% }) %>
+                    <% } %>
                 </div>
             </div>
         </div>
@@ -394,6 +342,13 @@
     if (vcChannel) vcChannel.addEventListener('keydown', function (e) { if (e.key === 'Enter') loadVods(1); });
     var vcSort = document.getElementById('vc-vodsort');
     if (vcSort) vcSort.addEventListener('change', function () { renderVods(); });
+    // Moments list sort: Newest (grouped) vs Most viewed (flat, ranked).
+    var vcListSort = document.getElementById('vc-listsort');
+    if (vcListSort) vcListSort.addEventListener('change', function () {
+        var u = new URLSearchParams(window.location.search);
+        if (vcListSort.value === 'views') u.set('sort', 'views'); else u.delete('sort');
+        window.location.href = '/warden/vod-clips?' + u.toString();
+    });
     // Poll any in-flight cards (non-terminal) so progress updates live.
     document.querySelectorAll('.vc-clip[data-job]').forEach(function (card) {
         var status = card.getAttribute('data-status') || '';

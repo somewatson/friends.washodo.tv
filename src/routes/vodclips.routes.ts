@@ -115,6 +115,35 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
     const scribe = () => new ScribeClient();
     const getEnv = () => process.env.APP_ENV || 'development';
 
+    // Umami pageview map for /moment/<id> paths. Non-critical + cached: the
+    // Moments page must never wait on or fail from Umami.
+    const umamiPageviewsCache: { at: number; map: Map<string, number> | null } = { at: 0, map: null };
+    const UMAMI_CACHE_TTL = 5 * 60 * 1000;
+    async function fetchUmamiMomentViews(main: any, websiteId: string): Promise<Map<string, number> | null> {
+        const now = Date.now();
+        if (umamiPageviewsCache.map && now - umamiPageviewsCache.at < UMAMI_CACHE_TTL) return umamiPageviewsCache.map;
+        const client = main?.umamiAdminClient;
+        if (!client?.getTopPageviewUrls) return null;
+        try {
+            const rows = await client.getTopPageviewUrls(String(websiteId));
+            const map = new Map<string, number>();
+            for (const r of rows || []) {
+                const url = String(r?.url || '');
+                if (!url.startsWith('/moment/')) continue;
+                const id = url.slice('/moment/'.length).split(/[?#]/)[0];
+                if (id) map.set(id, Number(r?.pageviews) || 0);
+            }
+            umamiPageviewsCache.at = now;
+            umamiPageviewsCache.map = map;
+            return map;
+        } catch {
+            // Unreachable/unauthorized Umami → treat as "no view data", not an error.
+            umamiPageviewsCache.at = now;
+            umamiPageviewsCache.map = null;
+            return null;
+        }
+    }
+
     router.use('/api/admin/vod-clips', (req: any, res: any, next: any) => {
         if (req.cookies['warden_auth']) return next();
         return res.status(401).json({ error: 'Unauthorized' });
@@ -193,6 +222,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const stats = (repo?.internalClipStats?.() || { total: 0, needs: 0, transcribed: 0, quiet: 0, ready: 0 }) as Record<string, number>;
         const filterRaw = String(req.query.filter || '');
         const filter = ['needs', 'transcribed', 'quiet', 'ready'].includes(filterRaw) ? filterRaw : 'all';
+        const sortViews = String(req.query.sort || '') === 'views';
         const clips = (repo?.listInternalClips?.({ limit: 120, transcriptState: filter === 'all' ? null : (filter as any) }) || []) as Array<Record<string, any>>;
         // Reconcile any row that still has a live Scribe job (cheap, bounded).
         for (const row of clips) {
@@ -205,15 +235,50 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
                 }
             }
         }
+
+        // Umami pageviews per moment (non-critical; cached; never blocks the page).
+        const main = mainApp as any;
+        const umamiKey = Boolean(String(process.env.UMAMI_API_KEY || '').trim());
+        const umamiWebsite = String(main?.umamiSettingsService?.getWebsiteId?.() || '');
+        let viewsByMoment: Map<string, number> | null = null;
+        if (umamiKey && umamiWebsite) {
+            viewsByMoment = await fetchUmamiMomentViews(main, umamiWebsite).catch(() => null);
+        }
+        let totalViews = 0;
+        let withViews = 0;
+        let topTitle: string | null = null;
+        let topViews = 0;
+        const shown = clips.map((c: any) => {
+            const views = viewsByMoment?.get(String(c.id || '')) ?? null;
+            const v = Number(views) || 0;
+            if (v > 0) {
+                totalViews += v;
+                withViews += 1;
+                if (v > topViews) {
+                    topViews = v;
+                    topTitle = String(c?.title || c?.vod_title || c?.id || '');
+                }
+            }
+            return { ...c, views };
+        });
+        const displayClips = sortViews
+            ? shown.slice().sort((a: any, b: any) =>
+                ((Number(b.views) || 0) - (Number(a.views) || 0)) ||
+                (new Date(String(b.created_at || '')).getTime() - new Date(String(a.created_at || '')).getTime()))
+            : shown;
+
         res.render('admin/vod-clips', {
             env: getEnv(),
             active: 'vod-clips',
             pageTitle: 'Moments | Washodo Ward',
             streamers,
-            clips,
+            clips: displayClips,
             clipsFilter: filter,
             clipsStats: stats,
             scribe: scribeSummary(sc, health),
+            sortViews,
+            umamiViewsOk: viewsByMoment !== null,
+            viewsStats: { total: totalViews, withViews, topTitle, topViews },
         });
     }));
 

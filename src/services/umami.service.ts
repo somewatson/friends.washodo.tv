@@ -319,6 +319,23 @@ export class UmamiAdminClient {
     async getPixelStats(id: string, period = '30d'): Promise<any> {
         return this.request<any>('GET', `/api/pixels/${encodeURIComponent(id)}/stats?period=${encodeURIComponent(period)}`);
     }
+
+    /** Top page URLs by pageviews for a website (metrics endpoint). One call
+     *  returns the site's whole ranking; the caller filters to the paths it
+     *  cares about (e.g. `/moment/<id>`). The wide startDate just needs to
+     *  cover Umami's own retention — that is the real bound on the numbers. */
+    async getTopPageviewUrls(websiteId: string, limit = 200): Promise<Array<{ url: string; pageviews: number }>> {
+        const end = new Date().toISOString().slice(0, 10);
+        const start = '2020-01-01';
+        const raw = await this.request<any>(
+            'GET',
+            `/api/websites/${encodeURIComponent(websiteId)}/metrics?type=url&startDate=${start}&endDate=${end}&limit=${Math.max(1, Math.min(500, Number(limit) || 200))}`,
+        );
+        const rows = Array.isArray(raw) ? raw : Array.isArray((raw as any)?.data) ? (raw as any).data : [];
+        return rows
+            .filter((r: any) => r && typeof r.x === 'string' && Number.isFinite(Number(r.y)))
+            .map((r: any) => ({ url: String(r.x).slice(0, 500), pageviews: Math.max(0, Number(r.y)) }));
+    }
 }
 
 // ----- server-side event tracking (unchanged call sites) ----------------------
