@@ -52,6 +52,13 @@
     function $id(id) { return document.getElementById(id); }
     function clampNum(x, lo, hi) { return Math.min(Math.max(lo, x), Math.max(lo, hi)); }
 
+    // Cut-window constants: a moment is a slice, never a whole VOD.
+    var MIN_DUR = 5;              // shortest window (seconds)
+    var MAX_MOMENT_DUR = 15 * 60; // longest window (seconds) — long highlights, not the stream
+    function maxDurFor(remaining) {
+        return Math.min(MAX_MOMENT_DUR, Math.max(MIN_DUR, remaining));
+    }
+
     // ------- state -----------------------------------------------------------
     // state.start / state.dur  = the cut window (VOD seconds).
     // state.playhead           = the video position (one shared number).
@@ -71,7 +78,7 @@
     if (Number.isFinite(Number(CFG.start))) state.start = Math.max(0, Math.floor(Number(CFG.start)));
     if (DUR_TOTAL > 0) {
         state.start = clampNum(state.start, 0, Math.max(0, DUR_TOTAL - state.dur));
-        state.dur = clampNum(state.dur, 5, Math.max(5, DUR_TOTAL - state.start));
+        state.dur = clampNum(state.dur, MIN_DUR, maxDurFor(DUR_TOTAL - state.start));
     }
 
     var player = null;        // single Twitch.Player instance
@@ -86,6 +93,7 @@
     var pendingSeek = null;   // a user seek requested before the player was ready
     var nudgeTimer = null;    // brief play->pause nudge that forces a paused seek
     var dragging = null;      // { track, mode, grab, last, from, playhead }
+    var cappedNoted = false;  // one-time "window capped" note
 
     function setNote(txt, isErr) {
         var el = $id('playernote');
@@ -214,7 +222,6 @@
     function stopTicker() { if (tickTimer) { clearInterval(tickTimer); tickTimer = null; } }
 
     // ------- interactive two-track timeline (pure projections of state) ------
-    var MIN_DUR = 5;
     var TL_COARSE = [60, 120, 300, 600, 900, 1800, 3600, 7200];
     var TL_FINE = [1, 5, 10, 15, 30, 60, 120, 300];
     var tlViews = { overview: { a: 0, b: 0 }, zoom: { a: 0, b: 0 } };
@@ -456,15 +463,19 @@
         state.zoomAnchor = null;
         if (!(total > 0)) {
             if (patch.start != null) state.start = Math.max(0, Math.round(patch.start));
-            if (patch.dur != null) state.dur = Math.max(MIN_DUR, Math.round(patch.dur));
+            if (patch.dur != null) state.dur = clampNum(Math.round(patch.dur), MIN_DUR, MAX_MOMENT_DUR);
         } else {
-            var nd = state.dur;
-            if (patch.dur != null) nd = clampNum(Math.round(patch.dur), MIN_DUR, Math.max(MIN_DUR, total - Math.min(state.start, total)));
+            var reqDur = patch.dur != null ? Math.round(patch.dur) : state.dur;
+            var hiDur = maxDurFor(total - Math.min(state.start, total));
+            var nd = clampNum(reqDur, MIN_DUR, hiDur);
             var ns = state.start;
             if (patch.start != null) ns = clampNum(Math.round(patch.start), 0, Math.max(0, total - nd));
-            // trimR keeps the START; only the duration changes.
             state.start = ns;
             state.dur = nd;
+            if (patch.dur != null && nd < reqDur && !cappedNoted) {
+                cappedNoted = true;
+                setNote('window capped at ' + clock(MAX_MOMENT_DUR));
+            }
         }
         publishWindow(opts);
         if (opts.seek !== false && state.start !== prevStart) seekVideo(state.start, true, true); // endPaused, quiet

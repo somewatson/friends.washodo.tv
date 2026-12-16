@@ -455,7 +455,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         if (!sc.isConfigured()) return res.status(503).json({ ok: false, error: 'Scribe is not configured (SCRIBE_URL / SCRIBE_API_KEY in .env)' });
 
         const start = num(req.body?.start);
-        const end = num(req.body?.end);
+        let end = num(req.body?.end);
         const quality = String(req.body?.quality || '720p');
         const precise = Boolean(req.body?.precise);
         const title = String(req.body?.title || '').trim().slice(0, 120) || null;
@@ -464,6 +464,9 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const vodId = base ? base.vodId : String(req.body?.vodId || '').trim();
         if (!channel || !vodId) return res.status(400).json({ ok: false, error: 'channel and vodId are required' });
         if (start == null || end == null || end <= start) return res.status(400).json({ ok: false, error: 'Need a valid start < end (seconds)' });
+        // Moments are slices, never whole VODs — clamp to the 15-minute ceiling
+        // (the editor caps already; this is belt-and-braces for API callers).
+        if (end - start > 15 * 60) end = start + 15 * 60;
 
         const id = `ic_${Date.now()}_${rand8()}`;
         const uploadFolder = `${id}_${rand8()}`;
