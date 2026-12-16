@@ -134,6 +134,27 @@
     }
 
     var pendingSeek = null; // a user seek requested before the player was ready
+    var nudgeTimer = null;   // the brief play->pause nudge used to force a paused seek
+
+    // Hard seek with the "end paused" case forced: the Twitch embed can silently
+    // DROP player.seek() while paused (the video's own clock stays put — the
+    // scrub-bounces-now-sticks-but-video-doesn't-move bug). Playing for ~80ms
+    // makes the position register, then back to paused.
+    function hardSeek(secs, endPaused) {
+        if (!player || !playerReady) return false;
+        secs = Math.max(0, Math.min(Number.isFinite(secs) ? secs : 0, DUR_TOTAL || Infinity));
+        try {
+            player.seek(secs);
+            if (playing || endPaused === false) return true; // caller plays; seek applies
+            if (nudgeTimer) { clearTimeout(nudgeTimer); nudgeTimer = null; }
+            player.play();
+            nudgeTimer = setTimeout(function () {
+                nudgeTimer = null;
+                try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
+            }, 80);
+            return true;
+        } catch (e) { return false; }
+    }
 
     // User-facing seek: applies now when ready, remembers + reports otherwise —
     // a typed time must never silently drop (the original "typing didn't seek"
@@ -141,7 +162,7 @@
     function requestSeek(secs, quiet) {
         if (!(Number.isFinite(secs))) return false;
         secs = Math.max(0, Math.min(secs, DUR_TOTAL || Infinity));
-        if (playerSeek(secs)) {
+        if (hardSeek(secs, true)) {
             if (!quiet) setNote('⏱ jumped to ' + clock(Math.floor(secs)));
             return true;
         }
@@ -188,11 +209,21 @@
     var dragging = null;   // { track, mode, grab, last }
     var drawRaf = null;
 
+    // Pick the ladder interval whose pixel spacing lands closest to ~1.5×
+    // minSep: wide enough to read, dense enough that there's always labels —
+    // the naive "largest qualifying / break on first failure" either floods or
+    // starves the track depending on zoom.
     function pickInterval(span, widthPx, ladder, minSep) {
         var pxPer = widthPx / (span > 0 ? span : 1);
-        var pick = ladder[0];
-        for (var i = 0; i < ladder.length; i++) { if (ladder[i] * pxPer >= minSep) pick = ladder[i]; else break; }
-        return pick;
+        var best = ladder[0];
+        var bestDist = Infinity;
+        var target = 1.5 * minSep;
+        for (var i = 0; i < ladder.length; i++) {
+            var spacing = ladder[i] * pxPer;
+            var dist = Math.abs(spacing - target);
+            if (dist < bestDist) { bestDist = dist; best = ladder[i]; }
+        }
+        return best;
     }
     function clockLabel(secs) {
         secs = Math.max(0, Math.floor(secs || 0));
@@ -408,9 +439,9 @@
         dragging = null;
         if (!ng) return;
         if (ng.mode === 'scrub') { if (lastKnownTime > 0.05) hasMoved = true; }
-        if (ng.mode === 'scrub') playerSeek(lastKnownTime);
-        else { playerSeek(state.start); }
         try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
+        if (ng.mode === 'scrub') hardSeek(lastKnownTime, true);
+        else { hardSeek(state.start, true); }
         clearDragFeedback();
         updateMarkers();
         syncUrl();
@@ -506,7 +537,7 @@
         attemptApply(kind, snap);
     }
     function attemptApply(kind, snap) {
-        syncFields(); updateClock(); playerSeek(state.start); syncUrl();
+        syncFields(); updateClock(); hardSeek(state.start, true); syncUrl();
         snap = snap || { start: state.start, dur: state.dur, end: state.start + state.dur };
         var s2 = state.start, e2 = s2 + state.dur;
         var txt;
@@ -647,7 +678,8 @@
         if (isNaN(s)) { setNote('enter a valid start first', true); return; }
         s = clampStart(s);
         state.start = s; syncFields();
-        if (!requestSeek(s)) return;
+        if (!playerReady) { pendingSeek = s; setNote('the player is still loading — I\u2019ll jump there as soon as it\u2019s ready'); return; }
+        playerSeek(s); // plain seek + play below; the paused-seek nudge would fight preview
         previewMode = true;
         try { player.play(); } catch (e) { /* ignore */ }
         setNote('watching ' + clock(s) + '–' + clock(s + curDur()) + ' — auto-pauses at the end');
