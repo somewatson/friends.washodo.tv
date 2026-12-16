@@ -2863,18 +2863,6 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
     });
 
-    // Owner-only escape hatch: delete a stray bot-created channel.
-    router.post('/api/admin/discord/channel/:channelId/delete', async (req, res) => {
-        const notifier = (mainApp as any)?.discordNotifier;
-        if (!notifier?.deleteChannel) return res.status(500).json({ error: 'Discord notifier is unavailable.' });
-        try {
-            await notifier.deleteChannel(String(req.params.channelId || ''));
-            res.json({ ok: true });
-        } catch (err: any) {
-            res.status(400).json({ error: `Delete failed: ${err?.message || err}` });
-        }
-    });
-
     // ---- email + billing setup testers -------------------------------------------------
 
     router.post('/api/admin/email/test', async (req, res) => {

@@ -156,9 +156,6 @@
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/setup/<%= d.guild_id %>" data-redirect="/warden/discord">Set up channels</button>
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/sync-channel/<%= d.guild_id %>" data-redirect="/warden/discord">Sync</button>
                                             <a class="btn-primary" style="display:inline-block; text-decoration:none;" href="/warden/discord/messages?guild=<%= d.guild_id %>">💬 Messages</a>
-                                            <% if (d.announcements_channel_id) { %>
-                                                <button class="btn-danger" data-action="post" data-url="/api/admin/discord/channel/<%= d.announcements_channel_id %>/delete" data-confirm="Delete the digest channel for this server? This cannot be undone." data-redirect="/warden/discord">Delete digest</button>
-                                            <% } %>
                                             <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-confirm="Remove this Discord integration?" data-redirect="/warden/discord">Remove</button>
                                         </td>
                                     </tr>
