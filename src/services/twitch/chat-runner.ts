@@ -9,7 +9,7 @@ import { TwitchClient } from '../../clients/twitch.client';
 import { TwitchChatbotService } from '../twitch-chatbot.service';
 import { Smalltalk, loadChatConfig, smalltalkReply } from '../../utils/smalltalk';
 import { isCommandAllowed, respondToCommand } from '../command.responder';
-import { stripBotMention, twitchPlainText } from '../../utils/twitchChat';
+import { applyUserStateMod, stripBotMention, twitchPlainText } from '../../utils/twitchChat';
 import { loadWelcome247Config, buildWelcomeMessage } from '../../utils/twitchWelcome';
 import { LlmRepository } from '../../repositories/llmRepository';
 import { MattermostNotifier } from '../mattermost.notifier';
@@ -334,14 +334,27 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
     }
 }
 
-/** Track our own moderation status from tmi USERSTATE (sent on join + changes). */
+/**
+ * Track our own moderation status from tmi USERSTATE (sent on join + changes).
+ * USERSTATE is only delivered on JOIN and in response to the bot's own PRIVMSG,
+ * and Twitch does not reliably report `mod` on those — so a falsy/missing
+ * reading is NEVER trusted to downgrade (it used to flip the bot silent, and
+ * the silence suppressed the correcting USERSTATE until a manual re-check).
+ * Truthy readings only upgrade; downgrades come solely from the Helix refresh
+ * (`refreshModState`: boot, every reconnect, the 10-minute tick, the manual
+ * "Re-check mod status" button in /warden/bot).
+ */
 function trackUserState(channel: string, state: any): void {
     const room = String(channel || '').replace(/^#/, '').toLowerCase();
     if (!room) return;
     const mod = state?.mod === true || Number(state?.mod) === 1 || Boolean(state?.badges?.moderator);
-    modStates.set(room, mod);
+    if (applyUserStateMod(modStates, room, mod) !== 'upgraded') {
+        if (!mod) Logger.debug('ChatRunner', `USERSTATE reported NOT-mod in #${room} — ignored (downgrades only via Helix mod refresh).`);
+        return;
+    }
+    Logger.info('ChatRunner', `USERSTATE confirmed mod in #${room}.`);
     if (chatEnabled.has(room) || joinedChannels.has(room)) {
-        stateRepo.updateChatModStatus(room, mod).catch(() => { /* non-critical */ });
+        stateRepo.updateChatModStatus(room, true).catch(() => { /* non-critical */ });
     }
 }
 
@@ -464,6 +477,11 @@ async function connectClient(): Promise<void> {
     client = c;
     await c.connect();
     await refreshJoinedChannels();
+    // Authoritative mod state right after (re)join. Join USERSTATEs do not
+    // reliably carry the `mod` tag (see trackUserState), so never leave the
+    // gate to them alone — the Helix refresh restores true state immediately,
+    // also covering the reconnect path used by token refreshes.
+    await refreshModState().catch(() => { /* non-critical — the 10-min tick retries */ });
 }
 
 async function reconnect(): Promise<void> {
@@ -561,12 +579,6 @@ app.post('/reload', async (_req, res) => {
 });
 
 /**
- * Re-query the moderator list per joined channel (tmi `/mods`) and persist
- * fresh statuses. Unlike join-time USERSTATE, this reflects reality right now —
- * so a streamer who `/mod`ed the bot AFTER it joined their room moves from
- * "awaiting /mod" to "modded" without a reconnect or toggle dance.
- */
-/**
  * Re-derive per-channel mod state from the two trustworthy sources and persist
  * it: (1) manual admin overrides (mod_override 1/2 — always win), (2) Twitch's
  * Helix API "Get Moderated Channels" called with the bot's own user token
@@ -574,6 +586,10 @@ app.post('/reload', async (_req, res) => {
  * it 401s and we fall back to overrides only).
  */
 async function refreshModState(): Promise<{ modded: string[]; awaiting: string[] }> {
+    // Snapshot for the change-diff log below — this refresh is the ONLY
+    // authority that can flip a channel's mod state, so any movement here is
+    // either a real change (bot demodded) or a healed stale USERSTATE reading.
+    const prev = new Map(modStates);
     const modded: string[] = [];
     const awaiting: string[] = [];
     const overrides = new Map<string, number>();
@@ -623,6 +639,17 @@ async function refreshModState(): Promise<{ modded: string[]; awaiting: string[]
             Logger.warn('ChatRunner', `Mod API failed | Context: ${msg}`);
         }
     }
+    // Report any corrected states: real changes (a streamer demodded the bot)
+    // AND healed stale readings (a join/reconnect USERSTATE had flipped a
+    // modded room to silent). Silence here == nothing moved.
+    const changed: string[] = [];
+    for (const [room, current] of modStates.entries()) {
+        const wasModded = prev.get(room) === true;
+        if (wasModded === current) continue;
+        changed.push(current ? `${room} → MODDED (healed stale / newly confirmed)` : `${room} → not modded (demodded)`);
+    }
+    if (changed.length) Logger.info('ChatRunner', `Mod refresh changed: ${changed.join(', ')}.`);
+
     return { modded, awaiting };
 }
 
@@ -679,10 +706,7 @@ async function bootstrap() {
             if (type === 'MattermostNotifier' || type === 'ErrorReporter') return;
             ErrorReporter.report(type, message);
         });
-        await connectClient();
-        // Populate per-channel mod state at boot (manual overrides + API, if
-        // the scope is present) so chat-back/broadcast gating works immediately.
-        refreshModState().catch(() => { /* non-critical */ });
+        await connectClient(); // connectClient also runs the Helix mod refresh
 
         // Daily retention prune: 30-day raw chat window + 180-day interaction log.
         setInterval(() => {
@@ -700,6 +724,16 @@ async function bootstrap() {
         // Periodic channel resync (streamers added/removed in the admin) + token freshness.
         setInterval(() => { refreshJoinedChannels().catch(() => { /* non-critical */ }); }, 60000).unref();
         setInterval(() => { ensureTokenFresh().catch(() => { /* non-critical */ }); }, 60000).unref();
+
+        // Authoritative mod refresh every 10 min — the automatic version of the
+        // Warden "Re-check mod status" button. USERSTATE can only upgrade mod
+        // state, so this tick is what heals stale readings and catches real
+        // de-mods without a human having to notice the bot went quiet.
+        setInterval(() => {
+            refreshJoinedChannels()
+                .then(() => refreshModState())
+                .catch(() => { /* non-critical — next tick retries */ });
+        }, 10 * 60 * 1000).unref();
     } catch (error) {
         Logger.error('ChatRunner', 'Bootstrap failed:', error);
         try { server.close(); } catch { /* ignore */ }

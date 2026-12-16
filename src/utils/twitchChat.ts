@@ -38,3 +38,34 @@ export function stripBotMention(text: string | null | undefined, login: string, 
     }
     return out;
 }
+
+/**
+ * Merge a tmi USERSTATE `mod` reading into the runner's per-channel mod map.
+ *
+ * USERSTATE is only received when the bot JOINS a channel and every time the
+ * bot itself sends a PRIVMSG — and Twitch does not reliably report `mod` on
+ * those (the accurate status is reflected once the bot speaks). Accepting a
+ * falsy/missing reading as "not modded" used to gate the bot out of chats it
+ * actually moderates, and the resulting silence suppressed the very USERSTATE
+ * that would have corrected it — the bot stayed muted until someone pressed
+ * "Re-check mod status" in the Warden. So this policy is:
+ *   - a TRUTHY reading can only UPGRADE a room to modded (the live "streamer
+ *     just /mod'ed the bot" signal), and
+ *   - a FALSY reading is never trusted: it neither downgrades a modded room
+ *     nor records a not-modded state. Downgrades are the exclusive job of the
+ *     Helix refresh (`refreshModState` in the chat-runner — boot, every
+ *     reconnect, the 10-minute tick, and the manual button).
+ *
+ * @returns 'upgraded' when the room moved to modded, 'ignored' when the
+ *          reading changed nothing (already modded, or a falsy reading).
+ */
+export function applyUserStateMod(map: Map<string, boolean>, room: string, mod: boolean): 'upgraded' | 'ignored' {
+    if (!mod) {
+        // Falsy/missing `mod` on a JOIN or own-PRIVMSG USERSTATE is not
+        // trustworthy — never downgrade and never record from it.
+        return 'ignored';
+    }
+    if (map.get(room) === true) return 'ignored'; // already modded — no-op
+    map.set(room, true);
+    return 'upgraded';
+}

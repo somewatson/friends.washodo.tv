@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { StreamerStateRepository } from '../src/streamerStateRepository';
 import { composePanels, sanitizeChannelParam, MAX_CHATS, ChatService } from '../src/services/chat.service';
+import { applyUserStateMod } from '../src/utils/twitchChat';
 import { TwitchClient } from '../src/clients/twitch.client';
 import axios from 'axios';
 
@@ -242,5 +243,36 @@ describe('StreamerStateRepository — chat storage + chatbot + seed', () => {
         await repo.updateChatModStatus('alice', true);
         expect((await repo.getStreamers()).find((s: any) => s.username === 'alice').mod_status).toBe(1);
         expect((await repo.getTwitchChatChannels()).includes('alice')).toBe(false); // participation off
+    });
+});
+
+describe('twitchChat.applyUserStateMod — USERSTATE mod policy', () => {
+    // USERSTATE is only received on JOIN / own-PRIVMSG, and Twitch does not
+    // reliably report `mod` on those — so a falsy reading must never mute the
+    // bot in a room it moderates (the silence would suppress the correcting
+    // USERSTATE, sticking until a manual mod re-check). Truthy = upgrade only;
+    // falsy = ignored; downgrades come exclusively from the Helix refresh.
+    it('upgrades an unknown room to modded on a truthy reading', () => {
+        const map = new Map<string, boolean>();
+        expect(applyUserStateMod(map, 'alice', true)).toBe('upgraded');
+        expect(map.get('alice')).toBe(true);
+    });
+
+    it('never downgrades a modded room on a falsy reading', () => {
+        const map = new Map<string, boolean>([['alice', true]]);
+        expect(applyUserStateMod(map, 'alice', false)).toBe('ignored');
+        expect(map.get('alice')).toBe(true);
+    });
+
+    it('does not record a not-modded state from a falsy reading', () => {
+        const map = new Map<string, boolean>();
+        expect(applyUserStateMod(map, 'alice', false)).toBe('ignored');
+        expect(map.has('alice')).toBe(false);
+    });
+
+    it('re-asserting an already modded room is a no-op', () => {
+        const map = new Map<string, boolean>([['alice', true]]);
+        expect(applyUserStateMod(map, 'alice', true)).toBe('ignored');
+        expect(map.get('alice')).toBe(true);
     });
 });
