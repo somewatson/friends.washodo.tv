@@ -1365,6 +1365,15 @@ export class LlmRepository {
         return Number((r as any)?.changes) > 0;
     }
 
+    /** Clips-side twin of setInternalClipHandReviewed: a fresh AI caption must
+     *  flip the crawled clip's pill back to "AI generated" (manual edits set
+     *  it via updateClipEditable). */
+    setClipHandReviewed(clipId: string, value: 0 | 1): boolean {
+        if (!this.db || !clipId) return false;
+        const r = this.db.prepare('UPDATE clip_entries SET hand_reviewed = ? WHERE clip_id = ?').run(Number(value) ? 1 : 0, String(clipId));
+        return Number((r as any)?.changes) > 0;
+    }
+
     // ----- clip tags / visibility / manual edits --------------------------------
 
     /** Every distinct tag across all clips, A–Z (toolbar + tag filters).
@@ -1696,6 +1705,24 @@ export class LlmRepository {
             'SELECT COUNT(*) AS c FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts BETWEEN ? AND ?'
         ).get(ch, from, to) as { c: number } | undefined;
         return Number(row?.c || 0);
+    }
+
+    /** The channel's captured-chat coverage window (min/max tmi_sent_ts), so a
+     *  zero count can honestly say "not captured yet" vs "captured but quiet". */
+    chatCaptureSpan(channel: string): { fromMs: number; toMs: number } | null {
+        if (!this.db) return null;
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch) return null;
+        try {
+            const row = this.db.prepare(
+                'SELECT MIN(tmi_sent_ts) AS a, MAX(tmi_sent_ts) AS b FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL'
+            ).get(ch) as { a?: number | string; b?: number | string } | undefined;
+            const a = Number(row?.a);
+            const b = Number(row?.b);
+            return Number.isFinite(a) && Number.isFinite(b) ? { fromMs: a, toMs: b } : null;
+        } catch {
+            return null;
+        }
     }
 
     /** Captured messages inside a window (newest-first), for clip chat context. */

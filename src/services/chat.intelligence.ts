@@ -1671,6 +1671,9 @@ export class ChatIntelligenceService {
                 captionMs: result.durationMs,
                 captionRetries: retries,
             });
+            // Fresh AI output — a hand-reviewed pill must flip back to "AI
+            // generated" (manual edits set it via updateClipEditable).
+            this.llmRepo.setClipHandReviewed?.(String(clipId), 0);
             if (caption) {
                 const fresh = this.llmRepo.getClip(clipId) || row;
                 await this.postClipCaption(row, channel, caption, spikeHour, retries, chatChrono, fresh, clipFrames);
@@ -1931,6 +1934,9 @@ export class ChatIntelligenceService {
                     captionPredictedPerS: (result.predictedPerSecond != null && Number.isFinite(Number(result.predictedPerSecond))) ? Number(result.predictedPerSecond) : null,
                     captionMs: result.durationMs, captionRetries: retries,
                 });
+                // Fresh AI output — the hand-reviewed pill flips back to "AI
+                // generated" (manual edits set it via updateClipEditable).
+                this.llmRepo.setClipHandReviewed?.(String(row.clip_id || ''), 0);
                 this.llmRepo.logLlmRequest({
                     endpoint: String(primary.name || 'primary'), channel,
                     promptTokens: result.promptTokens, completionTokens: result.completionTokens,
