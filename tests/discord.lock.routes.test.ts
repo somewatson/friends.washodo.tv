@@ -222,7 +222,7 @@ describe('GET /warden/discord/messages', () => {
     });
 });
 
-describe('DELETE /api/admin/discord/:guildId', () => {
+describe('Discord removal (DELETE plain + POST typed-confirm + GET page)', () => {
     function seedAndBuild(notifier: any) {
         const stateRepo = new StreamerStateRepository();
         return stateRepo.init().then(() => ({ stateRepo, app: buildApp(stateRepo, notifier), notifier }));
@@ -236,7 +236,7 @@ describe('DELETE /api/admin/discord/:guildId', () => {
         await stateRepo.saveDiscordAnnouncementsChannel('g1', 'c-digest');
     });
 
-    it('plain remove only drops the row — channels stay untouched', async () => {
+    it('plain DELETE only drops the row — channels stay untouched', async () => {
         const { stateRepo, app, notifier } = await seedAndBuild(mockNotifier());
         const res = await request(app)
             .delete('/api/admin/discord/g1')
@@ -244,19 +244,37 @@ describe('DELETE /api/admin/discord/:guildId', () => {
             .send({})
             .expect(200);
         expect(res.body.ok).toBe(true);
-        expect(res.body.deleted).toBe(0);
         expect(notifier.deleteChannel).not.toHaveBeenCalled();
         expect(await stateRepo.getDiscordIntegration('g1')).toBeFalsy();
     });
 
-    it('deleteChannels: 1 removes the row and deletes both bot channels', async () => {
+    it('GET remove page renders the typed-confirmation form for a known guild', async () => {
+        const { app } = await seedAndBuild(mockNotifier());
+        const html = await request(app)
+            .get('/warden/discord/remove?guild=g1')
+            .set('Cookie', ['warden_auth=true'])
+            .expect(200);
+        expect(html.text).toContain('Type "delete" to confirm');
+        expect(html.text).toContain('/api/admin/discord/g1/remove');
+        expect(html.text).toContain('data-expect="delete"');
+        expect(html.text).toContain('c-live');
+        expect(html.text).toContain('c-digest');
+    });
+
+    it('GET remove page redirects when the guild is missing or unknown', async () => {
+        const { app } = await seedAndBuild(mockNotifier());
+        await request(app).get('/warden/discord/remove').set('Cookie', ['warden_auth=true']).expect(302);
+        await request(app).get('/warden/discord/remove?guild=g-unknown').set('Cookie', ['warden_auth=true']).expect(302);
+    });
+
+    it('confirmed removal deletes both bot channels then drops the row', async () => {
         const { stateRepo, app, notifier } = await seedAndBuild(mockNotifier());
         const res = await request(app)
-            .delete('/api/admin/discord/g1')
+            .post('/api/admin/discord/g1/remove')
             .set('Cookie', ['warden_auth=true'])
-            .send({ deleteChannels: 1 })
+            .send({ confirm: 'delete' })
             .expect(200);
-        expect(res.body).toMatchObject({ ok: true, deleted: 2, total: 2 });
+        expect(res.body).toMatchObject({ ok: true, success: true, deleted: 2, total: 2 });
         expect(notifier.deleteChannel).toHaveBeenCalledTimes(2);
         expect(notifier.deleteChannel).toHaveBeenCalledWith('c-live');
         expect(notifier.deleteChannel).toHaveBeenCalledWith('c-digest');
@@ -270,21 +288,33 @@ describe('DELETE /api/admin/discord/:guildId', () => {
                 .mockRejectedValueOnce(Object.assign(new Error('Channel not found'), { response: { data: { error: 'Channel not found' } } })),
         }));
         const res = await request(app)
-            .delete('/api/admin/discord/g1')
+            .post('/api/admin/discord/g1/remove')
             .set('Cookie', ['warden_auth=true'])
-            .send({ deleteChannels: 1 })
+            .send({ confirm: 'delete' })
             .expect(200);
-        expect(res.body).toMatchObject({ ok: false, deleted: 1, total: 2, failed: [{ channelId: 'c-digest' }] });
+        expect(res.body).toMatchObject({ ok: false, success: true, deleted: 1, total: 2, failed: [{ channelId: 'c-digest' }] });
         expect(res.body.error).toContain('1 of 2');
         expect(await stateRepo.getDiscordIntegration('g1')).toBeFalsy();
+    });
+
+    it('rejects a wrong typed word and touches nothing', async () => {
+        const { stateRepo, app, notifier } = await seedAndBuild(mockNotifier());
+        const res = await request(app)
+            .post('/api/admin/discord/g1/remove')
+            .set('Cookie', ['warden_auth=true'])
+            .send({ confirm: 'nope' })
+            .expect(400);
+        expect(res.body.error).toContain('Type "delete" exactly');
+        expect(notifier.deleteChannel).not.toHaveBeenCalled();
+        expect(await stateRepo.getDiscordIntegration('g1')).toBeTruthy();
     });
 
     it('returns 404 for an unknown guild', async () => {
         const { app } = await seedAndBuild(mockNotifier());
         await request(app)
-            .delete('/api/admin/discord/g-unknown')
+            .post('/api/admin/discord/g-unknown/remove')
             .set('Cookie', ['warden_auth=true'])
-            .send({ deleteChannels: 1 })
+            .send({ confirm: 'delete' })
             .expect(404);
     });
 });

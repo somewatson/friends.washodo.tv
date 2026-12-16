@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="warden-discord-remove">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { active }) %>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <h2 style="margin:0;">Remove integration — <%= serverName %></h2>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <a class="btn-primary" href="<%= backLink %>" style="text-decoration:none;">← Go back</a>
+                        <a class="btn-primary" href="/warden/discord" style="text-decoration:none;">Back to Discord</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="border-color:#fecaca; background:#fff7f7; margin-bottom:16px;">
+                <h3 style="margin:0 0 8px; color:#b91c1c;">⚠ This permanently removes the integration and deletes the bot-created channels</h3>
+                <p style="margin:0; color:#6b7280;">
+                    This cannot be undone. The integration is removed from this panel and the bot-created channels
+                    below are permanently deleted from your Discord server (including every message in them).
+                </p>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">What will be deleted</h3>
+                <p style="color:#6b7280; margin:0 0 12px;">Everything this bot owns on <strong><%= serverName %></strong> (guild <code><%= guildId %></code>).</p>
+                <ul style="margin:0; padding-left:20px; line-height:1.8;">
+                    <li>
+                        <strong>The integration</strong> — the server stops receiving Twitch go-live, YouTube,
+                        broadcast and digest notifications through this bot.
+                    </li>
+                    <li>
+                        <strong>📯-ward-live</strong> (<code><%= liveId %></code>) — the live-alerts channel,
+                        deleted from Discord including all its messages.
+                        <% if (!digestId) { %> This channel also carries broadcasts &amp; the daily digest (no two-channel split is set up). <% } %>
+                    </li>
+                    <% if (digestId) { %>
+                        <li>
+                            <strong>📌-ward-digest</strong> (<code><%= digestId %></code>) — the broadcast &amp;
+                            digest channel, deleted from Discord including all its messages.
+                        </li>
+                    <% } %>
+                </ul>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">What is NOT deleted</h3>
+                <p style="color:#6b7280; margin:0 0 8px;">
+                    Removing this integration only touches what the bot created:
+                </p>
+                <ul style="margin:0; padding-left:20px; line-height:1.8;">
+                    <li>Other channels, roles and members on the server — the bot cannot remove those.</li>
+                    <li>Quick links, the status-page roster and tracked streamers — they are global, not per-server.</li>
+                    <li>Notification history (<code>notification_log</code>) — who was notified and when stays in this panel's database.</li>
+                </ul>
+            </div>
+
+            <div class="card" style="border-color:#fecaca; background:#fff7f7;">
+                <h3 style="margin:0 0 4px; color:#b91c1c;">Confirm removal</h3>
+                <p style="color:#6b7280; margin:0 0 16px;">
+                    Type <strong><code>delete</code></strong> exactly to confirm. The button stays disabled until
+                    you type the word correctly — then a confirmation dialog asks one last time before anything
+                    is deleted.
+                </p>
+                <div class="form-group" style="max-width:520px;">
+                    <div class="input-wrapper">
+                        <label for="discord-remove-confirm-input">Type "delete" to confirm</label>
+                        <input id="discord-remove-confirm-input" type="text" placeholder="delete"
+                               autocomplete="off" spellcheck="false" autocapitalize="off">
+                    </div>
+                    <button class="btn-danger" id="discord-remove-confirm-btn" type="button" disabled
+                        data-typed-del
+                        data-url="/api/admin/discord/<%= guildId %>/remove"
+                        data-confirm-input="#discord-remove-confirm-input"
+                        data-expect="delete"
+                        data-confirm="Permanently remove this integration and delete the bot-created channels (📯-ward-live<%= digestId ? ' + 📌-ward-digest' : '' %>) from Discord? This cannot be undone."
+                        data-flash="Integration removed — {deleted} of {total} channel(s) deleted"
+                        data-redirect="/warden/discord">Delete integration &amp; bot channels</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>
+</body>
+</html>

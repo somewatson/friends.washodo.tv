@@ -923,9 +923,12 @@ function initFeedPostEdit() {
 }
 
 // GitHub-style type-to-confirm destructive actions. The confirmation PAGE is the
-// guard (no confirm() popup or modal anywhere in this flow): the button stays
-// disabled until the typed text exactly matches data-expect, and the server
-// re-verifies the match before deleting anything.
+// guard: the button stays disabled until the typed text exactly matches
+// data-expect, and the server re-verifies the match before deleting anything.
+// Optional `data-confirm` shows a final confirm popup after the typed check
+// (used where destructive scope is hard to undo — e.g. deleting Discord
+// channels, whereas the streamer flow deliberately has no popup). Optional
+// `data-flash` overrides the success toast (may use {response} fields).
 function initTypedDelete() {
     document.querySelectorAll('[data-typed-del]').forEach((btn) => {
         const input = document.querySelector(btn.getAttribute('data-confirm-input'));
@@ -947,6 +950,8 @@ function initTypedDelete() {
                 notify("Type the streamer's name exactly to confirm", 'error');
                 return;
             }
+            const confirmMsg = btn.getAttribute('data-confirm');
+            if (confirmMsg && !window.confirm(confirmMsg)) return;
             btn.disabled = true;
             btn.textContent = 'Removing…';
             try {
@@ -956,7 +961,12 @@ function initTypedDelete() {
                 if (Number(r.youtubeChannels) > 0) parts.push(Number(r.youtubeChannels) + (Number(r.youtubeChannels) === 1 ? ' YouTube channel' : ' YouTube channels'));
                 if (Number(r.links) > 0) parts.push(Number(r.links) + (Number(r.links) === 1 ? ' link' : ' links'));
                 if (Number(r.pending) > 0) parts.push(Number(r.pending) + ' pending');
-                const flash = 'Removed ' + expect + (parts.length ? ' — ' + parts.join(', ') : '');
+                let flash = btn.getAttribute('data-flash')
+                    || 'Removed ' + expect + (parts.length ? ' — ' + parts.join(', ') : '');
+                if (data && typeof data === 'object') {
+                    flash = flash.replace(/\{(\w+)\}/g, (match, key) =>
+                        data[key] !== undefined && data[key] !== null ? String(data[key]) : match);
+                }
                 rememberFlash(flash);
                 notify(flash);
                 window.location.href = btn.getAttribute('data-redirect') || '/warden/streamers';

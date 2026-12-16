@@ -461,6 +461,36 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         });
     }));
 
+    // GitHub-style typed-confirmation page for removing an integration AND the
+    // bot-created channels. Mirrors the streamer-remove flow: states exactly
+    // what will be deleted, requires the word "delete" typed, then the client
+    // shows a confirm popup before the destructive POST. Registered before the
+    // /warden/* catch-all below.
+    router.get('/warden/discord/remove', requireAuth(async (req, res) => {
+        const guildId = typeof req.query.guild === 'string' ? String(req.query.guild).trim() : '';
+        if (!guildId) return res.redirect('/warden/discord');
+        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        if (!integration) {
+            Logger.warn('Warden Discord', `Remove page for unknown guild ${guildId} — redirecting.`);
+            return res.redirect('/warden/discord');
+        }
+        let backLink = '/warden/discord';
+        try {
+            const referer = req.get('Referer');
+            const refererPath = referer ? new URL(referer).pathname : '';
+            if (refererPath.startsWith('/warden/discord') && !refererPath.endsWith('/remove')) backLink = refererPath;
+        } catch { /* malformed referer — default to the Discord page */ }
+        res.render('admin/discord-remove', {
+            env: getEnv(), active: 'discord',
+            pageTitle: 'Remove Discord integration | Washodo Ward',
+            guildId,
+            serverName: String(integration.guild_name || integration.serverName || integration.guild_id || guildId),
+            liveId: String(integration.channel_id || ''),
+            digestId: String(integration.announcements_channel_id || ''),
+            backLink,
+        });
+    }));
+
     router.get('/warden/discord-logs', requireAuth(async (req, res) => {
         const logs = await stateRepo.getDiscordLogs();
         res.render('admin/discord-logs', { env: getEnv(), active: 'discord-logs', pageTitle: 'Discord Logs | Washodo Ward', logs });
@@ -2720,46 +2750,64 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.json({ success: true });
     });
 
-    // Remove a Discord integration. The client may ask for the bot-created
-    // channels (ward-live + ward-digest) to be deleted too by sending
-    // { deleteChannels: 1 } — that is only reachable from the Warden panel's
-    // "Remove & delete channels" action. Channel deletion is best-effort and
-    // never blocks the row removal (the bot may already be leaving the server).
-    router.delete('/api/admin/discord/:guildId', async (req, res) => {
-        const guildId = String(req.params.guildId || '');
-        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
-        if (!integration) {
-            Logger.warn('Warden Discord', `Remove for unknown guild ${guildId} — nothing to delete.`);
-            return res.status(404).json({ error: 'Discord integration not found.' });
-        }
-        const deleteChannels = Number((req.body || {}).deleteChannels) === 1;
+    // Best-effort delete of a guild's bot-created channels (ward-live +
+    // ward-digest). Failures are logged and collected — a channel already gone
+    // by hand, or an unreachable bot, must never block the removal itself.
+    const removeIntegrationChannels = async (integration: any): Promise<{ deleted: number; failed: { channelId: string; error: string }[] }> => {
+        const ids = [...new Set(
+            [String(integration.channel_id || ''), String(integration.announcements_channel_id || '')].filter(Boolean)
+        )];
         let deleted = 0;
         let failed: { channelId: string; error: string }[] = [];
-        if (deleteChannels) {
-            const ids = [...new Set(
-                [String(integration.channel_id || ''), String(integration.announcements_channel_id || '')].filter(Boolean)
-            )];
-            const notifier = (mainApp as any)?.discordNotifier;
-            if (!notifier?.deleteChannel) {
-                failed = ids.map((channelId) => ({ channelId, error: 'Discord notifier is unavailable.' }));
-            } else {
-                for (const channelId of ids) {
-                    try {
-                        await notifier.deleteChannel(channelId);
-                        deleted += 1;
-                        Logger.info('Warden Discord', `Deleted channel ${channelId} while removing guild ${guildId}.`);
-                    } catch (err: any) {
-                        failed.push({ channelId, error: err?.message || String(err) });
-                        Logger.warn('Warden Discord', `Could not delete channel ${channelId} while removing guild ${guildId} | Context: ${err?.message || err}`);
-                    }
+        const notifier = (mainApp as any)?.discordNotifier;
+        if (!notifier?.deleteChannel) {
+            failed = ids.map((channelId) => ({ channelId, error: 'Discord notifier is unavailable.' }));
+        } else {
+            for (const channelId of ids) {
+                try {
+                    await notifier.deleteChannel(channelId);
+                    deleted += 1;
+                    Logger.info('Warden Discord', `Deleted channel ${channelId} while removing guild ${integration.guild_id}.`);
+                } catch (err: any) {
+                    failed.push({ channelId, error: err?.message || String(err) });
+                    Logger.warn('Warden Discord', `Could not delete channel ${channelId} while removing guild ${integration.guild_id} | Context: ${err?.message || err}`);
                 }
             }
         }
+        return { deleted, failed };
+    };
+
+    // Plain removal — drops the integration row only; the bot-created channels
+    // stay on the Discord server. To remove those too, the panel leads to the
+    // typed-confirmation page (POST /api/admin/discord/:guildId/remove).
+    router.delete('/api/admin/discord/:guildId', async (req, res) => {
+        await stateRepo.removeDiscordIntegration(req.params.guildId);
+        res.json({ ok: true, success: true });
+    });
+
+    // GitHub-style confirmed removal: the Warden remove page requires the word
+    // "delete" typed, and this route re-verifies it before deleting anything
+    // (mirrors /api/admin/streamers/:username/remove). Deletes the bot-created
+    // channels best-effort, then drops the row.
+    router.post('/api/admin/discord/:guildId/remove', requireAuth(async (req, res) => {
+        const guildId = String(req.params.guildId || '');
+        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        if (!integration) {
+            Logger.warn('Warden Discord', `Confirmed removal for unknown guild ${guildId} — nothing to delete.`);
+            return res.status(404).json({ error: 'Discord integration not found.' });
+        }
+        const typed = String((req.body || {}).confirm || '').trim().toLowerCase();
+        if (typed !== 'delete') {
+            Logger.warn('Warden Discord', `Removal of guild ${guildId} rejected — typed word did not match. | Context: { typed: ${typed || '(empty)'} }`);
+            return res.status(400).json({ error: 'Type "delete" exactly to confirm removal.' });
+        }
+        const { deleted, failed } = await removeIntegrationChannels(integration);
         await stateRepo.removeDiscordIntegration(guildId);
         const total = deleted + failed.length;
         if (failed.length) {
             return res.status(200).json({
                 ok: false,
+                success: true,
                 error: `Integration removed — ${failed.length} of ${total} channel(s) could not be deleted`,
                 deleted,
                 total,
@@ -2767,7 +2815,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             });
         }
         res.json({ ok: true, success: true, deleted, total });
-    });
+    }));
 
     router.get('/api/admin/discord/status', async (req, res) => {
         if (!mainApp) return res.status(500).json({ error: 'Main app not initialized' });

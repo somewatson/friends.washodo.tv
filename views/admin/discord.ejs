@@ -156,7 +156,7 @@
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/setup/<%= d.guild_id %>" data-redirect="/warden/discord">Set up channels</button>
                                             <button class="btn-primary" data-action="post" data-url="/api/admin/discord/sync-channel/<%= d.guild_id %>" data-redirect="/warden/discord">Sync</button>
                                             <a class="btn-primary" style="display:inline-block; text-decoration:none;" href="/warden/discord/messages?guild=<%= d.guild_id %>">💬 Messages</a>
-                                            <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-params='<%- JSON.stringify({ deleteChannels: 1 }) %>' data-confirm="Remove this integration AND delete the bot-created channels (📯-ward-live + 📌-ward-digest)? This cannot be undone." data-flash="Removed — {deleted} of {total} channel(s) deleted" data-redirect="/warden/discord">Remove &amp; delete channels</button>
+                                            <a class="btn-danger" style="display:inline-block; text-decoration:none;" href="/warden/discord/remove?guild=<%= d.guild_id %>">Remove &amp; delete channels</a>
                                             <button class="btn-danger" data-action="del" data-url="/api/admin/discord/<%= d.guild_id %>" data-confirm="Remove this Discord integration?" data-redirect="/warden/discord">Remove</button>
                                         </td>
                                     </tr>
