@@ -24,7 +24,7 @@ const GREETING_PHRASES = ['good morning', 'good afternoon', 'good evening', 'hey
 const THANKS_WORDS = new Set(['thanks', 'thx', 'ty', 'tyvm', 'thanx']);
 const THANKS_PHRASES = ['thank you', 'thank', 'much appreciated'];
 
-const BYE_WORDS = new Set(['bye', 'goodbye', 'cya', 'cyall', 'gtg', 'goodnight']);
+const BYE_WORDS = new Set(['bye', 'goodbye', 'cya', 'cyall', 'gtg', 'goodnight', 'gn']);
 const BYE_PHRASES = ['see ya', 'see you', 'see you later', 'good night'];
 
 const WELLBEING_PHRASES = ['how are you', 'how are you doing', 'how r u', 'how are you today', 'hows it going', "how's it going", 'whats up', "what's up", 'what you doing', 'hbu'];

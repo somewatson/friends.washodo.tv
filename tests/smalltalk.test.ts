@@ -23,6 +23,7 @@ describe('smalltalkReply (pure rule matcher)', () => {
     it('answers pleasantries when enabled', () => {
         expect(smalltalkReply('thanks')).toBeTruthy();
         expect(smalltalkReply('bye')).toBeTruthy();
+        expect(smalltalkReply('gn')).toBeTruthy();
         expect(smalltalkReply('how are you')).toBeTruthy();
     });
 
@@ -53,6 +54,9 @@ describe('smalltalkReply (pure rule matcher)', () => {
     it('ignores unrelated text', () => {
         expect(smalltalkReply('the stream starts soon')).toBeNull();
         expect(smalltalkReply('lol')).toBeNull();
+        // Whole-word anchored — 'gn' near-misses stay unmatched.
+        expect(smalltalkReply('gnat')).toBeNull();
+        expect(smalltalkReply('gnome')).toBeNull();
     });
 });
 
@@ -72,6 +76,7 @@ describe('per-type reply GIF helpers', () => {
         expect(classifyReply(smalltalkReply('hey'))).toBe('greeting');
         expect(classifyReply(smalltalkReply('thanks'))).toBe('thanks');
         expect(classifyReply(smalltalkReply('bye'))).toBe('bye');
+        expect(classifyReply(smalltalkReply('gn'))).toBe('bye');
         expect(classifyReply(smalltalkReply('how are you'))).toBe('wellbeing');
         expect(classifyReply(null)).toBeNull();
         expect(classifyReply('not a known reply')).toBeNull();
