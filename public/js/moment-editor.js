@@ -1,16 +1,24 @@
 /* Moment cutter editor (standalone page /warden/moment-editor).
  *
  * Owns the Twitch JS embed, the live window timeline + window preview, the
- * two-way time control (⚡ use this time pulls + pauses; typing/nudging seek),
- * the chat pre-check, and the Scribe cut + poll. Configured via
- * window.MOMENT_EDITOR { host, channel, vod, start, configured }.
+ * two-way time control (⚡ use this time pulls + pauses; typing/nudging edit
+ * the window), the chat pre-check, and the Scribe cut + poll. Configured via
+ * window.MOMENT_EDITOR { host, channel, vod, start, dur, configured }.
  *
- * Design notes (see goals/moment-editor-page.md):
- *  - one player per page load (no destroy/recreate → no listener leak),
- *  - the embed is built on an always-visible page + a forced reflow, so
- *    Twitch's "style visibility" autoplay gate passes and play() actually runs,
- *  - "follow" was dropped from the UI; a playhead ticker keeps lastKnownTime
- *    fresh so "use this time" never silently reads 0.
+ * ARCHITECTURE (see goals/moment-editor-page.md §10):
+ *  - ONE source of truth: state = { start, dur, playhead, zoomAnchor }.
+ *    lastKnownTime -> state.playhead; the trim-view centre is state.zoomAnchor.
+ *  - The ONLY writers are the mutators below: applyWindow(), scrubTo(),
+ *    seekVideo(), and the player event handlers. Nothing else touches those
+ *    fields, so the two tracks can never disagree.
+ *  - Both strips, the input fields, the clock readout and the URL are PURE
+ *    projections of state, written in publishWindow()/publishPlayhead().
+ *  - The video's position is poked in exactly ONE place: seekVideo().
+ *  - Fields are bound to the window: typing edits the window (and the player
+ *    seeks there); the field is written back canonically, never a parallel
+ *    value.
+ *  - one player per page load; visible-on-load + reflow so Twitch's
+ *    "style visibility" autoplay gate passes.
  */
 (function () {
     'use strict';
@@ -42,31 +50,42 @@
         return NaN;
     }
     function $id(id) { return document.getElementById(id); }
+    function clampNum(x, lo, hi) { return Math.min(Math.max(lo, x), Math.max(lo, hi)); }
 
     // ------- state -----------------------------------------------------------
+    // state.start / state.dur  = the cut window (VOD seconds).
+    // state.playhead           = the video position (one shared number).
+    // state.zoomAnchor         = centre override for the trim view (overview
+    //                            scrubs); null = centre on the window.
+    // state.anchor             = VOD wall-clock created_at (chat pre-check).
     var state = {
         vod: VOD,
         channel: CHAN,
         anchor: VOD.created_at || null,
-        start: clampStart(Number.isFinite(Number(CFG.start)) ? Math.max(0, Math.floor(Number(CFG.start))) : 30),
+        start: 30,
         dur: Math.max(5, Math.round(Number(CFG.dur) || 30)),
+        playhead: 0,
+        zoomAnchor: null,
         configured: Boolean(CFG.configured),
     };
-    function clampStart(s) {
-        if (!(DUR_TOTAL > 0)) return Math.max(0, s);
-        return Math.min(Math.max(0, s), Math.max(0, DUR_TOTAL - 5));
+    if (Number.isFinite(Number(CFG.start))) state.start = Math.max(0, Math.floor(Number(CFG.start)));
+    if (DUR_TOTAL > 0) {
+        state.start = clampNum(state.start, 0, Math.max(0, DUR_TOTAL - state.dur));
+        state.dur = clampNum(state.dur, 5, Math.max(5, DUR_TOTAL - state.start));
     }
 
     var player = null;        // single Twitch.Player instance
     var playerReady = false;
     var playing = false;      // player is actually playing (PAUSE clears)
-    var lastKnownTime = 0;    // most recent playhead we've seen
     var hasMoved = false;     // the video ever played/seeked past 0:00
     var previewMode = false;  // ▶ preview window: auto-pause at start+dur
     var tickTimer = null;
     var noteTimer = null;
     var chatTimer = null;
     var loadTimer = null;
+    var pendingSeek = null;   // a user seek requested before the player was ready
+    var nudgeTimer = null;    // brief play->pause nudge that forces a paused seek
+    var dragging = null;      // { track, mode, grab, last, from, playhead }
 
     function setNote(txt, isErr) {
         var el = $id('playernote');
@@ -108,12 +127,13 @@
                 var target = (typeof pendingSeek === 'number' && isFinite(pendingSeek)) ? pendingSeek : state.start;
                 pendingSeek = null;
                 try { player.seek(target); } catch (e) { /* ignore */ }
-                updateMarkers();
+                state.playhead = target;
+                refreshViews();
             });
             player.addEventListener(window.Twitch.Player.PLAY, function () { playing = true; hasMoved = true; startTicker(); });
             player.addEventListener(window.Twitch.Player.PLAYING, function () { playing = true; hasMoved = true; startTicker(); });
             player.addEventListener(window.Twitch.Player.PAUSE, function () { playing = false; });
-            player.addEventListener(window.Twitch.Player.ENDED, function () { playing = false; stopTicker(); lastKnownTime = DUR_TOTAL; updateMarkers(); });
+            player.addEventListener(window.Twitch.Player.ENDED, function () { playing = false; stopTicker(); state.playhead = DUR_TOTAL; refreshViews(); });
             player.addEventListener(window.Twitch.Player.ERROR, function () {
                 setNote('the player errored — this VOD is likely sub-only/private; use the "watch on Twitch ↗" link', true);
             });
@@ -121,73 +141,69 @@
     }
 
     function playerNow() {
-        if (!player || !playerReady) return lastKnownTime;
+        if (!player || !playerReady) return state.playhead;
         try {
             var t = Number(player.getCurrentTime());
             if (Number.isFinite(t) && t >= 0) return t;
         } catch (e) { /* ignore */ }
-        return lastKnownTime;
+        return state.playhead;
     }
     function playerSeek(secs) {
         if (!player || !playerReady) return false;
         try { player.seek(Math.max(0, Math.min(Number.isFinite(secs) ? secs : 0, DUR_TOTAL || Infinity))); return true; } catch (e) { return false; }
     }
 
-    var pendingSeek = null; // a user seek requested before the player was ready
-    var nudgeTimer = null;   // the brief play->pause nudge used to force a paused seek
-
-    // Hard seek with the "end paused" case forced: the Twitch embed can silently
-    // DROP player.seek() while paused (the video's own clock stays put — the
-    // scrub-bounces-now-sticks-but-video-doesn't-move bug). Playing for ~80ms
-    // makes the position register, then back to paused.
-    function hardSeek(secs, endPaused) {
-        if (!player || !playerReady) return false;
+    // ------- THE single video-poke -------------------------------------------
+    // Every request to move the video flows through here: it remembers the
+    // request when the player isn't ready, applies the paused-seek play-nudge
+    // (the embed can silently DROP a paused seek), reports, and keeps the
+    // shared playhead in step (state.playhead = secs — the "wherever the video
+    // is sought, the playhead follows" rule lives in exactly one place).
+    function seekVideo(secs, endPaused, quiet) {
         secs = Math.max(0, Math.min(Number.isFinite(secs) ? secs : 0, DUR_TOTAL || Infinity));
-        try {
-            player.seek(secs);
-            if (playing || endPaused === false) return true; // caller plays; seek applies
-            if (nudgeTimer) { clearTimeout(nudgeTimer); nudgeTimer = null; }
-            player.play();
-            nudgeTimer = setTimeout(function () {
-                nudgeTimer = null;
-                try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
-            }, 80);
-            return true;
-        } catch (e) { return false; }
-    }
-
-    // User-facing seek: applies now when ready, remembers + reports otherwise —
-    // a typed time must never silently drop (the original "typing didn't seek"
-    // bug: the debounced seek returned false before READY with zero feedback).
-    function requestSeek(secs, quiet) {
-        if (!(Number.isFinite(secs))) return false;
-        secs = Math.max(0, Math.min(secs, DUR_TOTAL || Infinity));
-        if (hardSeek(secs, true)) {
-            lastKnownTime = secs; // jumped there — the playhead follows
-            if (!quiet) setNote('⏱ jumped to ' + clock(Math.floor(secs)));
-            return true;
+        if (!player || !playerReady) {
+            pendingSeek = secs;
+            if (!quiet) setNote('the player is still loading — I\u2019ll jump there as soon as it\u2019s ready');
+            return false;
         }
-        pendingSeek = secs;
-        if (!quiet) setNote('the player is still loading — I\u2019ll jump there as soon as it\u2019s ready');
-        return false;
+        try {
+            if (playing || endPaused === false) {
+                player.seek(secs);       // already playing (or the caller plays): plain seek
+            } else {
+                player.seek(secs);
+                if (nudgeTimer) { clearTimeout(nudgeTimer); nudgeTimer = null; }
+                player.play();
+                nudgeTimer = setTimeout(function () {
+                    nudgeTimer = null;
+                    try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
+                }, 80);
+            }
+        } catch (e) { return false; }
+        if (!quiet) setNote('⏱ jumped to ' + clock(Math.floor(secs)));
+        state.playhead = secs;
+        refreshViews();
+        return true;
     }
 
-    // ------- playhead ticker (timeline + window preview + lastKnownTime) -----
+    // ------- playhead ticker (timeline + window preview) ---------------------
+    // While playing the player's clock wins; while paused OUR value is
+    // authoritative (a stale getCurrentTime() right after a pause+seek would
+    // snap the playhead back). Playhead-only work -> publishPlayhead(): never
+    // fields, never the URL, never a chat fetch.
     function startTicker() {
         if (tickTimer) return;
         tickTimer = setInterval(function () {
             if (!player || !playerReady) return;
-            // While playing, the player's clock wins; while paused our OWN value
-            // is authoritative — otherwise a stale getCurrentTime() right after a
-            // pause+seek would snap the playhead (and selection) back.
             if (playing) {
                 var t = playerNow();
-                if (Number.isFinite(t) && t >= 0) lastKnownTime = t;
-                if (t > 0.05) hasMoved = true;
+                if (Number.isFinite(t) && t >= 0) {
+                    state.playhead = t;
+                    if (t > 0.05) hasMoved = true;
+                }
             }
-            updateMarkers();
+            publishPlayhead();
             // Window preview: auto-pause the instant we reach start+dur.
-            if (previewMode && lastKnownTime >= state.start + state.dur) {
+            if (previewMode && state.playhead >= state.start + state.dur) {
                 previewMode = false;
                 playing = false;
                 try { player.pause(); } catch (e) { /* ignore */ }
@@ -197,24 +213,18 @@
     }
     function stopTicker() { if (tickTimer) { clearInterval(tickTimer); tickTimer = null; } }
 
-    // ------- interactive two-track timeline (DaVinci-style) ------------------
-    // Overview = the whole VOD (click/scrub to jump, drag the band to move the
-    // window). Trim = a self-zooming context around the window (drag the edges
-    // to trim start/end, the body to move it, the padding to scout). Both get
-    // adaptive timecode ticks, a playhead, and live edge chips.
+    // ------- interactive two-track timeline (pure projections of state) ------
     var MIN_DUR = 5;
     var TL_COARSE = [60, 120, 300, 600, 900, 1800, 3600, 7200];
     var TL_FINE = [1, 5, 10, 15, 30, 60, 120, 300];
     var tlViews = { overview: { a: 0, b: 0 }, zoom: { a: 0, b: 0 } };
     var tlWidth = 600;
-    var tlAnchor = null;   // seconds to center the trim view on (overview scrubs); null = window
-    var dragging = null;   // { track, mode, grab, last }
-    var drawRaf = null;
+    var lastView = { overview: '', zoom: '' };
 
     // Pick the ladder interval whose pixel spacing lands closest to ~1.5×
     // minSep: wide enough to read, dense enough that there's always labels —
-    // the naive "largest qualifying / break on first failure" either floods or
-    // starves the track depending on zoom.
+    // never a flood (the old "break on first failure" picked 1s/60s on sparse
+    // views) and never an empty track.
     function pickInterval(span, widthPx, ladder, minSep) {
         var pxPer = widthPx / (span > 0 ? span : 1);
         var best = ladder[0];
@@ -233,7 +243,6 @@
         var mm = String(m).padStart(2, '0'), ss = String(x).padStart(2, '0');
         return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
     }
-    function clampNum(x, lo, hi) { return Math.min(Math.max(lo, x), Math.max(lo, hi)); }
     function timeToPx(track, secs) {
         var v = tlViews[track];
         if (!(v.b > v.a)) return 0;
@@ -243,12 +252,12 @@
         var v = tlViews[track];
         return v.a + (x / (tlWidth || 1)) * (v.b - v.a);
     }
+    function viewKey(v) { return v.a + '/' + v.b; }
 
     // The trim track's view is self-derived: the window keeps ~60% of the width
-    // and the context ~20% per side, with a ~120px floor so narrow panels zoom
-    // in and wide panels show more context — no zoom knob. Overview scrubs
-    // anchor the view on the playhead (tlAnchor) so clicking the top strip
-    // moves the trim window with you; window-focused actions clear it.
+    // and the context ~20% per side, with a ~120px floor (narrow = zoom in,
+    // wide = more context; no knob). state.zoomAnchor (set by overview scrubs)
+    // temporarily centres the view on the playhead instead.
     function computeViews() {
         var total = DUR_TOTAL || 0;
         var s = Math.min(Math.max(0, state.start), total);
@@ -261,7 +270,7 @@
         var ctx = ctxPx / scale;
         var span = state.dur + 2 * ctx;
         var cx = s + state.dur / 2;
-        if (tlAnchor != null && Number.isFinite(tlAnchor)) cx = tlAnchor;
+        if (state.zoomAnchor != null && Number.isFinite(state.zoomAnchor)) cx = state.zoomAnchor;
         var a = cx - span / 2, b = cx + span / 2;
         if (a < 0) { b -= a; a = 0; }
         if (b > total) { a -= (b - total); b = total; }
@@ -306,11 +315,13 @@
         el.appendChild(frag);
     }
 
+    // Markers + readout + a11y — reads state ONLY. Both tracks from the same
+    // numbers in the same pass: they structurally cannot disagree.
     function updateMarkers() {
         var total = DUR_TOTAL || 0;
         var s = Math.min(Math.max(0, state.start), total);
         var e = Math.min(total, s + state.dur);
-        var t = Math.min(Math.max(0, lastKnownTime), total);
+        var t = Math.min(Math.max(0, state.playhead), total);
         var keys = ['overview', 'zoom'];
         for (var i = 0; i < keys.length; i++) {
             var key = keys[i];
@@ -355,20 +366,124 @@
         if (zm) { zm.setAttribute('aria-valuemin', '0'); zm.setAttribute('aria-valuemax', String(Math.round(total))); zm.setAttribute('aria-valuenow', String(Math.round(t))); zm.setAttribute('aria-valuetext', clock(t) + ', window ' + clock(s) + '–' + clock(e)); }
     }
 
-    function drawTracks() {
+    // Recompute the views; redraw ticks ONLY when a view actually changed;
+    // then refresh all markers. Cheap enough to run on the 300ms ticker.
+    function refreshViews() {
         computeViews();
-        var ot = document.querySelector('.tl-overview');
-        if (ot && ot.clientWidth > 0) tlWidth = ot.clientWidth;
-        drawTicks(document.querySelector('.tl-overview .tl-ticks'), tlViews.overview, tlWidth, false);
-        drawTicks(document.querySelector('.tl-zoom .tl-ticks'), tlViews.zoom, tlWidth, true);
+        var ovK = viewKey(tlViews.overview), zmK = viewKey(tlViews.zoom);
+        if (ovK !== lastView.overview || zmK !== lastView.zoom) {
+            lastView.overview = ovK;
+            lastView.zoom = zmK;
+            var ot = document.querySelector('.tl-overview');
+            if (ot && ot.clientWidth > 0) tlWidth = ot.clientWidth;
+            drawTicks(document.querySelector('.tl-overview .tl-ticks'), tlViews.overview, tlWidth, false);
+            drawTicks(document.querySelector('.tl-zoom .tl-ticks'), tlViews.zoom, tlWidth, true);
+        }
         updateMarkers();
     }
-    function scheduleDraw() {
-        if (drawRaf) return;
-        drawRaf = window.requestAnimationFrame(function () { drawRaf = null; drawTracks(); });
+
+    // ------- the two publishes -----------------------------------------------
+    // Fields are bound to the window (canonical clock(start) / seconds).
+    function writeFields() {
+        var fi = $id('vc-start'); if (fi) fi.value = clock(state.start);
+        var fd = $id('vc-dur'); if (fd) fd.value = String(state.dur);
+    }
+    function writeClockLine() {
+        var el = $id('vc-clock');
+        if (!el) return;
+        var s = state.start, d = state.dur, e = s + d;
+        var max = DUR_TOTAL;
+        if (max && e > max) e = max;
+        var txt = 'VOD window: <strong>' + clock(s) + '–' + clock(e) + '</strong> (' + (e - s) + 's)';
+        if (state.anchor) {
+            var a = new Date(state.anchor);
+            if (!isNaN(a.getTime())) {
+                var from = new Date(a.getTime() + s * 1000);
+                var to = new Date(a.getTime() + e * 1000);
+                txt += ' · ⏰ ~' + from.toISOString().slice(11, 19) + '–' + to.toISOString().slice(11, 19) + ' UTC';
+                if (from.toLocaleDateString() !== to.toLocaleDateString()) txt += ' (' + from.toLocaleDateString() + '→' + to.toLocaleDateString() + ')';
+                else txt += ' · ' + from.toLocaleString().replace(/:\d\d /, ' ');
+            }
+        }
+        el.innerHTML = txt;
+        if (max && s > max) el.innerHTML += ' <span style="color:#b60076;">(past the end — Scribe will clamp)</span>';
+        // est. size / time
+        var est = $id('vc-est');
+        if (est) {
+            var secs = Math.min(d, Math.max(0, (DUR_TOTAL || 0) - s));
+            secs = Math.max(0, secs);
+            var q = $id('vc-quality');
+            est.innerHTML = '⤓ est. ' + (q && q.value === '1080p' ? '~8–14' : '~3–7') + ' MB · ~' + Math.max(5, Math.round(secs / 6)) + 's';
+        }
+    }
+    function syncUrl() {
+        try {
+            var u = '/warden/moment-editor?channel=' + encodeURIComponent(state.channel) +
+                '&vod=' + encodeURIComponent(VOD_ID) +
+                '&start=' + encodeURIComponent(String(Math.max(0, Math.floor(state.start)))) +
+                '&dur=' + encodeURIComponent(String(Math.max(5, Math.round(state.dur))));
+            history.replaceState(null, '', u);
+        } catch (e) { /* ignore */ }
+    }
+    // Window-level publish: everything (fields, views, clock, URL, chat check).
+    // opts.url === false skips the address-bar rewrite (mid-drag only).
+    function publishWindow(opts) {
+        opts = opts || {};
+        writeFields();
+        refreshViews();
+        writeClockLine();
+        if (opts.url !== false) syncUrl();
+        scheduleChatCheck();
+    }
+    // Playhead-level publish: markers only (no fields/URL/chat — the ticker
+    // must never fight typing or rewrite the address bar).
+    function publishPlayhead() {
+        refreshViews();
     }
 
-    // --- drag feedback (mode + delta chip, ghost edge, zone highlight) -------
+    // ------- window mutator (THE only writer of start/dur) -------------------
+    // Any window edit recentres the trim view on the window (zoomAnchor = null,
+    // the caller seeking/scrubbing elsewhere sets it explicitly), cancels the
+    // running preview, and — if the START moved — seeks the video there so the
+    // playhead follows the window (policy: the video follows the window).
+    // opts: { url:false } skips the replaceState (mid-drag); { seek:false } lets
+    // the drag loop do its own throttled plain seeks (no nudge per move).
+    function applyWindow(patch, opts) {
+        opts = opts || {};
+        var prevStart = state.start;
+        var total = DUR_TOTAL || 0;
+        previewMode = false;
+        state.zoomAnchor = null;
+        if (!(total > 0)) {
+            if (patch.start != null) state.start = Math.max(0, Math.round(patch.start));
+            if (patch.dur != null) state.dur = Math.max(MIN_DUR, Math.round(patch.dur));
+        } else {
+            var nd = state.dur;
+            if (patch.dur != null) nd = clampNum(Math.round(patch.dur), MIN_DUR, Math.max(MIN_DUR, total - Math.min(state.start, total)));
+            var ns = state.start;
+            if (patch.start != null) ns = clampNum(Math.round(patch.start), 0, Math.max(0, total - nd));
+            // trimR keeps the START; only the duration changes.
+            state.start = ns;
+            state.dur = nd;
+        }
+        publishWindow(opts);
+        if (opts.seek !== false && state.start !== prevStart) seekVideo(state.start, true, true); // endPaused, quiet
+    }
+
+    // ------- scrub mutator (playhead + optional view pan) --------------------
+    // Controllers use this for scrub drags: it moves the shared playhead and,
+    // when panning (overview), centres the trim view on the new position.
+    function scrubTo(t, pan) {
+        t = clampNum(t, 0, DUR_TOTAL || 0);
+        state.playhead = t;
+        if (pan) state.zoomAnchor = t;
+        publishPlayhead();
+        hidePreview();
+        dragChipShow('⏱ ' + clock(Math.round(t)), t);
+    }
+    function hidePreview() { previewMode = false; }
+
+    // ------- drag feedback (mode + delta chip, ghost edge, zone highlight) ----
     var flashTimer = null;
     function dragChip() { return document.querySelector('.tl-zoom .tl-dragchip'); }
     function dragChipShow(txt, centerSecs) {
@@ -398,7 +513,7 @@
     }
     function updateDragFeedback() {
         var ng = dragging;
-        if (!ng || ng.mode === 'scrub') return; // scrub updates happen via the chip on release
+        if (!ng || ng.mode === 'scrub') return; // scrub updates happen via the chip
         var s = state.start, e = s + state.dur;
         if (ng.mode === 'move') {
             var dm = Math.round(s - ng.from.start);
@@ -412,67 +527,45 @@
         }
     }
 
-    // --- drag engine (pointer capture; local value wins, seek throttled) -----
+    // ------- drag engine (controllers call the mutators only) ----------------
     function pauseForDrag() {
         previewMode = false;
         playing = false;
         try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
     }
-    function applyWindowChange(track, t) {
+    function handleDragMove(t) {
         var ng = dragging;
         if (!ng) return;
-        var total = DUR_TOTAL || 0;
-        var s = Math.min(Math.max(0, state.start), total);
-        var e = Math.min(total, s + state.dur);
-        if (ng.mode === 'move') {
-            state.start = Math.round(clampNum(t - ng.grab, 0, Math.max(0, total - state.dur)));
-        } else if (ng.mode === 'trimL') {
-            state.start = Math.round(clampNum(t, 0, Math.max(0, e - MIN_DUR)));
-        } else if (ng.mode === 'trimR') {
-            var ne = Math.round(clampNum(t, s + MIN_DUR, total));
-            state.dur = Math.max(MIN_DUR, ne - state.start);
-        } else if (ng.mode === 'scrub') {
-            lastKnownTime = clampNum(t, 0, total);
-            if (ng.track === 'overview') {
-                // Jumped the video: pan the trim view to where we landed so the
-                // zoomed strip follows the click (e.g. far side of the VOD).
-                tlAnchor = lastKnownTime;
-                scheduleDraw();
-            }
-            dragChipShow('⏱ ' + clock(Math.round(lastKnownTime)), lastKnownTime);
-            updateMarkers();
-        }
-        if (ng.mode !== 'scrub') {
-            lastKnownTime = state.start; // the video follows the window — so does the playhead
-            syncFields(); updateClock(); updateDragFeedback();
-        }
-        var seekTo = ng.mode === 'scrub' ? lastKnownTime : state.start;
-        var now = Date.now();
-        if (now - ng.last > 120) { ng.last = now; playerSeek(seekTo); }
+        var target;
+        if (ng.mode === 'move') { applyWindow({ start: t - ng.grab }, { url: false, seek: false }); updateDragFeedback(); target = state.start; }
+        else if (ng.mode === 'trimL') { applyWindow({ start: t }, { url: false, seek: false }); updateDragFeedback(); target = state.start; }
+        else if (ng.mode === 'trimR') { applyWindow({ dur: t - state.start }, { url: false, seek: false }); updateDragFeedback(); target = state.start; }
+        else { scrubTo(t, ng.track === 'overview'); target = state.playhead; }
+        // Throttled plain seek while dragging; the release does the hard one.
+        var nowMs = Date.now();
+        if (nowMs - ng.last > 120) { ng.last = nowMs; playerSeek(target); }
     }
-    function endDrag(trackEl) {
+    function endDrag() {
         var ng = dragging;
         dragging = null;
         if (!ng) return;
-        if (ng.mode === 'scrub') { if (lastKnownTime > 0.05) hasMoved = true; }
         try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
-        if (ng.mode === 'scrub') hardSeek(lastKnownTime, true);
-        else { hardSeek(state.start, true); lastKnownTime = state.start; }
-        clearDragFeedback();
-        updateMarkers();
-        syncUrl();
-        if (flashTimer) clearTimeout(flashTimer);
         if (ng.mode === 'scrub') {
-            dragChipShow('⏱ ' + clock(Math.round(lastKnownTime)), lastKnownTime);
+            if (state.playhead > 0.05) hasMoved = true;
+            seekVideo(state.playhead, true, true);
         } else {
-            var s2 = state.start, e2 = s2 + state.dur;
-            var txt = ng.mode === 'move'
-                ? '⇔ ' + (Math.round(s2 - ng.from.start) >= 0 ? '+' : '') + Math.round(s2 - ng.from.start) + 's'
-                : ng.mode === 'trimL'
-                    ? '≪ start → ' + clock(s2)
-                    : '≫ end → ' + clock(e2);
-            dragChipShow(txt, s2 + state.dur / 2);
+            seekVideo(state.start, true, true);
         }
+        syncUrl(); // during the drag we skipped URL writes — commit the final window
+        clearDragFeedback();
+        if (flashTimer) clearTimeout(flashTimer);
+        var s2 = state.start, e2 = s2 + state.dur;
+        var txt;
+        if (ng.mode === 'scrub') txt = '⏱ ' + clock(Math.round(state.playhead));
+        else if (ng.mode === 'move') txt = '⇔ ' + (Math.round(s2 - ng.from.start) >= 0 ? '+' : '') + Math.round(s2 - ng.from.start) + 's';
+        else if (ng.mode === 'trimL') txt = '≪ start → ' + clock(s2);
+        else txt = '≫ end → ' + clock(e2);
+        dragChipShow(txt, s2 + state.dur / 2);
         flashTimer = setTimeout(chipHide, 900);
     }
     function bindTrack(el, key) {
@@ -516,17 +609,17 @@
             }
             try { el.setPointerCapture(ev.pointerId); } catch (e2) { /* ignore */ }
             ev.preventDefault();
-            applyWindowChange(key, t);
+            handleDragMove(t);
         });
         el.addEventListener('pointermove', function (ev) {
             if (!dragging) return;
             var rect = el.getBoundingClientRect();
-            applyWindowChange(dragging.track, pxToTime(dragging.track, ev.clientX - rect.left));
+            handleDragMove(pxToTime(dragging.track, ev.clientX - rect.left));
         });
-        var end = function () { endDrag(el); };
+        var end = function () { endDrag(); };
         el.addEventListener('pointerup', end);
         el.addEventListener('pointercancel', end);
-        el.addEventListener('lostpointercapture', function () { if (dragging) endDrag(el); });
+        el.addEventListener('lostpointercapture', function () { if (dragging) endDrag(); });
     }
     function bindArrows(el, kind) {
         el.addEventListener('keydown', function (ev) {
@@ -540,21 +633,16 @@
     function applyStep(kind, d) {
         var snap = { start: state.start, dur: state.dur, end: state.start + state.dur };
         if (kind === 'band') {
-            if (d === -Infinity) state.start = 0;
-            else if (d === Infinity) state.start = Math.max(0, (DUR_TOTAL || 0) - state.dur);
-            else state.start = clampNum(snap.start + d, 0, Math.max(0, (DUR_TOTAL || 0) - state.dur));
+            if (d === -Infinity) applyWindow({ start: 0 });
+            else if (d === Infinity) applyWindow({ start: Math.max(0, (DUR_TOTAL || 0) - state.dur) });
+            else applyWindow({ start: snap.start + d });
         } else if (kind === 'left') {
-            state.start = clampNum(d === -Infinity ? 0 : snap.start + d, 0, Math.max(0, snap.end - MIN_DUR));
+            applyWindow({ start: d === -Infinity ? 0 : snap.start + d });
         } else {
-            if (d === -Infinity) state.dur = MIN_DUR;
-            else if (d === Infinity) state.dur = Math.max(MIN_DUR, (DUR_TOTAL || 0) - snap.start);
-            else state.dur = clampNum(snap.dur + d, MIN_DUR, Math.max(MIN_DUR, (DUR_TOTAL || 0) - snap.start));
+            if (d === -Infinity) applyWindow({ dur: MIN_DUR });
+            else if (d === Infinity) applyWindow({ dur: (DUR_TOTAL || 0) - snap.start });
+            else applyWindow({ dur: snap.dur + d });
         }
-        attemptApply(kind, snap);
-    }
-    function attemptApply(kind, snap) {
-        syncFields(); updateClock(); hardSeek(state.start, true); lastKnownTime = state.start; syncUrl();
-        snap = snap || { start: state.start, dur: state.dur, end: state.start + state.dur };
         var s2 = state.start, e2 = s2 + state.dur;
         var txt;
         if (kind === 'left') {
@@ -570,75 +658,97 @@
         chipFlash(txt);
     }
 
-    // ------- window (start/dur fields feed the band + clock + chat check) ----
-    function curStart() { var p = parseTime($id('vc-start').value); return isNaN(p) ? NaN : p; }
-    function curDur() {
-        var v = $id('vc-dur');
-        if (!v) return 30;
-        var raw = String(v.value || '').trim();
-        if (!raw) return state.dur;
-        var p = parseTime(raw);
-        if (isNaN(p)) return state.dur;
-        var remaining = DUR_TOTAL ? Math.max(5, DUR_TOTAL - (isNaN(curStart()) ? state.start : curStart())) : 86400;
-        return Math.min(Math.max(5, Math.round(p)), remaining);
+    // ------- window fields (bound to the window, debounced) -------------------
+    // Typing edits the WINDOW (setWindow) and the player seeks there — no more
+    // field-vs-state duality, no silent drops.
+    function startFromField() {
+        var p = parseTime($id('vc-start').value);
+        if (!isNaN(p)) { if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; } applyWindow({ start: p }); }
     }
-    function syncFields() {
-        // Any window-focused edit (typing, nudges, ⚡ use this time, move/trim)
-        // returns the trim view to centering on the window — an overview scrub
-        // anchor only persists while you're just jumping the video.
-        tlAnchor = null;
-        var input = $id('vc-start'); if (input) input.value = clock(state.start);
-        var dur = $id('vc-dur'); if (dur) dur.value = String(state.dur);
-    }
-    // Keep the address bar a true reproduction of the workspace (state-is-URL;
-    // replaceState so Back/Forward still just leave the editor).
-    function syncUrl() {
-        try {
-            var s = curStart();
-            if (isNaN(s)) s = state.start;
-            var d = state.dur;
-            var u = '/warden/moment-editor?channel=' + encodeURIComponent(state.channel) +
-                '&vod=' + encodeURIComponent(VOD_ID) +
-                '&start=' + encodeURIComponent(String(Math.max(0, Math.floor(s)))) +
-                '&dur=' + encodeURIComponent(String(Math.max(5, Math.round(d))));
-            history.replaceState(null, '', u);
-        } catch (e) { /* ignore */ }
-    }
-    function updateClock() {
+    $id('vc-start').addEventListener('input', function () {
+        updateEcho();
+        if (loadTimer) clearTimeout(loadTimer);
+        loadTimer = setTimeout(startFromField, 500);
+    });
+    $id('vc-start').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); startFromField(); }
+    });
+    function updateEcho() {
+        // Light feedback while typing: preview the clock line with the
+        // provisional value, without committing state.
+        var p = parseTime($id('vc-start').value);
         var el = $id('vc-clock');
-        if (!el) return;
-        var s = curStart();
-        if (isNaN(s)) { el.innerHTML = 'start: enter a time'; updateEst(); scheduleChatCheck(); return; }
-        var e = s + curDur();
-        var max = DUR_TOTAL;
-        if (max && e > max) e = max;
-        var txt = 'VOD window: <strong>' + clock(s) + '–' + clock(e) + '</strong> (' + (e - s) + 's)';
-        if (state.anchor) {
-            var a = new Date(state.anchor);
-            if (!isNaN(a.getTime())) {
-                var from = new Date(a.getTime() + s * 1000);
-                var to = new Date(a.getTime() + e * 1000);
-                txt += ' · ⏰ ~' + from.toISOString().slice(11, 19) + '–' + to.toISOString().slice(11, 19) + ' UTC';
-                if (from.toLocaleDateString() !== to.toLocaleDateString()) txt += ' (' + from.toLocaleDateString() + '→' + to.toLocaleDateString() + ')';
-                else txt += ' · ' + from.toLocaleString().replace(/:\d\d /, ' ');
-            }
+        if (el && !isNaN(p)) {
+            var s = p, d = state.dur, e = s + d;
+            var max = DUR_TOTAL;
+            if (max && e > max) e = max;
+            el.innerHTML = 'VOD window: <strong>' + clock(s) + '–' + clock(e) + '</strong> (' + (e - s) + 's)' + (max && s > max ? ' <span style="color:#b60076;">(past the end — Scribe will clamp)</span>' : '');
         }
-        el.innerHTML = txt;
-        if (max && s > max) el.innerHTML += ' <span style="color:#b60076;">(past the end — Scribe will clamp)</span>';
-        updateEst();
-        scheduleDraw();
-        scheduleChatCheck();
     }
-    function updateEst() {
-        var el = $id('vc-est');
-        if (!el) return;
-        var s = curStart();
-        if (isNaN(s)) { el.textContent = ''; return; }
-        var secs = Math.min(curDur(), Math.max(0, (DUR_TOTAL || 0) - s));
-        secs = Math.max(0, secs);
-        var q = $id('vc-quality');
-        el.innerHTML = '⤓ est. ' + (q && q.value === '1080p' ? '~8–14' : '~3–7') + ' MB · ~' + Math.max(5, Math.round(secs / 6)) + 's';
-    }
+
+    var durTimer = null;
+    $id('vc-dur').addEventListener('input', function () {
+        if (durTimer) clearTimeout(durTimer);
+        durTimer = setTimeout(function () {
+            durTimer = null;
+            var p = parseTime($id('vc-dur').value);
+            if (!isNaN(p)) applyWindow({ dur: p });
+        }, 400);
+    });
+    $id('vc-dur').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (durTimer) { clearTimeout(durTimer); durTimer = null; }
+            var p = parseTime($id('vc-dur').value);
+            if (!isNaN(p)) applyWindow({ dur: p });
+        }
+    });
+
+    // ------- two-way time control --------------------------------------------
+    // Player -> field: pull live, pause, freeze the frame.
+    $id('vc-usenow').addEventListener('click', function () {
+        if (!playerReady) { setNote('the player is still loading — give it a second'); return; }
+        var t = playerNow();
+        if (!(t >= 0)) { setNote('could not read the player time', true); return; }
+        if (!hasMoved && t <= 0.05) { setNote('press ▶ preview (or the player&rsquo;s own play) to move past 0:00 first'); return; }
+        try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
+        state.playhead = t;
+        applyWindow({ start: Math.floor(t) });
+        setNote('⚡ start = ' + clock(state.start) + ' (paused)');
+    });
+
+    // Field -> player: ▶ preview window (play the exact window; auto-pause).
+    $id('vc-preview').addEventListener('click', function () {
+        var s = state.start;
+        if (!playerReady) { pendingSeek = s; setNote('the player is still loading — I\u2019ll jump there as soon as it\u2019s ready'); return; }
+        seekVideo(s, false, true); // plain seek: preview's play() takes over
+        previewMode = true;
+        try { player.play(); } catch (e) { /* ignore */ }
+        setNote('watching ' + clock(s) + '–' + clock(s + state.dur) + ' — auto-pauses at the end');
+    });
+
+    // Nudge buttons: start nudges move the window (and the video, via
+    // applyWindow's policy) — never a separate field value.
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-nudge]') : null;
+        if (b) {
+            applyWindow({ start: state.start + Number(b.getAttribute('data-nudge')) });
+            return;
+        }
+        var d = e.target.closest ? e.target.closest('[data-durnudge]') : null;
+        if (d) {
+            applyWindow({ dur: state.dur + Number(d.getAttribute('data-durnudge')) });
+            return;
+        }
+        var pr = e.target.closest ? e.target.closest('.vc-dur') : null;
+        if (pr) {
+            applyWindow({ dur: Number(pr.getAttribute('data-sec')) || 30 });
+        }
+    });
+
+    // ------- chat pre-check ("know before you cut") --------------------------
+    // Debounced count of captured chat inside the window's wall-clock range,
+    // honest about coverage ("predates capture" / "captured but quiet").
     function scheduleChatCheck() {
         if (chatTimer) clearTimeout(chatTimer);
         chatTimer = setTimeout(chatCheck, 350);
@@ -648,11 +758,10 @@
         var el = $id('vc-chatcheck');
         if (!el) return;
         if (!state.anchor) { el.innerHTML = ''; return; }
-        var s = curStart();
-        if (isNaN(s)) { el.innerHTML = ''; return; }
         var a = new Date(Date.parse(state.anchor));
         if (isNaN(a.getTime())) { el.innerHTML = ''; return; }
-        var fromMs = a.getTime() + s * 1000, toMs = a.getTime() + (s + curDur()) * 1000;
+        var s = state.start, e = state.start + state.dur;
+        var fromMs = a.getTime() + s * 1000, toMs = a.getTime() + (s + state.dur) * 1000;
         fetch('/api/admin/vod-clips/chat-check?channel=' + encodeURIComponent(state.channel) +
             '&from=' + encodeURIComponent(new Date(fromMs).toISOString()) +
             '&to=' + encodeURIComponent(new Date(toMs).toISOString()),
@@ -677,107 +786,6 @@
             .catch(function () { el.innerHTML = ''; });
     }
 
-    // ------- two-way time control --------------------------------------------
-    // Player -> field: pull live, pause, freeze the frame.
-    $id('vc-usenow').addEventListener('click', function () {
-        if (!playerReady) { setNote('the player is still loading — give it a second'); return; }
-        var t = playerNow();
-        if (!(t >= 0)) { setNote('could not read the player time', true); return; }
-        if (!hasMoved && t <= 0.05) { setNote('press ▶ preview (or the player&rsquo;s own play) to move past 0:00 first'); return; }
-        try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
-        state.start = clampStart(Math.floor(t));
-        syncFields();
-        updateClock();
-        syncUrl();
-        setNote('⚡ start = ' + clock(state.start) + ' (paused)');
-    });
-
-    // Field -> player: ▶ preview window (seek to start, play, auto-pause at end).
-    $id('vc-preview').addEventListener('click', function () {
-        var s = curStart();
-        if (isNaN(s)) { setNote('enter a valid start first', true); return; }
-        s = clampStart(s);
-        state.start = s; syncFields();
-        if (!playerReady) { pendingSeek = s; setNote('the player is still loading — I\u2019ll jump there as soon as it\u2019s ready'); return; }
-        playerSeek(s); // plain seek + play below; the paused-seek nudge would fight preview
-        previewMode = true;
-        try { player.play(); } catch (e) { /* ignore */ }
-        setNote('watching ' + clock(s) + '–' + clock(s + curDur()) + ' — auto-pauses at the end');
-    });
-
-    // Type-to-seek: a complete valid time + pause in typing jumps the player.
-    var typeTimer = null;
-    $id('vc-start').addEventListener('input', function () {
-        var p = parseTime(this.value);
-        updateClock();
-        if (isNaN(p)) return;
-        if (loadTimer) clearTimeout(loadTimer);
-        loadTimer = setTimeout(function () {
-            if (!requestSeek(p)) return;
-            previewMode = false;
-            try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
-            syncUrl();
-        }, 500);
-    });
-    $id('vc-start').addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            var p = parseTime(this.value);
-            if (!isNaN(p)) { if (loadTimer) clearTimeout(loadTimer); requestSeek(p); if (player && playerReady) { try { player.pause(); } catch (err) { /* ignore */ } } syncUrl(); }
-        }
-    });
-
-    // Nudge buttons: start nudges move the field AND the player (paused).
-    document.addEventListener('click', function (e) {
-        var b = e.target.closest ? e.target.closest('[data-nudge]') : null;
-        if (b) {
-            var s = curStart();
-            if (isNaN(s)) return;
-            s = clampStart(s + Number(b.getAttribute('data-nudge')));
-            state.start = s; syncFields(); updateClock();
-            requestSeek(s, true);
-            syncUrl();
-            return;
-        }
-        var d = e.target.closest ? e.target.closest('[data-durnudge]') : null;
-        if (d) {
-            var cur = curDur();
-            cur = Math.max(5, cur + Number(d.getAttribute('data-durnudge')));
-            state.dur = cur; $id('vc-dur').value = String(cur); updateClock();
-            syncUrl();
-            return;
-        }
-        var pr = e.target.closest ? e.target.closest('.vc-dur') : null;
-        if (pr) {
-            state.dur = Number(pr.getAttribute('data-sec')) || 30;
-            $id('vc-dur').value = String(state.dur);
-            updateClock();
-            syncUrl();
-        }
-    });
-
-    // Custom duration: typed (debounced + Enter) or nudged, clamped.
-    var durTimer = null;
-    $id('vc-dur').addEventListener('input', function () {
-        if (durTimer) clearTimeout(durTimer);
-        durTimer = setTimeout(function () {
-            durTimer = null;
-            var v = $id('vc-dur').value;
-            var p = parseTime(v);
-            if (isNaN(p)) return;
-            state.dur = Math.max(5, Math.round(p));
-            updateClock();
-            syncUrl();
-        }, 400);
-    });
-    $id('vc-dur').addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            var p = parseTime(this.value);
-            if (!isNaN(p)) { state.dur = Math.max(5, Math.round(p)); updateClock(); syncUrl(); }
-        }
-    });
-
     // ------- cut -----------------------------------------------------------
     function pollJobUntilTerminal(id, box) {
         return new Promise(function (resolve) {
@@ -799,14 +807,12 @@
         });
     }
     $id('vc-cut').addEventListener('click', function () {
-        var s = curStart();
-        if (isNaN(s)) { setNote('enter a valid start first', true); return; }
         if (!state.configured) { setNote('Scribe is not configured — cuts can&rsquo;t start (see the header)', true); return; }
         var body = {
             channel: state.channel,
             vodId: VOD_ID,
-            start: s,
-            end: s + curDur(),
+            start: state.start,
+            end: state.start + state.dur,
             quality: $id('vc-quality').value,
             precise: $id('vc-exact').checked,
             transcribe: $id('vc-transcribe').checked,
@@ -846,10 +852,7 @@
 
     // ------- init ------------------------------------------------------------
     $id('vc-title').value = '';
-    syncFields();
-    updateClock();
-    drawTracks();
-    // Two-track timeline: pointer dragging + keyboard trimming handles.
+    publishWindow();
     bindTrack(document.querySelector('.tl-overview'), 'overview');
     bindTrack(document.querySelector('.tl-zoom'), 'zoom');
     var zmBand = document.querySelector('.tl-zoom .tl-band');
@@ -860,8 +863,8 @@
     if (zmR) bindArrows(zmR, 'right');
     if (window.ResizeObserver) {
         var tlWrap = document.getElementById('win-timeline');
-        if (tlWrap) new window.ResizeObserver(function () { scheduleDraw(); }).observe(tlWrap);
+        if (tlWrap) new window.ResizeObserver(function () { refreshViews(); }).observe(tlWrap);
     }
-    window.addEventListener('resize', scheduleDraw);
+    window.addEventListener('resize', function () { refreshViews(); });
     createPlayer();
 })();
