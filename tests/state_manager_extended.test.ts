@@ -19,7 +19,7 @@ describe('StateManager Extended', () => {
 
     afterAll(async () => {
         await stateManager.setLive(TEST_USER_LIVE, false);
-        await stateManager.setLastNotificationTime(TEST_USER_TIME, null);
+        stateManager.clearOfflineObserved(TEST_USER_TIME);
     });
 
     it('should correctly persist and retrieve streamer live status', async () => {
@@ -30,27 +30,20 @@ describe('StateManager Extended', () => {
         expect(await stateManager.isLive(TEST_USER_LIVE)).toBe(false);
     });
 
-    it('should handle notification timestamps correctly', async () => {
-        const now = new Date().toISOString();
-        
-        // IMPORTANT: In the current StateManager implementation, 
-        // setLastNotificationTime uses an UPDATE statement.
-        // If the user doesn't exist in the table, the UPDATE will do nothing.
-        // We must first ensure the user exists.
-        await stateManager.setLive(TEST_USER_TIME, false);
-        
-        await stateManager.setLastNotificationTime(TEST_USER_TIME, now);
-        const retrieved = await stateManager.getLastNotificationTime(TEST_USER_TIME);
-        
-        expect(retrieved).not.toBeNull();
-        expect(retrieved).toContain(now.split('T')[0]);
-        
-        await stateManager.setLastNotificationTime(TEST_USER_TIME, null);
-        expect(await stateManager.getLastNotificationTime(TEST_USER_TIME)).toBeNull();
+    it('offline debounce: confirms after the window, then exactly once (observation consumed)', async () => {
+        stateManager.markOfflineObserved(TEST_USER_TIME);
+        expect(stateManager.confirmOffline(TEST_USER_TIME, 0)).toBe(true); // zero window → immediate
+        expect(stateManager.confirmOffline(TEST_USER_TIME, 0)).toBe(false); // consumed — no double confirmation
+    });
+
+    it('offline debounce: a blip that returns before the window clears the observation', async () => {
+        stateManager.markOfflineObserved(TEST_USER_TIME);
+        stateManager.clearOfflineObserved(TEST_USER_TIME);
+        expect(stateManager.confirmOffline(TEST_USER_TIME, 0)).toBe(false); // never confirmed
     });
 
     it('should handle non-existent users gracefully', async () => {
         expect(await stateManager.isLive('totally_fake_user_12345')).toBe(false);
-        expect(await stateManager.getLastNotificationTime('totally_fake_user_12345')).toBeNull();
+        expect(stateManager.confirmOffline('totally_fake_user_12345', 0)).toBe(false);
     });
 });

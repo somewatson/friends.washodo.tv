@@ -78,4 +78,24 @@ describe('StreamerStateRepository recap_state', () => {
         expect(await repo.getGoLivePing('discord', 'chan-2', 'alice')).toBeNull();
         expect(await repo.getGoLivePing('mattermost', 'chan-1', 'alice')).toBeNull();
     });
+
+    it('getAnnouncedTargets answers per (platform, streamer) from notification_log', async () => {
+        expect(await repo.getAnnouncedTargets('discord', 'alice')).toEqual([]);
+        await repo.recordNotification('Alice', 'discord', 'chan-1');
+        await repo.recordNotification('Alice', 'discord', 'chan-2');
+        await repo.recordNotification('Alice', 'mattermost', 'mm-1');
+        expect((await repo.getAnnouncedTargets('discord', 'alice')).sort()).toEqual(['chan-1', 'chan-2']);
+        expect(await repo.getAnnouncedTargets('discord', 'bob')).toEqual([]); // untouched username
+        expect(await repo.getAnnouncedTargets('mattermost', 'alice')).toEqual(['mm-1']);
+    });
+
+    it('live_batch_state persists, upserts, and clears via null', async () => {
+        expect(await repo.getLiveBatchState()).toBeNull();
+        await repo.saveLiveBatchState(JSON.stringify({ queue: [{ username: 'alice' }], openedAt: 1, windowEnd: 2 }));
+        expect(JSON.parse((await repo.getLiveBatchState()) as string).queue).toEqual([{ username: 'alice' }]);
+        await repo.saveLiveBatchState(JSON.stringify({ queue: [{ username: 'bob' }], openedAt: 1, windowEnd: 2 }));
+        expect(JSON.parse((await repo.getLiveBatchState()) as string).queue[0].username).toBe('bob'); // upsert, not insert
+        await repo.saveLiveBatchState(null);
+        expect(await repo.getLiveBatchState()).toBeNull();
+    });
 });

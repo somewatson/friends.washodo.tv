@@ -68,16 +68,22 @@ function build(opts: {
         // Only an explicit '0' disables batching; null = default (enabled).
         // NOTE: getBotSetting returns row-shaped { value } objects.
         getBotSetting: jest.fn(async (key: string) => (key === 'live_batch_enabled' && !batchEnabled ? { value: '0' } : null)),
-        getNotifiedUsernames: jest.fn(async () => notified.map((u: string) => u.toLowerCase())),
+        // Per-target first pings: a streamer in `notified` has been announced on
+        // our single active target 'chan-1' already; otherwise no target knows it.
+        getAnnouncedTargets: jest.fn(async (_platform: string, username: string) =>
+            notified.includes(String(username || '').toLowerCase()) ? ['chan-1'] : []),
     };
     const twitch = { getStreamStatus: jest.fn().mockResolvedValue([{ ...STREAM, started_at: streamStartedAt }]) };
     const stateManager = {
         isLive: jest.fn().mockResolvedValue(previouslyLive),
         setLive: jest.fn().mockResolvedValue(undefined),
-        setLastNotificationTime: jest.fn().mockResolvedValue(undefined),
+        // Offline-blip debounce never fires in these tests (the stream is live).
+        markOfflineObserved: jest.fn().mockResolvedValue(undefined),
+        clearOfflineObserved: jest.fn().mockResolvedValue(undefined),
+        confirmOffline: jest.fn().mockResolvedValue(false),
     };
-    const mm = { notify: jest.fn().mockResolvedValue(undefined), remindStillLive: jest.fn().mockResolvedValue(undefined), remindFriendsDigest: jest.fn().mockResolvedValue(undefined), remind247: jest.fn().mockResolvedValue(undefined) };
-    const dc = { notify: jest.fn().mockResolvedValue(undefined), remindStillLive: jest.fn().mockResolvedValue(undefined), remindFriendsDigest: jest.fn().mockResolvedValue(undefined), remind247: jest.fn().mockResolvedValue(undefined) };
+    const mm = { notify: jest.fn().mockResolvedValue(undefined), remindStillLive: jest.fn().mockResolvedValue(undefined), remindFriendsDigest: jest.fn().mockResolvedValue(undefined), remind247: jest.fn().mockResolvedValue(undefined), getActiveLiveTargetIds: jest.fn().mockResolvedValue(['chan-1']) };
+    const dc = { notify: jest.fn().mockResolvedValue(undefined), remindStillLive: jest.fn().mockResolvedValue(undefined), remindFriendsDigest: jest.fn().mockResolvedValue(undefined), remind247: jest.fn().mockResolvedValue(undefined), getActiveTwitchTargetIds: jest.fn().mockResolvedValue(['chan-1']) };
     const chat = { sendMessage: jest.fn().mockResolvedValue(true) };
     const batch = {
         isPending: jest.fn(() => pending),
@@ -96,8 +102,8 @@ describe('runCheck — first ping vs the channel-owned friends digest', () => {
         const h = build({ batchEnabled: false });
         await run(h);
 
-        expect(h.mm.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0);
-        expect(h.dc.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0);
+        expect(h.mm.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0, undefined);
+        expect(h.dc.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0, undefined);
         expect(h.batch.enqueue).not.toHaveBeenCalled();
         // Inclusion in the friends digest is unconditional (live + notify_enabled).
         expect(h.dc.remindFriendsDigest).toHaveBeenCalledTimes(1);
@@ -121,6 +127,24 @@ describe('runCheck — first ping vs the channel-owned friends digest', () => {
         expect(h.chat.sendMessage).not.toHaveBeenCalled(); // hello only on go-live
     });
 
+    it('a target added mid-stream still gets the "now LIVE!" (per-target first ping)', async () => {
+        const h = build({ previouslyLive: true, notified: ['omegamixed'], batchEnabled: false });
+        // Two active targets, but the streamer was only announced on chan-1 —
+        // the platform-global "already known" gate must NOT starve chan-2.
+        h.dc.getActiveTwitchTargetIds.mockResolvedValue(['chan-1', 'chan-2']);
+        h.mm.getActiveLiveTargetIds.mockResolvedValue(['chan-1', 'chan-2']);
+        h.repo.getAnnouncedTargets.mockResolvedValue(['chan-1']);
+        await run(h);
+
+        expect(h.dc.notify).toHaveBeenCalledWith(
+            expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0, new Set(['chan-2']),
+        );
+        expect(h.mm.notify).toHaveBeenCalledWith(
+            expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0, new Set(['chan-2']),
+        );
+        expect(h.dc.remindFriendsDigest).toHaveBeenCalledTimes(1);
+    });
+
     it('batching on + pending flush → no pings and NOT in the digest that cycle (the roundup is the ping)', async () => {
         const h = build({ previouslyLive: false, pending: true });
         await run(h);
@@ -137,9 +161,10 @@ describe('runCheck — first ping vs the channel-owned friends digest', () => {
         const h = build({ previouslyLive: true, notified: [], batchEnabled: true, pending: false });
         await run(h);
 
-        // Still owed its first ping (fresh stream, no records) → solo ping…
-        expect(h.mm.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0);
-        expect(h.dc.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0);
+        // Still owed its first ping (fresh stream, no records) → solo ping on
+        // the one target missing a record…
+        expect(h.mm.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0, new Set(['chan-1']));
+        expect(h.dc.notify).toHaveBeenCalledWith(expect.objectContaining({ user_login: 'omegamixed' }), false, '', 'TWITCH_LIVE', null, 0, new Set(['chan-1']));
         // …but the digest lists it anyway (design A: ★ N = everyone live right now).
         expect(h.dc.remindFriendsDigest).toHaveBeenCalledTimes(1);
     });
@@ -213,5 +238,38 @@ describe('runCheck — 24/7 (always-on) routing to the daily recap', () => {
         expect(h.dc.notify).toHaveBeenCalledTimes(1);
         expect(h.dc.remind247).toHaveBeenCalledTimes(1);
         expect(h.dc.remindFriendsDigest).not.toHaveBeenCalled();
+    });
+});
+
+describe('runCheck — offline-blip debounce', () => {
+    it('a stream observed offline is NOT ended immediately — the live-state flip waits for the confirm window', async () => {
+        const h = build({ previouslyLive: true, notified: ['omegamixed'], batchEnabled: false });
+        // Simulate the debounce: the first observation arms it; the second
+        // observation (past the confirm window) applies the transition.
+        let calls = 0;
+        h.stateManager.confirmOffline = jest.fn(async () => ++calls >= 2);
+        h.twitch.getStreamStatus.mockResolvedValue([]); // now reporting offline
+
+        await run(h); // observation 1 — arm only
+        expect(h.stateManager.setLive).not.toHaveBeenCalledWith('omegamixed', false); // not ended yet
+
+        await run(h); // observation 2 — confirmed
+        expect(h.stateManager.setLive).toHaveBeenCalledWith('omegamixed', false);
+    });
+
+    it('a blip that resolves before the confirm window never ends the stream (no false goodbye, no duplicate go-live)', async () => {
+        const h = build({ previouslyLive: true, notified: ['omegamixed'], batchEnabled: false });
+
+        h.twitch.getStreamStatus.mockResolvedValue([]); // crashed for a cycle…
+        await run(h);
+        // …then the same stream is back — previouslyLive must still be true, so
+        // it is NOT a fresh go-live (no duplicate "now LIVE!", no offline event).
+        h.twitch.getStreamStatus.mockResolvedValue([{ ...STREAM }]);
+        await run(h);
+
+        expect(h.stateManager.setLive).not.toHaveBeenCalledWith('omegamixed', false);
+        expect(h.mm.notify).not.toHaveBeenCalled();
+        expect(h.dc.notify).not.toHaveBeenCalled();
+        expect(h.chat.sendMessage).not.toHaveBeenCalled(); // hello only on a NEW go-live
     });
 });

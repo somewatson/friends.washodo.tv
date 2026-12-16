@@ -321,7 +321,18 @@ export class MattermostNotifier {
     }
   }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null): Promise<void> {
+    /**
+     * Every channel the 'live' action currently points at. runCheck uses it
+     * for per-target first pings so a channel added mid-stream still gets the
+     * "now LIVE!" for streams already underway.
+     */
+    async getActiveLiveTargetIds(): Promise<string[]> {
+      const rows = await this.actionChannelRows('live');
+      const targets = await this.resolveActionTargets(rows);
+      return [...new Set(targets.map((t) => t.channelId))];
+    }
+
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null, targetFilter?: Set<string> | null): Promise<void> {
       // Action-centric: TWITCH_LIVE posts to the 'live' channels, YOUTUBE_VIDEO
       // to the 'youtube' channels. A config is a server identity — no fan-out
       // to every config by default.
@@ -343,6 +354,11 @@ export class MattermostNotifier {
     
     for (const { server, channelId } of targets) {
       try {
+        // Per-target first ping: only announce on channels the caller picked.
+        if (targetFilter && !targetFilter.has(channelId)) {
+          Logger.info('MattermostNotifier', `Skipping ${channelId} for ${streamer.user_name}: not in the first-ping target filter.`);
+          continue;
+        }
         const cooldown = cooldownMinutesOverride ?? resolveCooldownMinutes(category, isRecurring);
     
         const shouldNotify = await this.stateRepo.shouldNotify(

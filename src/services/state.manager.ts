@@ -62,15 +62,38 @@ export class StateManager {
     );
   }
 
-  async getLastNotificationTime(username: string): Promise<string | null> {
-    const row = await this.get('SELECT last_notification_at FROM streamer_state WHERE username = ?', [username]);
-    return row ? row.last_notification_at : null;
+  // Offline-blip debounce (in-memory; a reboot starts a fresh observation).
+  // A crash/network blip makes Twitch report a stream offline for a cycle or
+  // two before it resumes. Instead of treating the first offline observation
+  // as a real ending (which fires a false "went offline" + a duplicate
+  // "now LIVE!" when the same stream returns), runCheck only honours the
+  // offline transition once the streamer has been continuously observed
+  // offline for the confirmation window.
+  private offlineSince = new Map<string, number>();
+
+  /** Remember when we first observed the streamer offline (idempotent). */
+  markOfflineObserved(username: string): void {
+    const key = String(username || '').toLowerCase();
+    if (!this.offlineSince.has(key)) this.offlineSince.set(key, Date.now());
   }
 
-  async setLastNotificationTime(username: string, time: string | null): Promise<void> {
-    await this.run(
-      'UPDATE streamer_state SET last_notification_at = ? WHERE username = ?',
-      [time, username]
-    );
+  /** The streamer is back before the confirmation window — drop the observation. */
+  clearOfflineObserved(username: string): void {
+    this.offlineSince.delete(String(username || '').toLowerCase());
+  }
+
+  /**
+   * True when the streamer has been continuously observed offline for at
+   * least `minMs`, consuming the observation so the offline transition
+   * happens exactly once. False while still within the window (or when no
+   * observation is pending).
+   */
+  confirmOffline(username: string, minMs: number): boolean {
+    const key = String(username || '').toLowerCase();
+    const since = this.offlineSince.get(key);
+    if (since === undefined) return false;
+    if (Date.now() - since < minMs) return false;
+    this.offlineSince.delete(key);
+    return true;
   }
 }

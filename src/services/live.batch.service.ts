@@ -23,6 +23,10 @@ export interface LiveBatchDeps {
     askCrew(content: CrewCheckContent): Promise<boolean>;
     /** The batch is over — dispatch the roundup (or the solo ping). */
     onFlush(batch: BatchGoLive[], reason: FlushReason): Promise<void>;
+    /** Persist the open batch (JSON) or null to clear — survives restarts. */
+    persistBatchState(json: string | null): Promise<void>;
+    /** Load a batch persisted by an earlier process, if any. */
+    loadBatchState(): Promise<string | null>;
 }
 
 export const CREW_WINDOW_CAP_MIN = 60;
@@ -34,12 +38,18 @@ const L = (mins: number) => mins * 60 * 1000;
  * Batches Twitch go-lives into a single roundup per platform, with a
  * human-in-the-loop "collab check" on Mattermost and Twitch shared-chat
  * detection as free collab evidence:
- *  - the batch window (batchWindowMin) governs a lone streamer too: they are
- *    held the whole window so a collaborator detected on a later check tick
- *    still joins, and only flushed solo when the window closes;
+ *  - a LONE streamer is held only the SOLO GRACE (soloGraceMin, default 3m) —
+ *    enough to catch a collaborator going live right behind them, without
+ *    making viewers wait the whole window — and flushed solo when it closes;
+ *  - the moment a 2nd streamer joins, the window upgrades to the full batch
+ *    window (batchWindowMin) from the first go-live, so the roundup still
+ *    catches later joins;
  *  - 2+ helps in the window → crew is asked once (different wording when a
  *    shared-chat session is involved); yes → +15 min (cap 60), no → flush now;
- *  - a NEW member joining a tracked shared-chat session mid-window auto-extends.
+ *  - a NEW member joining a tracked shared-chat session mid-window auto-extends;
+ *  - the open batch (queue + window) is PERSISTED on every change and restored
+ *    at boot, so a restart neither drops a pending roundup nor double-flushes
+ *    one whose window already closed.
  */
 export class LiveBatchService {
     private queue: BatchGoLive[] = [];
@@ -80,9 +90,22 @@ export class LiveBatchService {
         const tuning = await this.deps.getTuning();
         if (starting) {
             this.openedAt = Date.now();
-            this.windowEnd = this.openedAt + L(tuning.batchWindowMin);
+            // Solo grace first: a lone streamer is released quickly so viewers
+            // aren't left waiting the whole collab window for the ping.
+            this.windowEnd = this.openedAt + L(tuning.soloGraceMin ?? 3);
             this.batchTimer = setTimeout(() => void this.flush('window'), this.windowEnd - Date.now());
-            Logger.info('LIVE_BATCH', `Opened batch window (${tuning.batchWindowMin}m) for ${ev.displayName}.`);
+            Logger.info('LIVE_BATCH', `Opened solo-grace window (${tuning.soloGraceMin ?? 3}m) for ${ev.displayName}.`);
+        } else if (this.queue.length === 2) {
+            // A real batch formed — upgrade to the full collab window (from the
+            // first go-live) so collaborators joining a bit later still land in
+            // the roundup instead of a second ping.
+            const fullEnd = this.openedAt + L(tuning.batchWindowMin);
+            if (fullEnd > this.windowEnd) {
+                this.windowEnd = fullEnd;
+                if (this.batchTimer) clearTimeout(this.batchTimer);
+                this.batchTimer = setTimeout(() => void this.flush('window'), Math.max(1000, this.windowEnd - Date.now()));
+                Logger.info('LIVE_BATCH', `Batch formed — window upgraded to ${tuning.batchWindowMin}m from the first go-live.`);
+            }
         }
 
         // Shared-chat evidence first (it shapes the crew question + auto-extends).
@@ -92,6 +115,8 @@ export class LiveBatchService {
         if (this.queue.length >= tuning.batchThreshold) {
             await this.maybeAskCrew(tuning);
         }
+
+        await this.persist();
     }
 
     /** Mattermost crew answer: 'no' → flush now; anything else → extend the window. */
@@ -102,6 +127,7 @@ export class LiveBatchService {
             return;
         }
         await this.extend(CREW_EXTEND_MIN);
+        await this.persist();
     }
 
     async extend(minutes: number): Promise<void> {
@@ -114,6 +140,46 @@ export class LiveBatchService {
             if (this.batchTimer) clearTimeout(this.batchTimer);
             this.batchTimer = setTimeout(() => void this.flush('window'), Math.max(1000, next - now));
             Logger.info('LIVE_BATCH', `Window extended to ${Math.round((next - this.openedAt) / 60000)}m (cap ${CREW_WINDOW_CAP_MIN}m).`);
+        }
+        await this.persist();
+    }
+
+    /**
+     * Resume a batch persisted by an earlier process (restart safety). If the
+     * window already closed while we were down, the roundup is dispatched now
+     * (never double-flushed — the persisted state is cleared before dispatch).
+     */
+    async restore(): Promise<void> {
+        let raw: string | null;
+        try { raw = await this.deps.loadBatchState(); } catch { return; }
+        if (!raw) return;
+        try {
+            const state = JSON.parse(raw);
+            const queue: BatchGoLive[] = Array.isArray(state?.queue) ? state.queue : [];
+            if (!queue.length) {
+                await this.deps.persistBatchState(null).catch(() => { /* non-critical */ });
+                return;
+            }
+            this.queue = queue;
+            this.openedAt = Number(state?.openedAt) || Date.now();
+            this.windowEnd = Number(state?.windowEnd) || this.openedAt;
+            this.askedAt = Number(state?.askedAt) || 0;
+            this.sharedChatDetected = !!state?.sharedChatDetected;
+            this.sessionMembers = new Map();
+            for (const [sid, members] of Object.entries((state?.sessionMembers as Record<string, string[]>) || {})) {
+                this.sessionMembers.set(String(sid), new Set(members || []));
+            }
+            if (Date.now() >= this.windowEnd) {
+                Logger.info('LIVE_BATCH', `Restored batch (${queue.length}) — window already closed, flushing now.`);
+                await this.flush('window');
+            } else {
+                const until = this.windowEnd - Date.now();
+                this.batchTimer = setTimeout(() => void this.flush('window'), until);
+                Logger.info('LIVE_BATCH', `Restored an open batch (${queue.length}) — flush due in ${Math.max(1, Math.round(until / 60000))}m.`);
+            }
+        } catch (err: any) {
+            Logger.warn('LIVE_BATCH', `Restore failed — clearing stale state | Context: ${err?.message || err}`);
+            await this.deps.persistBatchState(null).catch(() => { /* non-critical */ });
         }
     }
 
@@ -160,6 +226,29 @@ export class LiveBatchService {
             this.sessionMembers.set(sid, members);
         }
         this.sharedChatDetected = sawTeammates;
+        await this.persist();
+    }
+
+    /** Persist the open batch (queue + window + crew bookkeeping). */
+    private async persist(): Promise<void> {
+        try {
+            if (!this.queue.length) {
+                await this.deps.persistBatchState(null);
+                return;
+            }
+            const sessionMembers: Record<string, string[]> = {};
+            for (const [sid, members] of this.sessionMembers) sessionMembers[sid] = [...members];
+            await this.deps.persistBatchState(JSON.stringify({
+                queue: this.queue,
+                openedAt: this.openedAt,
+                windowEnd: this.windowEnd,
+                askedAt: this.askedAt,
+                sharedChatDetected: this.sharedChatDetected,
+                sessionMembers,
+            }));
+        } catch (err: any) {
+            Logger.debug('LIVE_BATCH', `Persist failed | Context: ${err?.message || err}`);
+        }
     }
 
     private async flush(reason: FlushReason): Promise<void> {
@@ -167,7 +256,10 @@ export class LiveBatchService {
         if (this.batchTimer) { clearTimeout(this.batchTimer); this.batchTimer = null; }
         const batch = [...this.queue];
         this.resetState();
-        // A lone streamer is held for the whole window; if nobody joined by the
+        // Clear the persisted batch BEFORE dispatching: if the process dies
+        // mid-send, a restart won't re-flush the same roundup (no duplicates).
+        await this.persist();
+        // A lone streamer is held only the solo grace; if nobody joined by the
         // time it closes, that's a solo flush (kept distinct in the logs).
         const finalReason: FlushReason = reason === 'window' && batch.length === 1 ? 'solo' : reason;
         Logger.info('LIVE_BATCH', `Flushing batch (${batch.length}, reason=${finalReason}).`);

@@ -79,6 +79,17 @@ export class StreamerStateRepository {
             )
         `);
 
+        // Persisted live-batch window (single row): the collab batch survives a
+        // restart. A boot-time restore either resumes the window or flushes it
+        // if it already closed — roundups are never lost to a reboot, and the
+        // state is cleared before dispatch so a crash never double-flushes.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS live_batch_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                state TEXT
+            )
+        `);
+
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS discord_integrations (
                 guild_id TEXT PRIMARY KEY,
@@ -1857,6 +1868,42 @@ export class StreamerStateRepository {
             'SELECT sent_at FROM go_live_pings WHERE platform = ? AND target_id = ? AND username = ?'
         ).get(String(platform || ''), String(targetId || ''), String(username || '').toLowerCase()) as { sent_at?: string } | undefined;
         return row?.sent_at || null;
+    }
+
+    /**
+     * Every target that has EVER announced this streamer (notification_log),
+     * lowercased-keyed per (platform, streamer). Backs runCheck's per-target
+     * first-ping detection: a streamer within the first-ping grace is owed its
+     * "now LIVE!" on every active target with no record yet — so a server
+     * added MID-STREAM still gets the ping, instead of being starved by a
+     * platform-global "already notified somewhere" check.
+     */
+    async getAnnouncedTargets(platform: string, username: string): Promise<string[]> {
+        if (!this.db) return [];
+        const rows = this.db.prepare(
+            'SELECT DISTINCT target_id FROM notification_log WHERE platform = ? AND username = ?'
+        ).all(String(platform || ''), String(username || '').toLowerCase()) as Array<{ target_id?: string }>;
+        return (rows || []).map((r: any) => String(r?.target_id || '')).filter(Boolean);
+    }
+
+    /** Persist the open live-batch window; null clears it (restart safety). */
+    async saveLiveBatchState(state: string | null): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        if (state === null) {
+            this.db.prepare('DELETE FROM live_batch_state WHERE id = 1').run();
+            return;
+        }
+        this.db.prepare(
+            'INSERT INTO live_batch_state (id, state) VALUES (1, ?) ' +
+            'ON CONFLICT(id) DO UPDATE SET state = excluded.state'
+        ).run(String(state));
+    }
+
+    /** The batch persisted by an earlier process, if any. */
+    async getLiveBatchState(): Promise<string | null> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare('SELECT state FROM live_batch_state WHERE id = 1').get() as { state?: string | null } | undefined;
+        return row?.state || null;
     }
 
     async shouldNotify(username: string, platform: string, targetId: string, intervalMinutes: number): Promise<boolean> {

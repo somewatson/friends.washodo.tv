@@ -1741,6 +1741,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const n = (v: unknown): number | null => (v === undefined || v === null || v === '') ? null : Number(v);
             if (body.batchingEnabled !== undefined) patch.batchingEnabled = Number(body.batchingEnabled) === 1;
             const windowMin = n(body.batchWindowMin); if (windowMin !== null) patch.batchWindowMin = windowMin;
+            const soloGrace = n(body.soloGraceMin); if (soloGrace !== null) patch.soloGraceMin = soloGrace;
             const threshold = n(body.batchThreshold); if (threshold !== null) patch.batchThreshold = threshold;
             const recurring = n(body.recurringMinutes); if (recurring !== null) patch.recurringMinutes = recurring;
             const alwaysOn = n(body.alwaysOnMinutes); if (alwaysOn !== null) patch.alwaysOnMinutes = alwaysOn;

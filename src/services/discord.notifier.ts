@@ -70,6 +70,17 @@ export class DiscordNotifier {
         Logger.info('DiscordNotifier', `Synced ${integrations.length} integrations from DB. Total unique configs: ${this.configs.length}`);
     }
 
+    /**
+     * Every active Twitch-alert channel this server would send to. runCheck
+     * uses it for per-target first pings: within the grace window a live
+     * streamer is owed its "now LIVE!" on every target with no record yet, so
+     * a server added mid-stream is not starved by a platform-global check.
+     */
+    async getActiveTwitchTargetIds(): Promise<string[]> {
+        await this.syncConfigsFromDb();
+        return this.configs.filter(c => c.isActive && c.notifyTwitch).map(c => c.channelId);
+    }
+
     async start(): Promise<void> {
         await this.syncConfigsFromDb();
     }
@@ -230,7 +241,7 @@ export class DiscordNotifier {
         }
     }
 
-    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null): Promise<void> {
+    async notify(streamer: any, isRecurring: boolean = false, scheduleText: string = '', eventType: 'TWITCH_LIVE' | 'YOUTUBE_VIDEO' = 'TWITCH_LIVE', category?: string | null, cooldownMinutesOverride?: number | null, targetFilter?: Set<string> | null): Promise<void> {
         // Refresh from the DB each cycle so guilds added after boot (e.g. via
         // !setup, OAuth, or the admin panel) are picked up without a restart.
         await this.syncConfigsFromDb();
@@ -251,6 +262,13 @@ export class DiscordNotifier {
         for (const config of this.configs) {
             if (!config.isActive) {
                 Logger.info('DiscordNotifier', `Skipping inactive config for channel ${config.channelId} while notifying ${streamer.user_name}.`);
+                continue;
+            }
+            // Per-target first ping: only announce on targets the caller picked
+            // (runCheck computes which servers still owe a "now LIVE!" within
+            // the grace window). Null/absent = every active target.
+            if (targetFilter && !targetFilter.has(config.channelId)) {
+                Logger.info('DiscordNotifier', `Skipping ${config.channelId} for ${streamer.user_name}: not in the first-ping target filter.`);
                 continue;
             }
 

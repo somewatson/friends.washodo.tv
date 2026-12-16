@@ -59,6 +59,14 @@ export class WashodoWardApp {
     private static readonly FIRST_PING_GRACE_MS = 120 * 60 * 1000;
 
     /**
+     * A stream must be observed offline for this long before it counts as
+     * ENDED (offline feed event, stats-session close, live-state flip). Blips
+     * (crash/network) that resolve within it are ignored — no false goodbye,
+     * no duplicate "now LIVE!" when the same stream returns.
+     */
+    private static readonly OFFLINE_CONFIRM_MS = 9 * 60 * 1000;
+
+    /**
      * Schedule (or reschedule) the daily YouTube digest from the DB settings.
      * Cancels any previous job first; a disabled/invalid setting disables it.
      */
@@ -291,17 +299,11 @@ export class WashodoWardApp {
             const live247Candidates: any[] = [];
             const assembled = await AnnouncementAssembler.assemble(await stateRepo.getAnnouncements(), liveUsernames.length);
 
-            // Which streamers already have a notification record per platform
-            // (notification_log). Loaded ONCE per cycle (two cheap queries),
-            // then used to tell an owed "now LIVE!" first ping from a recurring
-            // "still live" recap — without an N×platform lookup per streamer.
-            const notifiedByPlatform: Record<'discord' | 'mattermost', Set<string>> = { discord: new Set<string>(), mattermost: new Set<string>() };
-            try {
-                notifiedByPlatform.discord = new Set(await stateRepo.getNotifiedUsernames?.('discord'));
-                notifiedByPlatform.mattermost = new Set(await stateRepo.getNotifiedUsernames?.('mattermost'));
-            } catch (err: any) {
-                Logger.debug('STREAMER_CHECK', `Notification-record lookup failed | Context: ${err?.message || err}`);
-            }
+            // Per-target first-ping routing is done per candidate below
+            // (which active targets still owe "now LIVE!") — no platform-global
+            // record set is loaded here anymore. The notifiers expose their
+            // active Twitch targets and the repo answers "already announced
+            // where?" only for the handful of in-grace candidates.
 
             for (const entity of entities) {
                 const username = entity.username;
@@ -309,7 +311,19 @@ export class WashodoWardApp {
                 const previouslyLive = await stateManager.isLive(username);
                 const streamData = liveStreams.find((s: any) => s.user_login === username);
                 const justWentLive = currentlyLive && !previouslyLive;
-                const justWentOffline = !currentlyLive && previouslyLive;
+                // Offline-blip debounce: Twitch can report a live stream offline
+                // for a cycle or two (crash/network blip) before it resumes. We
+                // only treat the stream as ENDED once it has been continuously
+                // offline for OFFLINE_CONFIRM_MS — a blip never fires a false
+                // "went offline" + a duplicate "now LIVE!" when the stream
+                // returns on the next cycle.
+                let justWentOffline = false;
+                if (currentlyLive) {
+                    await stateManager.clearOfflineObserved(username);
+                } else if (previouslyLive) {
+                    await stateManager.markOfflineObserved(username);
+                    justWentOffline = await stateManager.confirmOffline(username, WashodoWardApp.OFFLINE_CONFIRM_MS);
+                }
 
                 // Feed events (go-live / go-offline). Non-critical: a feed failure
                 // must never break the status check or the notification pipeline.
@@ -362,8 +376,7 @@ export class WashodoWardApp {
                         Logger.debug('LIVE_BATCH', `Skipping batch enqueue for ${username} — notifications are disabled.`);
                     }
                 } else if (justWentOffline) {
-                    Logger.info('STREAMER_CHECK', `Streamer ${username} went offline.`);
-                    await stateManager.setLastNotificationTime(username, null);
+                    Logger.info('STREAMER_CHECK', `Streamer ${username} went offline (confirmed after the debounce window).`);
                     // Duration is derived from the recorded go-live event (the feed
                     // is the source of truth for stream start times).
                     const liveEvent = feedRepo ? await feedRepo.getLatestEvent(username, 'twitch_live').catch(() => null) : null;
@@ -445,22 +458,39 @@ export class WashodoWardApp {
                             liveFriendsCandidates.push(recapCandidate);
                         }
 
-                        const lower = username.toLowerCase();
-                        const discordKnown = notifiedByPlatform.discord.has(lower);
-                        const mattermostKnown = notifiedByPlatform.mattermost.has(lower);
+                        // First-ping routing is PER-TARGET. A fresh go-live is
+                        // announced on every active target (notify fans out, the
+                        // internal per-target cooldowns pace it); a live streamer
+                        // still within the first-ping grace gets its "now LIVE!"
+                        // only on the active targets with NO record yet — so a
+                        // server/channel added mid-stream still receives the
+                        // ping, instead of being starved by a platform-global
+                        // "already notified somewhere" check. The window is
+                        // bounded (FIRST_PING_GRACE_MS): past it, only the
+                        // change-driven digest covers the streamer (the recap
+                        // write self-heals any missing record).
                         const streamStarted = streamData?.started_at ? new Date(String(streamData.started_at)).getTime() : Date.now();
                         const withinFirstPingGrace = !Number.isFinite(streamStarted) || (Date.now() - streamStarted) < WashodoWardApp.FIRST_PING_GRACE_MS;
-                        const owesFirstPing = Boolean(streamData) && (justWentLive || (withinFirstPingGrace && (!discordKnown || !mattermostKnown)));
-                        if (owesFirstPing) {
-                            const firstPings: Array<Promise<unknown>> = [];
-                            if (justWentLive || !discordKnown) {
-                                firstPings.push(discordNotifier.notify(streamData, false, assembled?.discord || '', 'TWITCH_LIVE', entity.category || null, 0));
+                        if (Boolean(streamData) && (justWentLive || withinFirstPingGrace)) {
+                            const missingTargets = async (platform: 'discord' | 'mattermost'): Promise<{ send: boolean; targets?: Set<string> }> => {
+                                const active: string[] = platform === 'discord'
+                                    ? await discordNotifier.getActiveTwitchTargetIds().catch(() => [])
+                                    : await mattermostNotifier.getActiveLiveTargetIds().catch(() => []);
+                                if (!active.length) return { send: false };
+                                if (justWentLive) return { send: true }; // fresh go-live → every active target
+                                const announced = new Set(await stateRepo.getAnnouncedTargets?.(platform, username).catch(() => []));
+                                const missing = active.filter((t) => !announced.has(String(t)));
+                                return missing.length ? { send: true, targets: new Set(missing) } : { send: false };
+                            };
+                            const disc = await missingTargets('discord');
+                            const mm = await missingTargets('mattermost');
+                            if (disc.send || mm.send) {
+                                const firstPings: Array<Promise<unknown>> = [];
+                                if (disc.send) firstPings.push(discordNotifier.notify(streamData, false, assembled?.discord || '', 'TWITCH_LIVE', entity.category || null, 0, disc.targets));
+                                if (mm.send) firstPings.push(mattermostNotifier.notify(streamData, false, assembled?.mattermost || '', 'TWITCH_LIVE', entity.category || null, 0, mm.targets));
+                                await Promise.allSettled(firstPings);
+                                Logger.info('STREAMER_CHECK', `First-ping "now LIVE!" sent for ${username} | Context: { justWentLive: ${justWentLive}, inFirstPingGrace: ${withinFirstPingGrace}, discordTargets: ${disc.send ? (disc.targets ? disc.targets.size : 'all') : 0}, mattermostTargets: ${mm.send ? (mm.targets ? mm.targets.size : 'all') : 0} }`);
                             }
-                            if (justWentLive || !mattermostKnown) {
-                                firstPings.push(mattermostNotifier.notify(streamData, false, assembled?.mattermost || '', 'TWITCH_LIVE', entity.category || null, 0));
-                            }
-                            await Promise.allSettled(firstPings);
-                            Logger.info('STREAMER_CHECK', `First-ping "now LIVE!" sent for ${username} | Context: { justWentLive: ${justWentLive}, inFirstPingGrace: ${withinFirstPingGrace}, discordRecorded: ${discordKnown}, mattermostRecorded: ${mattermostKnown} }`);
                         }
                         // Say hello in the streamer's chat ONCE when their
                         // stream starts. Broadly-applied announcement text used
@@ -483,7 +513,13 @@ export class WashodoWardApp {
                     }
                 }
 
-                await stateManager.setLive(username, currentlyLive);
+                // The live-state flip: on → on; OFF only once the offline
+                // transition is CONFIRMED. Flipping to false on the first
+                // (possibly blip) observation would untrack the debounce arm
+                // and the stream would never be marked ended.
+                if (currentlyLive || justWentOffline) {
+                    await stateManager.setLive(username, justWentOffline ? false : true);
+                }
             }
 
             // Channel-owned recaps. Each notifier checks the per-target window
@@ -712,8 +748,18 @@ export class WashodoWardApp {
                         Logger.error('LIVE_BATCH', `Flush dispatch failed | Context: ${err?.message || err}`, err);
                     }
                 },
+                // Restart safety: the open batch (queue + window + crew bookkeeping)
+                // is persisted on every change, so a reboot neither drops a pending
+                // roundup NOR re-flushes one whose window already closed.
+                persistBatchState: (json: string | null) => stateRepo.saveLiveBatchState(json).catch((err: any) => Logger.debug('LIVE_BATCH', `Persist failed | Context: ${err?.message || err}`)),
+                loadBatchState: () => stateRepo.getLiveBatchState().catch(() => null),
             });
             (this as any).liveBatch = liveBatch;
+
+            // Resume a batch left open by the previous process (before the first
+            // runCheck cycle and before the receiver/API server accept crew
+            // replies). An overdue window flushes immediately.
+            await liveBatch.restore().catch((err: any) => Logger.warn('LIVE_BATCH', `Restore failed | Context: ${err?.message || err}`));
 
             const llmRepo = new LlmRepository();
             await llmRepo.init().catch(err => Logger.error('BOOT', `LlmRepository init failed: ${err}`));
