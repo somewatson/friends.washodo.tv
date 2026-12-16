@@ -207,6 +207,7 @@
     var TL_FINE = [1, 5, 10, 15, 30, 60, 120, 300];
     var tlViews = { overview: { a: 0, b: 0 }, zoom: { a: 0, b: 0 } };
     var tlWidth = 600;
+    var tlAnchor = null;   // seconds to center the trim view on (overview scrubs); null = window
     var dragging = null;   // { track, mode, grab, last }
     var drawRaf = null;
 
@@ -245,7 +246,9 @@
 
     // The trim track's view is self-derived: the window keeps ~60% of the width
     // and the context ~20% per side, with a ~120px floor so narrow panels zoom
-    // in and wide panels show more context — no zoom knob.
+    // in and wide panels show more context — no zoom knob. Overview scrubs
+    // anchor the view on the playhead (tlAnchor) so clicking the top strip
+    // moves the trim window with you; window-focused actions clear it.
     function computeViews() {
         var total = DUR_TOTAL || 0;
         var s = Math.min(Math.max(0, state.start), total);
@@ -256,7 +259,10 @@
         var bandPx = Math.max(80, w - 2 * ctxPx);
         var scale = bandPx / Math.max(1, state.dur);
         var ctx = ctxPx / scale;
-        var a = s - ctx, b = e + ctx;
+        var span = state.dur + 2 * ctx;
+        var cx = s + state.dur / 2;
+        if (tlAnchor != null && Number.isFinite(tlAnchor)) cx = tlAnchor;
+        var a = cx - span / 2, b = cx + span / 2;
         if (a < 0) { b -= a; a = 0; }
         if (b > total) { a -= (b - total); b = total; }
         a = Math.max(0, a); b = Math.min(total, b);
@@ -427,6 +433,12 @@
             state.dur = Math.max(MIN_DUR, ne - state.start);
         } else if (ng.mode === 'scrub') {
             lastKnownTime = clampNum(t, 0, total);
+            if (ng.track === 'overview') {
+                // Jumped the video: pan the trim view to where we landed so the
+                // zoomed strip follows the click (e.g. far side of the VOD).
+                tlAnchor = lastKnownTime;
+                scheduleDraw();
+            }
             dragChipShow('⏱ ' + clock(Math.round(lastKnownTime)), lastKnownTime);
             updateMarkers();
         }
@@ -571,6 +583,10 @@
         return Math.min(Math.max(5, Math.round(p)), remaining);
     }
     function syncFields() {
+        // Any window-focused edit (typing, nudges, ⚡ use this time, move/trim)
+        // returns the trim view to centering on the window — an overview scrub
+        // anchor only persists while you're just jumping the video.
+        tlAnchor = null;
         var input = $id('vc-start'); if (input) input.value = clock(state.start);
         var dur = $id('vc-dur'); if (dur) dur.value = String(state.dur);
     }
