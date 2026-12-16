@@ -163,6 +163,7 @@
         if (!(Number.isFinite(secs))) return false;
         secs = Math.max(0, Math.min(secs, DUR_TOTAL || Infinity));
         if (hardSeek(secs, true)) {
+            lastKnownTime = secs; // jumped there — the playhead follows
             if (!quiet) setNote('⏱ jumped to ' + clock(Math.floor(secs)));
             return true;
         }
@@ -429,7 +430,10 @@
             dragChipShow('⏱ ' + clock(Math.round(lastKnownTime)), lastKnownTime);
             updateMarkers();
         }
-        if (ng.mode !== 'scrub') { syncFields(); updateClock(); updateDragFeedback(); }
+        if (ng.mode !== 'scrub') {
+            lastKnownTime = state.start; // the video follows the window — so does the playhead
+            syncFields(); updateClock(); updateDragFeedback();
+        }
         var seekTo = ng.mode === 'scrub' ? lastKnownTime : state.start;
         var now = Date.now();
         if (now - ng.last > 120) { ng.last = now; playerSeek(seekTo); }
@@ -441,7 +445,7 @@
         if (ng.mode === 'scrub') { if (lastKnownTime > 0.05) hasMoved = true; }
         try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
         if (ng.mode === 'scrub') hardSeek(lastKnownTime, true);
-        else { hardSeek(state.start, true); }
+        else { hardSeek(state.start, true); lastKnownTime = state.start; }
         clearDragFeedback();
         updateMarkers();
         syncUrl();
@@ -537,7 +541,7 @@
         attemptApply(kind, snap);
     }
     function attemptApply(kind, snap) {
-        syncFields(); updateClock(); hardSeek(state.start, true); syncUrl();
+        syncFields(); updateClock(); hardSeek(state.start, true); lastKnownTime = state.start; syncUrl();
         snap = snap || { start: state.start, dur: state.dur, end: state.start + state.dur };
         var s2 = state.start, e2 = s2 + state.dur;
         var txt;
