@@ -54,7 +54,7 @@
                             <span>Trim — drag edges to trim · middle to move · 🖘 padding to scout</span>
                         </div>
 
-                        <div class="tl-track tl-overview" data-track="overview" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Full VOD timeline — drag the window to move it, click to jump the player" style="height:38px;">
+                        <div class="tl-track tl-overview" data-track="overview" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Full VOD timeline — drag the window to move it, click to jump the player" style="height:46px;">
                             <div class="tl-ticks"></div>
                             <div class="tl-band tl-band-move" tabindex="0" role="slider" aria-label="Move the cut window"></div>
                             <div class="tl-edge tl-edge-start"><span class="tl-chip"></span></div>
@@ -62,13 +62,15 @@
                             <div class="tl-playhead"></div>
                         </div>
 
-                        <div class="tl-track tl-zoom" data-track="zoom" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Trim window — drag the edges to change start/end, the middle to move it" style="height:44px; margin-top:8px;">
+                        <div class="tl-track tl-zoom" data-track="zoom" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Trim window — drag the edges to change start/end, the middle to move it" style="height:56px; margin-top:8px;">
                             <div class="tl-ticks"></div>
                             <div class="tl-band" tabindex="0" role="slider" aria-label="Cut window — drag to move, arrows to nudge"></div>
+                            <div class="tl-ghost"></div>
                             <div class="tl-handle tl-handle-left" tabindex="0" role="slider" aria-label="Trim the start of the window"></div>
                             <div class="tl-handle tl-handle-right" tabindex="0" role="slider" aria-label="Trim the end of the window"></div>
                             <div class="tl-edge tl-edge-start"><span class="tl-chip"></span></div>
                             <div class="tl-edge tl-edge-end"><span class="tl-chip"></span></div>
+                            <div class="tl-dragchip"></div>
                             <div class="tl-playhead"></div>
                         </div>
 
@@ -81,16 +83,20 @@
                         .tl-track { position:relative; border-radius:6px; background:rgba(0,0,0,.06); border:1px solid var(--border-color,#e4e2dd); overflow:hidden; cursor:pointer; touch-action:none; }
                         .tl-track:active { cursor:grabbing; }
                         .tl-track .tl-ticks { position:absolute; inset:0; pointer-events:none; }
-                        .tl-track .tl-tick { position:absolute; top:0; bottom:0; width:1px; background:rgba(17,17,17,.14); }
-                        .tl-track .tl-tick.minor { background:rgba(17,17,17,.08); }
-                        .tl-track .tl-tick-label { position:absolute; top:2px; left:0; font-size:10px; line-height:1; color:#6b7280; transform:translateX(3px); white-space:nowrap; font-family:monospace; pointer-events:none; }
+                        .tl-track .tl-tick { position:absolute; top:0; bottom:0; width:1px; background:rgba(17,17,17,.26); }
+                        .tl-track .tl-tick.minor { background:rgba(17,17,17,.10); }
+                        .tl-track .tl-tick-label { position:absolute; top:3px; left:0; font-size:12px; line-height:1.15; color:#374151; background:rgba(255,255,255,.78); padding:1px 4px; border-radius:3px; white-space:nowrap; font-family:monospace; pointer-events:none; }
                         .tl-track .tl-band { position:absolute; top:0; bottom:0; background:rgb(169 112 255 / 32%); border-left:2px solid #a970ff; border-right:2px solid #a970ff; cursor:grab; }
                         .tl-track .tl-band.tl-band-move { cursor:grab; }
                         .tl-track .tl-band:active { cursor:grabbing; }
+                        .tl-track .tl-band.tl-active { box-shadow:0 0 0 2px rgb(169 112 255 / 55%), inset 0 0 0 1px rgb(169 112 255 / 40%); }
                         .tl-track .tl-edge { position:absolute; top:0; bottom:0; width:2px; background:#a970ff; pointer-events:none; }
-                        .tl-track .tl-chip { position:absolute; bottom:2px; left:4px; transform:translateX(-50%); background:#1d1e20; color:#fff; font-size:10px; font-family:monospace; padding:1px 4px; border-radius:4px; white-space:nowrap; z-index:3; }
+                        .tl-track .tl-chip { position:absolute; bottom:2px; left:4px; transform:translateX(-50%); background:#1d1e20; color:#fff; font-size:11px; font-family:monospace; padding:1px 5px; border-radius:4px; white-space:nowrap; z-index:3; }
                         .tl-track .tl-handle { position:absolute; top:0; bottom:0; width:12px; margin-left:-6px; cursor:col-resize; z-index:2; }
                         .tl-track .tl-handle::before { content:''; position:absolute; top:18%; left:50%; transform:translateX(-50%); width:3px; bottom:18%; background:#fff; border-left:1px solid #a970ff; border-right:1px solid #a970ff; border-radius:2px; }
+                        .tl-track .tl-handle.tl-active::before { background:#a970ff; box-shadow:0 0 0 2px rgb(169 112 255 / 45%); }
+                        .tl-track .tl-ghost { position:absolute; top:0; bottom:0; width:2px; background:rgb(169 112 255 / 60%); pointer-events:none; z-index:2; display:none; box-shadow:0 0 0 1px rgb(255 255 255 / 60%) inset; }
+                        .tl-track .tl-dragchip { display:none; position:absolute; top:4px; transform:translateX(-50%); background:#1d1e20; color:#fff; font-size:11px; font-family:monospace; padding:3px 8px; border-radius:5px; white-space:nowrap; z-index:4; pointer-events:none; box-shadow:0 1px 4px rgb(0 0 0 / 35%); }
                         .tl-track .tl-playhead { position:absolute; top:0; bottom:0; width:2px; background:#111; z-index:2; pointer-events:none; }
                         .tl-track .tl-playhead::before { content:''; position:absolute; top:0; left:-3px; border-left:4px solid transparent; border-right:4px solid transparent; border-top:6px solid #111; }
                         @media (width <= 640px) {

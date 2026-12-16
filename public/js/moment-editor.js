@@ -59,6 +59,7 @@
 
     var player = null;        // single Twitch.Player instance
     var playerReady = false;
+    var playing = false;      // player is actually playing (PAUSE clears)
     var lastKnownTime = 0;    // most recent playhead we've seen
     var hasMoved = false;     // the video ever played/seeked past 0:00
     var previewMode = false;  // ▶ preview window: auto-pause at start+dur
@@ -109,10 +110,10 @@
                 try { player.seek(target); } catch (e) { /* ignore */ }
                 updateMarkers();
             });
-            player.addEventListener(window.Twitch.Player.PLAY, function () { hasMoved = true; startTicker(); });
-            player.addEventListener(window.Twitch.Player.PLAYING, function () { hasMoved = true; startTicker(); });
-            player.addEventListener(window.Twitch.Player.PAUSE, function () { });
-            player.addEventListener(window.Twitch.Player.ENDED, function () { stopTicker(); lastKnownTime = DUR_TOTAL; updateMarkers(); });
+            player.addEventListener(window.Twitch.Player.PLAY, function () { playing = true; hasMoved = true; startTicker(); });
+            player.addEventListener(window.Twitch.Player.PLAYING, function () { playing = true; hasMoved = true; startTicker(); });
+            player.addEventListener(window.Twitch.Player.PAUSE, function () { playing = false; });
+            player.addEventListener(window.Twitch.Player.ENDED, function () { playing = false; stopTicker(); lastKnownTime = DUR_TOTAL; updateMarkers(); });
             player.addEventListener(window.Twitch.Player.ERROR, function () {
                 setNote('the player errored — this VOD is likely sub-only/private; use the "watch on Twitch ↗" link', true);
             });
@@ -154,13 +155,19 @@
         if (tickTimer) return;
         tickTimer = setInterval(function () {
             if (!player || !playerReady) return;
-            var t = playerNow();
-            lastKnownTime = t;
-            if (t > 0.05) hasMoved = true;
+            // While playing, the player's clock wins; while paused our OWN value
+            // is authoritative — otherwise a stale getCurrentTime() right after a
+            // pause+seek would snap the playhead (and selection) back.
+            if (playing) {
+                var t = playerNow();
+                if (Number.isFinite(t) && t >= 0) lastKnownTime = t;
+                if (t > 0.05) hasMoved = true;
+            }
             updateMarkers();
             // Window preview: auto-pause the instant we reach start+dur.
-            if (previewMode && t >= state.start + state.dur) {
+            if (previewMode && lastKnownTime >= state.start + state.dur) {
                 previewMode = false;
+                playing = false;
                 try { player.pause(); } catch (e) { /* ignore */ }
                 setNote('✓ window complete — that is your cut (' + clock(state.dur) + ')');
             }
@@ -181,10 +188,10 @@
     var dragging = null;   // { track, mode, grab, last }
     var drawRaf = null;
 
-    function pickInterval(span, widthPx, ladder) {
+    function pickInterval(span, widthPx, ladder, minSep) {
         var pxPer = widthPx / (span > 0 ? span : 1);
         var pick = ladder[0];
-        for (var i = 0; i < ladder.length; i++) { if (ladder[i] * pxPer >= 90) pick = ladder[i]; else break; }
+        for (var i = 0; i < ladder.length; i++) { if (ladder[i] * pxPer >= minSep) pick = ladder[i]; else break; }
         return pick;
     }
     function clockLabel(secs) {
@@ -229,8 +236,9 @@
         el.innerHTML = '';
         var span = view.b - view.a;
         var ladder = fine ? TL_FINE : TL_COARSE;
-        var ifx = pickInterval(span, width, ladder);
-        if (!(span > 0 && ifx > 0)) return;
+        var minSep = fine ? 110 : 140; // bigger gaps so labels actually read
+        if (!(span > 0 && width > 0)) return;
+        var ifx = pickInterval(span, width, ladder, minSep);
         var pxPer = width / span;
         var minorEvery = ifx / 5;
         var startAt = Math.ceil(view.a / ifx) * ifx;
@@ -243,10 +251,10 @@
             frag.appendChild(mj);
             var lb = document.createElement('div');
             lb.className = 'tl-tick-label';
-            lb.style.left = (x + 3) + 'px';
+            lb.style.left = Math.min(Math.max(2, x + 4), Math.max(2, width - 76)) + 'px';
             lb.textContent = clockLabel(ts);
             frag.appendChild(lb);
-            if (ts + minorEvery <= view.b + 1e-6 && minorEvery * pxPer >= 5) {
+            if (ts + minorEvery <= view.b + 1e-6 && minorEvery * pxPer >= 6) {
                 for (var k = 1; k < 5; k++) {
                     var mx = x + minorEvery * k * pxPer;
                     if (mx > width) break;
@@ -322,10 +330,54 @@
         drawRaf = window.requestAnimationFrame(function () { drawRaf = null; drawTracks(); });
     }
 
+    // --- drag feedback (mode + delta chip, ghost edge, zone highlight) -------
+    var flashTimer = null;
+    function dragChip() { return document.querySelector('.tl-zoom .tl-dragchip'); }
+    function dragChipShow(txt, centerSecs) {
+        var c = dragChip();
+        if (!c) return;
+        c.textContent = txt;
+        c.style.display = '';
+        c.style.left = timeToPx('zoom', centerSecs) + 'px';
+    }
+    function chipHide() { var c = dragChip(); if (c) c.style.display = 'none'; }
+    function chipFlash(txt) {
+        dragChipShow(txt, state.start + state.dur / 2);
+        if (flashTimer) clearTimeout(flashTimer);
+        flashTimer = setTimeout(chipHide, 900);
+    }
+    function clearDragFeedback() {
+        var zm = document.querySelector('.tl-zoom');
+        var ov = document.querySelector('.tl-overview');
+        if (zm) {
+            var b = zm.querySelector('.tl-band'); if (b) b.classList.remove('tl-active');
+            var hL = zm.querySelector('.tl-handle-left'); if (hL) hL.classList.remove('tl-active');
+            var hR = zm.querySelector('.tl-handle-right'); if (hR) hR.classList.remove('tl-active');
+            var g = zm.querySelector('.tl-ghost'); if (g) g.style.display = 'none';
+        }
+        if (ov) { var b2 = ov.querySelector('.tl-band'); if (b2) b2.classList.remove('tl-active'); }
+        chipHide();
+    }
+    function updateDragFeedback() {
+        var ng = dragging;
+        if (!ng || ng.mode === 'scrub') return; // scrub updates happen via the chip on release
+        var s = state.start, e = s + state.dur;
+        if (ng.mode === 'move') {
+            var dm = Math.round(s - ng.from.start);
+            dragChipShow('⇔ ' + (dm >= 0 ? '+' : '') + dm + 's', s + state.dur / 2);
+        } else if (ng.mode === 'trimL') {
+            var d1 = Math.round(s - ng.from.start);
+            dragChipShow('≪ start ' + clock(ng.from.start) + ' → ' + clock(s) + ' (' + (d1 >= 0 ? '+' : '') + d1 + 's)', s);
+        } else {
+            var d2 = Math.round(e - ng.from.end);
+            dragChipShow('≫ end ' + clock(ng.from.end) + ' → ' + clock(e) + ' (' + (d2 >= 0 ? '+' : '') + d2 + 's)', e);
+        }
+    }
+
     // --- drag engine (pointer capture; local value wins, seek throttled) -----
     function pauseForDrag() {
         previewMode = false;
-        lastKnownTime = playerNow();
+        playing = false;
         try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
     }
     function applyWindowChange(track, t) {
@@ -343,9 +395,10 @@
             state.dur = Math.max(MIN_DUR, ne - state.start);
         } else if (ng.mode === 'scrub') {
             lastKnownTime = clampNum(t, 0, total);
+            dragChipShow('⏱ ' + clock(Math.round(lastKnownTime)), lastKnownTime);
             updateMarkers();
         }
-        if (ng.mode !== 'scrub') { syncFields(); updateClock(); }
+        if (ng.mode !== 'scrub') { syncFields(); updateClock(); updateDragFeedback(); }
         var seekTo = ng.mode === 'scrub' ? lastKnownTime : state.start;
         var now = Date.now();
         if (now - ng.last > 120) { ng.last = now; playerSeek(seekTo); }
@@ -358,8 +411,22 @@
         if (ng.mode === 'scrub') playerSeek(lastKnownTime);
         else { playerSeek(state.start); }
         try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
+        clearDragFeedback();
         updateMarkers();
         syncUrl();
+        if (flashTimer) clearTimeout(flashTimer);
+        if (ng.mode === 'scrub') {
+            dragChipShow('⏱ ' + clock(Math.round(lastKnownTime)), lastKnownTime);
+        } else {
+            var s2 = state.start, e2 = s2 + state.dur;
+            var txt = ng.mode === 'move'
+                ? '⇔ ' + (Math.round(s2 - ng.from.start) >= 0 ? '+' : '') + Math.round(s2 - ng.from.start) + 's'
+                : ng.mode === 'trimL'
+                    ? '≪ start → ' + clock(s2)
+                    : '≫ end → ' + clock(e2);
+            dragChipShow(txt, s2 + state.dur / 2);
+        }
+        flashTimer = setTimeout(chipHide, 900);
     }
     function bindTrack(el, key) {
         el.addEventListener('pointerdown', function (ev) {
@@ -380,7 +447,26 @@
             } else {
                 mode = (x >= ps - 10 && x <= pe + 10) ? 'move' : 'scrub';
             }
-            dragging = { track: key, mode: mode, grab: mode === 'move' ? (t - state.start) : 0, last: 0 };
+            dragging = { track: key, mode: mode, grab: mode === 'move' ? (t - state.start) : 0, last: 0, from: { start: state.start, dur: state.dur, end: s + state.dur } };
+            // Zone feedback: highlight the grabbed zone; ghost the original edge.
+            clearDragFeedback();
+            var ov = document.querySelector('.tl-overview');
+            var zm = document.querySelector('.tl-zoom');
+            var zmBand = zm ? zm.querySelector('.tl-band') : null;
+            var ovBand = ov ? ov.querySelector('.tl-band') : null;
+            var ghost = zm ? zm.querySelector('.tl-ghost') : null;
+            if (mode === 'move') {
+                if (zmBand) zmBand.classList.add('tl-active');
+                if (ovBand) ovBand.classList.add('tl-active');
+            } else if (mode === 'trimL') {
+                var hL = zm ? zm.querySelector('.tl-handle-left') : null;
+                if (hL) hL.classList.add('tl-active');
+                if (ghost) { ghost.style.display = ''; ghost.style.left = timeToPx('zoom', dragging.from.start) + 'px'; }
+            } else if (mode === 'trimR') {
+                var hR = zm ? zm.querySelector('.tl-handle-right') : null;
+                if (hR) hR.classList.add('tl-active');
+                if (ghost) { ghost.style.display = ''; ghost.style.left = timeToPx('zoom', dragging.from.end) + 'px'; }
+            }
             try { el.setPointerCapture(ev.pointerId); } catch (e2) { /* ignore */ }
             ev.preventDefault();
             applyWindowChange(key, t);
@@ -400,17 +486,42 @@
             var step = ev.shiftKey ? 5 : 1;
             if (ev.key === 'ArrowLeft') { ev.preventDefault(); applyStep(kind, -step); }
             else if (ev.key === 'ArrowRight') { ev.preventDefault(); applyStep(kind, step); }
-            else if (ev.key === 'Home') { ev.preventDefault(); state.start = 0; attemptApply(); }
-            else if (ev.key === 'End') { ev.preventDefault(); state.start = Math.max(0, (DUR_TOTAL || 0) - state.dur); attemptApply(); }
+            else if (ev.key === 'Home') { ev.preventDefault(); applyStep(kind, -Infinity); }
+            else if (ev.key === 'End') { ev.preventDefault(); applyStep(kind, Infinity); }
         });
     }
     function applyStep(kind, d) {
-        if (kind === 'band') state.start = clampNum(state.start + d, 0, Math.max(0, (DUR_TOTAL || 0) - state.dur));
-        else if (kind === 'left') state.start = clampNum(state.start + d, 0, Math.max(0, state.start + state.dur - MIN_DUR));
-        else state.dur = clampNum(state.dur + d, MIN_DUR, Math.max(MIN_DUR, (DUR_TOTAL || 0) - state.start));
-        attemptApply();
+        var snap = { start: state.start, dur: state.dur, end: state.start + state.dur };
+        if (kind === 'band') {
+            if (d === -Infinity) state.start = 0;
+            else if (d === Infinity) state.start = Math.max(0, (DUR_TOTAL || 0) - state.dur);
+            else state.start = clampNum(snap.start + d, 0, Math.max(0, (DUR_TOTAL || 0) - state.dur));
+        } else if (kind === 'left') {
+            state.start = clampNum(d === -Infinity ? 0 : snap.start + d, 0, Math.max(0, snap.end - MIN_DUR));
+        } else {
+            if (d === -Infinity) state.dur = MIN_DUR;
+            else if (d === Infinity) state.dur = Math.max(MIN_DUR, (DUR_TOTAL || 0) - snap.start);
+            else state.dur = clampNum(snap.dur + d, MIN_DUR, Math.max(MIN_DUR, (DUR_TOTAL || 0) - snap.start));
+        }
+        attemptApply(kind, snap);
     }
-    function attemptApply() { syncFields(); updateClock(); playerSeek(state.start); syncUrl(); }
+    function attemptApply(kind, snap) {
+        syncFields(); updateClock(); playerSeek(state.start); syncUrl();
+        snap = snap || { start: state.start, dur: state.dur, end: state.start + state.dur };
+        var s2 = state.start, e2 = s2 + state.dur;
+        var txt;
+        if (kind === 'left') {
+            var d1 = Math.round(s2 - snap.start);
+            txt = '≪ start ' + clock(snap.start) + ' → ' + clock(s2) + ' (' + (d1 >= 0 ? '+' : '') + d1 + 's)';
+        } else if (kind === 'right') {
+            var d2 = Math.round(e2 - snap.end);
+            txt = '≫ end ' + clock(snap.end) + ' → ' + clock(e2) + ' (' + (d2 >= 0 ? '+' : '') + d2 + 's)';
+        } else {
+            var dm = Math.round(s2 - snap.start);
+            txt = dm ? '⇔ ' + (dm >= 0 ? '+' : '') + dm + 's' : '⇔';
+        }
+        chipFlash(txt);
+    }
 
     // ------- window (start/dur fields feed the band + clock + chat check) ----
     function curStart() { var p = parseTime($id('vc-start').value); return isNaN(p) ? NaN : p; }
