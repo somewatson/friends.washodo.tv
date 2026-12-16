@@ -188,6 +188,41 @@ Fixes (folded into the editor build):
 5. Umami: cards show "👁 N" (metrics endpoint, cached); `?sort=views` ranks flat; stats strip
    renders; unset-key state shows the honest note.
 
+## 9. Fix: typing a start never sought the video (reported 2026-12)
+
+The typed value seeks on a 500ms debounce that does `if (!playerSeek(p)) return;` — while the
+embed is still initializing (`playerReady` false) `playerSeek` returns false and **the request
+vanishes with no feedback**; nudges worked only because they were pressed after READY.
+
+Fix:
+- `pendingSeek` slot + one `requestSeek(secs)` used by typing, Enter, nudges, ▶ preview, and the
+  new drag handles: ready → seek now (+ a `#playernote` "⏱ jumped to 1:23:45"); not ready →
+  store + "I'll jump there once it loads", applied in `READY`.
+- Clamp beyond the VOD end visibly, never silently.
+
+## 10. Interactive two-view timeline (DaVinci-style, reported 2026-12)
+
+Replace the single thin strip with **two tracks + adaptive timecode ticks**, both pointer- and
+keyboard-driven, mirroring the same `state.start`/`state.dur`.
+
+- **Overview track (full VOD)**: adaptive coarse ticks (2h/1h/30m/…). Click/scrub anywhere seeks
+  the player (paused); **drag the band moves the whole window**.
+- **Trim track (zoomed context)**: window ~60% of the track, context ~20% per side with a
+  **~120px min-pixel floor** (self-adjusting zoom — wide panels show more context, narrow zoom
+  in; no knob). Dense ticks (30s/10s/5s/1s ladder chosen by px-per-sec).
+  - **left edge → trim start** (end fixed) · **right edge → trim end** (start fixed) ·
+    **body → move window** (duration kept) · **padding click → scrub/scout**.
+- **Markers (Resolve-style)**: vertical playhead rule + triangle in both tracks; window edges get
+  a handle + rule + a **live edge timecode chip** (start left, end right) that updates as you
+  trim; orientation markers at 0:00 and the VOD end.
+- **Engine**: pointer capture per track; cursors grab/grabbing/col-resize/pointer; player paused
+  during drag with local value winning + `playerSeek` throttled (~150ms) and finalized +
+  `syncUrl()` on release; clamps start ≥ 0 / dur ≥ 5s / end ≤ total; ResizeObserver re-derives
+  the view.
+- **Keyboard**: track window + edge handles are `role=slider` (tabindex 0); Arrows nudge 1s
+  (Shift=5s), Home/End to VOD bounds, `aria-valuetext` speaks timecodes.
+- Rendering: absolutely-positioned divs, no canvas (adaptive intervals keep the node count small).
+
 ## Open decisions / parked
 
 - **Follow toggle**: dropped from the UI; pull machinery retained — re-add only if requested.
@@ -195,3 +230,5 @@ Fixes (folded into the editor build):
 - **Public page**: view counts on `/moments` grid / `/moment/:id` not in scope this pass (warden only).
 - **VOD switcher on the editor**: back-link only; add an in-editor "other VODs from this stream"
   strip later if wanted.
+- **Zoom knob**: the trim track's 60%-window / 40%-context split is fixed; add a ± zoom only if
+  the fixed split feels too tight/loose in practice.
