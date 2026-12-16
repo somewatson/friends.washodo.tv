@@ -878,6 +878,32 @@
         var runBtn = document.querySelector('button[data-recap-run="' + id + '"]');
         if (runBtn) runBtn.click();
     });
+
+    // --- deep-link into the workspace ("✂️ cut here" from chat history) ------
+    // /warden/vod-clips?channel=X&vod=Y&start=Z opens the cutter pre-loaded at
+    // that VOD time: resolve Y (same as the capture box), then pickVod seeks on
+    // READY and start is pre-filled. The URL is cleaned afterwards so a plain
+    // refresh doesn't re-jump.
+    (function () {
+        var p = new URLSearchParams(window.location.search);
+        var ch = (p.get('channel') || '').replace(/^#/, '').trim().toLowerCase();
+        var vid = (p.get('vod') || '').trim();
+        var st = Number(p.get('start'));
+        if (!ch || !vid || !Number.isFinite(st)) return;
+        st = Math.max(0, st);
+        document.getElementById('vc-channel').value = ch;
+        state.channel = ch;
+        fetch('/api/admin/vod-clips/resolve?id=' + encodeURIComponent(vid), { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d.ok || !d.vod) { alertInline('vc-vodcount', 'could not resolve that VOD — it may have expired'); return; }
+                pickVod(d.vod, st);
+                document.getElementById('vc-start').value = clock(Math.floor(st));
+                updateClock();
+            })
+            .catch(function (e) { alertInline('vc-vodcount', 'resolve failed: ' + ((e && e.message) || e)); });
+        try { history.replaceState({}, '', '/warden/vod-clips'); } catch (e) { /* ignore */ }
+    })();
     </script>
 
     <%- include('partials/footer') %>

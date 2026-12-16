@@ -220,37 +220,62 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
 
     // ----- VOD picker --------------------------------------------------------
 
-    router.get('/api/admin/vod-clips/vods', requireAuth(async (req, res) => {
-        const channel = String(req.query.channel || '').replace(/^#/, '').trim().toLowerCase();
-        const cursor = String(req.query.cursor || '').trim() || null;
-        if (!channel) return res.status(400).json({ ok: false, error: 'channel is required' });
-        const users = await twitch?.getUsers?.([channel]).catch(() => []) || [];
+    // ----- Twitch VOD lookups -------------------------------------------------
+
+    // Shared shape for a VOD card (id, meta, window). Both the picker and the
+    // "cut here from chat history" resolver use it.
+    const mkVideo = (v: any) => ({
+        id: String(v?.id || ''),
+        title: String(v?.title || '(untitled)'),
+        duration_s: parseTwitchDuration(v?.duration),
+        duration_label: String(v?.duration || ''),
+        created_at: v?.published_at || v?.created_at || null,
+        url: v?.url || null,
+        thumbnail: v?.thumbnail_url || null,
+        kind: String(v?.type || 'archive'),
+    });
+
+    // Merged newest-first archive + highlight list for a channel. `opts`:
+    //   - maxPages: how many archive pages (25 each) to walk (default 1; the
+    //     "cut here" resolver walks more because chat spans up to 30 days),
+    //   - stopWhen: early exit — a page whose newest video already satisfies
+    //     this predicate means older pages can't match either (list is
+    //     newest-first),
+    //   - startCursor: where to begin (the picker's paging).
+    async function listChannelVideos(channel: string, opts: { maxPages?: number; stopWhen?: (v: any) => boolean; startCursor?: string | null } = {}): Promise<{ videos: any[]; nextCursor: string | null; error?: string }> {
+        const ch = String(channel || '').replace(/^#/, '').trim().toLowerCase();
+        if (!ch) return { videos: [], nextCursor: null, error: 'channel is required' };
+        const users = await twitch?.getUsers?.([ch]).catch(() => []) || [];
         const uid = users[0]?.id;
-        if (!uid) return res.json({ ok: true, videos: [], cursor: null, error: `No Twitch channel for "${channel}"` });
-        const { videos: archive, cursor: nextCursor } = await twitch?.getVideos?.(uid, { first: 25, cursor }).catch(() => ({ videos: [], cursor: null })) || { videos: [], cursor: null };
+        if (!uid) return { videos: [], nextCursor: null, error: `No Twitch channel for "${ch}"` };
+        const maxPages = Math.max(1, Math.min(6, Number(opts.maxPages) || 1));
+        const seen = new Map<string, any>();
+        let cursor: string | null = opts.startCursor || null;
+        for (let page = 0; page < maxPages; page += 1) {
+            const { videos: archive, cursor: next } = await twitch?.getVideos?.(uid, { first: 25, cursor }).catch(() => ({ videos: [], cursor: null })) || { videos: [], cursor: null };
+            for (const v of archive || []) if (v?.id && !seen.has(String(v.id))) seen.set(String(v.id), v);
+            cursor = next || null;
+            if (!cursor) break;
+            if (opts.stopWhen && (archive || []).some((v: any) => opts.stopWhen!(v) === true)) break;
+        }
         // Highlights are Twitch's DURABLE videos (they never auto-expire), so
         // merge them in — without them the picker only shows what survived
         // the ~14–60 day archive retention. Archive paging stays on `cursor`.
         const { videos: highlights } = await twitch?.getVideos?.(uid, { first: 25, type: 'highlight' }).catch(() => ({ videos: [], cursor: null })) || { videos: [], cursor: null };
-        const byId = new Map<string, any>();
-        for (const v of [...(archive || []), ...(highlights || [])]) if (v?.id && !byId.has(String(v.id))) byId.set(String(v.id), v);
-        const merged = [...byId.values()].sort(
+        for (const v of highlights || []) if (v?.id && !seen.has(String(v.id))) seen.set(String(v.id), v);
+        const merged = [...seen.values()].sort(
             (a: any, b: any) => new Date(String(b.published_at || b.created_at || '')).getTime() - new Date(String(a.published_at || a.created_at || '')).getTime()
         );
-        res.json({
-            ok: true,
-            videos: merged.map((v: any) => ({
-                id: String(v.id || ''),
-                title: String(v.title || '(untitled)'),
-                duration_s: parseTwitchDuration(v.duration),
-                duration_label: String(v.duration || ''),
-                created_at: v.published_at || v.created_at || null,
-                url: v.url || null,
-                thumbnail: v.thumbnail_url || null,
-                kind: String(v.type || 'archive'),
-            })),
-            cursor: nextCursor,
-        });
+        return { videos: merged.map(mkVideo), nextCursor: cursor };
+    }
+
+    router.get('/api/admin/vod-clips/vods', requireAuth(async (req, res) => {
+        const channel = String(req.query.channel || '').replace(/^#/, '').trim().toLowerCase();
+        if (!channel) return res.status(400).json({ ok: false, error: 'channel is required' });
+        const cursor = String(req.query.cursor || '').trim() || null;
+        const { videos, nextCursor, error } = await listChannelVideos(channel, { maxPages: 1, startCursor: cursor });
+        if (error) return res.json({ ok: true, videos: [], cursor: null, error });
+        res.json({ ok: true, videos, cursor: nextCursor });
     }));
 
     // ----- capture-by-link resolution ----------------------------------------
@@ -263,17 +288,54 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const vids = await twitch?.getVideosById?.([vid]).catch(() => []) || [];
         const v = vids[0];
         if (!v) return res.status(404).json({ ok: false, error: 'VOD not found — it may be private, deleted, or sub-only' });
-        const mk = (vv: any) => ({
-            id: String(vv.id || ''),
-            title: String(vv.title || '(untitled)'),
-            duration_s: parseTwitchDuration(vv.duration),
-            duration_label: String(vv.duration || ''),
-            created_at: vv.published_at || vv.created_at || null,
-            url: vv.url || null,
-            thumbnail: vv.thumbnail_url || null,
-            kind: String(vv.type || 'archive'),
-        });
-        res.json({ ok: true, channel: String(v.user_login || '').toLowerCase(), vod: mk(v) });
+        res.json({ ok: true, channel: String(v.user_login || '').toLowerCase(), vod: mkVideo(v) });
+    }));
+
+    // Find the VOD whose stream window contains a wall-clock instant — the
+    // "✂️ cut here" resolver for chat history. A message's tmi_sent_ts lands
+    // inside exactly one archive/highlight; we return the newest match and the
+    // offset from its start in seconds.
+    router.get('/api/admin/vod-clips/vod-at', requireAuth(async (req, res) => {
+        const channel = String(req.query.channel || '').replace(/^#/, '').trim().toLowerCase();
+        const atRaw = String(req.query.at || '').trim();
+        if (!channel || !atRaw) return res.status(400).json({ ok: false, error: 'channel and at are required' });
+        let atMs = Number(atRaw);
+        if (!Number.isFinite(atMs)) {
+            const d = new Date(atRaw);
+            atMs = Number.isNaN(d.getTime()) ? NaN : d.getTime();
+        }
+        if (!Number.isFinite(atMs)) return res.status(400).json({ ok: false, error: 'at must be epoch ms or an ISO timestamp' });
+        try {
+            // Walk a few archive pages (chat retention is ~30 days, archives can
+            // be sparse); stop once even the newest video on a page already ENDED
+            // before `at` — older pages can't cover it either.
+            const { videos, error } = await listChannelVideos(channel, {
+                maxPages: 4,
+                stopWhen: (v: any) => {
+                    const start = new Date(String(v?.published_at || v?.created_at || '')).getTime();
+                    return Number.isFinite(start) && (start + parseTwitchDuration(v?.duration) * 1000) < atMs;
+                },
+            });
+            if (error) return res.json({ ok: false, channel, error });
+            const match = (videos || []).find((v: any) => {
+                if (!v?.created_at) return false;
+                const start = new Date(String(v.created_at)).getTime();
+                if (!Number.isFinite(start)) return false;
+                return atMs >= start && atMs <= start + (Number(v.duration_s) || 0) * 1000;
+            });
+            if (!match) {
+                return res.json({
+                    ok: false,
+                    channel,
+                    error: `No Twitch VOD covers @${channel} at ${new Date(atMs).toISOString()} — outside archive retention, private, or between streams`,
+                });
+            }
+            const startMs = new Date(String(match.created_at)).getTime();
+            const startSeconds = Math.max(0, Math.floor((atMs - startMs) / 1000));
+            res.json({ ok: true, channel, vod: match, startSeconds });
+        } catch (e: any) {
+            res.status(500).json({ ok: false, error: 'could not resolve a VOD for that time', details: e?.message });
+        }
     }));
 
     // ----- create / recut ----------------------------------------------------

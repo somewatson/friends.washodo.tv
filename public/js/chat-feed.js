@@ -134,6 +134,30 @@
             time.textContent = rel(m.tmi_sent_ts || (m.created_at ? new Date(m.created_at).getTime() : null)) || '';
             head.appendChild(time);
 
+            // Optional per-row actions (admin only — e.g. "✂️ cut here" from
+            // chat history). The public page passes no rowActions and stays
+            // byte-for-byte identical.
+            if (this.opts.rowActions) {
+                const acts = this.opts.rowActions(m) || [];
+                if (acts.length) {
+                    const wrap = document.createElement('span');
+                    wrap.className = 'chat-row-actions';
+                    acts.forEach((a) => {
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.className = 'chat-row-action';
+                        b.textContent = String(a.label || '');
+                        if (a.title) b.title = String(a.title);
+                        b.addEventListener('click', (ev) => {
+                            ev.stopPropagation();
+                            if (a.onClick) a.onClick(m, b);
+                        });
+                        wrap.appendChild(b);
+                    });
+                    head.appendChild(wrap);
+                }
+            }
+
             const body = document.createElement('div');
             body.className = 'chat-row-body';
             body.textContent = String(m.message || '');

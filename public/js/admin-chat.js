@@ -11,10 +11,38 @@
     var liveEl = document.getElementById('adm-chat-live');
     var chips = chipWrap ? Array.prototype.slice.call(chipWrap.querySelectorAll('input[type=checkbox]')) : [];
     var active = {};
+    var msgTimer = null;
     chips.forEach(function (i) { active[String(i.value).toLowerCase()] = i.checked; });
 
     function feedChannels() {
         return channels.filter(function (c) { return active[c]; });
+    }
+
+    // In-page status line for the admin-only actions (never alert()).
+    function putMsg(text, isErr) {
+        var el = document.getElementById('adm-chat-msg');
+        if (!el) return;
+        el.textContent = text;
+        el.classList.toggle('is-error', !!isErr);
+        if (msgTimer) clearTimeout(msgTimer);
+        msgTimer = setTimeout(function () { el.textContent = ''; el.classList.remove('is-error'); }, 6000);
+    }
+
+    // "✂️ cut here": find the VOD whose stream window contains this message's
+    // wall-clock time, then hand the moment cutter a pre-loaded workspace.
+    function cutHere(m) {
+        var ch = String(m.channel || '').toLowerCase().replace(/^#/, '');
+        var t = Number(m.tmi_sent_ts) || (m.created_at ? new Date(m.created_at).getTime() : 0);
+        if (!ch || !(t > 0)) { putMsg('this message has no usable timestamp', true); return; }
+        putMsg('looking up the VOD covering that moment…');
+        fetch('/api/admin/vod-clips/vod-at?channel=' + encodeURIComponent(ch) + '&at=' + encodeURIComponent(String(t)), { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d || !d.ok) { putMsg((d && d.error) || 'could not find a VOD for that time', true); return; }
+                window.location.href = '/warden/vod-clips?channel=' + encodeURIComponent(d.channel) +
+                    '&vod=' + encodeURIComponent(d.vod.id) + '&start=' + encodeURIComponent(String(d.startSeconds));
+            })
+            .catch(function (e) { putMsg('lookup failed: ' + ((e && e.message) || e), true); });
     }
 
     var feed = window.ChatFeed.mount({
@@ -25,6 +53,9 @@
         loadMoreEl: document.getElementById('adm-chat-older'),
         pauseToggleEl: pauseBtn,
         getChannels: feedChannels,
+        rowActions: function (m) {
+            return [{ label: '✂️ cut here', title: 'Open the moment cutter at this VOD time', onClick: cutHere }];
+        },
         onNew: pulse,
         onPauseChange: function (p) {
             if (pauseBtn) {

@@ -1395,6 +1395,47 @@ a.btn-icon {
     }
 }
 
+.chat-row-actions {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 6px;
+}
+
+.chat-row-action {
+    background: none;
+    border: 1px solid rgb(169 112 255 / 45%);
+    color: #a970ff;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 0.72rem;
+    line-height: 1.5;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.chat-row-action:hover {
+    background: rgb(169 112 255 / 12%);
+}
+
+.adm-chat-msg {
+    font-size: 0.8rem;
+    color: #6b7280;
+    min-height: 18px;
+    padding: 2px 2px 6px;
+}
+
+.adm-chat-msg.is-error {
+    color: #b45309;
+}
+
+@media (width <= 640px) {
+    .chat-row-actions {
+        margin-left: 0;
+        width: 100%;
+        padding-left: 28px;
+    }
+}
+
 /* Shared ChatFeed row styles (admin page uses these since it doesn't load the
    public style sheet — mirrors /chat so both pages look identical). */
 
