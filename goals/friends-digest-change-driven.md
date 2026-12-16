@@ -7,6 +7,12 @@ capped; message lists **everyone live**, separated into NOW LIVE / CHANGED /
 STILL LIVE sections with a "live for Xh Ym" duration on every line. Console
 ERROR/stack lines during `npm test` are the suite's deliberate error-path tests.
 
+Follow-ups shipped on top (2026-12-16, same day): solo-go-live grace + persisted
+live batch + offline-blip debounce + per-target first pings (see
+`goals/notification-volume.md` → "Follow-ups shipped after this design"), and a
+📡 **Recap status** card on `/warden/bot` (each target's last-sent / next-due
+via `getRecapOverview`). Deployed and verified against production.
+
 ## Problem
 
 The friends digest ("🔔 Still live ★ N") runs on a per-target wall-clock timer

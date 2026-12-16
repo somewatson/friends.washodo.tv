@@ -137,7 +137,7 @@ All of this is stored in the database — no env vars, no restarts:
 | Connect a Discord server (invites the bot, saves the per-guild channel + token) | Warden → Discord — see `docs/discord-setup.md` |
 | Add Mattermost targets (bot accounts) | Warden → Mattermost — see `docs/mattermost-setup.md` |
 | Add webhook targets (Discord webhooks, etc.) | Warden → Webhooks |
-| Broadcasts / announcements + go-live batching / "STILL LIVE" cadence | Warden → Broadcasts, Warden → Bot → Live alert volume |
+| Broadcasts / announcements + go-live batching / friends-digest cadence | Warden → Broadcasts, Warden → Bot → Live alert volume + 📡 Recap status |
 | Chatbot greetings / chat-back rules (Twitch chat) | Warden → Bot |
 | SMTP host/port/user/from + daily email cap | Warden → System → Email & billing (`SMTP_PASS` stays in `.env`) |
 | OAuth sign-in status + per-provider testers | Warden → System → Account sign-in (OAuth) |

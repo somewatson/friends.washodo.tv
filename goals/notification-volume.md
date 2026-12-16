@@ -40,22 +40,33 @@ platform (each Discord server + Mattermost): names/links, single message.
   already-tracked collab session, **auto-extend** (an automatic "yes") and tell
   the crew ("Dax joined the shared chat — extending").
 
-**Recurring "STILL LIVE":** interval **180 → 240 min**, **DB-driven**
-(`bot_settings.recurring_notification_minutes`). 24/7 cap → DB-driven
-(`bot_settings.always_on_notify_minutes`, default 1440). **Both env vars
-removed** (.env.example + code). Recurring messages are **grouped per server**:
-`remindStillLive()` lists every due streamer in ONE message per target and
-records each (no per-streamer pings). Because each streamer's recurring
-cooldown expires on its own clock, the recap is dispatched on a **digest flush
-window** (`bot_settings.still_live_batch_minutes`, default 30): runCheck only
-calls `remindStillLive()` when the window has elapsed, so staggered due-times
-land in ONE "★ N" message with the schedule block once — not a "★ 1" drip —
-and groups without delaying any first ping.
+**"Friends live" digest (change-driven — superseded the timer recaps):**
+the old per-streamer-cooldown "STILL LIVE" drips are replaced by ONE grouped
+`remindFriendsDigest()` message per target that only fires when the live set
+actually CHANGED (see `goals/friends-digest-change-driven.md` for the full
+design):
+
+- Every live non-24/7 streamer is listed, split into 🔥 NOW LIVE / 🔄 CHANGED /
+  ⏳ STILL LIVE sections with a "live for Xh Ym" duration on every line.
+- Trigger per target: **(has news && ≥ floor)** — news = a new go-live or a
+  title/game change — **|| heartbeat elapsed even with no news**.
+  `friends_digest_minutes` is the **floor** (min gap between sends, default 60);
+  `friends_digest_heartbeat_minutes` is the catch-up (default 1440 = daily).
+  Identical repeats are structurally impossible (the target's last send is
+  stored as a snapshot, `recap_state.last_snapshot`).
+- **Quiet window** (`friends_digest_quiet_minutes`, default 60): a streamer whose
+  go-live THIS target just announced (tracked in `go_live_pings`) appears under
+  STILL LIVE, not NOW LIVE — the roundup and the digest never double-announce.
+- 24/7 stays a DB-driven DAILY timer (`always_on_notify_minutes`, default 1440).
+  `remindStillLive()` is superseded (kept for tests / a revert path only).
 
 **Admin panel** — "Live alert volume" card on `/warden/bot`, all in
 `bot_settings` (effective next cycle, no env, no restart):
-batching toggle · window (15) · threshold (2) · solo grace (3) ·
-recurring minutes (240) · 24/7 cap (1440) · crew channel (Mattermost chat id).
+batching toggle · window (15) · **solo grace (3)** · threshold (2) ·
+recurring "STILL LIVE" (240) · 24/7 cap (1440) · friends-digest min interval (60)
+· friends-digest heartbeat (1440) · quiet after go-live (60) ·
+crew channel (Mattermost chat id). The same page's **📡 Recap status** card
+shows every target's last-sent / next-due for the digests.
 
 **24/7 channels opt out of the batch** (2026-12-11): category `247` streamers
 are dropped at enqueue — an always-live VOD loop never joins a window, never
@@ -74,15 +85,37 @@ crew-check card thumbs the first member's **profile picture** (stable CDN URL)
   (ask-once, yes/no), shared-chat detection + mid-window auto-extend, flush.
 - Notifiers: `liveBatch(streamers)` on Discord + Mattermost (one combined
   message per target, record each streamer); `notify(...)` accepts an optional
-  cooldown override.
+  cooldown override (and a per-target first-ping filter); `remindFriendsDigest`
+  is the shared change-driven digest (`src/utils/friendsDigest.ts` = pure
+  classify/snapshot/render).
 - `runCheck` (index.ts): justWentLive → batch enqueue (user notifications + feed
   stay instant); flush → `liveBatch` for Discord/Mattermost + per-streamer
   chat; **batching off (or a flush that missed a streamer's record) = instant
-  per-streamer "now LIVE!" ping**; the grouped recap only ever carries
-  recurring reminders (never a first ping).
+  per-streamer "now LIVE!" ping, per-target** (a server added mid-stream still
+  gets it); the first ping only ever carries "now LIVE!", the digest carries
+  the recurring layer. Offline transitions are debounced (OFFLINE_CONFIRM_MS of
+  continuous offline observations — blip-safe).
 - Mattermost `InteractiveReceiver`: crew-reply handling when a pending check
   exists (falls through otherwise).
-- Warden `/warden/bot` card + `POST /api/admin/notifications/volume`.
+- Warden `/warden/bot` card + `POST /api/admin/notifications/volume` + the
+  📡 Recap status card.
+
+## Follow-ups shipped after this design (2026-12-16)
+
+- **Solo go-live grace**: the lone streamer is held only the solo grace
+  (`live_batch_solo_grace_min`, default 3m) before the solo ping; a 2+ batch
+  upgrades to the full batch window.
+- **Persisted batch** (`live_batch_state`): the open batch (queue + window +
+  crew bookkeeping) is restored at boot — an open window resumes, an overdue one
+  flushes immediately, and the state is cleared before dispatch so a crash
+  never double-flushes.
+- **Offline-blip debounce** (`StateManager.markOfflineObserved/confirmOffline`):
+  a stream only counts as ended after OFFLINE_CONFIRM_MS (9m) of continuous
+  offline observations — no false "went offline" + duplicate "now LIVE!"
+- **Per-target first pings**: `runCheck` asks which active targets still owe
+  the "now LIVE!" (`getAnnouncedTargets` + the notifiers' target filter) instead
+  of a platform-global "already notified" gate.
+- **Change-driven friends digest + quiet window** (this). Suite green (655).
 
 ## Deferred / done-later notes
 
