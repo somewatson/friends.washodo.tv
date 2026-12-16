@@ -338,6 +338,27 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         }
     }));
 
+    // "Know before you cut": how many captured chat messages fall inside the
+    // window's wall-clock range, plus the channel's capture coverage span so a
+    // zero count honestly says "before capture began / captured but quiet".
+    router.get('/api/admin/vod-clips/chat-check', requireAuth(async (req, res) => {
+        const channel = String(req.query.channel || '').replace(/^#/, '').trim().toLowerCase();
+        const from = new Date(String(req.query.from || '')).getTime();
+        const to = new Date(String(req.query.to || '')).getTime();
+        if (!channel || !Number.isFinite(from) || !Number.isFinite(to) || to < from) {
+            return res.status(400).json({ ok: false, error: 'channel, from and to (ISO) are required, to >= from' });
+        }
+        const repo = llmRepo();
+        if (!repo?.countMessagesBetween) return res.status(500).json({ ok: false, error: 'repo not ready' });
+        try {
+            const count = repo.countMessagesBetween(channel, new Date(from).toISOString(), new Date(to).toISOString());
+            const capture = repo.chatCaptureSpan?.(channel) || null;
+            res.json({ ok: true, channel, from, to, count, capture });
+        } catch (e: any) {
+            res.status(500).json({ ok: false, error: 'chat check failed', details: e?.message });
+        }
+    }));
+
     // ----- create / recut ----------------------------------------------------
 
     async function submitCut(req: any, res: any, base: { channel: string; vodId: string } | null): Promise<void> {

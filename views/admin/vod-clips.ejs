@@ -129,6 +129,7 @@
                             <input id="vc-title" placeholder="e.g. Squad LMAO moment" style="padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg,#fff); color:var(--text,#111);">
                         </label>
                         <div id="vc-clock" style="font-size:0.85em; color:#6b7280;"></div>
+                        <div id="vc-chatcheck" style="font-size:0.85em; color:#6b7280;"></div>
                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                             <button class="btn-primary" id="vc-cut" <%= sc.configured ? '' : 'disabled' %> title="<%= sc.configured ? 'Submit this window to the Scribe worker' : 'Scribe is not configured' %>">✂️ Cut internal clip</button>
                             <span id="vc-est" style="font-size:0.8em; color:#6b7280;"></span>
@@ -380,6 +381,7 @@
         el.innerHTML = txt;
         if (max && s > max) el.innerHTML += ' <span style="color:#b60076;">(past the end — Scribe will clamp)</span>';
         updateEst();
+        scheduleChatCheck();
     }
     function updateEst() {
         var s = curStart();
@@ -388,6 +390,49 @@
         var secs = Math.min(state.dur, Math.max(0, (Number(state.vod && state.vod.duration_s) || 0) - s));
         secs = Math.max(0, secs);
         el.innerHTML = '⤓ est. ' + (document.getElementById('vc-quality').value === '1080p' ? '~8–14' : '~3–7') + ' MB · ~' + Math.max(5, Math.round(secs / 6)) + 's';
+    }
+
+    // --- chat pre-check ("know before you cut") ------------------------------
+    // Debounced count of captured chat inside the window's wall-clock range.
+    // Zero answers honestly via the channel's capture span: "before capture
+    // began" / "captured but quiet" / "no capture for this channel".
+    var chatCheckTimer = null;
+    function scheduleChatCheck() {
+        if (chatCheckTimer) clearTimeout(chatCheckTimer);
+        chatCheckTimer = setTimeout(chatCheck, 350);
+    }
+    function chatCheck() {
+        chatCheckTimer = null;
+        var el = document.getElementById('vc-chatcheck');
+        if (!el) return;
+        if (!state.vod || !state.anchor) { el.innerHTML = ''; return; }
+        var s = curStart();
+        if (isNaN(s)) { el.innerHTML = ''; return; }
+        var a = new Date(state.anchor).getTime();
+        if (!Number.isFinite(a)) { el.innerHTML = ''; return; }
+        var fromMs = a + s * 1000, toMs = a + (s + state.dur) * 1000;
+        fetch('/api/admin/vod-clips/chat-check?channel=' + encodeURIComponent(state.channel) +
+            '&from=' + encodeURIComponent(new Date(fromMs).toISOString()) +
+            '&to=' + encodeURIComponent(new Date(toMs).toISOString()),
+            { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (!d || !d.ok || typeof d.count !== 'number') { el.innerHTML = ''; return; }
+                if (d.count > 0) {
+                    el.innerHTML = '💬 <strong>' + d.count + '</strong> msg' + (d.count === 1 ? '' : 's') + ' captured in this window';
+                    return;
+                }
+                var tip;
+                if (d.capture && Number.isFinite(d.capture.fromMs) && Number.isFinite(d.capture.toMs)) {
+                    if (toMs < d.capture.fromMs) tip = ' — this window predates chat capture for @' + esc(d.channel) + ' (' + esc(new Date(d.capture.fromMs).toISOString().slice(0, 10)) + ')';
+                    else if (fromMs > d.capture.toMs) tip = ' — after the last chat captured for @' + esc(d.channel);
+                    else tip = ' — captured but quiet';
+                } else {
+                    tip = ' — no chat captured for @' + esc(d.channel);
+                }
+                el.innerHTML = '💬 no chat in this window' + tip;
+            })
+            .catch(function () { el.innerHTML = ''; });
     }
 
     function nudge(d) {
