@@ -1,0 +1,119 @@
+PROMPT — give this to Claude (Scribe maintainer) verbatim, or edit to taste.
+
+================================================================================
+TITLE: Add a cheap "silence scan" job to Scribe (speech/silence map of a VOD
+window — NO transcription)
+================================================================================
+
+You maintain Scribe, the self-hosted LAN worker (FastAPI + yt-dlp + ffmpeg +
+whisper) that cuts and transcribes Twitch VOD segments for the Washodo Ward
+app. Ward never runs ffmpeg/yt-dlp itself — all media work happens on Scribe.
+I need one new capability added to Scribe. Nothing else changes.
+
+CONTEXT / WHY
+Ward is building a "muted-segment shading" feature in its moment-editor: when an
+operator sets a cut window on a VOD, the timeline should shade the silent /
+non-speech regions of that window BEFORE they cut. It needs Scribe to produce a
+speech/silence map for a small band of a VOD cheaply and quickly.
+
+IMPORTANT — this is NOT transcription. Do NOT run whisper/ASR for this job. It
+must be a cheap speech-vs-silence scan (energy gate and/or a lightweight VAD like
+Silero VAD on CPU). There is no "what was said" output — only a timeline of
+speech/silence intervals.
+
+DESIGN — fit the existing job API, don't invent new machinery
+Reuse the existing job lifecycle: POST /v1/jobs → poll GET /v1/jobs/{id} →
+terminal statuses (completed / failed / cancelled); same Bearer auth; same
+idempotency_key (409 on conflict); same cookies / yt-dlp download
+infrastructure you already use for cuts; same error_code family (subscriber_only,
+login_required, not_found, geo_restricted, unavailable, live_stream,
+not_a_video, out_of_range, too_long, download_failed, no_audio, media_error,
+internal_error). No Copyparty upload (upload: false always), no files stored
+beyond the worker's normal job dir.
+
+1) REQUEST — a new job mode on POST /v1/jobs:
+
+    {
+      "url": "https://www.twitch.tv/videos/<vodId>",   // same as cut jobs
+      "media": "none",
+      "silence": true,          // NEW flag: run the silence scan mode
+      "transcribe": false,      // explicit: never whisper here
+      "upload": false,
+      "start": 6945,            // optional, inclusive, VOD-seconds
+      "end": 7020,              // optional, exclusive, VOD-seconds; clamp to the
+                                // VOD end and set section.end_clamped when clamped
+      "max_scan_seconds": 900,  // optional; default 900 (15 min). If end is
+                                // omitted, end = min(start + max_scan_seconds,
+                                // vod_end). If the caller explicitly asks for
+                                // more than max_scan_seconds, clamp (flag it),
+                                // don't hard-fail — the timeline just covers less.
+      "idempotency_key": "...", // optional, existing pattern
+      "metadata": { "source": "ward-silence-scan" }
+    }
+
+    Response: 200/202 with the normal ScribeJob envelope (same as cuts).
+
+2) RESULT — when the job completes, populate result.silence (mirror the shape
+   of result.transcript so it's easy for Ward to consume):
+
+    "silence": {
+      "duration": 75,                    // scanned audio length (seconds)
+      "segments": [
+        { "start": 0.0,  "end": 41.8, "speech": true,  "confidence": 0.87 },
+        { "start": 41.8, "end": 48.3, "speech": false, "confidence": 0.91 },
+        { "start": 48.3, "end": 75.0, "speech": true,  "confidence": 0.83 }
+      ]
+    }
+
+    Segment timeline semantics (match your transcript conventions):
+      - "start"/"end" are relative to the scanned window (source_offset 0 = the
+        requested start, copied elsewhere as result.section.start).
+      - ALSO add optional "source_start"/"source_end" = the same times on the
+        VOD timeline (window start + relative time), mirroring
+        ScribeTranscriptSegment.source_start/source_end. Ward's editor track is
+        VOD-anchored, so source_* lets it draw without extra math.
+      - Segments are contiguous and non-overlapping; cover [0, duration] exactly.
+      - "speech" is boolean and definitive. Merge/smooth so you don't emit
+        sub-300ms flicker (min run length ~0.3s, or silence gaps of a few
+        hundred ms in continuous speech are fine to ignore).
+      - "confidence" is optional (energy gate may report a silence/RMS proxy).
+      - Do NOT include whisper's no_speech_prob; there is no per-word output.
+      - A completely silent / music-only window must STILL return the map (all
+        speech:false) — never return an empty/null silence object (unlike a
+        transcript, which legitimately may be absent).
+
+3) EXECUTION — keep it cheap
+    - Download ONLY the requested window's audio (your existing range download),
+      downmix to mono, ~16 kHz is plenty.
+    - Score with an energy gate and/or Silero VAD on CPU. No GPU required, no
+      whisper model load.
+    - Target: a 15-min window scans in well under a minute of CPU; a ~2-min
+      window in a few seconds.
+    - Optional, encouraged: a small in-memory LRU cache keyed by
+      (url, start, end) with a TTL ~10 min, so repeated editor drags over the
+      same band don't rescan.
+
+4) ACCEPTANCE (please self-verify)
+    a. POST a silence job on a talky VOD window → completes with a non-empty
+       result.silence.segments, speaking regions speech:true, and music/silence
+       gaps speech:false.
+    b. A window that covers an intermission / dead-air band → the map is still
+       returned, mostly speech:false.
+    c. idempotency_key behaves exactly like your cut jobs (same key + identical
+       body → 200 reusable; same key + different body → 409).
+    d. end beyond the VOD end → clamped, result.section.end_clamped true.
+    e. A URL with no audio → existing "no_audio" error code.
+    f. Regression check: a normal cut+transcribe job still works unchanged.
+    g. /healthz unchanged (no new readiness signals needed).
+
+5) OUT OF SCOPE / DO NOT
+    - No whisper/ASR in this job, no transcripts, no per-word output.
+    - No Copyparty upload, no persistence beyond the normal job dirs.
+    - Do not change the cut / transcribe / upload job behavior or the webhook
+      contract. This is purely additive.
+
+When done, tell me: the version bump, the job statuses it flows through, and the
+final request/response field names (if you renamed anything from the proposal).
+Ward will consume result.silence.source_start/source_end to shade the editor
+timeline.
+================================================================================
