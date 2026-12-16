@@ -313,6 +313,11 @@
                         <span style="font-size:0.82em; color:#6b7280;">Once a channel accumulates this many pending spam flags, its batch flushes <strong>immediately</strong> (a raid surfaces fast instead of waiting out the window).</span>
                     </div>
                     <div class="input-wrapper">
+                        <label style="font-weight:600;">Raid-hype window (minutes)</label>
+                        <input name="raid_hype_window_minutes" type="number" min="0" max="60" value="<%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? analysisSettings.raidHypeMinutes : 5 %>">
+                        <span style="font-size:0.82em; color:#6b7280;">Spam-category flags for messages sent within this window after a Twitch raid are skipped — raid hype isn&rsquo;t spam. The chat-runner records every raid notice it sees (see &ldquo;Recent raids&rdquo; below). <code>0</code> = never skip.</span>
+                    </div>
+                    <div class="input-wrapper">
                         <label style="font-weight:600;">Don&rsquo;t flag moderators / crew</label>
                         <label class="switch"><input type="checkbox" name="exempt_mods" value="1" <%= (typeof analysisSettings !== 'undefined' && analysisSettings) ? (analysisSettings.exemptMods ? 'checked' : '') : 'checked' %>><span class="slider"></span></label>
                         <span style="font-size:0.82em; color:#6b7280; display:block;">Messages from channel moderators, the broadcaster, and Whisp staff are excluded from analysis — mods don&rsquo;t get flagged.</span>
@@ -324,6 +329,35 @@
                     </div>
                     <button class="btn-primary" type="submit" style="grid-column:1/-1;">Save moderation settings</button>
                 </form>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">🤖 Recent raids</h3>
+                <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">Every Twitch raid the chat-runner has recorded in the last 24h (from the <code>USERNOTICE msg-id=raid</code> event). These are the events that open and close the raid-hype window above.</p>
+                <% if (typeof recentRaids !== 'undefined' && recentRaids && recentRaids.length) { %>
+                <table style="width:100%; border-collapse:collapse; font-size:0.9em;">
+                    <thead>
+                        <tr style="text-align:left; color:#6b7280; border-bottom:1px solid var(--border-color);">
+                            <th style="padding:6px 8px;">Channel</th>
+                            <th style="padding:6px 8px;">Raider</th>
+                            <th style="padding:6px 8px;">Viewers</th>
+                            <th style="padding:6px 8px;">When</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <% recentRaids.forEach(function (r) { %>
+                        <tr style="border-bottom:1px solid var(--border-color);">
+                            <td style="padding:6px 8px;">#<%= String(r.channel || '?') %></td>
+                            <td style="padding:6px 8px;">@<%= String(r.username || r.display_name || '?') %></td>
+                            <td style="padding:6px 8px;"><%= r.viewer_count != null ? r.viewer_count : '—' %></td>
+                            <td style="padding:6px 8px;"><%= new Date(r.occurred_at).toLocaleString() %></td>
+                        </tr>
+                        <% }); %>
+                    </tbody>
+                </table>
+                <% } else { %>
+                <p style="font-size:0.85em; color:#6b7280; margin:0;">No raids captured in the last 24h. The runner records <code>msg-id=raid</code> notices for every joined channel — if this stays empty after a known raid, the channel isn&rsquo;t joined or the runner isn&rsquo;t connected.</p>
+                <% } %>
             </div>
 
             <div class="card">

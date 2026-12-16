@@ -557,15 +557,17 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             batchCategories: parseList(await g('flag_batch_categories')),
             batchMinutes: Number(await g('flag_batch_minutes')) || 30,
             batchMax: Number(await g('flag_batch_max')) || 12,
+            raidHypeMinutes: Math.min(60, Math.max(0, Number(await g('raid_hype_window_minutes')) || 5)),
         };
         // Chatbot + runner status so the page can say what runs and what can't.
         const chatbot = await chatbotService.status().catch(() => ({ connected: false, reason: 'Could not load chatbot status' }));
         const runner = await (mainApp?.twitchChatClient?.getStatus?.().catch(() => ({})) || Promise.resolve({}));
         const errorsCount = ((await stateRepo.getActionChannels('errors').catch(() => [])) || []).length;
+        const recentRaids = ((await stateRepo.getRecentRaidEvents(null, new Date(Date.now() - 24 * 3600000).toISOString(), 15).catch(() => [])) || []);
         res.render('admin/llm', {
             env: getEnv(), active: 'llm', pageTitle: 'Chat LLM | Washodo Ward',
             endpoints, requests, configured, analysisSettings,
-            healthLog, latestChecks, chatbot, runner, errorsCount,
+            healthLog, latestChecks, chatbot, runner, errorsCount, recentRaids,
             endpointSuggestions: ENDPOINT_ROLE_SUGGESTIONS,
             llmApiKeySet: Boolean(process.env.LLM_API_KEY),
             crawlWindowHours: Number(await g('clip_crawl_window_hours').catch(() => null)) || 48,
@@ -665,6 +667,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             await stateRepo.setBotSetting('flag_batch_categories', JSON.stringify(batchCategories.length ? batchCategories : ['spam_or_scam']));
             await stateRepo.setBotSetting('flag_batch_minutes', String(Math.min(1440, Math.max(1, Math.round(Number(b.flag_batch_minutes)) || 30))));
             await stateRepo.setBotSetting('flag_batch_max', String(Math.min(100, Math.max(3, Math.round(Number(b.flag_batch_max)) || 12))));
+            await stateRepo.setBotSetting('raid_hype_window_minutes', String(Math.min(60, Math.max(0, Math.round(Number(b.raid_hype_window_minutes)) || 5))));
             res.json({ ok: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save analysis settings', details: error.message });

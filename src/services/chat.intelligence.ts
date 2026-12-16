@@ -23,6 +23,7 @@ import {
     dayKey,
     isFlagWorthy,
 } from '../utils/chatAnalysis';
+import { RaidEventLike, raidHypeReason } from '../utils/raidHype';
 
 /**
  * Chat-intelligence orchestrator: the analysis job (primary LLM only), the
@@ -303,6 +304,9 @@ export class ChatIntelligenceService {
         batchCategories: string[];
         batchMinutes: number;
         batchMax: number;
+        /** Spam flags whose message lands this many minutes after a raid are
+         *  dropped (raid hype is not spam). 0 = disabled. */
+        raidHypeMinutes: number;
     }> {
         const g = async (key: string): Promise<string> =>
             String((await this.stateRepo?.getBotSetting?.(key).catch(() => null))?.value || '');
@@ -345,6 +349,7 @@ export class ChatIntelligenceService {
         if (!batchCategories.length) batchCategories = ['spam_or_scam'];
         const batchMinutes = Math.min(1440, Math.max(1, Number(await g('flag_batch_minutes')) || 30));
         const batchMax = Math.min(100, Math.max(3, Number(await g('flag_batch_max')) || 12));
+        const raidHypeMinutes = Math.min(60, Math.max(0, Number(await g('raid_hype_window_minutes')) || 5));
         return {
             windowMinutes, maxMessages, rulesText, categoriesJson, glossaryJson, nonFlagCategories,
             exemptBots,
@@ -353,6 +358,7 @@ export class ChatIntelligenceService {
             batchCategories,
             batchMinutes,
             batchMax,
+            raidHypeMinutes,
         };
     }
 
@@ -516,7 +522,7 @@ export class ChatIntelligenceService {
      */
     private async analyzeChannel(
         channel: string,
-        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[]; exemptBots: string[]; exemptMods: boolean; dropDeletedFlags: boolean; batchCategories: string[]; batchMinutes: number; batchMax: number },
+        settings: { windowMinutes: number; maxMessages: number; rulesText: string; categoriesJson: string; glossaryJson: string | null; nonFlagCategories: string[]; exemptBots: string[]; exemptMods: boolean; dropDeletedFlags: boolean; batchCategories: string[]; batchMinutes: number; batchMax: number; raidHypeMinutes: number },
         primary: any,
         perChannelFlags: Map<string, number>,
         source?: MmThreadRef,
@@ -536,6 +542,18 @@ export class ChatIntelligenceService {
         }
         // Chronological (oldest → newest) for a readable window.
         const msgs: WindowMessage[] = rows.slice().reverse();
+
+        // Raid context for this channel, recorded by the chat-runner from the
+        // raid USERNOTICE (tmi 'raided'). Spam-category flags whose message
+        // lands inside the raid-hype window are dropped below — a raid notice
+        // PRECEDES the hype flurry, so this is trustworthy: real pre-raid spam
+        // still flags. Fetch covers the whole analysis window + the max hype
+        // window, best-effort (a missing raid log never blocks analysis).
+        let raids: RaidEventLike[] = [];
+        try {
+            const raidSince = new Date(Date.now() - (settings.windowMinutes + settings.raidHypeMinutes) * 60000).toISOString();
+            raids = ((await this.stateRepo?.getRecentRaidEvents?.(channel, raidSince).catch(() => [])) || []) as RaidEventLike[];
+        } catch { /* raid context is best-effort */ }
 
         const windowStart = new Date(Number(msgs[0]?.tmi_sent_ts) || Date.now()).toISOString();
         const windowEnd = new Date(Number(msgs[msgs.length - 1]?.tmi_sent_ts) || Date.now()).toISOString();
@@ -627,10 +645,21 @@ export class ChatIntelligenceService {
                 Logger.debug('ChatIntelligence', `Flag skipped — exempt bot | Context: { channel: ${channel}, user: @${username} }`);
                 continue;
             }
+            // Raid-hype window: a spam-category flag whose message was sent
+            // shortly after a raid is raid hype, not spam — dropped (and
+            // counted) instead of fed to the batch. Non-spam categories still
+            // flag normally: a raid doesn't grant immunity for real offenses.
+            const isBatchable = settings.batchCategories.includes(String(f.category || '').toLowerCase());
+            const msgTs = Number(msg?.tmi_sent_ts) || NaN;
+            const hype = Number.isFinite(msgTs) ? raidHypeReason(raids, msgTs, settings.raidHypeMinutes) : null;
+            if (isBatchable && hype) {
+                dropped.push(`${hype} — raid-hype spam window`);
+                Logger.debug('ChatIntelligence', `Flag skipped — ${hype} | Context: { channel: ${channel}, msg_id: ${msgId}, category: ${String(f.category || '?')} }`);
+                continue;
+            }
             // Idempotency: a pending flag for the same message+category exists
             // (from an earlier run of the same window) → skip.
             if (this.llmRepo.flagExists(channel, msgId, f.category)) continue;
-            const isBatchable = settings.batchCategories.includes(String(f.category || '').toLowerCase());
             const flagId = this.llmRepo.insertFlag({
                 channel,
                 msg_id: msgId,

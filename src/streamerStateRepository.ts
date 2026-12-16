@@ -268,6 +268,25 @@ export class StreamerStateRepository {
         `);
         try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_twitch_bot_interactions_created ON twitch_bot_interactions (created_at)'); } catch { /* index best-effort */ }
 
+        // Twitch raid notices (tmi 'raided' = USERNOTICE msg-id=raid) — the
+        // runner records each one so the moderation analysis can tell "raid
+        // hype" (a raider POG-flurry just after the notice) apart from real
+        // spam. Kept short (48h prune in the runner); the analysis only needs
+        // the last few hours.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS chat_raid_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel TEXT NOT NULL,
+                user_id TEXT,
+                username TEXT,
+                display_name TEXT,
+                viewer_count INTEGER,
+                tmi_sent_ts INTEGER,
+                occurred_at TEXT
+            )
+        `);
+        try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_raid_events_channel_ts ON chat_raid_events (channel, occurred_at)'); } catch { /* index best-effort */ }
+
         // Connected Twitch chatbot account (OAuth user token with chat:read/edit).
         // Single row; secrets live only here, never rendered to the UI or logged.
         this.db.exec(`
@@ -1338,6 +1357,57 @@ export class StreamerStateRepository {
             INSERT OR IGNORE INTO twitch_welcomed_users (channel, user_id, username, welcomed_at)
             VALUES (?, ?, ?, ?)
         `).run(ch, String(userId), username ?? null, new Date().toISOString());
+    }
+
+    /** Record a Twitch raid notice (tmi 'raided' USERNOTICE msg-id=raid). The
+     *  moderation analysis uses these to skip SPAM flags inside the raid-hype
+     *  window — a raider flurry right after the notice is hype, not spam. */
+    async recordChatRaid(ev: {
+        channel: string;
+        user_id?: string | null;
+        username?: string | null;
+        display_name?: string | null;
+        viewer_count?: number | null;
+        tmi_sent_ts?: number | null;
+        occurred_at?: string | null;
+    }): Promise<void> {
+        if (!this.db) return;
+        const ch = String(ev.channel || '').toLowerCase().replace(/^#/, '').trim();
+        if (!ch) return;
+        this.db.prepare(`
+            INSERT INTO chat_raid_events (channel, user_id, username, display_name, viewer_count, tmi_sent_ts, occurred_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(
+            ch,
+            ev.user_id || null,
+            ev.username || null,
+            ev.display_name || null,
+            ev.viewer_count != null ? Number(ev.viewer_count) : null,
+            ev.tmi_sent_ts != null ? Number(ev.tmi_sent_ts) : null,
+            ev.occurred_at || new Date().toISOString(),
+        );
+    }
+
+    /** Raid events since a timestamp (newest-first). Pass a null channel to
+     *  see ALL channels (the /warden/llm readout). */
+    async getRecentRaidEvents(channel: string | null, sinceIso: string, limit = 50): Promise<Array<Record<string, any>>> {
+        if (!this.db) return [];
+        const lim = Math.min(200, Math.max(1, Number(limit) || 50));
+        const where: string[] = ['occurred_at >= ?'];
+        const params: Array<string | number> = [String(sinceIso || '2000-01-01T00:00:00Z')];
+        if (channel) { where.push('LOWER(channel) = ?'); params.push(String(channel).toLowerCase().replace(/^#/, '').trim()); }
+        const sql = `SELECT id, channel, user_id, username, display_name, viewer_count, tmi_sent_ts, occurred_at
+                     FROM chat_raid_events WHERE ${where.join(' AND ')} ORDER BY occurred_at DESC, id DESC LIMIT ?`;
+        params.push(lim);
+        return this.db.prepare(sql).all(...params) as unknown as Array<Record<string, any>>;
+    }
+
+    /** Keep the raid log small (the analysis only needs the last few hours). */
+    async pruneChatRaidEvents(hours: number): Promise<number> {
+        if (!this.db) return 0;
+        const cutoff = new Date(Date.now() - Number(hours) * 3600000).toISOString();
+        const res = this.db.prepare('DELETE FROM chat_raid_events WHERE occurred_at < ?').run(cutoff);
+        return Number(res.changes || 0);
     }
 
     /** Record a bot-directed Twitch interaction (command / mention / chat-back / 24/7 welcome). */

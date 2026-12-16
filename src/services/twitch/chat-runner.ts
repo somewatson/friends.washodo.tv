@@ -374,6 +374,31 @@ async function onRewardRedeemed(_channel: string, username: string, rewardType: 
     }
 }
 
+/**
+ * Raid notices (tmi 'raided' = USERNOTICE msg-id=raid) → chat_raid_events.
+ * Arrives in the channel being raided, needs no mod status — exactly like
+ * reward redemptions. The moderation analysis uses these to skip SPAM flags
+ * inside the raid-hype window, so a raider POG-flurry never posts a false
+ * "Spam batch" card.
+ */
+function onRaided(channel: string, username: string, viewers: number, tags: any): void {
+    try {
+        const room = String(channel || '').replace(/^#/, '').toLowerCase();
+        if (!room) return;
+        stateRepo.recordChatRaid({
+            channel: room,
+            user_id: tags?.['user-id'] != null ? String(tags['user-id']) : null,
+            username: String(username || '').trim() || null,
+            display_name: tags?.['display-name'] != null ? String(tags['display-name']) : null,
+            viewer_count: Number.isFinite(Number(viewers)) ? Number(viewers) : null,
+            tmi_sent_ts: tags?.['tmi-sent-ts'] != null ? Number(tags['tmi-sent-ts']) : null,
+        }).catch((err: any) => Logger.debug('ChatRunner', `Raid capture failed | Context: ${err?.message || err}`));
+        Logger.info('ChatRunner', `Captured raid into #${room} | Context: { raider: @${String(username || '?')}, viewers: ${String(Number.isFinite(Number(viewers)) ? viewers : '?')} }`);
+    } catch (err: any) {
+        Logger.debug('ChatRunner', `Raid capture failed | Context: ${err?.message || err}`);
+    }
+}
+
 /** Build + connect the tmi client with the current identity (or anonymous). */
 async function connectClient(): Promise<void> {
     identity = await chatbotService.getValidAccessToken();
@@ -390,6 +415,7 @@ async function connectClient(): Promise<void> {
     c.on('reward-redeemed' as any, async (...args: any[]) => {
         await onRewardRedeemed(String(args[0] || ''), String(args[1] || ''), String(args[2] || ''), args[3] || {});
     });
+    c.on('raided' as any, (channel: string, username: string, viewers: number, tags: any) => onRaided(channel, username, viewers, tags));
     // Moderation observation: stamp captured rows as deleted so the analysis
     // window drops messages the streamer's own mod bot already handled. Reactive
     // to when a message is removed — no chat-back, no action, just the stamp.
@@ -665,6 +691,9 @@ async function bootstrap() {
             }).catch(() => { /* non-critical */ });
             stateRepo.pruneTwitchBotInteractions(180).then((n) => {
                 if (n > 0) Logger.info('ChatRunner', `Pruned ${n} bot interaction(s) older than 180 days.`);
+            }).catch(() => { /* non-critical */ });
+            stateRepo.pruneChatRaidEvents(48).then((n) => {
+                if (n > 0) Logger.info('ChatRunner', `Pruned ${n} raid event(s) older than 48h.`);
             }).catch(() => { /* non-critical */ });
         }, 24 * 3600 * 1000).unref();
 
