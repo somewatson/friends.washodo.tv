@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { csrfMiddleware, ensureCsrfCookie, requireUserApi } from '../services/auth.middleware';
 import { rateLimitAllow } from '../utils/rateLimit';
+import { getMomentPageviews } from '../services/umami.service';
 
 /**
  * Public "Moments" library — internal VOD clips the operator chose to publish.
@@ -24,12 +25,16 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
         const channel = String((req.query || {}).channel || '').toLowerCase().replace(/^#/, '').slice(0, 40).trim();
         let moments = (llmRepo()?.listPublicMoments?.(200) || []) as Array<Record<string, any>>;
         if (channel) moments = moments.filter((m) => String(m.channel || '').toLowerCase() === channel);
+        // Pageviews are a nice-to-have (Umami); missing data just means no pill.
+        const main = deps.mainApp as any;
+        const viewsMap = await getMomentPageviews(main?.umamiAdminClient, main?.umamiSettingsService?.getWebsiteId?.()).catch(() => null);
+        const withViews = moments.map((m) => ({ ...m, views: viewsMap?.get(String(m.id || '')) ?? null }));
         res.render('moments', {
             env: getEnv(),
             title: 'Moments | Washodo Friends',
             description: 'Moments cut from the Washodo Friends crew’s streams — see what happened, and when chat reacted.',
             umamiWebsiteId: umami(),
-            moments: moments.slice(0, 60),
+            moments: withViews.slice(0, 60),
             channel,
         });
     });
@@ -81,6 +86,9 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
         } catch { /* none */ }
         const csrf = ensureCsrfCookie(req, res);
         const permalinkUrl = `${base()}/moment/${encodeURIComponent(String(row.id || ''))}`;
+        const main = deps.mainApp as any;
+        const viewsMap = await getMomentPageviews(main?.umamiAdminClient, main?.umamiSettingsService?.getWebsiteId?.()).catch(() => null);
+        const views = viewsMap?.get(String(row.id || '')) ?? null;
         const commentData = llmRepo()?.listMomentComments?.(String(row.id || ''), { limit: 20 }) || { items: [], nextBefore: null };
         const commentTotal = llmRepo()?.countMomentComments?.(String(row.id || '')) || 0;
         const comments = ((commentData.items || []) as any[]).map((c) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' }));
@@ -104,6 +112,7 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             bodyAttrs: ' data-loaded="true" data-route="moment"',
             m: row,
             channel: String(row.channel || '').replace(/^#/, '').toLowerCase(),
+            views,
             profileUrl: `/streamer/${encodeURIComponent(String(row.channel || '').replace(/^#/, '').toLowerCase())}`,
             twitchUrl: `https://www.twitch.tv/${encodeURIComponent(String(row.channel || '').replace(/^#/, '').toLowerCase())}`,
             watchAt,

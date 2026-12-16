@@ -338,6 +338,38 @@ export class UmamiAdminClient {
     }
 }
 
+// ----- shared, cached read of public moment pageviews -------------------------------
+
+let momentPageviewsCache: { at: number; map: Map<string, number> | null } = { at: 0, map: null };
+const MOMENT_VIEWS_CACHE_TTL = 5 * 60 * 1000;
+
+/** Cached /moment/<id> → pageviews map, shared by the warden + public sides so
+ *  one Umami call feeds both. Returns null when unconfigured (no API key or
+ *  website) or unreachable — callers treat that as "no view data", never an
+ *  error, and never block on it. */
+export async function getMomentPageviews(client: UmamiAdminClient | null | undefined, websiteId: string | null | undefined): Promise<Map<string, number> | null> {
+    const now = Date.now();
+    if (momentPageviewsCache.map && now - momentPageviewsCache.at < MOMENT_VIEWS_CACHE_TTL) return momentPageviewsCache.map;
+    if (!client?.getTopPageviewUrls || !websiteId) return null;
+    try {
+        const rows = await client.getTopPageviewUrls(String(websiteId));
+        const map = new Map<string, number>();
+        for (const r of rows || []) {
+            const url = String(r?.url || '');
+            if (!url.startsWith('/moment/')) continue;
+            const id = url.slice('/moment/'.length).split(/[?#]/)[0];
+            if (id) map.set(id, Number(r?.pageviews) || 0);
+        }
+        momentPageviewsCache.at = now;
+        momentPageviewsCache.map = map;
+        return map;
+    } catch {
+        momentPageviewsCache.at = now;
+        momentPageviewsCache.map = null;
+        return null;
+    }
+}
+
 // ----- server-side event tracking (unchanged call sites) ----------------------
 
 export class UmamiAnalytics {

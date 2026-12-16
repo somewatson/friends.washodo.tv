@@ -49,7 +49,7 @@
         channel: CHAN,
         anchor: VOD.created_at || null,
         start: clampStart(Number.isFinite(Number(CFG.start)) ? Math.max(0, Math.floor(Number(CFG.start))) : 30),
-        dur: 30,
+        dur: Math.max(5, Math.round(Number(CFG.dur) || 30)),
         configured: Boolean(CFG.configured),
     };
     function clampStart(s) {
@@ -181,6 +181,20 @@
         var input = $id('vc-start'); if (input) input.value = clock(state.start);
         var dur = $id('vc-dur'); if (dur) dur.value = String(state.dur);
     }
+    // Keep the address bar a true reproduction of the workspace (state-is-URL;
+    // replaceState so Back/Forward still just leave the editor).
+    function syncUrl() {
+        try {
+            var s = curStart();
+            if (isNaN(s)) s = state.start;
+            var d = state.dur;
+            var u = '/warden/moment-editor?channel=' + encodeURIComponent(state.channel) +
+                '&vod=' + encodeURIComponent(VOD_ID) +
+                '&start=' + encodeURIComponent(String(Math.max(0, Math.floor(s)))) +
+                '&dur=' + encodeURIComponent(String(Math.max(5, Math.round(d))));
+            history.replaceState(null, '', u);
+        } catch (e) { /* ignore */ }
+    }
     function updateClock() {
         var el = $id('vc-clock');
         if (!el) return;
@@ -265,6 +279,7 @@
         state.start = clampStart(Math.floor(t));
         syncFields();
         updateClock();
+        syncUrl();
         setNote('⚡ start = ' + clock(state.start) + ' (paused)');
     });
 
@@ -291,13 +306,14 @@
             if (!playerSeek(p)) return;
             previewMode = false;
             try { if (player && player.pause) player.pause(); } catch (e) { /* ignore */ }
+            syncUrl();
         }, 500);
     });
     $id('vc-start').addEventListener('keydown', function (e) {
         if (e.key === 'Enter') {
             e.preventDefault();
             var p = parseTime(this.value);
-            if (!isNaN(p)) { if (loadTimer) clearTimeout(loadTimer); if (playerSeek(p)) try { player.pause(); } catch (err) { /* ignore */ } }
+            if (!isNaN(p)) { if (loadTimer) clearTimeout(loadTimer); if (playerSeek(p)) { try { player.pause(); } catch (err) { /* ignore */ } } syncUrl(); }
         }
     });
 
@@ -310,6 +326,7 @@
             s = clampStart(s + Number(b.getAttribute('data-nudge')));
             state.start = s; syncFields(); updateClock();
             playerSeek(s);
+            syncUrl();
             return;
         }
         var d = e.target.closest ? e.target.closest('[data-durnudge]') : null;
@@ -317,6 +334,7 @@
             var cur = curDur();
             cur = Math.max(5, cur + Number(d.getAttribute('data-durnudge')));
             state.dur = cur; $id('vc-dur').value = String(cur); updateClock();
+            syncUrl();
             return;
         }
         var pr = e.target.closest ? e.target.closest('.vc-dur') : null;
@@ -324,6 +342,7 @@
             state.dur = Number(pr.getAttribute('data-sec')) || 30;
             $id('vc-dur').value = String(state.dur);
             updateClock();
+            syncUrl();
         }
     });
 
@@ -338,13 +357,14 @@
             if (isNaN(p)) return;
             state.dur = Math.max(5, Math.round(p));
             updateClock();
+            syncUrl();
         }, 400);
     });
     $id('vc-dur').addEventListener('keydown', function (e) {
         if (e.key === 'Enter') {
             e.preventDefault();
             var p = parseTime(this.value);
-            if (!isNaN(p)) { state.dur = Math.max(5, Math.round(p)); updateClock(); }
+            if (!isNaN(p)) { state.dur = Math.max(5, Math.round(p)); updateClock(); syncUrl(); }
         }
     });
 

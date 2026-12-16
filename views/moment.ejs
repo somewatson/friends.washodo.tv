@@ -35,6 +35,7 @@
                     cut from <strong><%= m.vod_title || 'a stream' %></strong>
                     <% if (typeof m.start_seconds !== 'undefined') { %> · <code><%= windowLabel(m) %></code><% } %>
                     <% if (wclk) { %> · <%= wclk.toLocaleDateString() %> <%= wclk.toLocaleTimeString() %><% } %>
+                    <% if (Number(views) > 100) { %> · 👁 <%= Number(views).toLocaleString() %><% } %>
                 </p>
 
                 <% if (m.video_url) { %>

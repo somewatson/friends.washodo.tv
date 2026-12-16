@@ -132,7 +132,7 @@
     </div>
 
     <script>
-        window.MOMENT_EDITOR = <%- JSON.stringify({ host: host, channel: channel || '', vod: vod || null, vodId: (vod && vod.id) || '', vodError: vodError || null, start: typeof start === 'number' ? start : 30, configured: Boolean(sc.configured) }).replace(/</g, '\\u003c') %>;
+        window.MOMENT_EDITOR = <%- JSON.stringify({ host: host, channel: channel || '', vod: vod || null, vodId: (vod && vod.id) || '', vodError: vodError || null, start: typeof start === 'number' ? start : 30, dur: typeof dur === 'number' ? dur : 30, configured: Boolean(sc.configured) }).replace(/</g, '\\u003c') %>;
     </script>
     <script src="/js/moment-editor.js" defer></script>
 

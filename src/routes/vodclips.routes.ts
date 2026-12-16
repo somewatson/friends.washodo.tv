@@ -4,6 +4,7 @@ import { ScribeClient } from '../services/scribe.client';
 import { parseTwitchDuration } from '../utils/twitchTime';
 import { reconcileScribeJob, maybePostInternalClipCard } from '../services/clip.studio.service';
 import { retranscribeInternalClip, transcriptLinesToSegments } from '../services/clip.studio.service';
+import { getMomentPageviews } from '../services/umami.service';
 
 /**
  * Warden "VOD Clips" — cut internal (Washodo Friends) clips from a streamer's
@@ -115,35 +116,6 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
     const scribe = () => new ScribeClient();
     const getEnv = () => process.env.APP_ENV || 'development';
 
-    // Umami pageview map for /moment/<id> paths. Non-critical + cached: the
-    // Moments page must never wait on or fail from Umami.
-    const umamiPageviewsCache: { at: number; map: Map<string, number> | null } = { at: 0, map: null };
-    const UMAMI_CACHE_TTL = 5 * 60 * 1000;
-    async function fetchUmamiMomentViews(main: any, websiteId: string): Promise<Map<string, number> | null> {
-        const now = Date.now();
-        if (umamiPageviewsCache.map && now - umamiPageviewsCache.at < UMAMI_CACHE_TTL) return umamiPageviewsCache.map;
-        const client = main?.umamiAdminClient;
-        if (!client?.getTopPageviewUrls) return null;
-        try {
-            const rows = await client.getTopPageviewUrls(String(websiteId));
-            const map = new Map<string, number>();
-            for (const r of rows || []) {
-                const url = String(r?.url || '');
-                if (!url.startsWith('/moment/')) continue;
-                const id = url.slice('/moment/'.length).split(/[?#]/)[0];
-                if (id) map.set(id, Number(r?.pageviews) || 0);
-            }
-            umamiPageviewsCache.at = now;
-            umamiPageviewsCache.map = map;
-            return map;
-        } catch {
-            // Unreachable/unauthorized Umami → treat as "no view data", not an error.
-            umamiPageviewsCache.at = now;
-            umamiPageviewsCache.map = null;
-            return null;
-        }
-    }
-
     router.use('/api/admin/vod-clips', (req: any, res: any, next: any) => {
         if (req.cookies['warden_auth']) return next();
         return res.status(401).json({ error: 'Unauthorized' });
@@ -242,7 +214,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         const umamiWebsite = String(main?.umamiSettingsService?.getWebsiteId?.() || '');
         let viewsByMoment: Map<string, number> | null = null;
         if (umamiKey && umamiWebsite) {
-            viewsByMoment = await fetchUmamiMomentViews(main, umamiWebsite).catch(() => null);
+            viewsByMoment = await getMomentPageviews(main?.umamiAdminClient, umamiWebsite).catch(() => null);
         }
         let totalViews = 0;
         let withViews = 0;
@@ -295,6 +267,9 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
         let start = Number(req.query.start);
         if (!Number.isFinite(start)) start = 30;
         start = Math.max(0, Math.floor(start));
+        let dur = Number(req.query.dur);
+        if (!Number.isFinite(dur)) dur = 30;
+        dur = Math.max(5, Math.round(dur));
         const vid = String(req.query.vod || '').trim();
 
         let vod: any = null;
@@ -326,6 +301,7 @@ export function createVodClipsRouter(deps: VodClipsDeps): Router {
             vod,
             vodError,
             start,
+            dur,
             backUrl,
         });
     }));;

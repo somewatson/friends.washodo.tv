@@ -28,7 +28,7 @@
                             <a class="clip-lib-main" href="/moment/<%= encodeURIComponent(String(m.id || '')) %>">
                                 <% if (m.poster_url) { %><img class="clip-lib-thumb" src="<%= m.poster_url %>" alt="" loading="lazy"><% } %>
                                 <div class="clip-lib-body">
-                                    <div class="clip-lib-title"><%= m.title || ('#' + m.channel + ' moment') %></div>
+                                    <div class="clip-lib-title"><%= m.title || ('#' + m.channel + ' moment') %><% if (Number(m.views) > 100) { %> <span class="post-muted" style="font-size:0.8em;">· 👁 <%= Number(m.views).toLocaleString() %></span><% } %></div>
                                     <% if (m.caption) { %><div class="post-muted clip-lib-caption"><%= String(m.caption).slice(0, 90) %><%= String(m.caption).length > 90 ? '…' : '' %></div><% } %>
                                     <div class="post-muted clip-lib-meta">
                                         cut from <strong><%= m.vod_title || 'a stream' %></strong>
