@@ -18,7 +18,7 @@
             <div class="card">
                 <h3 style="margin:0 0 6px;">🔊 Live alert volume</h3>
                 <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">
-                    Go-lives are batched inside the <b>batch window</b>: a <b>lone streamer is held the whole window</b> (so a collaborator going live a few minutes later still joins the batch) and pinged <b>solo</b> when it closes; <b>2+ streamers in the window</b> → one combined roundup per server, with a <b>collab check</b> in the crew channel ("more coming?" — yes extends +15m, capped 60m; no flushes). Recurring &ldquo;Still live&rdquo; recaps are <b>channel-owned digests</b>: each channel gets ONE message listing <b>every</b> currently-live friend (and 24/7 streams on their own day cap) whenever its cadence comes due, so staggered cooldowns can&rsquo;t drip &ldquo;★ 1&rdquo; messages. All DB-driven; changes apply next check.
+                    Go-lives are batched inside the <b>batch window</b>: a <b>lone streamer is held the whole window</b> (so a collaborator going live a few minutes later still joins the batch) and pinged <b>solo</b> when it closes; <b>2+ streamers in the window</b> → one combined roundup per server, with a <b>collab check</b> in the crew channel ("more coming?" — yes extends +15m, capped 60m; no flushes). The &ldquo;Friends live&rdquo; digest is <b>change-driven</b>: one message per channel listing <b>every</b> currently-live friend (non-24/7), split into 🔥 NOW LIVE / 🔄 CHANGED / ⏳ STILL LIVE sections with a "live for Xh Ym" duration — it only fires when something actually <b>changed</b>, at most once per <b>min interval</b> (and at least once per <b>heartbeat</b> even when nothing changed). A friend whose go-live this channel just announced stays out of "NOW LIVE" for the <b>quiet</b> window. 24/7 streams keep their own daily cap. All DB-driven; changes apply next check.
                 </p>
                 <form data-form action="/api/admin/notifications/volume" data-redirect="/warden/bot" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px;">
                     <div style="font-size:0.85rem; color:#374151; display:flex; align-items:center; gap:8px;">
@@ -36,9 +36,17 @@
                     <label style="font-size:0.85rem; color:#374151;">24/7 cap (min)
                         <input type="number" name="alwaysOnMinutes" value="<%= volume.alwaysOnMinutes %>" min="30" max="10080" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);">
                     </label>
-                    <label style="font-size:0.85rem; color:#374151;">Friends recap (min)
-                        <input type="number" name="friendsDigestMinutes" value="<%= volume.friendsDigestMinutes %>" min="15" max="1440" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" title="One 'Still live' digest per channel lists EVERY live friend together (★ N = all live now) — the channel owns the cadence, so staggered cooldowns can no longer drip '★ 1' messages.">
-                        <span style="display:block; font-size:0.74rem; color:#6b7280; margin-top:2px;">One digest per channel lists every live friend (default 4h).</span>
+                    <label style="font-size:0.85rem; color:#374151;">Friends digest min interval (min)
+                        <input type="number" name="friendsDigestMinutes" value="<%= volume.friendsDigestMinutes %>" min="15" max="1440" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" title="The change-driven 'Friends live' digest fires on news at most once per this window.">
+                        <span style="display:block; font-size:0.74rem; color:#6b7280; margin-top:2px;">Min gap between sends when there's news (default 1h).</span>
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">Friends digest heartbeat (min)
+                        <input type="number" name="friendsDigestHeartbeatMinutes" value="<%= volume.friendsDigestHeartbeatMinutes %>" min="60" max="10080" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" title="Even with no news, send a 'who's still on' catch-up at most once per this window.">
+                        <span style="display:block; font-size:0.74rem; color:#6b7280; margin-top:2px;">Catch-up send even when nothing changed (default 24h).</span>
+                    </label>
+                    <label style="font-size:0.85rem; color:#374151;">Quiet after go-live (min)
+                        <input type="number" name="friendsDigestQuietMinutes" value="<%= volume.friendsDigestQuietMinutes %>" min="0" max="1440" style="width:100%; margin-top:4px; padding:8px; border:1px solid var(--border-color); border-radius:6px; background:var(--surface-subtle);" title="A friend whose go-live this channel just announced is kept out of the 'NOW LIVE' section for this long (0 = disabled).">
+                        <span style="display:block; font-size:0.74rem; color:#6b7280; margin-top:2px;">Freshly-announced go-lives skip "NOW LIVE" (0 = off).</span>
                     </label>
                     <% var savedCrew = String(volume.crewChannel || '').trim(); %>
                     <div style="grid-column:1/-1; padding:10px 12px; border-radius:8px; background:rgba(169,112,255,0.06); border:1px solid rgba(169,112,255,0.25);">

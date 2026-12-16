@@ -3,6 +3,7 @@ import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
 import { resolveCooldownMinutes, starCount } from '../utils/notification';
 import type { CooldownTuning } from '../utils/notification';
+import { applyQuietWindow, buildSnapshot, classifyCandidates, parseSnapshot, renderFriendsDigest } from '../utils/friendsDigest';
 import { Logger } from './logger.service';
 import { DiscordConfig, DISCORD_COOLDOWNS } from './discord/types';
 import { UmamiAnalytics } from './umami.service';
@@ -306,6 +307,12 @@ export class DiscordNotifier {
                     .catch(err => Logger.error('Umami', `Tracking failed for ${streamer.user_name}: ${err.message}`));
 
                 await this.stateRepo.recordNotification(streamer.user_login, 'discord', config.channelId);
+                // Remember that THIS target announced the go-live, so the
+                // change-driven friends digest keeps it out of "NOW LIVE"
+                // within the quiet window (the roundup already told the server).
+                if (eventType === 'TWITCH_LIVE') {
+                    await this.stateRepo.recordGoLivePing?.(streamer.user_login, 'discord', config.channelId).catch(() => { /* non-critical */ });
+                }
 
             } catch (error: any) {
                 const isPermanentFailure =
@@ -366,6 +373,10 @@ export class DiscordNotifier {
                 );
                 for (const s of streamers) {
                     await this.stateRepo.recordNotification(s.user_login, 'discord', config.channelId);
+                    // Quiet-window bookkeeping: this target just announced the
+                    // go-live roundup, so the friends digest must not re-announce
+                    // these streamers as "NOW LIVE" for the quiet window.
+                    await this.stateRepo.recordGoLivePing?.(s.user_login, 'discord', config.channelId).catch(() => { /* non-critical */ });
                 }
             } catch (error: any) {
                 Logger.error('DiscordNotifier', `Live batch failed for ${config.channelId}:`, error);
@@ -486,13 +497,100 @@ export class DiscordNotifier {
 
     /**
      * Channel-owned friends digest (kind 'friends'): one grouped message per
-     * server every tuning.friendsDigestMinutes listing EVERY currently-live
-     * non-24/7 streamer. Fresh go-lives still get their solo "now LIVE!" ping
-     * from the check loop; this is the recurring layer.
+     * server, CHANGE-DRIVEN — it fires only when the live set actually has
+     * news (a new go-live, or a title/game change) and the target's floor has
+     * elapsed, or when the heartbeat caught up (daily "who's still on" even
+     * with no news). EVERY currently-live non-24/7 streamer is listed, split
+     * into 🔥 NOW LIVE / 🔄 CHANGED / ⏳ STILL LIVE sections with a "live for
+     * Xh Ym" duration on every line.
+     *
+     * Against the legacy timer: identical repeats are impossible (no news +
+     * under heartbeat → nothing), and a streamer whose go-live THIS server
+     * announced within the quiet window appears under STILL LIVE instead of
+     * NOW LIVE, so the roundup + digest never double-announce the same person.
      */
-    async remindFriendsDigest(streamers: any[], scheduleText = '', tuning: CooldownTuning): Promise<void> {
-        const windowMinutes = Math.max(15, Math.round(Number(tuning?.friendsDigestMinutes) || 0)) || 240;
-        await this.sendGroupedRecap(streamers, scheduleText, 'friends', windowMinutes, 'Friends digest');
+    async remindFriendsDigest(streamers: any[], scheduleText = '', tuning: any): Promise<void> {
+        await this.sendFriendsDigest(streamers, scheduleText, tuning);
+    }
+
+    private async sendFriendsDigest(streamers: any[], scheduleText = '', tuning: any): Promise<void> {
+        if (!streamers?.length) return;
+        await this.syncConfigsFromDb();
+        if (await this.isRateLimited()) {
+            Logger.warn('DiscordNotifier', 'Skipping friends digest due to global rate limit.');
+            return;
+        }
+        const active = this.configs.filter(c => c.isActive && c.notifyTwitch);
+        if (!active.length) return;
+
+        const floorMs = (Math.max(15, Math.round(Number(tuning?.friendsDigestMinutes) || 0)) || 60) * 60000;
+        const heartbeatMs = (Math.max(60, Math.round(Number(tuning?.friendsDigestHeartbeatMinutes) || 0)) || 1440) * 60000;
+        const quietMs = (Math.max(0, Math.round(Number(tuning?.friendsDigestQuietMinutes) || 0))) * 60000;
+
+        const digestStreamers = (streamers || []).map((s: any) => ({
+            username: String(s?.user_login || s?.user_name || ''),
+            user_name: String(s?.user_name || s?.user_login || ''),
+            title: String(s?.title || ''),
+            game: String(s?.game || s?.game_name || ''),
+            startedAt: String(s?.started_at || s?.startedAt || ''),
+            url: String(s?.url || ''),
+        }));
+        const snapshotNow = JSON.stringify(buildSnapshot(digestStreamers));
+
+        for (const config of active) {
+            try {
+                const state = (await this.stateRepo.getRecapState?.('discord', config.channelId, 'friends')) || {};
+                const lastSentAt: string | null = state?.lastSentAt || null;
+                let classified = classifyCandidates(digestStreamers, parseSnapshot(state?.lastSnapshot || null));
+
+                // Quiet window: a streamer whose go-live this server announced
+                // recently drops from "news" to "still live" — they were just
+                // announced by the roundup/solo ping.
+                if (quietMs > 0) {
+                    const quiet: string[] = [];
+                    for (const c of classified) {
+                        if (c.kind !== 'new') continue;
+                        const pingAt = await this.stateRepo.getGoLivePing?.(c.streamer.username, 'discord', config.channelId);
+                        if (pingAt && Number.isFinite(new Date(pingAt).getTime()) && Date.now() - new Date(pingAt).getTime() < quietMs) {
+                            quiet.push(c.streamer.username);
+                        }
+                    }
+                    if (quiet.length) classified = applyQuietWindow(classified, quiet);
+                }
+
+                const { hasNews, description } = renderFriendsDigest(classified, Date.now(), scheduleText);
+                const lastTs = lastSentAt ? new Date(lastSentAt).getTime() : NaN;
+                const age = Number.isFinite(lastTs) ? Date.now() - lastTs : Infinity;
+                const due = (hasNews && age >= floorMs) || (!hasNews && age >= heartbeatMs);
+                if (!due) {
+                    if (process.env.DEBUG === 'true') {
+                        Logger.debug('DiscordNotifier', `Friends digest skipped for ${config.channelId} | Context: { hasNews: ${hasNews}, ageMin: ${Math.round(age / 60000)} }`);
+                    }
+                    continue;
+                }
+
+                await withRetry(
+                    async () => {
+                        await axios.post(`${BOT_RUNNER_URL}/send`, {
+                            token: config.token,
+                            channelId: config.channelId,
+                            embed: { color: 0xa970ff, title: `${getEnvPrefix()}🔔 Friends live ${starCount(streamers.length)}`, description, thumbnail: null },
+                        });
+                    },
+                    3,
+                    1000,
+                    (err: any, attempt: number) => Logger.info('DiscordNotifier', `Friends digest retry ${attempt} for ${config.channelId}: ${err.message}`),
+                );
+                await this.stateRepo.saveRecap?.('discord', config.channelId, 'friends', snapshotNow);
+                for (const s of streamers) {
+                    await this.stateRepo.recordNotification(String(s?.user_login || ''), 'discord', config.channelId);
+                }
+                await this.stateRepo.bumpNotificationVolume('discord', 'reminder');
+                Logger.info('DiscordNotifier', `Friends digest (${streamers.length}) sent to ${config.channelId}`);
+            } catch (error: any) {
+                Logger.error('DiscordNotifier', `Friends digest failed for ${config.channelId}:`, error);
+            }
+        }
     }
 
     async broadcast(text: string): Promise<void> {

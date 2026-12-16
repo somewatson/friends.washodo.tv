@@ -10,8 +10,23 @@ export interface LiveAlertsTuning {
     batchThreshold: number;
     recurringMinutes: number;
     alwaysOnMinutes: number;
-    /** Per-TARGET cadence for the "friends" recap digest (channel owns the schedule). */
+    /**
+     * Per-TARGET floor for the friends digest (min gap between sends): the
+     * change-driven digest fires on news at most once per this window. Old
+     * "fixed cadence" semantics repurposed — the key stays the same.
+     */
     friendsDigestMinutes: number;
+    /**
+     * Per-TARGET heartbeat for the friends digest: even with no news, send a
+     * "who's still on" catch-up at most once per this window (default daily).
+     */
+    friendsDigestHeartbeatMinutes: number;
+    /**
+     * Quiet window: a streamer whose go-live THIS target announced less than
+     * this many minutes ago is kept out of the digest's "🔥 NOW LIVE" section
+     * (they land in "⏳ STILL LIVE" instead). 0 disables the downgrade.
+     */
+    friendsDigestQuietMinutes: number;
     /** Mattermost chat id for the collab check; '' = fall back to the first target. */
     crewChannel: string;
 }
@@ -22,7 +37,9 @@ export const LIVE_ALERTS_DEFAULTS: LiveAlertsTuning = {
     batchThreshold: 2,
     recurringMinutes: 240,
     alwaysOnMinutes: 1440,
-    friendsDigestMinutes: 240,
+    friendsDigestMinutes: 60,
+    friendsDigestHeartbeatMinutes: 1440,
+    friendsDigestQuietMinutes: 60,
     crewChannel: '',
 };
 
@@ -35,6 +52,8 @@ export const LIVE_TUNING_KEYS: Record<keyof LiveAlertsTuning, string> = {
     recurringMinutes: 'recurring_notification_minutes',
     alwaysOnMinutes: 'always_on_notify_minutes',
     friendsDigestMinutes: 'friends_digest_minutes',
+    friendsDigestHeartbeatMinutes: 'friends_digest_heartbeat_minutes',
+    friendsDigestQuietMinutes: 'friends_digest_quiet_minutes',
     crewChannel: 'live_batch_crew_channel',
 };
 
@@ -52,13 +71,15 @@ export async function loadLiveAlertsTuning(stateRepo: any): Promise<LiveAlertsTu
         return raw !== null && Number.isFinite(n) ? clamp(Math.round(n), lo, hi) : fallback;
     };
 
-    const [enabled, windowMin, threshold, recurring, alwaysOn, friends, crew] = await Promise.all([
+    const [enabled, windowMin, threshold, recurring, alwaysOn, friends, heartbeat, quiet, crew] = await Promise.all([
         get(LIVE_TUNING_KEYS.batchingEnabled),
         get(LIVE_TUNING_KEYS.batchWindowMin),
         get(LIVE_TUNING_KEYS.batchThreshold),
         get(LIVE_TUNING_KEYS.recurringMinutes),
         get(LIVE_TUNING_KEYS.alwaysOnMinutes),
         get(LIVE_TUNING_KEYS.friendsDigestMinutes),
+        get(LIVE_TUNING_KEYS.friendsDigestHeartbeatMinutes),
+        get(LIVE_TUNING_KEYS.friendsDigestQuietMinutes),
         get(LIVE_TUNING_KEYS.crewChannel),
     ]);
 
@@ -69,6 +90,8 @@ export async function loadLiveAlertsTuning(stateRepo: any): Promise<LiveAlertsTu
         recurringMinutes: num(recurring, LIVE_ALERTS_DEFAULTS.recurringMinutes, 15, 1440),
         alwaysOnMinutes: num(alwaysOn, LIVE_ALERTS_DEFAULTS.alwaysOnMinutes, 30, 10080),
         friendsDigestMinutes: num(friends, LIVE_ALERTS_DEFAULTS.friendsDigestMinutes, 15, 1440),
+        friendsDigestHeartbeatMinutes: num(heartbeat, LIVE_ALERTS_DEFAULTS.friendsDigestHeartbeatMinutes, 60, 10080),
+        friendsDigestQuietMinutes: num(quiet, LIVE_ALERTS_DEFAULTS.friendsDigestQuietMinutes, 0, 1440),
         crewChannel: String(crew || '').trim(),
     };
 }
@@ -82,6 +105,8 @@ export async function saveLiveAlertsTuning(stateRepo: any, input: Partial<LiveAl
     if (input.recurringMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.recurringMinutes, String(clamp(Math.round(input.recurringMinutes), 15, 1440))));
     if (input.alwaysOnMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.alwaysOnMinutes, String(clamp(Math.round(input.alwaysOnMinutes), 30, 10080))));
     if (input.friendsDigestMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.friendsDigestMinutes, String(clamp(Math.round(input.friendsDigestMinutes), 15, 1440))));
+    if (input.friendsDigestHeartbeatMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.friendsDigestHeartbeatMinutes, String(clamp(Math.round(input.friendsDigestHeartbeatMinutes), 60, 10080))));
+    if (input.friendsDigestQuietMinutes !== undefined) tasks.push(set(LIVE_TUNING_KEYS.friendsDigestQuietMinutes, String(clamp(Math.round(input.friendsDigestQuietMinutes), 0, 1440))));
     if (input.crewChannel !== undefined) tasks.push(set(LIVE_TUNING_KEYS.crewChannel, String(input.crewChannel || '').trim()));
     await Promise.allSettled(tasks);
 }

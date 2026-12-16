@@ -434,6 +434,10 @@ export class WashodoWardApp {
                             title: String(streamData?.title || ''),
                             url: `https://twitch.tv/${username}`,
                             category: entity.category || null,
+                            // News snapshot + duration for the change-driven
+                            // friends digest (title/game changes are "news").
+                            game: String(streamData?.game_name || ''),
+                            started_at: String(streamData?.started_at || ''),
                         };
                         if (isAlwaysOn) {
                             live247Candidates.push(recapCandidate);

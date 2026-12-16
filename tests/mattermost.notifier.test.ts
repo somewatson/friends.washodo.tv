@@ -210,6 +210,10 @@ describe('MattermostNotifier.remindFriendsDigest — channel-owned friends diges
             getActionChannels: jest.fn().mockResolvedValue(actionRows || []),
             getRecapLastSent: jest.fn().mockResolvedValue(null),
             setRecapLastSent: jest.fn(),
+            getRecapState: jest.fn().mockResolvedValue({ lastSentAt: null, lastSnapshot: null }),
+            saveRecap: jest.fn().mockResolvedValue(undefined),
+            getGoLivePing: jest.fn().mockResolvedValue(null),
+            recordGoLivePing: jest.fn().mockResolvedValue(undefined),
             recordNotification: jest.fn(),
             bumpNotificationVolume: jest.fn(),
         };
@@ -234,35 +238,40 @@ describe('MattermostNotifier.remindFriendsDigest — channel-owned friends diges
                 { user_name: 'Bob', user_login: 'bob', title: 'B' },
             ],
             '',
-            { recurringMinutes: 240, alwaysOnMinutes: 1440, friendsDigestMinutes: 240 },
+            { recurringMinutes: 240, alwaysOnMinutes: 1440, friendsDigestMinutes: 60, friendsDigestHeartbeatMinutes: 1440, friendsDigestQuietMinutes: 60 },
         );
 
         const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
         expect(posts).toHaveLength(2);
         expect(String(posts[0][0])).toContain('https://a.example');
         expect(posts[0][1]).toHaveProperty('channel_id', 'on');
-        expect((posts[0][1] as any).message).toContain('Still live ★★ 2');
+        expect((posts[0][1] as any).message).toContain('Friends live ★★ 2');
         expect(stateRepo.recordNotification).toHaveBeenCalledTimes(4); // 2 streamers × 2 channels
-        expect(stateRepo.setRecapLastSent).toHaveBeenCalledWith('mattermost', 'on', 'friends');
-        expect(stateRepo.setRecapLastSent).toHaveBeenCalledWith('mattermost', 'digest-1', 'friends');
+        expect(stateRepo.saveRecap).toHaveBeenCalledWith('mattermost', 'on', 'friends', expect.any(String));
+        expect(stateRepo.saveRecap).toHaveBeenCalledWith('mattermost', 'digest-1', 'friends', expect.any(String));
+        expect(stateRepo.setRecapLastSent).not.toHaveBeenCalled(); // 247-only now
     });
 
-    it('skips a channel that is within its digest window', async () => {
+    it('skips a channel with an unchanged set sent recently (no news, under heartbeat)', async () => {
         const stateRepo = repoFor(
             [{ id: 1, server_url: 'https://a.example', channel_id: 'live-1', bot_token: 'b1', webhook_token: 'w1', is_active: 1, label: 'A' }],
             [{ action: 'live', server_url: 'https://a.example', channel_id: 'on' }],
         );
-        stateRepo.getRecapLastSent.mockResolvedValue(new Date().toISOString());
+        stateRepo.getRecapState.mockResolvedValue({
+            lastSentAt: new Date().toISOString(),
+            lastSnapshot: JSON.stringify({ alice: { title: 'A', game: '', startedAt: '' } }),
+        });
         const notifier = new MattermostNotifier(stateRepo);
 
         await notifier.remindFriendsDigest(
             [{ user_name: 'Alice', user_login: 'alice', title: 'A' }],
             '',
-            { recurringMinutes: 240, alwaysOnMinutes: 1440, friendsDigestMinutes: 240 },
+            { recurringMinutes: 240, alwaysOnMinutes: 1440, friendsDigestMinutes: 60, friendsDigestHeartbeatMinutes: 1440, friendsDigestQuietMinutes: 60 },
         );
 
         const posts = mockedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/api/v4/posts'));
         expect(posts).toHaveLength(0);
         expect(stateRepo.recordNotification).not.toHaveBeenCalled();
+        expect(stateRepo.saveRecap).not.toHaveBeenCalled();
     });
 });

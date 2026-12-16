@@ -1745,6 +1745,8 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             const recurring = n(body.recurringMinutes); if (recurring !== null) patch.recurringMinutes = recurring;
             const alwaysOn = n(body.alwaysOnMinutes); if (alwaysOn !== null) patch.alwaysOnMinutes = alwaysOn;
             const friends = n(body.friendsDigestMinutes); if (friends !== null) patch.friendsDigestMinutes = friends;
+            const heartbeat = n(body.friendsDigestHeartbeatMinutes); if (heartbeat !== null) patch.friendsDigestHeartbeatMinutes = heartbeat;
+            const quiet = n(body.friendsDigestQuietMinutes); if (quiet !== null) patch.friendsDigestQuietMinutes = quiet;
             if (body.crewChannel !== undefined) patch.crewChannel = String(body.crewChannel).trim();
             await saveLiveAlertsTuning(stateRepo, patch);
             res.json({ ok: true });

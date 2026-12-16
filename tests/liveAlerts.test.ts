@@ -8,12 +8,13 @@ function botSettings(values: Record<string, string>) {
 }
 
 describe('live-alert tuning', () => {
-    it('defaults: batching on, 15/2 window, recurring 240, 24/7 1440, no crew channel', async () => {
+    it('defaults: batching on, 15/2 window, recurring 240, 24/7 1440, friends digest floor 60/heartbeat 1440/quiet 60, no crew channel', async () => {
         const tuning = await loadLiveAlertsTuning(botSettings({}));
         expect(tuning).toEqual(LIVE_ALERTS_DEFAULTS);
         expect(LIVE_ALERTS_DEFAULTS).toMatchObject({
             batchingEnabled: true, batchWindowMin: 15, batchThreshold: 2,
             recurringMinutes: 240, alwaysOnMinutes: 1440, crewChannel: '',
+            friendsDigestMinutes: 60, friendsDigestHeartbeatMinutes: 1440, friendsDigestQuietMinutes: 60,
         });
     });
 
@@ -22,12 +23,16 @@ describe('live-alert tuning', () => {
             [LIVE_TUNING_KEYS.recurringMinutes]: '300',
             [LIVE_TUNING_KEYS.alwaysOnMinutes]: '99999',
             [LIVE_TUNING_KEYS.friendsDigestMinutes]: '99999',
+            [LIVE_TUNING_KEYS.friendsDigestHeartbeatMinutes]: '7',
+            [LIVE_TUNING_KEYS.friendsDigestQuietMinutes]: '-5',
             [LIVE_TUNING_KEYS.batchWindowMin]: 'abc',
             [LIVE_TUNING_KEYS.crewChannel]: '  crew-123 ',
         }));
         expect(tuning.recurringMinutes).toBe(300);
         expect(tuning.alwaysOnMinutes).toBe(10080); // clamped to the max
         expect(tuning.friendsDigestMinutes).toBe(1440); // clamped to the max
+        expect(tuning.friendsDigestHeartbeatMinutes).toBe(60); // clamped to the min
+        expect(tuning.friendsDigestQuietMinutes).toBe(0); // clamped to the min
         expect(tuning.batchWindowMin).toBe(15);     // garbage → default
         expect(tuning.crewChannel).toBe('crew-123');
     });
@@ -42,9 +47,12 @@ describe('live-alert tuning', () => {
         await saveLiveAlertsTuning(repo, {
             batchingEnabled: false, batchWindowMin: 10, batchThreshold: 3,
             recurringMinutes: 360, alwaysOnMinutes: 720, friendsDigestMinutes: 480, crewChannel: 'crew-id',
+            friendsDigestHeartbeatMinutes: 720, friendsDigestQuietMinutes: 30,
         });
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.recurringMinutes, '360');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.friendsDigestMinutes, '480');
+        expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.friendsDigestHeartbeatMinutes, '720');
+        expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.friendsDigestQuietMinutes, '30');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.crewChannel, 'crew-id');
         expect(repo.setBotSetting).toHaveBeenCalledWith(LIVE_TUNING_KEYS.batchWindowMin, '10');
     });

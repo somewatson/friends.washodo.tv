@@ -51,4 +51,31 @@ describe('StreamerStateRepository recap_state', () => {
         expect(stored).not.toBeNull();
         expect(Number.isFinite(new Date(stored as string).getTime())).toBe(true);
     });
+
+    it('saveRecap/getRecapState round-trips timestamp + snapshot together', async () => {
+        const snap = JSON.stringify({ alice: { title: 'A', game: '', startedAt: '' } });
+        await repo.saveRecap('discord', 'chan-1', 'friends', snap, '2026-12-16T10:00:00.000Z');
+        const state = await repo.getRecapState('discord', 'chan-1', 'friends');
+        expect(state.lastSentAt).toBe('2026-12-16T10:00:00.000Z');
+        expect(state.lastSnapshot).toBe(snap);
+        // Upserting a newer send replaces both fields atomically.
+        await repo.saveRecap('discord', 'chan-1', 'friends', JSON.stringify({ bob: { title: 'B' } }));
+        const after = await repo.getRecapState('discord', 'chan-1', 'friends');
+        expect(after.lastSnapshot).toContain('bob');
+        expect(after.lastSnapshot).not.toContain('alice');
+        // Untouched keys stay null/empty.
+        expect((await repo.getRecapState('discord', 'chan-2', 'friends')).lastSentAt).toBeNull();
+        expect((await repo.getRecapState('discord', 'chan-2', 'friends')).lastSnapshot).toBeNull();
+    });
+
+    it('go_live_pings upsert per (platform, target, username) and lowercases usernames', async () => {
+        expect(await repo.getGoLivePing('discord', 'chan-1', 'Alice')).toBeNull();
+        await repo.recordGoLivePing('discord', 'chan-1', 'Alice', '2026-12-16T10:00:00.000Z');
+        expect(await repo.getGoLivePing('discord', 'chan-1', 'alice')).toBe('2026-12-16T10:00:00.000Z');
+        // Newest send wins; other targets/platforms stay independent.
+        await repo.recordGoLivePing('discord', 'chan-1', 'ALICE', '2026-12-16T11:00:00.000Z');
+        expect(await repo.getGoLivePing('discord', 'chan-1', 'alice')).toBe('2026-12-16T11:00:00.000Z');
+        expect(await repo.getGoLivePing('discord', 'chan-2', 'alice')).toBeNull();
+        expect(await repo.getGoLivePing('mattermost', 'chan-1', 'alice')).toBeNull();
+    });
 });

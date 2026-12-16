@@ -45,13 +45,37 @@ export class StreamerStateRepository {
         // schedule here (keyed platform + target + kind) instead of a per-
         // streamer notification_log row, so a batch of always-on streams is sent
         // together once per alwaysOnMinutes window and survives restarts.
+        // `last_snapshot` backs the change-driven friends digest: a JSON map
+        // (username → {title, game, startedAt}) of what was last sent to the
+        // target, so identical repeats are skipped and "still live" news is
+        // detected by comparing the current live set against it.
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS recap_state (
                 platform TEXT NOT NULL,
                 target_id TEXT NOT NULL,
                 kind TEXT NOT NULL,
                 last_sent_at TEXT,
+                last_snapshot TEXT,
                 PRIMARY KEY (platform, target_id, kind)
+            )
+        `);
+        // Migration guard: existing DBs predate last_snapshot. ALTER before any
+        // index/query references the column (follows the repo's established
+        // try/catch ADD COLUMN pattern).
+        try { this.db.exec('ALTER TABLE recap_state ADD COLUMN last_snapshot TEXT'); } catch { /* column already exists */ }
+
+        // Go-live ping tracking: when each target last announced each streamer's
+        // go-live (solo ping or batch roundup). The friends digest uses this to
+        // keep a freshly-announced go-live out of its "NOW LIVE" section (the
+        // quiet window) — the roundup already told this target, so the digest
+        // must not repeat the person as news minutes later.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS go_live_pings (
+                platform TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                username TEXT NOT NULL,
+                sent_at TEXT NOT NULL,
+                PRIMARY KEY (platform, target_id, username)
             )
         `);
 
@@ -1787,6 +1811,52 @@ export class StreamerStateRepository {
             'INSERT INTO recap_state (platform, target_id, kind, last_sent_at) VALUES (?, ?, ?, ?) ' +
             'ON CONFLICT(platform, target_id, kind) DO UPDATE SET last_sent_at = excluded.last_sent_at'
         ).run(String(platform || ''), String(targetId || ''), String(kind || ''), sentAt);
+    }
+
+    /**
+     * The full recap state for one target + kind: last send time AND the JSON
+     * snapshot of what was listed then (the change-driven friends digest).
+     * `lastSnapshot` is null when never sent or when written by the legacy
+     * timer path — the caller treats that as "no memory → everything is news".
+     */
+    async getRecapState(platform: string, targetId: string, kind: string): Promise<{ lastSentAt: string | null, lastSnapshot: string | null }> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare(
+            'SELECT last_sent_at, last_snapshot FROM recap_state WHERE platform = ? AND target_id = ? AND kind = ?'
+        ).get(String(platform || ''), String(targetId || ''), String(kind || '')) as { last_sent_at?: string; last_snapshot?: string | null } | undefined;
+        return {
+            lastSentAt: row?.last_sent_at || null,
+            lastSnapshot: row?.last_snapshot || null,
+        };
+    }
+
+    /** Persist a recap send with its content snapshot (upsert — last send wins). */
+    async saveRecap(platform: string, targetId: string, kind: string, snapshot: string | null, when?: string): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        const sentAt = when || new Date().toISOString();
+        this.db.prepare(
+            'INSERT INTO recap_state (platform, target_id, kind, last_sent_at, last_snapshot) VALUES (?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(platform, target_id, kind) DO UPDATE SET last_sent_at = excluded.last_sent_at, last_snapshot = excluded.last_snapshot'
+        ).run(String(platform || ''), String(targetId || ''), String(kind || ''), sentAt, snapshot || null);
+    }
+
+    /** Record that this target announced this streamer's go-live (upsert — newest wins). */
+    async recordGoLivePing(platform: string, targetId: string, username: string, when?: string): Promise<void> {
+        if (!this.db) throw new Error('Database not initialized');
+        const pingedAt = when || new Date().toISOString();
+        this.db.prepare(
+            'INSERT INTO go_live_pings (platform, target_id, username, sent_at) VALUES (?, ?, ?, ?) ' +
+            'ON CONFLICT(platform, target_id, username) DO UPDATE SET sent_at = excluded.sent_at'
+        ).run(String(platform || ''), String(targetId || ''), String(username || '').toLowerCase(), pingedAt);
+    }
+
+    /** When this target last announced this streamer's go-live; null when never. */
+    async getGoLivePing(platform: string, targetId: string, username: string): Promise<string | null> {
+        if (!this.db) throw new Error('Database not initialized');
+        const row = this.db.prepare(
+            'SELECT sent_at FROM go_live_pings WHERE platform = ? AND target_id = ? AND username = ?'
+        ).get(String(platform || ''), String(targetId || ''), String(username || '').toLowerCase()) as { sent_at?: string } | undefined;
+        return row?.sent_at || null;
     }
 
     async shouldNotify(username: string, platform: string, targetId: string, intervalMinutes: number): Promise<boolean> {
