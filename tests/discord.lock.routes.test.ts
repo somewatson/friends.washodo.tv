@@ -42,6 +42,7 @@ function mockNotifier(overrides: Record<string, any> = {}) {
         applyChannelLock: jest.fn().mockResolvedValue({ liveChannelId: 'c-live', announcementsChannelId: 'c-digest', lockApplied: true }),
         removeChannelLock: jest.fn().mockResolvedValue({ liveChannelId: 'c-live', announcementsChannelId: 'c-digest', locked: false }),
         deleteChannelMessage: jest.fn().mockResolvedValue({ ok: true }),
+        deleteChannel: jest.fn().mockResolvedValue({ deleted: true }),
         getChannelMessages: jest.fn().mockResolvedValue({ channelName: 'test', messages: [] }),
         ...overrides,
     };
@@ -218,5 +219,72 @@ describe('GET /warden/discord/messages', () => {
         const app = buildApp(stateRepo, mockNotifier());
         await request(app).get('/warden/discord/messages').set('Cookie', ['warden_auth=true']).expect(302);
         await request(app).get('/warden/discord/messages?guild=g-unknown').set('Cookie', ['warden_auth=true']).expect(302);
+    });
+});
+
+describe('DELETE /api/admin/discord/:guildId', () => {
+    function seedAndBuild(notifier: any) {
+        const stateRepo = new StreamerStateRepository();
+        return stateRepo.init().then(() => ({ stateRepo, app: buildApp(stateRepo, notifier), notifier }));
+    }
+
+    // The removal tests mutate/drop the shared g1 row — restore it before each.
+    beforeEach(async () => {
+        const stateRepo = new StreamerStateRepository();
+        await stateRepo.init();
+        await stateRepo.saveDiscordIntegration('g1', 'c-live', 'owner', 'bot-tok');
+        await stateRepo.saveDiscordAnnouncementsChannel('g1', 'c-digest');
+    });
+
+    it('plain remove only drops the row — channels stay untouched', async () => {
+        const { stateRepo, app, notifier } = await seedAndBuild(mockNotifier());
+        const res = await request(app)
+            .delete('/api/admin/discord/g1')
+            .set('Cookie', ['warden_auth=true'])
+            .send({})
+            .expect(200);
+        expect(res.body.ok).toBe(true);
+        expect(res.body.deleted).toBe(0);
+        expect(notifier.deleteChannel).not.toHaveBeenCalled();
+        expect(await stateRepo.getDiscordIntegration('g1')).toBeFalsy();
+    });
+
+    it('deleteChannels: 1 removes the row and deletes both bot channels', async () => {
+        const { stateRepo, app, notifier } = await seedAndBuild(mockNotifier());
+        const res = await request(app)
+            .delete('/api/admin/discord/g1')
+            .set('Cookie', ['warden_auth=true'])
+            .send({ deleteChannels: 1 })
+            .expect(200);
+        expect(res.body).toMatchObject({ ok: true, deleted: 2, total: 2 });
+        expect(notifier.deleteChannel).toHaveBeenCalledTimes(2);
+        expect(notifier.deleteChannel).toHaveBeenCalledWith('c-live');
+        expect(notifier.deleteChannel).toHaveBeenCalledWith('c-digest');
+        expect(await stateRepo.getDiscordIntegration('g1')).toBeFalsy();
+    });
+
+    it('a failed channel delete still removes the row but reports the failure', async () => {
+        const { stateRepo, app } = await seedAndBuild(mockNotifier({
+            deleteChannel: jest.fn()
+                .mockResolvedValueOnce({ deleted: true })
+                .mockRejectedValueOnce(Object.assign(new Error('Channel not found'), { response: { data: { error: 'Channel not found' } } })),
+        }));
+        const res = await request(app)
+            .delete('/api/admin/discord/g1')
+            .set('Cookie', ['warden_auth=true'])
+            .send({ deleteChannels: 1 })
+            .expect(200);
+        expect(res.body).toMatchObject({ ok: false, deleted: 1, total: 2, failed: [{ channelId: 'c-digest' }] });
+        expect(res.body.error).toContain('1 of 2');
+        expect(await stateRepo.getDiscordIntegration('g1')).toBeFalsy();
+    });
+
+    it('returns 404 for an unknown guild', async () => {
+        const { app } = await seedAndBuild(mockNotifier());
+        await request(app)
+            .delete('/api/admin/discord/g-unknown')
+            .set('Cookie', ['warden_auth=true'])
+            .send({ deleteChannels: 1 })
+            .expect(404);
     });
 });

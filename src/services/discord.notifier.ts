@@ -171,6 +171,11 @@ export class DiscordNotifier {
         await axios.post(`${BOT_RUNNER_URL}/channel/${encodeURIComponent(channelId)}/rename`, { name }, { timeout: 10000 });
     }
 
+    /** Delete a bot-created channel. Only used by integration removal ("Remove & delete channels"). */
+    public async deleteChannel(channelId: string): Promise<void> {
+        await axios.post(`${BOT_RUNNER_URL}/channel/${encodeURIComponent(channelId)}/delete`, {}, { timeout: 10000 });
+    }
+
     /** Resolve a Discord user id → username (owner verification in the admin panel). */
     public async resolveUser(userId: string): Promise<{ userId: string, username: string, globalName?: string }> {
         const response = await axios.get(`${BOT_RUNNER_URL}/user/${encodeURIComponent(userId)}`, { timeout: 10000 });

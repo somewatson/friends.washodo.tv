@@ -323,6 +323,21 @@ app.post('/channel/:channelId/rename', async (req, res) => {
     }
 });
 
+// Delete a bot-created channel. Only used by the Warden "Remove & delete
+// channels" integration-removal flow — never as a standalone action.
+app.post('/channel/:channelId/delete', async (req, res) => {
+    const client = sessionManager.clients.values().next().value;
+    if (!client) return res.status(500).json({ error: 'No bots online' });
+    try {
+        const channel: any = await withTimeout(client.channels.fetch(req.params.channelId), 10000);
+        if (!channel) throw new Error('Channel not found');
+        await withTimeout(channel.delete(), 10000);
+        res.json({ deleted: true });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // Resolve a user ID → username (the admin panel's "verify owner ID" helper).
 app.get('/user/:userId', async (req, res) => {
     const client = sessionManager.clients.values().next().value;

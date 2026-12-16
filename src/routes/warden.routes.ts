@@ -2720,9 +2720,53 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         res.json({ success: true });
     });
 
+    // Remove a Discord integration. The client may ask for the bot-created
+    // channels (ward-live + ward-digest) to be deleted too by sending
+    // { deleteChannels: 1 } — that is only reachable from the Warden panel's
+    // "Remove & delete channels" action. Channel deletion is best-effort and
+    // never blocks the row removal (the bot may already be leaving the server).
     router.delete('/api/admin/discord/:guildId', async (req, res) => {
-        await stateRepo.removeDiscordIntegration(req.params.guildId);
-        res.json({ success: true });
+        const guildId = String(req.params.guildId || '');
+        const integration = await stateRepo.getDiscordIntegration(guildId).catch(() => null);
+        if (!integration) {
+            Logger.warn('Warden Discord', `Remove for unknown guild ${guildId} — nothing to delete.`);
+            return res.status(404).json({ error: 'Discord integration not found.' });
+        }
+        const deleteChannels = Number((req.body || {}).deleteChannels) === 1;
+        let deleted = 0;
+        let failed: { channelId: string; error: string }[] = [];
+        if (deleteChannels) {
+            const ids = [...new Set(
+                [String(integration.channel_id || ''), String(integration.announcements_channel_id || '')].filter(Boolean)
+            )];
+            const notifier = (mainApp as any)?.discordNotifier;
+            if (!notifier?.deleteChannel) {
+                failed = ids.map((channelId) => ({ channelId, error: 'Discord notifier is unavailable.' }));
+            } else {
+                for (const channelId of ids) {
+                    try {
+                        await notifier.deleteChannel(channelId);
+                        deleted += 1;
+                        Logger.info('Warden Discord', `Deleted channel ${channelId} while removing guild ${guildId}.`);
+                    } catch (err: any) {
+                        failed.push({ channelId, error: err?.message || String(err) });
+                        Logger.warn('Warden Discord', `Could not delete channel ${channelId} while removing guild ${guildId} | Context: ${err?.message || err}`);
+                    }
+                }
+            }
+        }
+        await stateRepo.removeDiscordIntegration(guildId);
+        const total = deleted + failed.length;
+        if (failed.length) {
+            return res.status(200).json({
+                ok: false,
+                error: `Integration removed — ${failed.length} of ${total} channel(s) could not be deleted`,
+                deleted,
+                total,
+                failed,
+            });
+        }
+        res.json({ ok: true, success: true, deleted, total });
     });
 
     router.get('/api/admin/discord/status', async (req, res) => {
