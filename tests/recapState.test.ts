@@ -98,4 +98,18 @@ describe('StreamerStateRepository recap_state', () => {
         await repo.saveLiveBatchState(null);
         expect(await repo.getLiveBatchState()).toBeNull();
     });
+
+    it('getRecapOverview lists every recap row with its snapshot (the panel status card)', async () => {
+        // The suite shares one DB file, so scope to unique rows for this test.
+        await repo.saveRecap('discord', 'ov-chan-1', 'friends', JSON.stringify({ alice: { title: 'A' } }));
+        await repo.saveRecap('mattermost', 'ov-mm-1', '247', null, '2026-12-16T09:00:00.000Z');
+        await repo.saveRecap('discord', 'ov-chan-2', '247', null, '2026-12-16T10:00:00.000Z');
+
+        const rows = (await repo.getRecapOverview()).filter((r) => String(r.target_id).startsWith('ov-'));
+        expect(rows).toHaveLength(3);
+        const friends = rows.find((r) => r.kind === 'friends');
+        expect(friends).toMatchObject({ platform: 'discord', target_id: 'ov-chan-1' });
+        expect(JSON.parse(friends!.last_snapshot as string)).toEqual({ alice: { title: 'A' } });
+        expect(rows.filter((r) => r.kind === '247').length).toBe(2);
+    });
 });

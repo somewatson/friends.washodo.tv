@@ -1906,6 +1906,19 @@ export class StreamerStateRepository {
         return row?.state || null;
     }
 
+    /**
+     * Every recap_state row (platform, target, kind, when + what it listed) —
+     * the Warden "Recap status" card's source of truth. One query for the whole
+     * panel, no N+1 per target.
+     */
+    async getRecapOverview(): Promise<Array<{ platform: string; target_id: string; kind: string; last_sent_at: string | null; last_snapshot: string | null }>> {
+        if (!this.db) throw new Error('Database not initialized');
+        const rows = this.db.prepare(
+            'SELECT platform, target_id, kind, last_sent_at, last_snapshot FROM recap_state ORDER BY kind, platform, target_id'
+        ).all() as Array<{ platform: string; target_id: string; kind: string; last_sent_at: string | null; last_snapshot: string | null }>;
+        return rows || [];
+    }
+
     async shouldNotify(username: string, platform: string, targetId: string, intervalMinutes: number): Promise<boolean> {
         if (!this.db) throw new Error('Database not initialized');
         

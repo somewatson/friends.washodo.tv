@@ -78,6 +78,41 @@
             </div>
             <% } %>
 
+            <% if (typeof recapStatus !== 'undefined' && recapStatus && recapStatus.length) { %>
+            <div class="card">
+                <h3 style="margin:0 0 4px;">📡 Recap status</h3>
+                <p style="color:#6b7280; margin:0 0 12px; line-height:1.5;">
+                    When each chat target last sent its <b>Friends live</b> digest / <b>24/7</b> daily recap and when it is next due — so &ldquo;did the digest go out?&rdquo; is answerable without digging logs. The friends digest is <b>change-driven</b>: &ldquo;≤ Nm (sooner with news)&rdquo; means it fires by the heartbeat at the latest, but lands sooner the moment something changes (a new go-live or a title/game change).
+                </p>
+                <div class="table-responsive">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
+                        <thead>
+                            <tr>
+                                <th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Platform</th>
+                                <th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Target</th>
+                                <th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Kind</th>
+                                <th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Last sent</th>
+                                <th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Now listing</th>
+                                <th style="text-align:left; color:#6b7280; padding:6px 8px; border-bottom:1px solid #e4e2dd; text-transform:uppercase; font-size:0.75rem;">Next</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <% recapStatus.forEach(function (r) { %>
+                                <tr>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.platform %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;" title="<%= r.targetId %>"><%= r.target %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><span class="status-pill" style="--pill-color:#a970ff;"><%= r.kind %></span></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.lastSent %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.listing %></td>
+                                    <td style="padding:6px 8px; border-bottom:1px solid #e4e2dd;"><%= r.next %></td>
+                                </tr>
+                            <% }) %>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <% } %>
+
             <div class="card"><%
                 // Defensive defaults: the render test (and any partial render) may
                 // omit these locals.

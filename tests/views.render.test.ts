@@ -289,12 +289,18 @@ describe('EJS views render without error', () => {
                 gifOn: false,
                 gifs: { greeting: ['/images/hey-hey-heyyy.gif'], thanks: [], bye: [], wellbeing: [] },
             },
+            recapStatus: [
+                { platform: 'Discord', kind: 'friends', target: 'Server …123456', targetId: 'chan-1', lastSent: '2h ago', listing: '3 live', next: '≤ 60m (sooner with news)' },
+            ],
         });
         expect(html).toContain('data-route="warden-bot"');
         expect(html).toContain('Chat Rules');
         expect(html).toContain('name="scope"');
         expect(html).toContain('name="cooldown"');
         expect(html).toContain('name="pleasantries"');
+        expect(html).toContain('📡 Recap status');
+        expect(html).toContain('Server …123456');
+        expect(html).toContain('≤ 60m (sooner with news)');
     });
 
     it('chat.ejs', async () => {

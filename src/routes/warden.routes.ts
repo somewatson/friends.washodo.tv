@@ -1700,14 +1700,105 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         // The canonical crew channel now lives on the "Where messages go" card
         // (action 'crew'); surface it here so the Chat Rules page stays truthful.
         const crewRows = (await stateRepo.getActionChannels?.('crew').catch(() => [])) || [];
+
+        // --- Recap status: when each target last sent its 'friends' digest /
+        // '247' recap and when it is next due — so "did the digest go out?" is
+        // answerable without log digging. '247' is a plain timer; 'friends' is
+        // change-driven (it can fire sooner than the heartbeat when there's news).
+        // Every ACTIVE target is shown (even when it never sent — that's a
+        // "never" row, which is exactly the "not receiving" signal), plus any
+        // historical rows for targets no longer active.
+        let recapStatus: Array<{ platform: string; kind: string; target: string; targetId: string; lastSent: string; listing: string; next: string }> = [];
+        try {
+            const volume0 = await loadLiveAlertsTuning(stateRepo).catch(() => null);
+            const recapRows = (await stateRepo.getRecapOverview?.().catch(() => [])) || [];
+            const recapByKey: Map<string, any> = new Map(recapRows.map((r: any) => [`${r.platform}|${r.target_id}|${r.kind}`, r]));
+            const discordIntegrations = (await stateRepo.getDiscordIntegrations().catch(() => [])) || [];
+            const mmConfigs = (await stateRepo.getMattermostConfigs().catch(() => [])) || [];
+            const discordLabels = new Map<string, string>(discordIntegrations.map((c: any) => [String(c?.channel_id || ''), `Server …${String(c?.guild_id || '').slice(-6)}`]));
+            const mmLabels = new Map<string, string>(mmConfigs.map((c: any) => [String(c?.channel_id || ''), String(c?.label || c?.server_url || 'MM').replace(/^https?:\/\//, '')]));
+
+            const activeTargets: Array<{ platform: string; targetId: string }> = [
+                ...(((await mainApp?.discordNotifier?.getActiveTwitchTargetIds?.().catch(() => [])) || []) as string[]).map((id) => ({ platform: 'discord', targetId: String(id) })),
+                ...(((await mainApp?.mattermostNotifier?.getActiveLiveTargetIds?.().catch(() => [])) || []) as string[]).map((id) => ({ platform: 'mattermost', targetId: String(id) })),
+            ];
+            const kinds = ['friends', '247'];
+            const entries: Array<{ platform: string; targetId: string; kind: string; row: any }> = [];
+            for (const t of activeTargets) {
+                for (const kind of kinds) {
+                    entries.push({ platform: t.platform, targetId: t.targetId, kind, row: recapByKey.get(`${t.platform}|${t.targetId}|${kind}`) || null });
+                }
+            }
+            for (const [, row] of recapByKey) {
+                const key = `${row.platform}|${row.target_id}|${row.kind}`;
+                if (!entries.some((e) => `${e.platform}|${e.targetId}|${e.kind}` === key && e.row)) {
+                    entries.push({ platform: String(row.platform), targetId: String(row.target_id), kind: String(row.kind), row });
+                }
+            }
+
+            const minsLeft = (iso: string | null, windowMinutes: number): number | null => {
+                if (!iso) return null;
+                const ts = new Date(iso).getTime();
+                if (!Number.isFinite(ts)) return null;
+                return Math.ceil((ts + windowMinutes * 60000 - Date.now()) / 60000);
+            };
+            const rel = (iso: string | null): string => {
+                if (!iso) return 'never';
+                const ts = new Date(iso).getTime();
+                if (!Number.isFinite(ts)) return '?';
+                const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
+                if (mins < 1) return 'just now';
+                if (mins < 60) return `${mins}m ago`;
+                const h = Math.floor(mins / 60);
+                return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h ago` : `${h}h ${mins % 60}m ago`;
+            };
+
+            recapStatus = entries.map((e) => {
+                const isDiscord = e.platform === 'discord';
+                let listing = '—';
+                let next = '—';
+                if (e.kind === 'friends') {
+                    if (e.row?.last_snapshot) {
+                        try { listing = `${Object.keys(JSON.parse(e.row.last_snapshot)).length} live`; } catch { listing = '—'; }
+                    }
+                    if (!e.row?.last_sent_at) next = 'fires on first news';
+                    else {
+                        const m = minsLeft(e.row.last_sent_at, volume0?.friendsDigestHeartbeatMinutes ?? 1440);
+                        next = m === null ? '—' : m <= 0 ? 'heartbeat overdue' : `≤ ${m}m (sooner with news)`;
+                    }
+                } else if (e.kind === '247') {
+                    listing = 'daily recap';
+                    if (!e.row?.last_sent_at) next = 'due now (never sent)';
+                    else {
+                        const m = minsLeft(e.row.last_sent_at, volume0?.alwaysOnMinutes ?? 1440);
+                        next = m === null ? '—' : m <= 0 ? 'due now' : `in ${m}m`;
+                    }
+                } else {
+                    listing = String(e.kind || '');
+                }
+                const label = isDiscord ? discordLabels.get(e.targetId) : mmLabels.get(e.targetId);
+                return {
+                    platform: isDiscord ? 'Discord' : 'Mattermost',
+                    kind: e.kind,
+                    target: label || e.targetId,
+                    targetId: e.targetId,
+                    lastSent: rel(e.row?.last_sent_at || null),
+                    listing,
+                    next,
+                };
+            }).sort((a, b) => (a.kind === b.kind ? (a.platform < b.platform ? -1 : 1) : a.kind === 'friends' ? -1 : 1));
+        } catch (recapErr: any) {
+            Logger.warn('Warden', `Recap status failed — page still renders | Context: ${recapErr?.message || recapErr}`);
+        }
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
             welcomeSettings,
             welcomeFlavorOn,
-            volume: await loadLiveAlertsTuning(stateRepo),
+            volume: await loadLiveAlertsTuning(stateRepo).catch(() => null),
             mattermostConfigs,
             crewRows,
+            recapStatus,
             chatbot,
             runner,
             modded,
