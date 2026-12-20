@@ -9,7 +9,8 @@ import { AnnouncementAssembler } from './announcement.assembler';
  * runner so every platform answers identically.
  *
  * Platform gating (COMMANDS_BY_PLATFORM) decides which commands make sense on
- * each platform. `!setup` (creates a Discord announcement channel) is
+ * each platform. `!setup` (creates/reconciles the two Discord ward channels —
+ * #📯-ward-live + #📌-ward-digest — with a staff-only posting lock) is
  * Discord-only; the text-reply commands run everywhere. `!digest` is
  * intentionally a TEXT-ONLY reply that links to the styled public digest page
  * (`/digest`) — the page can render more than a chat message ever could.
@@ -29,12 +30,16 @@ export interface CommandDeps {
 /** The canonical command keywords (lowercase, no `!`). */
 export const COMMAND_KEYWORDS = ['help', 'privacy', 'support', 'status', 'schedule', 'streamers', 'live', 'check', 'uptime', 'digest', 'recap', 'setup', 'safe', 'dismiss', 'review', 'rescan', 'retry'];
 
+/** Human-review thread commands — handled ONLY by the Mattermost receiver. */
+const MODERATION_COMMANDS = new Set(['safe', 'dismiss', 'review', 'rescan', 'retry']);
+
 /** Per-platform gating: which commands are allowed on each platform. */
 export const COMMANDS_BY_PLATFORM: Record<CommandPlatform, ReadonlySet<string>> = {
     // `recap` is a channel-local feature — only Twitch chat can answer it.
-    discord: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap')),
-    // The human-review commands only make sense as replies inside the review
-    // channel's threads — Mattermost-only.
+    // The moderation commands live on Mattermost review threads (interactive
+    // receiver) — never on Discord, even though COMMAND_KEYWORDS lists them
+    // (respondToCommand has no handler; Discord must not advertise them).
+    discord: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap' && !MODERATION_COMMANDS.has(k))),
     mattermost: new Set(COMMAND_KEYWORDS.filter((k) => k !== 'recap' && k !== 'setup')),
     // Twitch is a public room — keep the room-revealing commands (streamers /
     // live / check / uptime) out so chat can't be used to jump channels.
@@ -78,13 +83,13 @@ export function helpText(platform: CommandPlatform): string {
     ];
     if (isCommandAllowed(platform, 'support')) lines.push(`- \`${m}!support\`: Support Washodo on Ko-fi`);
     if (isCommandAllowed(platform, 'privacy')) lines.push(`- \`${m}!privacy\`: Bot privacy policy & terms`);
-    if (isCommandAllowed(platform, 'setup')) lines.push(`- \`${m}!setup\`: Automatically create the announcement channel`);
+    if (isCommandAllowed(platform, 'setup')) lines.push(`- \`${m}!setup\`: Set up the ward channels (live alerts + broadcasts) with a staff-only posting lock`);
     if (isCommandAllowed(platform, 'safe')) {
-        lines.push(`- \`${m}!safe [reason]\`: mark a moderation flag safe (on its thread)`);
-        lines.push(`- \`${m}!dismiss [reason]\`: dismiss a flag as a false positive (on its thread)`);
-        lines.push(`- \`${m}!review [reason]\`: mark a flag as needs-review (on its thread)`);
-        lines.push(`- \`${m}!rescan\`: re-analyze a recap/flag thread's channel`);
-        lines.push(`- \`${m}!retry\`: re-caption a clip (on its thread)`);
+        lines.push(`- \`${m}!safe [reason]\`: Mark a moderation flag safe (on its thread)`);
+        lines.push(`- \`${m}!dismiss [reason]\`: Dismiss a flag as a false positive (on its thread)`);
+        lines.push(`- \`${m}!review [reason]\`: Mark a flag as needs-review (on its thread)`);
+        lines.push(`- \`${m}!rescan\`: Re-analyze a recap/flag thread's channel`);
+        lines.push(`- \`${m}!retry\`: Re-caption a clip (on its thread)`);
     }
     lines.push(`- \`${m}!help\`: Show this menu`);
     return lines.join('\n');

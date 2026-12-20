@@ -7,19 +7,22 @@ describe('command responder — platform gating', () => {
         expect(isCommandAllowed('twitch', 'setup')).toBe(false);
     });
 
-    it('text commands run on every platform', () => {
+    it('text commands run on every platform; moderation commands are Mattermost-only', () => {
         // `!recap` is Twitch-only by design: a recap is channel-local, so
         // Discord/Mattermost never advertise or answer it.
+        // `safe`/`dismiss`/`review`/`rescan`/`retry` are thread commands handled
+        // ONLY by the Mattermost receiver — Discord must not advertise them.
+        const mgmtOnly = ['safe', 'dismiss', 'review', 'rescan', 'retry'];
         const textCommands = COMMAND_KEYWORDS.filter((k) => k !== 'setup' && k !== 'recap');
         for (const k of textCommands) {
-            expect(isCommandAllowed('discord', k)).toBe(true);
             expect(isCommandAllowed('mattermost', k)).toBe(true);
+            expect(isCommandAllowed('discord', k)).toBe(!mgmtOnly.includes(k));
         }
         expect(isCommandAllowed('discord', 'recap')).toBe(false);
         expect(isCommandAllowed('mattermost', 'recap')).toBe(false);
         // Twitch deliberately drops the room-revealing + private commands so
-        // chat can't be used to jump channels; the review commands are
-        // Mattermost-thread-only.
+        // chat can't be used to jump channels; the moderation commands are
+        // Mattermost-thread-only there too.
         for (const k of COMMAND_KEYWORDS) {
             const notPublic = ['setup', 'streamers', 'live', 'check', 'uptime', 'safe', 'dismiss', 'review', 'rescan', 'retry'];
             const allowedOnTwitch = !notPublic.includes(k);
@@ -56,8 +59,23 @@ describe('command responder — replies', () => {
         const dc = helpText('discord');
         expect(dc).toContain('`!status`');
         expect(dc).not.toContain('@wardbot');
+        // The moderation thread commands are Mattermost-only — Discord's !help
+        // must not advertise commands its bot can't run.
+        expect(dc).not.toContain('!safe');
+        expect(dc).not.toContain('!dismiss');
+        expect(dc).not.toContain('!review');
+        expect(dc).not.toContain('!rescan');
+        expect(dc).not.toContain('!retry');
         const tw = helpText('twitch');
         expect(tw).not.toContain('@wardbot');
+    });
+
+    it('!setup help describes the two-channel + staff-lock behaviour', () => {
+        const dc = helpText('discord');
+        expect(dc).toContain('!setup');
+        // Stale copy from the single-announcement-channel era is gone.
+        expect(dc).not.toContain('create the announcement channel');
+        expect(dc).toContain('staff-only posting lock');
     });
 
     it('!help on Twitch is a compact one-liner without room-revealing commands', () => {
