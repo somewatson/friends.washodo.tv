@@ -285,7 +285,7 @@ describe('EJS views render without error', () => {
             active: 'bot',
             pageTitle: 'Chat Rules | Washodo Ward',
             settings: {
-                enabled: true, scope: 'any', pleasantries: true, cooldownSeconds: 60,
+                enabled: true, channels: true, mentioned: true, pleasantries: true, cooldownSeconds: 60,
                 gifOn: false,
                 gifs: { greeting: ['/images/hey-hey-heyyy.gif'], thanks: [], bye: [], wellbeing: [] },
             },
@@ -295,7 +295,8 @@ describe('EJS views render without error', () => {
         });
         expect(html).toContain('data-route="warden-bot"');
         expect(html).toContain('Chat Rules');
-        expect(html).toContain('name="scope"');
+        expect(html).toContain('name="channels"');
+        expect(html).toContain('name="mentioned"');
         expect(html).toContain('name="cooldown"');
         expect(html).toContain('name="pleasantries"');
         expect(html).toContain('📡 Recap status');

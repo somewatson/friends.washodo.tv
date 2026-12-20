@@ -79,3 +79,37 @@ describe('StreamerStateRepository.markDiscordIntegrationInactive', () => {
         await expect(repo.markDiscordIntegrationInactive('nonexistent')).resolves.toBeUndefined();
     });
 });
+
+describe('StreamerStateRepository per-guild chat settings', () => {
+    let repo: StreamerStateRepository;
+
+    beforeEach(async () => {
+        repo = new StreamerStateRepository();
+        await repo.init();
+        await repo.saveDiscordIntegration('guild-chat', 'channel-x', 'owner-x', 'token-x');
+    });
+
+    it('writes only the provided override fields (others stay NULL = inherit)', async () => {
+        await repo.setDiscordChatSettings('guild-chat', { enabled: false, channels: ['111', '222'], mentioned: true });
+        const row: any = await repo.getDiscordIntegration('guild-chat');
+        expect(row.chat_enabled).toBe(0);
+        expect(row.chat_channels).toBe(JSON.stringify(['111', '222']));
+        expect(row.chat_mentioned).toBe(1);
+        expect(row.chat_pleasantries).toBeNull();
+        expect(row.chat_cooldown).toBeNull();
+    });
+
+    it('stores "none" and a cooldown, then clears everything back to inherit', async () => {
+        await repo.setDiscordChatSettings('guild-chat', { channels: 'none', cooldownSeconds: 90 });
+        let row: any = await repo.getDiscordIntegration('guild-chat');
+        expect(row.chat_channels).toBe('none');
+        expect(row.chat_cooldown).toBe(90);
+        await repo.clearDiscordChatSettings('guild-chat');
+        row = await repo.getDiscordIntegration('guild-chat');
+        expect(row.chat_enabled).toBeNull();
+        expect(row.chat_channels).toBeNull();
+        expect(row.chat_mentioned).toBeNull();
+        expect(row.chat_pleasantries).toBeNull();
+        expect(row.chat_cooldown).toBeNull();
+    });
+});

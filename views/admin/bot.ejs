@@ -210,12 +210,26 @@
                         </div>
                     </div>
 
-                    <div class="input-wrapper">
-                        <label for="bot-scope" style="font-weight:600;">Where it chats back</label>
-                        <select id="bot-scope" name="scope">
-                            <option value="any" <%= settings.scope === 'any' ? 'selected' : '' %>>Any channel the bot can see</option>
-                            <option value="mentioned" <%= settings.scope === 'mentioned' ? 'selected' : '' %>>Only when the bot is mentioned</option>
-                        </select>
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Chat back in any channel</span>
+                            <label class="switch">
+                                <input type="checkbox" name="channels" <%= settings.channels ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">Answer short greetings anywhere the bot can see, even without a mention. Servers can narrow this further below.</span>
+                        </div>
+                    </div>
+
+                    <div class="input-wrapper" style="grid-column:1/-1;">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <span class="toggle-label" style="font-weight:600;">Chat back when mentioned</span>
+                            <label class="switch">
+                                <input type="checkbox" name="mentioned" <%= settings.mentioned ? 'checked' : '' %>>
+                                <span class="slider"></span>
+                            </label>
+                            <span style="font-size:0.85em; color:#6b7280;">Answer short greetings that directly mention the bot (<code>@wardbot hi</code>) — works in any channel of any server, independent of the channel rules.</span>
+                        </div>
                     </div>
 
                     <div class="input-wrapper" style="grid-column:1/-1;">
@@ -296,6 +310,92 @@
                             </div>
                         </div>
                     </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 4px;">🌐 Per-server overrides</h3>
+                <p style="color:#6b7280; margin:0 0 16px; line-height:1.6;">
+                    Discord servers can override the <strong>default rules above</strong> — most servers never need
+                    this. Pick which channels the bot may <strong>chat back in unprompted</strong>, whether it answers
+                    <strong>direct mentions</strong>, plus its pleasantries and cooldown. Reply GIFs always come from the
+                    section above. Mattermost and Twitch always use the defaults.
+                </p>
+                <% var dcGuilds = (typeof discordChatGuilds !== 'undefined' && Array.isArray(discordChatGuilds)) ? discordChatGuilds : []; %>
+                <% if (!dcGuilds.length) { %>
+                    <div class="empty-state"><div class="icon">🤖</div><h3>No Discord servers connected</h3>
+                    <p>Connect a Discord server on <a href="/warden/discord">/warden/discord</a> before overriding its chat-back rules.</p></div>
+                <% } else { %>
+                    <div style="display:flex; flex-direction:column; gap:12px;">
+                        <% dcGuilds.forEach(function (g) { %>
+                        <div class="server-chat-row" style="border:1px solid var(--border-color); border-radius:10px; padding:12px 14px; background:var(--surface-subtle);">
+                            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                                <% if (g.serverIcon) { %><img src="<%= g.serverIcon %>" class="guild-icon" alt=""><% } else { %><div class="guild-icon-placeholder"><%= String(g.serverName || '?').charAt(0).toUpperCase() %></div><% } %>
+                                <strong style="flex:1;"><%= g.serverName %> <span class="post-muted" style="font-weight:400; font-size:0.8em;"><%= g.guildId %></span></strong>
+                                <span class="status-pill" style="--pill-color:<%= g.customized ? '#f59e0b' : '#16a34a' %>;"><%= g.customized ? 'Customized' : 'Uses defaults' %></span>
+                                <button type="button" class="btn-primary" data-server-chat-toggle data-for="<%= g.guildId %>" style="padding:6px 12px; font-size:0.85rem;"><%= g.customized ? 'Edit' : 'Customize' %></button>
+                            </div>
+                            <div data-server-chat-panel="<%= g.guildId %>" hidden style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border-color); display:grid; gap:12px;">
+                                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                                    <span class="toggle-label" style="font-weight:600;">Chat back</span>
+                                    <label class="switch"><input type="checkbox" data-bot-enabled="<%= g.guildId %>" <%= g.enabled ? 'checked' : '' %>><span class="slider"></span></label>
+                                    <span style="font-size:0.85em; color:#6b7280;">Master switch for this server — commands &amp; direct mentions still answer.</span>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                                    <span class="toggle-label" style="font-weight:600;">Chat back when mentioned</span>
+                                    <label class="switch"><input type="checkbox" data-bot-mentioned="<%= g.guildId %>" <%= g.mentioned ? 'checked' : '' %>><span class="slider"></span></label>
+                                    <span style="font-size:0.85em; color:#6b7280;">Answer <code>@wardbot hi</code> in any channel of this server.</span>
+                                </div>
+                                <div>
+                                    <div class="toggle-label" style="font-weight:600; margin-bottom:6px;">Where it can chat back unprompted</div>
+                                    <div style="display:flex; flex-direction:column; gap:6px; font-size:0.9em;">
+                                        <label style="display:flex; align-items:center; gap:8px;">
+                                            <input type="radio" name="ch-mode-<%= g.guildId %>" value="default" data-ch-mode="<%= g.guildId %>" <%= g.channelsMode === 'default' ? 'checked' : '' %>>
+                                            <span><strong>Use defaults</strong> — any channel (same as "Chat back in any channel" above)</span>
+                                        </label>
+                                        <label style="display:flex; align-items:center; gap:8px;">
+                                            <input type="radio" name="ch-mode-<%= g.guildId %>" value="list" data-ch-mode="<%= g.guildId %>" <%= g.channelsMode === 'list' ? 'checked' : '' %>>
+                                            <span><strong>Only in these channels</strong></span>
+                                        </label>
+                                        <label style="display:flex; align-items:center; gap:8px;">
+                                            <input type="radio" name="ch-mode-<%= g.guildId %>" value="none" data-ch-mode="<%= g.guildId %>" <%= g.channelsMode === 'none' ? 'checked' : '' %>>
+                                            <span><strong>Nowhere</strong> — no unprompted chat-back here (mentions only)</span>
+                                        </label>
+                                    </div>
+                                    <div data-ch-list="<%= g.guildId %>" <%= g.channelsMode === 'list' ? '' : 'hidden' %> style="margin-top:10px;">
+                                        <% if (!g.allChannels || !g.allChannels.length) { %>
+                                            <p style="font-size:0.85em; color:#6b7280; margin:0;">Couldn't load this server's channels (bot runner offline?). Pick "Use defaults" / "Nowhere" for now, or reconnect and reload.</p>
+                                        <% } else { %>
+                                            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                                                <% g.allChannels.forEach(function (ch) { var on = g.selectedChannels.indexOf(ch.id) >= 0; %>
+                                                <label class="server-chat-chip <%= on ? 'server-chat-chip-on' : '' %>" data-chip>
+                                                    <input type="checkbox" data-ch-id="<%= g.guildId %>" value="<%= ch.id %>" <%= on ? 'checked' : '' %>>
+                                                    <span>#<%= ch.name %></span>
+                                                </label>
+                                                <% }); %>
+                                            </div>
+                                            <p style="font-size:0.8em; color:#6b7280; margin:8px 0 0;">Pick the channels where unprompted chat-back may fire. Leave none picked + Save = no unprompted chat-back here. <a href="#" data-ch-none="<%= g.guildId %>">Clear selection</a>.</p>
+                                        <% } %>
+                                    </div>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                                    <span class="toggle-label" style="font-weight:600;">Pleasantries</span>
+                                    <label class="switch"><input type="checkbox" data-bot-pleasantries="<%= g.guildId %>" <%= g.pleasantries ? 'checked' : '' %>><span class="slider"></span></label>
+                                    <span style="font-size:0.85em; color:#6b7280;">Also answer <em>thanks</em>, <em>bye</em>, <em>how are you</em>.</span>
+                                    <span style="margin-left:auto; display:flex; align-items:center; gap:8px;">
+                                        <label for="bot-cd-<%= g.guildId %>" class="toggle-label" style="font-weight:600;">Cooldown (s)</label>
+                                        <input id="bot-cd-<%= g.guildId %>" type="number" min="5" max="1800" step="5" data-bot-cooldown="<%= g.guildId %>" value="<%= g.cooldownSeconds %>" style="width:96px; padding:6px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface); color:var(--text-color);">
+                                    </span>
+                                </div>
+                                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                                    <button type="button" class="btn-primary" data-server-chat-save data-for="<%= g.guildId %>" style="padding:8px 14px;">Save server rules</button>
+                                    <button type="button" class="btn-danger" data-action="post" data-url="/api/admin/discord/<%= g.guildId %>/chat-settings/reset" data-confirm="Reset this server to the default chat-back rules?" data-redirect="/warden/bot" style="padding:8px 14px;">Reset to defaults</button>
+                                    <span style="font-size:0.85em; color:#6b7280;" data-server-chat-msg="<%= g.guildId %>"></span>
+                                </div>
+                            </div>
+                        </div>
+                        <% }); %>
+                    </div>
+                <% } %>
             </div>
 
             <div class="card">
@@ -383,7 +483,7 @@
                         <li><strong>Recognition comes first.</strong> A greeting (incl. the whole yo-family) is always <em>recognised</em> — whether it gets a <em>reply</em> depends on the cooldown and the gates below.</li>
                         <li><strong>Cooldown is per channel</strong> (currently <%= settings.cooldownSeconds %>s, set above): at most one chat-back reply per channel per window. Extra greetings inside the window are recognised but <strong>silent</strong> — saved in the interaction log as <code>cooldown_skipped</code>, never spammed.</li>
                         <li><strong>Twitch only replies where the bot is modded</strong> and the streamer&rsquo;s &ldquo;Bot chats here&rdquo; toggle is on; in shared chat it only replies in the room the message was sent from.</li>
-                        <li><strong>Commands always win</strong> and are never cooldown-limited. A mention (<code>@wardbot&hellip;</code>) chats back even with the &ldquo;Only when mentioned&rdquo; scope.</li>
+                        <li><strong>Commands always win</strong> and are never cooldown-limited. A greeting that directly mentions the bot (<code>@wardbot hi</code>) chats back anywhere, whenever the <strong>Chat back when mentioned</strong> toggle is on — server channel rules only govern <em>unprompted</em> greetings.</li>
                         <li><strong>24/7 rooms:</strong> a first-timer&rsquo;s very first message gets the 24/7 welcome instead of a generic greeting reply.</li>
                     </ul>
                 </div>
@@ -406,7 +506,7 @@
                             </tr>
                             <tr>
                                 <td><code>hello</code> / <code>hey</code> / <code>good morning</code> — short greeting</td>
-                                <td>Chats back (<em>if</em> chat-back is on and the scope allows it) — and when <strong>Reply GIFs</strong> is set to <em>Greetings only</em> or <em>All reply types</em>, Discord &amp; Mattermost replies also attach the matching reaction GIF (uploaded above). The greeting is then saved to the interaction log under <code>greeting</code>.</td>
+                                <td>Chats back (<em>if</em> chat-back is on, <strong>Chat back when mentioned</strong> is on for mentions, and — for unprompted greetings — the server&rsquo;s channel rules allow it) — and when <strong>Reply GIFs</strong> is set to <em>Greetings only</em> or <em>All reply types</em>, Discord &amp; Mattermost replies also attach the matching reaction GIF (uploaded above). The greeting is then saved to the interaction log under <code>greeting</code>.</td>
                             </tr>
                             <tr>
                                 <td><code>yo</code> → <code>yoyo</code> → <code>yoooo</code> — repeated greetings</td>
@@ -435,6 +535,101 @@
             </div>
         </div>
     </div>
+
+    <style>
+        .server-chat-chip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; cursor:pointer; font-size:0.85em; border:1px solid var(--border-color); background:var(--surface-subtle); user-select:none; }
+        .server-chat-chip input { position:absolute; opacity:0; width:1px; height:1px; pointer-events:none; }
+        .server-chat-chip-on { border-color:#a970ff !important; color:#a970ff; background:rgba(169,112,255,.12) !important; box-shadow:0 0 0 1px #a970ff inset; }
+        .server-chat-msg-ok { color:#1e7e34; } .server-chat-msg-err { color:#ba1a1a; }
+    </style>
+
+    <script>
+    // Per-server Chat-back overrides: expand/collapse, channel chips, save.
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('[data-server-chat-toggle]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const id = btn.getAttribute('data-for');
+                const panel = document.querySelector('[data-server-chat-panel="' + id + '"]');
+                if (!panel) return;
+                panel.hidden = !panel.hidden;
+                const collapsed = panel.hidden;
+                if (!btn.hasAttribute('data-label-open')) btn.setAttribute('data-label-open', 'Close');
+                if (!btn.hasAttribute('data-label-closed')) btn.setAttribute('data-label-closed', btn.textContent.trim());
+                btn.textContent = collapsed ? btn.getAttribute('data-label-closed') : btn.getAttribute('data-label-open');
+            });
+        });
+        // Channel-mode radios reveal/hide the channel list.
+        document.querySelectorAll('[data-ch-mode]').forEach(function (radio) {
+            radio.addEventListener('change', function () {
+                const id = radio.getAttribute('data-ch-mode');
+                const list = document.querySelector('[data-ch-list="' + id + '"]');
+                if (list) list.hidden = radio.value !== 'list';
+            });
+        });
+        // Channel chips reflect checkbox state (clicking the chip toggles it).
+        document.querySelectorAll('[data-ch-id]').forEach(function (cb) {
+            cb.addEventListener('change', function () {
+                const chip = cb.closest('[data-chip]');
+                if (chip) chip.classList.toggle('server-chat-chip-on', cb.checked);
+            });
+        });
+        // "Clear selection" link inside a channel list.
+        document.querySelectorAll('[data-ch-none]').forEach(function (link) {
+            link.addEventListener('click', function (e) {
+                e.preventDefault();
+                const id = link.getAttribute('data-ch-none');
+                document.querySelectorAll('[data-ch-id="' + id + '"]').forEach(function (cb) { cb.checked = false; cb.dispatchEvent(new Event('change')); });
+            });
+        });
+        // Save one server's rules (partial write; identical-to-default fields are
+        // cleared server-side → "Uses defaults" never flips spuriously).
+        document.querySelectorAll('[data-server-chat-save]').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                const id = btn.getAttribute('data-for');
+                const msg = document.querySelector('[data-server-chat-msg="' + id + '"]');
+                const setMsg = function (text, isError) {
+                    if (!msg) return;
+                    msg.textContent = text;
+                    msg.className = isError ? 'server-chat-msg-err' : 'server-chat-msg-ok';
+                    msg.hidden = false;
+                };
+                const checked = function (attr) {
+                    const el = document.querySelector('[' + attr + '="' + id + '"]');
+                    return !!el && el.checked;
+                };
+                const modeRadio = document.querySelector('input[data-ch-mode="' + id + '"]:checked');
+                const mode = (modeRadio && modeRadio.value) || 'default';
+                const channelIds = [];
+                if (mode === 'list') {
+                    document.querySelectorAll('[data-ch-id="' + id + '"]:checked').forEach(function (cb) { channelIds.push(cb.value); });
+                }
+                const cooldownInput = document.querySelector('[data-bot-cooldown="' + id + '"]');
+                const payload = {
+                    enabled: checked('data-bot-enabled') ? 'on' : 'off',
+                    channelsMode: mode,
+                    channelIds: channelIds,
+                    mentioned: checked('data-bot-mentioned') ? 'on' : 'off',
+                    pleasantries: checked('data-bot-pleasantries') ? 'on' : 'off',
+                    cooldown: cooldownInput ? Number(cooldownInput.value) || 60 : 60,
+                };
+                btn.disabled = true;
+                const original = btn.textContent;
+                btn.textContent = 'Saving…';
+                try {
+                    await api('/api/admin/discord/' + encodeURIComponent(id) + '/chat-settings', 'POST', payload);
+                    setMsg('✅ Saved.');
+                    setTimeout(function () { window.location.reload(); }, 600);
+                } catch (err) {
+                    let m = (err && err.message) || 'Save failed';
+                    try { const parsed = JSON.parse(m); if (parsed && parsed.error) m = parsed.error; } catch (_) { /* plain text */ }
+                    setMsg('⚠️ ' + m, true);
+                    btn.disabled = false;
+                    btn.textContent = original;
+                }
+            });
+        });
+    });
+    </script>
 
     <script>
     // Auto-upload reaction GIFs the moment a file is picked (no Save needed).

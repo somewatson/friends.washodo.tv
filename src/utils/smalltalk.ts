@@ -131,8 +131,21 @@ export function smalltalkReply(text: string, pleasantries = true): string | null
 
 /** Chat-rule settings, editable from /warden/bot. Defaults match the original rules. */
 export interface ChatConfig {
+    /** Master switch — commands/mentions still answer regardless. */
     enabled: boolean;
-    scope: 'any' | 'mentioned';
+    /** Chat back to short UNPROMPTED greetings in any channel the bot can see.
+     *  This is the global default; a Discord server can narrow where unprompted
+     *  chat-back may fire via `discordChannels`. */
+    channels: boolean;
+    /** Chat back to short greetings that DIRECTLY mention the bot (@wardbot hi),
+     *  regardless of channel. The separate knob the "mentioned-only" scope used
+     *  to fake — now it's an independent switch. */
+    mentioned: boolean;
+    /** Discord per-server allowlist for UNPROMPTED chat-back. Never populated for
+     *  non-guild loads (Mattermost/Twitch/global). undefined → inherit the global
+     *  `channels` behaviour; 'none' → no unprompted chat-back in this server;
+     *  string[] → only those channel ids. Mentioned greetings are NOT gated by it. */
+    discordChannels?: 'none' | string[];
     pleasantries: boolean;
     cooldownSeconds: number;
     /** Which reply types may carry a reaction GIF (Discord/Mattermost only). */
@@ -144,7 +157,8 @@ export interface ChatConfig {
 function freshDefaultConfig(): ChatConfig {
     return {
         enabled: true,
-        scope: 'any',
+        channels: true,
+        mentioned: true,
         pleasantries: true,
         cooldownSeconds: 60,
         gifOn: false,
@@ -161,7 +175,8 @@ export const DEFAULT_CHAT_CONFIG: ChatConfig = freshDefaultConfig();
 
 const SETTINGS_KEYS = {
     enabled: 'smalltalk_enabled',
-    scope: 'smalltalk_scope',
+    channels: 'smalltalk_channels',
+    mentioned: 'smalltalk_mentioned',
     pleasantries: 'smalltalk_pleasantries',
     cooldown: 'smalltalk_cooldown',
     gifMode: 'smalltalk_gif_mode',
@@ -172,23 +187,33 @@ const SETTINGS_KEYS = {
     gifWellbeing: 'smalltalk_gif_wellbeing',
 };
 
-let configCache: { at: number, cfg: ChatConfig } | null = null;
+/** Legacy single select (`any` / `mentioned`) — read only when neither of the
+ *  two independent toggles has been saved yet, so old rows keep working. */
+const LEGACY_SCOPE_KEY = 'smalltalk_scope';
+
+const configCache: Map<string, { at: number, cfg: ChatConfig }> = new Map();
 const CONFIG_CACHE_TTL_MS = 15_000;
 
 /** Invalidate the cached chat config (call after saving settings from the admin). */
 export function resetChatConfigCache(): void {
-    configCache = null;
+    configCache.clear();
 }
 
-/** Load chat settings from the repository, cached for a few seconds. */
-export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
-    if (configCache && Date.now() - configCache.at < CONFIG_CACHE_TTL_MS) return configCache.cfg;
+/** Load chat settings from the repository, cached for a few seconds. With
+ *  `guildId`, a Discord server's overrides are layered over the global default
+ *  (only fields the server saved win; NULL columns inherit). */
+export async function loadChatConfig(stateRepo: any, opts: { guildId?: string | null } = {}): Promise<ChatConfig> {
+    const cacheKey = opts?.guildId ? `guild:${String(opts.guildId)}` : 'default';
+    const hit = configCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < CONFIG_CACHE_TTL_MS) return hit.cfg;
     const cfg = freshDefaultConfig();
     try {
         if (stateRepo?.getBotSetting) {
-            const [enabled, scope, pleasantries, cooldown, gifMode, gifLegacy, gifGreeting, gifThanks, gifBye, gifWellbeing] = await Promise.all([
+            const [enabled, channels, mentioned, legacyScope, pleasantries, cooldown, gifMode, gifLegacy, gifGreeting, gifThanks, gifBye, gifWellbeing] = await Promise.all([
                 stateRepo.getBotSetting(SETTINGS_KEYS.enabled),
-                stateRepo.getBotSetting(SETTINGS_KEYS.scope),
+                stateRepo.getBotSetting(SETTINGS_KEYS.channels),
+                stateRepo.getBotSetting(SETTINGS_KEYS.mentioned),
+                stateRepo.getBotSetting(LEGACY_SCOPE_KEY),
                 stateRepo.getBotSetting(SETTINGS_KEYS.pleasantries),
                 stateRepo.getBotSetting(SETTINGS_KEYS.cooldown),
                 stateRepo.getBotSetting(SETTINGS_KEYS.gifMode),
@@ -222,7 +247,18 @@ export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
                 gifOn = true;
             }
             cfg.enabled = enabled ? num(enabled.value) : cfg.enabled;
-            cfg.scope = scope?.value === 'mentioned' ? 'mentioned' : 'any';
+            // Two independent knobs replaced the old single "scope" select.
+            // New keys win; a legacy smalltalk_scope row is still honoured when
+            // neither new key exists yet.
+            if (channels == null && mentioned == null && legacyScope) {
+                // scope 'any' → chat back anywhere (+ mentions); 'mentioned' →
+                // mentions only.
+                cfg.channels = legacyScope.value !== 'mentioned';
+                cfg.mentioned = true;
+            } else {
+                if (channels) cfg.channels = num(channels.value);
+                if (mentioned) cfg.mentioned = num(mentioned.value);
+            }
             cfg.pleasantries = pleasantries ? num(pleasantries.value) : cfg.pleasantries;
             cfg.cooldownSeconds = n(cooldown?.value, cfg.cooldownSeconds);
             cfg.gifOn = gifOn;
@@ -235,7 +271,35 @@ export async function loadChatConfig(stateRepo: any): Promise<ChatConfig> {
             cfg.gifs.wellbeing = parseGifs(gifWellbeing?.value);
         }
     } catch { /* defaults */ }
-    configCache = { at: Date.now(), cfg };
+    // Per-Discord-guild overrides: layer the fields this server explicitly saved
+    // over the global default. NULL columns inherit — Mattermost/Twitch (no
+    // guild) and un-overridden servers get the pure global config.
+    if (opts?.guildId) {
+        try {
+            if (stateRepo?.getDiscordIntegration) {
+                const row = await stateRepo.getDiscordIntegration(String(opts.guildId)) || null;
+                if (row) {
+                    if (row.chat_enabled != null) cfg.enabled = Number(row.chat_enabled) === 1;
+                    const chRaw = row.chat_channels;
+                    if (chRaw === 'none') {
+                        cfg.discordChannels = 'none';
+                    } else if (typeof chRaw === 'string' && chRaw.trim()) {
+                        try {
+                            const arr = JSON.parse(chRaw);
+                            if (Array.isArray(arr)) cfg.discordChannels = arr.filter((x: any) => typeof x === 'string' && x);
+                        } catch { /* malformed row — ignore */ }
+                    } else if (Array.isArray(chRaw)) {
+                        cfg.discordChannels = chRaw.filter((x: any) => typeof x === 'string' && x);
+                    }
+                    if (row.chat_mentioned != null) cfg.mentioned = Number(row.chat_mentioned) === 1;
+                    if (row.chat_pleasantries != null) cfg.pleasantries = Number(row.chat_pleasantries) === 1;
+                    const cd = Number(row.chat_cooldown);
+                    if (Number.isFinite(cd) && cd > 0) cfg.cooldownSeconds = Math.floor(cd);
+                }
+            }
+        } catch { /* guild lookup is best-effort → global */ }
+    }
+    configCache.set(cacheKey, { at: Date.now(), cfg });
     return cfg;
 }
 

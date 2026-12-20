@@ -1945,6 +1945,56 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         } catch (recapErr: any) {
             Logger.warn('Warden', `Recap status failed — page still renders | Context: ${recapErr?.message || recapErr}`);
         }
+        // Per-server Chat-back overrides for the panel: each connected server
+        // with its RESOLVED settings (defaults + overrides), its stored
+        // override state, and its text channels for the allowlist picker.
+        // Best-effort — the page renders even when Discord/runner lookups fail.
+        let discordChatGuilds: any[] = [];
+        try {
+            const { integrations } = await prepDiscord(wd());
+            const notifier = (mainApp as any)?.discordNotifier;
+            discordChatGuilds = await Promise.all((integrations || []).map(async (integration: any) => {
+                const guildId = String(integration.guild_id || '');
+                let allChannels: Array<{ id: string, name: string }> = [];
+                if (notifier?.getGuildChannels && guildId) {
+                    try {
+                        allChannels = (await notifier.getGuildChannels(guildId, integration.bot_token || process.env.DISCORD_BOT_TOKEN)) || [];
+                    } catch { allChannels = []; }
+                }
+                const cfg = await loadChatConfig(stateRepo, { guildId }).catch(() => null) || settings;
+                // Stored override on the row (channels: undefined=inherit,
+                // 'none'=nowhere, array=allowlist).
+                let storedChannels: 'none' | string[] | undefined;
+                try {
+                    const raw = integration.chat_channels;
+                    if (raw === 'none') storedChannels = 'none';
+                    else if (typeof raw === 'string' && raw.trim()) {
+                        const arr = JSON.parse(raw);
+                        if (Array.isArray(arr)) storedChannels = arr.filter((c: any) => typeof c === 'string' && c);
+                    }
+                } catch { /* malformed — treat as inherit */ }
+                const customized = integration.chat_enabled != null
+                    || integration.chat_channels != null
+                    || integration.chat_mentioned != null
+                    || integration.chat_pleasantries != null
+                    || integration.chat_cooldown != null;
+                return {
+                    guildId,
+                    serverName: String(integration.serverName || integration.guild_id || guildId),
+                    serverIcon: integration.serverIcon || null,
+                    customized,
+                    enabled: cfg.enabled,
+                    mentioned: cfg.mentioned,
+                    pleasantries: cfg.pleasantries,
+                    cooldownSeconds: cfg.cooldownSeconds,
+                    channelsMode: storedChannels === 'none' ? 'none' : (Array.isArray(storedChannels) ? 'list' : 'default'),
+                    selectedChannels: Array.isArray(storedChannels) ? storedChannels : [],
+                    allChannels,
+                };
+            }));
+        } catch (chatGuildErr: any) {
+            Logger.warn('Warden', `Per-server chat overrides failed — page still renders | Context: ${chatGuildErr?.message || chatGuildErr}`);
+        }
         res.render('admin/bot', {
             env: getEnv(), active: 'bot', pageTitle: 'Chat Rules | Washodo Ward',
             settings,
@@ -1959,6 +2009,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             modded,
             awaitingMod,
             commandRows,
+            discordChatGuilds,
             baseUrl: process.env.BASE_URL || 'https://friends.washodo.tv',
             callbackUri: twitchChatbotRedirectUri(),
         });
@@ -2368,11 +2419,14 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
     // Save the chat-rule settings from /warden/bot.
     router.post('/api/admin/bot/settings', async (req, res) => {
         try {
-            const { enabled, scope, pleasantries, cooldown, gifOn } = req.body || {};
-            const settingsScope = scope === 'mentioned' ? 'mentioned' : 'any';
+            const { enabled, channels, mentioned, pleasantries, cooldown, gifOn } = req.body || {};
             const cooldownSeconds = Math.min(1800, Math.max(5, Math.round(Number(cooldown) || 60)));
             await stateRepo.setBotSetting('smalltalk_enabled', enabled ? '1' : '0');
-            await stateRepo.setBotSetting('smalltalk_scope', settingsScope);
+            await stateRepo.setBotSetting('smalltalk_channels', channels ? '1' : '0');
+            await stateRepo.setBotSetting('smalltalk_mentioned', mentioned ? '1' : '0');
+            // Legacy mirror so anything still reading the old scope key sees the
+            // truth: channels-off + mentioned-on == the old "mentioned" scope.
+            await stateRepo.setBotSetting('smalltalk_scope', channels ? 'any' : 'mentioned');
             await stateRepo.setBotSetting('smalltalk_pleasantries', pleasantries ? '1' : '0');
             await stateRepo.setBotSetting('smalltalk_cooldown', String(cooldownSeconds));
             await stateRepo.setBotSetting('smalltalk_gif_mode', gifOn ? 'on' : 'off');
@@ -2381,6 +2435,71 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             res.json({ success: true });
         } catch (error: any) {
             res.status(500).json({ error: 'Failed to save chat settings', details: error.message });
+        }
+    });
+
+    // Save one Discord server's Chat-back overrides ("/warden/bot" → Per-server
+    // overrides). Field-by-field: a value equal to the resolved global default
+    // is CLEARED (back to inherit) so saving identical values never marks a
+    // server "customized". `channelsMode` is 'default' | 'none' | 'list' (ids).
+    router.post('/api/admin/discord/:guildId/chat-settings', async (req, res) => {
+        try {
+            const guildId = String((req.params || {}).guildId || '');
+            if (!guildId) return res.status(400).json({ error: 'guildId required' });
+            const existing = await stateRepo.getDiscordIntegration(guildId);
+            if (!existing) return res.status(404).json({ error: 'Server not found' });
+            const body = req.body || {};
+            const global = await loadChatConfig(stateRepo, {}); // current global default
+            const patch: {
+                enabled?: boolean | null,
+                channels?: 'none' | string[] | null,
+                mentioned?: boolean | null,
+                pleasantries?: boolean | null,
+                cooldownSeconds?: number | null,
+            } = {};
+            // enabled — 'on' (checkbox serialisation) or true; absent → inherit.
+            if (body.enabled === 'on' || body.enabled === true) patch.enabled = true;
+            else if (body.enabled === '0' || body.enabled === false || body.enabled === 'off') patch.enabled = false;
+            if (patch.enabled != null && patch.enabled === global.enabled) patch.enabled = null;
+            // channels — 'default' → inherit; 'none' → nowhere; 'list' + ids.
+            const mode = String(body.channelsMode || 'default');
+            if (mode === 'none') patch.channels = 'none';
+            else if (mode === 'list') {
+                const ids = Array.isArray(body.channelIds)
+                    ? body.channelIds.filter((x: any) => typeof x === 'string' && x)
+                    : String(body.channelIds || '').split(',').map((x: string) => x.trim()).filter(Boolean);
+                patch.channels = ids.length ? ids : 'none';
+            }
+            if (patch.channels == null && mode === 'default') patch.channels = null;
+            if (body.mentioned === 'on' || body.mentioned === true) patch.mentioned = true;
+            else if (body.mentioned === '0' || body.mentioned === false || body.mentioned === 'off') patch.mentioned = false;
+            if (patch.mentioned != null && patch.mentioned === global.mentioned) patch.mentioned = null;
+            if (body.pleasantries === 'on' || body.pleasantries === true) patch.pleasantries = true;
+            else if (body.pleasantries === '0' || body.pleasantries === false || body.pleasantries === 'off') patch.pleasantries = false;
+            if (patch.pleasantries != null && patch.pleasantries === global.pleasantries) patch.pleasantries = null;
+            const cdRaw = Number(body.cooldown);
+            if (Number.isFinite(cdRaw) && cdRaw > 0) {
+                const cd = Math.min(1800, Math.max(5, Math.round(cdRaw)));
+                patch.cooldownSeconds = cd === global.cooldownSeconds ? null : cd;
+            }
+            await stateRepo.setDiscordChatSettings(guildId, patch);
+            resetChatConfigCache();
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to save server chat settings', details: error.message });
+        }
+    });
+
+    // Clear a server's Chat-back overrides → back to "uses defaults".
+    router.post('/api/admin/discord/:guildId/chat-settings/reset', async (req, res) => {
+        try {
+            const guildId = String((req.params || {}).guildId || '');
+            if (!guildId) return res.status(400).json({ error: 'guildId required' });
+            await stateRepo.clearDiscordChatSettings(guildId);
+            resetChatConfigCache();
+            res.json({ success: true });
+        } catch (error: any) {
+            res.status(500).json({ error: 'Failed to reset server chat settings', details: error.message });
         }
     });
 

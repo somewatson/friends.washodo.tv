@@ -172,13 +172,13 @@ export class InteractiveReceiver {
     const parts = trimmedText.split(/\s+/);
     const lowerParts = parts.map(p => p.toLowerCase());
 
-    // Friendly chat-back for short greetings/pleasantries (scope 'any' only —
-    // Mattermost outgoing-webhooks don't expose mention data reliably, so we
-    // never guess from text). Respects /warden/bot chat-rule settings.
+    // Friendly chat-back for short greetings/pleasantries (the "any channel"
+    // toggle — Mattermost outgoing-webhooks don't expose mention data reliably,
+    // so we never guess from text). Respects /warden/bot chat-rule settings.
     try {
       const chatConfig = await loadChatConfig(this.stateRepo);
       this.smalltalk.configure(chatConfig);
-      if (chatConfig.enabled && chatConfig.scope === 'any') {
+      if (chatConfig.enabled && chatConfig.channels) {
         const chat = this.smalltalk.maybeReply(trimmedText, channelId);
         if (chat) {
           // Attach the matching reaction GIF when the mode + an upload allow

@@ -417,7 +417,12 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
         // A 24/7 first-timer was just welcomed — that was the reply to this
         // message; don't stack a generic chat-back on top.
         if (welcomed247) return;
-        if (cfg.scope === 'mentioned' && !mentioned) return;
+        // Chat-back gating from the two independent knobs: an @-addressed
+        // greeting needs `mentioned` on; a plain greeting needs `channels` on.
+        // (The old single scope select is gone — 'mentioned' maps to
+        // channels-off + mentioned-on.) Discord server channel allowlists never
+        // apply here; Twitch chat has no per-server surface.
+        if (mentioned ? !cfg.mentioned : !cfg.channels) return;
         const pure = smalltalkReply(text, cfg.pleasantries);
         const reply = smalltalk.maybeReply(text, room);
         if (reply) {

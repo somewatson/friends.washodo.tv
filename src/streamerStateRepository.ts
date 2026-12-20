@@ -510,6 +510,28 @@ export class StreamerStateRepository {
             Logger.info('StreamerStateRepository', 'Migrating: Adding mod_role_ids column to discord_integrations...');
             this.db.exec('ALTER TABLE discord_integrations ADD COLUMN mod_role_ids TEXT');
         }
+        // Per-guild Chat-back overrides (NULL = inherit the global default in
+        // bot_settings — see loadChatConfig in src/utils/smalltalk.ts).
+        if (!discordColumnNames.includes('chat_enabled')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding chat_enabled column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN chat_enabled INTEGER');
+        }
+        if (!discordColumnNames.includes('chat_channels')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding chat_channels column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN chat_channels TEXT');
+        }
+        if (!discordColumnNames.includes('chat_mentioned')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding chat_mentioned column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN chat_mentioned INTEGER');
+        }
+        if (!discordColumnNames.includes('chat_pleasantries')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding chat_pleasantries column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN chat_pleasantries INTEGER');
+        }
+        if (!discordColumnNames.includes('chat_cooldown')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding chat_cooldown column to discord_integrations...');
+            this.db.exec('ALTER TABLE discord_integrations ADD COLUMN chat_cooldown INTEGER');
+        }
 
         const trackedColumns = this.db.prepare('PRAGMA table_info(tracked_entities)').all() as any[];
         const trackedColumnNames = trackedColumns.map(col => col.name);
@@ -998,6 +1020,43 @@ export class StreamerStateRepository {
         if (!this.db) throw new Error('Database not initialized');
         this.db.prepare('UPDATE discord_integrations SET notify_broadcasts = ? WHERE guild_id = ?')
             .run(enabled ? 1 : 0, guildId);
+    }
+
+    /** Save a guild's Chat-back overrides. Explicit write: a computed `null`
+     *  CLEARS that field back to "inherit the global default"; any provided
+     *  value is stored as-is. `channels` is 'none' (no unprompted chat-back in
+     *  this server), a JSON array of allowed channel ids, or null to inherit. */
+    async setDiscordChatSettings(guildId: string, patch: {
+        enabled?: boolean | null,
+        channels?: 'none' | string[] | null,
+        mentioned?: boolean | null,
+        pleasantries?: boolean | null,
+        cooldownSeconds?: number | null,
+    }) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare(`
+            UPDATE discord_integrations SET
+                chat_enabled = ?,
+                chat_channels = ?,
+                chat_mentioned = ?,
+                chat_pleasantries = ?,
+                chat_cooldown = ?
+            WHERE guild_id = ?
+        `).run(
+            patch.enabled == null ? null : (patch.enabled ? 1 : 0),
+            patch.channels === 'none' ? 'none' : (Array.isArray(patch.channels) ? JSON.stringify(patch.channels.filter((c: string) => typeof c === 'string' && c)) : null),
+            patch.mentioned == null ? null : (patch.mentioned ? 1 : 0),
+            patch.pleasantries == null ? null : (patch.pleasantries ? 1 : 0),
+            patch.cooldownSeconds == null ? null : Math.max(1, Math.floor(Number(patch.cooldownSeconds))),
+            guildId,
+        );
+    }
+
+    /** Clear every Chat-back override for a guild (back to "uses defaults"). */
+    async clearDiscordChatSettings(guildId: string) {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE discord_integrations SET chat_enabled = NULL, chat_channels = NULL, chat_mentioned = NULL, chat_pleasantries = NULL, chat_cooldown = NULL WHERE guild_id = ?')
+            .run(guildId);
     }
 
     async toggleMattermostConfig(id: number, active: boolean) {

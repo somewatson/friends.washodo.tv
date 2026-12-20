@@ -1,5 +1,6 @@
 import { DiscordNotifier } from '../src/services/discord.notifier';
 import { DiscordCommandHandler } from '../src/services/discord/command.handler';
+import { resetChatConfigCache } from '../src/utils/smalltalk';
 import axios from 'axios';
 
 jest.mock('axios');
@@ -125,6 +126,7 @@ describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        resetChatConfigCache();
         mockStateRepo = buildMockStateRepo();
         handler = new DiscordCommandHandler(mockStateRepo, { getStreamStatus: jest.fn().mockResolvedValue([]) });
     });
@@ -223,6 +225,43 @@ describe('DiscordCommandHandler (runs in the Bot Runner process)', () => {
         await handler.handleCommand(mockMessage);
         expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
         expect(mockMessage.reply).not.toHaveBeenCalled();
+    });
+
+    it('respects the per-server channel allowlist for unprompted chat-back', async () => {
+        mockStateRepo.getDiscordIntegration = jest.fn(async () => ({
+            chat_enabled: 1, chat_channels: JSON.stringify(['off-topic-9']), chat_mentioned: 1, chat_pleasantries: 1, chat_cooldown: 60,
+        }));
+        const mockMessage = buildMockMessage('hello!', false);
+        mockMessage.channelId = 'general-1';
+        mockMessage.channel = { id: 'general-1', name: 'general' };
+        await handler.handleCommand(mockMessage);
+        expect(mockMessage.reply).not.toHaveBeenCalled(); // 'general' isn't in the server's allowlist
+        expect(mockStateRepo.saveDiscordLog).not.toHaveBeenCalled();
+    });
+
+    it('answers a direct mention even when the server disables unprompted chat-back', async () => {
+        mockStateRepo.getDiscordIntegration = jest.fn(async () => ({
+            chat_enabled: 1, chat_channels: 'none', chat_mentioned: 1, chat_pleasantries: 1, chat_cooldown: 60,
+        }));
+        const mockMessage = buildMockMessage('<@1569610235470151700> hello', true);
+        await handler.handleCommand(mockMessage);
+        expect(mockMessage.reply).toHaveBeenCalledWith(
+            expect.stringMatching(/(Hey|Hello|Heyo|How's it going|Oh, hi there|Wave hello|welcome|👋)/i)
+        );
+    });
+
+    it('does not chat back on a greeting when the server turns the mentioned knob off (generic hint instead)', async () => {
+        mockStateRepo.getDiscordIntegration = jest.fn(async () => ({
+            chat_enabled: 1, chat_channels: 'none', chat_mentioned: 0, chat_pleasantries: 1, chat_cooldown: 60,
+        }));
+        const mockMessage = buildMockMessage('<@1569610235470151700> hi there', true);
+        await handler.handleCommand(mockMessage);
+        // Not a chat-back greeting, but the pre-existing "mentioned without a
+        // command" hint still answers the address.
+        expect(mockMessage.reply).toHaveBeenCalledWith(expect.stringContaining("don't recognize a command"));
+        expect(mockMessage.reply).not.toHaveBeenCalledWith(
+            expect.stringMatching(/(Hey|Hello|Heyo|How's it going|Oh, hi there|Wave hello|welcome|👋)/i)
+        );
     });
 });
 

@@ -2,7 +2,7 @@ import { EmbedBuilder } from 'discord.js';
 import { DiscordConfig } from './types';
 import { UmamiAnalytics } from '../umami.service';
 import { Logger } from '../logger.service';
-import { Smalltalk, loadChatConfig, classifyReply, gifUrlFor } from '../../utils/smalltalk';
+import { Smalltalk, loadChatConfig, classifyReply, gifUrlFor, ChatConfig } from '../../utils/smalltalk';
 import { respondToCommand } from '../command.responder';
 import { reconcileChannels, discordJsSetupProvider } from './channel.setup';
 import { hasDiscordManagePerms, isDiscordSetupOwner, parseDiscordOwnerIds, parseDiscordRoleIds, SETUP_OWNERS_SETTING_KEY } from '../../utils/discordSetup';
@@ -11,6 +11,19 @@ export class DiscordCommandHandler {
     private smalltalk = new Smalltalk();
 
     constructor(private stateRepo: any, private twitchClient: any) {}
+
+    /** Unprompted chat-back gate: the global "any channel" toggle on, then the
+     *  server's allowlist — 'none' → nowhere; a list → only those channels;
+     *  unset → anywhere. Direct mentions are NOT gated by the allowlist. */
+    private chatAllowedInChannel(cfg: ChatConfig, message: any): boolean {
+        if (!cfg.channels) return false;
+        if (cfg.discordChannels === 'none') return false;
+        if (Array.isArray(cfg.discordChannels)) {
+            const id = String(message.channelId || message.channel?.id || '');
+            return cfg.discordChannels.includes(id);
+        }
+        return true;
+    }
 
     async handleCommand(message: any): Promise<void> {
         try {
@@ -33,17 +46,18 @@ export class DiscordCommandHandler {
             const startsWithMention = text.startsWith('<@');
 
             if (!startsWithPrefix && !isBotMentioned) {
-                // Friendly chat-back for short greetings/pleasantries. Scope +
-                // cooldown come from the admin "/warden/bot" chat-rule settings.
-                // Greetings the bot actually answers ARE logged (command="greeting")
-                // so the interaction log reflects every reply; general chat that
+                // Friendly chat-back for short greetings/pleasantries. Two
+                // independent knobs + a server channel allowlist come from the
+                // admin "/warden/bot" chat-rule settings. Greetings the bot
+                // actually answers ARE logged (command="greeting") so the
+                // interaction log reflects every reply; general chat that
                 // doesn't match is never logged.
                 try {
-                    const chatConfig = await loadChatConfig(this.stateRepo);
+                    const chatConfig = await loadChatConfig(this.stateRepo, { guildId: message.guild?.id });
                     this.smalltalk.configure(chatConfig);
                     const mentionsOther = /<@|\b@(everyone|here)\b/i.test(text);
                     const channelKey = message.guild?.id || 'DM';
-                    if (chatConfig.enabled && chatConfig.scope === 'any' && !mentionsOther) {
+                    if (chatConfig.enabled && this.chatAllowedInChannel(chatConfig, message) && !mentionsOther) {
                         const chat = this.smalltalk.maybeReply(text, channelKey);
                         if (chat) {
                             // Attach the matching reaction GIF (per /warden/bot
@@ -126,13 +140,15 @@ export class DiscordCommandHandler {
 
             if (commandIndex === -1) {
                 if (isBotMentioned) {
-                    // "@washodoward hi"-style message: chat back if the greeting
-                    // rules match (any scope), otherwise the generic hint.
+                    // "@washodoward hi"-style message: chat back when the bot is
+                    // directly mentioned (the independent `mentioned` knob),
+                    // otherwise the generic hint. Mentioned greetings are NOT
+                    // gated by the per-server channel allowlist.
                     try {
-                        const chatConfig = await loadChatConfig(this.stateRepo);
+                        const chatConfig = await loadChatConfig(this.stateRepo, { guildId: message.guild?.id });
                         this.smalltalk.configure(chatConfig);
                         const chat = this.smalltalk.maybeReply(text, message.guild?.id || 'DM');
-                        if (chatConfig.enabled && chat) {
+                        if (chatConfig.enabled && chatConfig.mentioned && chat) {
                             // Embed image (no markdown-image support on Discord).
                             const replyType = classifyReply(chat);
                             const gifUrl = replyType ? gifUrlFor(chatConfig, replyType) : null;

@@ -234,6 +234,20 @@ export class DiscordNotifier {
         }
     }
 
+    /** The server's chat-able text channels for the warden channel-picker. */
+    public async getGuildChannels(guildId: string, token: string): Promise<Array<{ id: string, name: string }>> {
+        try {
+            const response = await axios.get(`${BOT_RUNNER_URL}/guild/${guildId}/channels`, {
+                params: { token },
+                timeout: 10000
+            });
+            return Array.isArray(response.data?.channels) ? response.data.channels : [];
+        } catch (error: any) {
+            Logger.debug('DiscordNotifier', `Error fetching channels for ${guildId} | Context: ${error?.message || error}`);
+            throw error;
+        }
+    }
+
     public getInviteUrl(): string {
         const clientId = process.env.DISCORD_CLIENT_ID;
         if (!clientId) {

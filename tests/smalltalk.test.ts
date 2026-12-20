@@ -155,6 +155,84 @@ describe('per-type reply GIF helpers', () => {
         expect(cfg.gifs.bye).toEqual(['/images/chat-gifs/bye-1.gif']);
         expect(cfg.gifs.wellbeing).toEqual([]);
     });
+
+    it('maps the legacy "mentioned" scope to channels-off + mentioned-on', async () => {
+        resetChatConfigCache();
+        const repo = { getBotSetting: async (key: string) => key === 'smalltalk_scope' ? { value: 'mentioned' } : null };
+        const cfg = await loadChatConfig(repo as any);
+        expect(cfg.channels).toBe(false);
+        expect(cfg.mentioned).toBe(true);
+    });
+
+    it('the two independent knobs win over any legacy scope row', async () => {
+        resetChatConfigCache();
+        const repo = {
+            getBotSetting: async (key: string) =>
+                key === 'smalltalk_scope' ? { value: 'any' }
+                : key === 'smalltalk_channels' ? { value: '0' }
+                : key === 'smalltalk_mentioned' ? { value: '1' }
+                : null,
+        };
+        const cfg = await loadChatConfig(repo as any);
+        expect(cfg.channels).toBe(false);
+        expect(cfg.mentioned).toBe(true);
+    });
+
+    it('defaults both knobs on when nothing is configured', async () => {
+        resetChatConfigCache();
+        const repo = { getBotSetting: async () => null };
+        const cfg = await loadChatConfig(repo as any);
+        expect(cfg.channels).toBe(true);
+        expect(cfg.mentioned).toBe(true);
+        expect(cfg.discordChannels).toBeUndefined();
+    });
+
+    it('layers a Discord server override over the global default', async () => {
+        resetChatConfigCache();
+        const repo = {
+            getBotSetting: async () => null,
+            getDiscordIntegration: async () => ({
+                chat_enabled: 1,
+                chat_channels: JSON.stringify(['111', '222']),
+                chat_mentioned: 0,
+                chat_pleasantries: 1,
+                chat_cooldown: 90,
+            }),
+        };
+        const globalCfg = await loadChatConfig(repo as any);
+        expect(globalCfg.discordChannels).toBeUndefined();
+        const guildCfg = await loadChatConfig(repo as any, { guildId: 'g1' });
+        expect(guildCfg.enabled).toBe(true);
+        expect(guildCfg.discordChannels).toEqual(['111', '222']);
+        expect(guildCfg.mentioned).toBe(false);
+        expect(guildCfg.pleasantries).toBe(true);
+        expect(guildCfg.cooldownSeconds).toBe(90);
+        expect(guildCfg.channels).toBe(true); // unset → global default
+    });
+
+    it('"none" per-server channels disable unprompted chat-back in that server', async () => {
+        resetChatConfigCache();
+        const repo = {
+            getBotSetting: async () => null,
+            getDiscordIntegration: async () => ({ chat_channels: 'none' }),
+        };
+        const cfg = await loadChatConfig(repo as any, { guildId: 'g1' });
+        expect(cfg.discordChannels).toBe('none');
+        expect(cfg.channels).toBe(true);
+    });
+
+    it('a server with no overrides inherits the global config', async () => {
+        resetChatConfigCache();
+        const repo = {
+            getBotSetting: async () => null,
+            getDiscordIntegration: async () => ({}),
+        };
+        const cfg = await loadChatConfig(repo as any, { guildId: 'g1' });
+        expect(cfg.discordChannels).toBeUndefined();
+        expect(cfg.enabled).toBe(true);
+        expect(cfg.channels).toBe(true);
+        expect(cfg.mentioned).toBe(true);
+    });
 });
 
 describe('Smalltalk (cooldown + settings)', () => {

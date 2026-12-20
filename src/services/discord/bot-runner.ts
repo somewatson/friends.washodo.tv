@@ -145,6 +145,36 @@ app.get('/guild/:guildId', async (req, res) => {
     }
 });
 
+// The server's chat-able text channels ({id, name}, sorted) — used by the
+// warden "Per-server overrides" channel picker. Threads/forums and voice are
+// excluded (the bot only chats back in live text channels).
+app.get('/guild/:guildId/channels', async (req, res) => {
+    const { guildId } = req.params;
+    const { token } = req.query;
+
+    const client = sessionManager.clients.get(token as string);
+    if (!client) return res.status(404).json({ error: 'Bot not found' });
+
+    try {
+        const guild = await withTimeout(client.guilds.fetch(guildId), 10000);
+        if (!guild) throw new Error('Guild not found');
+        const channels = (guild.channels.cache || new Map()).map((c: any) => ({
+            id: String(c.id),
+            name: String(c.name || ''),
+            type: Number(c.type),
+        }));
+        // Guild text (0) + announcement (5) channels only — no threads/forums
+        // (types 10-15), no voice (2), no categories (4).
+        const text = channels
+            .filter((c: any) => c.type === 0 || c.type === 5)
+            .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' }))
+            .map((c: any) => ({ id: c.id, name: c.name }));
+        res.json({ channels: text });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 app.post('/create-channel', async (req, res) => {
     const { guildId, name, topic } = req.body || {};
     const channelName = String(name || '📯-ward-bot').trim();
