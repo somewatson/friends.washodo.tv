@@ -49,6 +49,9 @@ export interface ReconcileResult {
     digestAction: DigestChannelAction;
     /** true when this run applied the staff-only lock to both channels. */
     lockApplied: boolean;
+    /** When the lock was requested but Discord refused it (e.g. the bot role
+     *  is missing MANAGE_ROLES), the failure text — channels still reconcile. */
+    lockError?: string | null;
 }
 
 export interface ReconcileOptions {
@@ -105,14 +108,33 @@ export async function reconcileChannels(provider: SetupChannelProvider, opts: Re
     // ----- lock (staff-only posting) ------------------------------------------
     // Applying is idempotent; clearing is left to an explicit unlock action so
     // a plain setup never silently wipes manual server permission overrides.
+    // A refused lock (Discord 50013 — the bot role lacks MANAGE_ROLES, which
+    // Discord requires for permission-overwrite edits) NEVER fails the setup:
+    // the channels are still reconciled and the caller gets lockApplied=false +
+    // lockError so it can tell the operator what happened.
     let lockApplied = false;
+    let lockError: string | null = null;
     if (opts?.lock?.enabled && typeof provider.lockChannels === 'function') {
-        await provider.lockChannels([liveId, digestId], opts.lock.allowRoleIds || []);
-        lockApplied = true;
+        try {
+            await provider.lockChannels([liveId, digestId], opts.lock.allowRoleIds || []);
+            lockApplied = true;
+        } catch (error: any) {
+            lockError = String(error?.message || error || 'lock failed');
+            Logger.warn('DISCORD_SETUP', `Staff lock not applied on ${liveId}/${digestId} | Context: ${lockError}`);
+        }
     }
 
-    Logger.info('DISCORD_SETUP', `Reconciled channels: live=${liveAction} (${liveId}), digest=${digestAction} (${digestId})${lockApplied ? ', lockApplied' : ''}.`);
-    return { liveChannelId: liveId, announcementsChannelId: digestId, liveAction, digestAction, lockApplied };
+    Logger.info('DISCORD_SETUP', `Reconciled channels: live=${liveAction} (${liveId}), digest=${digestAction} (${digestId})${lockApplied ? ', lockApplied' : lockError ? `, lockSkipped: ${lockError}` : ''}.`);
+    return {
+        liveChannelId: liveId,
+        announcementsChannelId: digestId,
+        liveAction,
+        digestAction,
+        lockApplied,
+        // Only present when the lock was requested and refused — callers that
+        // never lock (or lock successfully) get a lockApplied-only result.
+        ...(lockError ? { lockError } : {}),
+    };
 }
 
 /** Adapter used by the bot-runner and the !setup handler (discord.js guild). */

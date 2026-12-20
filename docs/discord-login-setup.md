@@ -17,7 +17,7 @@ separate applications and serve different purposes.
 | Bot user | **Yes** — it has a Bot token (`DISCORD_BOT_TOKEN`, or per-guild tokens in the DB) | **No** — pure OAuth2, no bot user, no intents, nothing joins servers |
 | Env keys | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` (OAuth) + bot tokens | `DISCORD_LOGIN_CLIENT_ID` / `DISCORD_LOGIN_CLIENT_SECRET` |
 | Where you manage it in the panel | Warden → **Discord** (`/warden/discord`) | Warden → **System** → *Account sign-in (OAuth)* card |
-| Scopes it needs | `bot` + `applications.commands`, fine-grained permissions (`permissions=93200`, no Administrator) on the invite | `identify` + `email` |
+| Scopes it needs | `bot` + `applications.commands`, fine-grained permissions (`permissions=268528656`, no Administrator) on the invite | `identify` + `email` |
 
 **Fallback:** if `DISCORD_LOGIN_CLIENT_ID/SECRET` are not set, the login flow silently
 reuses the **main bot app's** credentials (`DISCORD_CLIENT_ID/SECRET`). That works, but

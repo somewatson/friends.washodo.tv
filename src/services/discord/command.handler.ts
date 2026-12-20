@@ -218,7 +218,9 @@ export class DiscordCommandHandler {
 
             await this.stateRepo.saveDiscordIntegration(guild.id, result.liveChannelId, authorId);
             await this.stateRepo.saveDiscordAnnouncementsChannel(guild.id, result.announcementsChannelId);
-            if (isNew) await this.stateRepo.setDiscordLock(guild.id, true, '').catch(() => { /* non-critical */ });
+            // Keep the Warden "lock" pill truthful: only persist the flag when
+            // the lock actually applied — never after a refused attempt.
+            if (isNew && result.lockApplied) await this.stateRepo.setDiscordLock(guild.id, true, '').catch(() => { /* non-critical */ });
 
             await this.stateRepo.logDiscordSetup({
                 guildId: guild.id,
@@ -229,7 +231,11 @@ export class DiscordCommandHandler {
                 passedVia,
             }).catch(() => { /* non-critical */ });
 
-            await message.reply(`✅ **Set up!** Live alerts → <#${result.liveChannelId}> · broadcasts & digest → <#${result.announcementsChannelId}>`);
+            let reply = `✅ **Set up!** Live alerts → <#${result.liveChannelId}> · broadcasts & digest → <#${result.announcementsChannelId}>`;
+            if (result.lockError) {
+                reply += `\n⚠️ Channels are ready, but the **staff-only posting lock could NOT be applied** (${String(result.lockError).slice(0, 200)}). Discord requires **Manage Roles** to edit channel permissions — re-run the invite link and pick "Update Permissions", then re-run \`!setup\`.`;
+            }
+            await message.reply(reply);
         } catch (error: any) {
             Logger.error('DiscordNotifier', 'Setup error:', error);
             const raw = String(error?.message || error || '').trim();

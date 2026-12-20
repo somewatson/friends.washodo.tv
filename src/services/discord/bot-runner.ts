@@ -204,8 +204,10 @@ app.post('/setup-channels', async (req, res) => {
             lock: { enabled: lockEnabled, allowRoleIds: modRoleIds },
         });
         // New guilds are created locked — persist that so every later setup
-        // (and the Warden toggle) reads the same truth.
-        if (isNew) await stateRepo.setDiscordLock(guildId, true, '').catch(() => { /* non-critical */ });
+        // (and the Warden toggle) reads the same truth. Only persist when the
+        // lock actually applied; a refused lock (missing MANAGE_ROLES) leaves
+        // the flag off and the setup reply carries result.lockError.
+        if (isNew && result.lockApplied) await stateRepo.setDiscordLock(guildId, true, '').catch(() => { /* non-critical */ });
         res.json({ guildId, ...result });
     } catch (error: any) {
         res.status(500).json({ error: error.message });

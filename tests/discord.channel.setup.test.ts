@@ -125,6 +125,18 @@ describe('reconcileChannels (two-channel setup)', () => {
         await reconcileChannels(provider);
         expect(lockSpy).not.toHaveBeenCalled();
     });
+
+    it('a refused lock (e.g. missing MANAGE_ROLES) never fails setup — lockError is reported', async () => {
+        const provider = fakeProvider([{ id: 'live-1', name: LIVE_CHANNEL_NAME, type: 0 }]);
+        provider.lockChannels = async () => { throw new Error('Missing Permissions'); };
+        const r = await reconcileChannels(provider, { lock: { enabled: true, allowRoleIds: [] } });
+        // Channels still reconcile…
+        expect(r.liveChannelId).toBe('live-1');
+        expect(r.announcementsChannelId).toBe(`new-${DIGEST_CHANNEL_NAME}-1`);
+        // …but the lock is reported as not applied, with the reason.
+        expect(r.lockApplied).toBe(false);
+        expect(r.lockError).toContain('Missing Permissions');
+    });
 });
 
 describe('discordJsSetupProvider lock/unlock', () => {

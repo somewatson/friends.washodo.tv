@@ -15,12 +15,13 @@ const BOT_RUNNER_URL = process.env.DISCORD_BOT_RUNNER_URL || 'http://localhost:3
  * Least-privilege invite permissions for the bot — deliberately NOT the old
  * `permissions=8` (Administrator), which made moderators reluctant to approve.
  * Mapped one-to-one from what the bot actually does:
- *  - ManageChannels: create/rename/delete #📯-ward-live + #📌-ward-digest and
- *    apply the staff-only posting lock (also covers permission overwrites).
+ *  - ManageChannels: create/rename/delete #📯-ward-live + #📌-ward-digest.
+ *  - ManageRoles: Discord REQUIRES it to edit channel permission overwrites
+ *    (the staff-only posting lock). The bot does not otherwise manage roles.
  *  - ManageMessages: delete a stray post from the Warden message viewer.
  *  - ViewChannel + SendMessages + EmbedLinks: post rich alert embeds.
  *  - ReadMessageHistory: answer commands and mentions addressed to it.
- * Decimal bitfield: 93200.
+ * Decimal bitfield: 268528656.
  */
 const INVITE_PERMISSIONS =
     PermissionFlagsBits.ManageChannels |
@@ -28,7 +29,8 @@ const INVITE_PERMISSIONS =
     PermissionFlagsBits.SendMessages |
     PermissionFlagsBits.ManageMessages |
     PermissionFlagsBits.ReadMessageHistory |
-    PermissionFlagsBits.EmbedLinks;
+    PermissionFlagsBits.EmbedLinks |
+    PermissionFlagsBits.ManageRoles;
 
 export class DiscordNotifier {
     private configs: DiscordConfig[] = [];
