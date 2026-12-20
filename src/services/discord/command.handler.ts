@@ -230,9 +230,17 @@ export class DiscordCommandHandler {
             }).catch(() => { /* non-critical */ });
 
             await message.reply(`✅ **Set up!** Live alerts → <#${result.liveChannelId}> · broadcasts & digest → <#${result.announcementsChannelId}>`);
-        } catch (error) {
+        } catch (error: any) {
             Logger.error('DiscordNotifier', 'Setup error:', error);
-            await message.reply('❌ Failed to set up channels. Please make sure I have the `Manage Channels` permission.');
+            const raw = String(error?.message || error || '').trim();
+            // Don't blame permissions for every failure: the old blanket hint
+            // masked real bugs (e.g. the invalid `CreatePost` flag crash) as a
+            // missing Manage Channels permission.
+            const permissionShaped = /permission|manage channels|missing access/i.test(raw);
+            const hint = permissionShaped
+                ? 'Please make sure I have the **Manage Channels** permission and that no channel/category override hides me.'
+                : `This doesn't look like a permissions problem — please re-run \`!setup\`; if it keeps failing, check the bot logs. (${raw.slice(0, 300)})`;
+            await message.reply(`❌ Failed to set up channels. ${hint}`);
         }
     }
 }

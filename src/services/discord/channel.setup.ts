@@ -207,10 +207,25 @@ const MODERATION_PERM_FLAGS = [
     PermissionFlagsBits.ManageGuild,
 ];
 
-/** Block posting (but keep reading + reacting) for @everyone. */
-const LOCK_DENY_PERMS: any = { SendMessages: false, CreatePost: false, CreatePublicThreads: false, SendMessagesInThreads: false };
+/**
+ * Staff-only posting lock. Named flags only — every key MUST exist in
+ * discord.js `PermissionFlagsBits`. (`CreatePost` used to be here; it was never
+ * a real permission and crashed every !setup with `BitFieldInvalid` inside
+ * `permissionOverwrites.edit`.) The guard below fails fast at load on typos.
+ */
+export const LOCK_DENY_PERMS: any = { SendMessages: false, CreatePublicThreads: false, CreatePrivateThreads: false, SendMessagesInThreads: false };
 /** Staff roles keep the same surface open to them. */
-const LOCK_ALLOW_PERMS: any = { SendMessages: true, CreatePost: true, CreatePublicThreads: true, SendMessagesInThreads: true };
+export const LOCK_ALLOW_PERMS: any = { SendMessages: true, CreatePublicThreads: true, CreatePrivateThreads: true, SendMessagesInThreads: true };
 /** null = remove the bit from the overwrite → inherit (back to normal). */
-const LOCK_CLEAR_PERMS: any = { SendMessages: null, CreatePost: null, CreatePublicThreads: null, SendMessagesInThreads: null };
+export const LOCK_CLEAR_PERMS: any = { SendMessages: null, CreatePublicThreads: null, CreatePrivateThreads: null, SendMessagesInThreads: null };
+
+// Boot-time guard: a typo'd flag here would only surface when a lock is applied
+// (permissionOverwrites.edit throws BitFieldInvalid) — validate at load instead.
+for (const lockPerms of [LOCK_DENY_PERMS, LOCK_ALLOW_PERMS, LOCK_CLEAR_PERMS]) {
+    for (const key of Object.keys(lockPerms)) {
+        if (!(key in PermissionFlagsBits)) {
+            throw new Error(`Invalid Discord permission flag in channel.setup.ts lock constants: "${key}"`);
+        }
+    }
+}
 

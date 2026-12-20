@@ -1,4 +1,4 @@
-import { reconcileChannels, SetupChannelProvider } from '../src/services/discord/channel.setup';
+import { reconcileChannels, SetupChannelProvider, LOCK_DENY_PERMS, LOCK_ALLOW_PERMS, LOCK_CLEAR_PERMS } from '../src/services/discord/channel.setup';
 import { DIGEST_CHANNEL_NAME, LIVE_CHANNEL_NAME, LEGACY_LIVE_CHANNEL_NAME, parseDiscordOwnerIds, parseDiscordRoleIds, isDiscordSetupOwner, DEFAULT_DISCORD_SETUP_OWNER_ID } from '../src/utils/discordSetup';
 
 interface Call { kind: string; args: any[]; }
@@ -225,5 +225,23 @@ describe('discord setup owner allowlist', () => {
     it('checks membership', () => {
         expect(isDiscordSetupOwner('767984586826448906', parseDiscordOwnerIds(''))).toBe(true);
         expect(isDiscordSetupOwner('123', parseDiscordOwnerIds(''))).toBe(false);
+    });
+});
+
+describe('lock permission constants', () => {
+    const { PermissionFlagsBits } = require('discord.js');
+
+    it('only reference valid discord.js permission flags (regression: CreatePost crashed !setup)', () => {
+        for (const perms of [LOCK_DENY_PERMS, LOCK_ALLOW_PERMS, LOCK_CLEAR_PERMS]) {
+            for (const key of Object.keys(perms)) {
+                expect(key in PermissionFlagsBits).toBe(true);
+            }
+        }
+    });
+
+    it('deny/allow/clear payloads cover the same keys (the lock is symmetric)', () => {
+        const keys = (p: any) => Object.keys(p).sort();
+        expect(keys(LOCK_ALLOW_PERMS)).toEqual(keys(LOCK_DENY_PERMS));
+        expect(keys(LOCK_CLEAR_PERMS)).toEqual(keys(LOCK_DENY_PERMS));
     });
 });
