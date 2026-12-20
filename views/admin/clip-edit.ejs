@@ -5,7 +5,14 @@
 </head>
 <body data-loaded="true" data-route="warden-clip-edit">
     <%- include('../partials/env-banner', { env }) %>
-    <%- include('partials/nav', { active }) %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/nav', { streamer: typeof streamer !== 'undefined' ? streamer : '', active: 'clips' }) %>
+    <% } else { %>
+        <%- include('partials/nav', { active }) %>
+    <% } %>
+
+    <% var api = typeof apiBase !== 'undefined' ? apiBase : '/api/admin'; %>
+    <% var red = typeof redirectTo !== 'undefined' && redirectTo ? redirectTo : '/warden/clips/' + clipId; %>
 
     <div class="main-content">
         <div class="container">
@@ -27,7 +34,7 @@
                 <p style="color:#6b7280; margin:0 0 14px; line-height:1.6;">
                     These are the LLM-generated values — correcting them here wins over re-captions on exactly the fields you set. Every save is snapshotted below, and any earlier version can be restored in one click.
                 </p>
-                <form class="form-group" data-form data-redirect="/warden/clips/<%= clipId %>" action="/api/admin/llm/clips/<%= clipId %>" method="post" style="grid-template-columns:1fr 1fr;">
+                <form class="form-group" data-form data-redirect="<%= red %>" action="<%= api %>/llm/clips/<%= clipId %>" method="post" style="grid-template-columns:1fr 1fr;">
                     <div class="input-wrapper">
                         <label style="font-weight:600;">Title</label>
                         <input name="title" value="<%= clip.title || '' %>" maxlength="300" placeholder="(untitled clip)">
@@ -74,7 +81,7 @@
                 </p>
                 <div style="display:flex; align-items:center; gap:10px;">
                     <label class="switch">
-                        <input type="checkbox" <%= Number(clip.public_visible) === 1 ? 'checked' : '' %> data-change-action data-url="/api/admin/llm/clips/<%= clipId %>/visibility" data-params='<%- JSON.stringify({ visible: "__CHECKED__" }) %>' data-redirect="/warden/clips/<%= clipId %>">
+                        <input type="checkbox" <%= Number(clip.public_visible) === 1 ? 'checked' : '' %> data-change-action data-url="<%= api %>/llm/clips/<%= clipId %>/visibility" data-params='<%- JSON.stringify({ visible: "__CHECKED__" }) %>' data-redirect="<%= red %>">
                         <span class="slider"></span>
                     </label>
                     <span style="font-size:0.9em;"><%= Number(clip.public_visible) === 1 ? 'Shown on the public page' : 'Hidden from the public page' %></span>
@@ -115,10 +122,10 @@
                                         <td>
                                             <button class="btn-danger" style="padding:8px 12px; font-size:0.8rem;"
                                                 data-action="post"
-                                                data-url="/api/admin/llm/clips/<%= clipId %>/revert"
+                                                data-url="<%= api %>/llm/clips/<%= clipId %>/revert"
                                                 data-params='<%- JSON.stringify({ editId: ed.id }) %>'
                                                 data-confirm="Revert this clip to the version from <%= ed.created_at ? ed.created_at.replace('T', ' ').slice(0, 19) : 'then' %>? The current title / description / tags are replaced (the revert itself is logged as a new entry)."
-                                                data-redirect="/warden/clips/<%= clipId %>">Revert</button>
+                                                data-redirect="<%= red %>">Revert</button>
                                         </td>
                                     </tr>
                                 <% }) %>
@@ -132,19 +139,23 @@
     <script>
     // "Re-caption with a hint" card: POST { hint } → the async caption job,
     // then poll /api/admin/llm/jobs/:runId for progress, reload when done.
+    // The API root is configurable — the Streamer Tools surface points it at
+    // the scoped /api/tools namespace (see routes/tools.routes.ts).
+    window.CLIP_EDIT = { apiBase: <%- JSON.stringify(typeof apiBase !== 'undefined' ? apiBase : '/api/admin') %> };
     (function () {
         var runBtn = document.getElementById('recap-run');
         var hintEl = document.getElementById('recap-hint');
         var statusEl = document.getElementById('recap-status');
         if (!runBtn || !hintEl || !statusEl) return;
         var clipId = '<%= clipId %>';
+        var API = window.CLIP_EDIT.apiBase;
         runBtn.addEventListener('click', function () {
             if (runBtn.disabled) return;
             var hint = hintEl.value || '';
             runBtn.disabled = true;
             runBtn.textContent = 'Generating…';
             statusEl.textContent = hint ? 'queued… (hint included)' : 'queued…';
-            fetch('/api/admin/llm/clips/' + encodeURIComponent(clipId) + '/caption', {
+            fetch(API + '/llm/clips/' + encodeURIComponent(clipId) + '/caption', {
                 method: 'POST', credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ hint: hint }),
@@ -166,7 +177,7 @@
             return new Promise(function (resolve, reject) {
                 var attempts = 0;
                 (function tick() {
-                    fetch('/api/admin/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                    fetch(API + '/llm/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
                         .then(function (r) { return r.json(); })
                         .then(function (d) {
                             var job = d && d.job;
@@ -191,6 +202,10 @@
     })();
     </script>
 
-    <%- include('partials/footer') %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/footer') %>
+    <% } else { %>
+        <%- include('partials/footer') %>
+    <% } %>
 </body>
 </html>

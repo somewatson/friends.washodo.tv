@@ -33,7 +33,7 @@ export function parseChannelPage(html: string, fallbackCid: string | null): { ch
     return { channel_id, channel_name: metaTitle?.[1] || null };
 }
 
-async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string, channel_name: string | null, url: string } | null> {
+export async function resolveYoutubeChannel(raw: string): Promise<{ channel_id: string, channel_name: string | null, url: string } | null> {
     const input = String(raw || '').trim();
     if (!input) return null;
 

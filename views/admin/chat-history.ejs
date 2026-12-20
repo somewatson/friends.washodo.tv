@@ -5,7 +5,11 @@
 </head>
 <body data-loaded="true" data-route="warden-chat-history">
     <%- include('../partials/env-banner', { env }) %>
-    <%- include('partials/nav', { active }) %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/nav', { streamer: typeof streamer !== 'undefined' ? streamer : '', active: 'chat' }) %>
+    <% } else { %>
+        <%- include('partials/nav', { active }) %>
+    <% } %>
 
     <div class="main-content">
         <div class="container">
@@ -50,7 +54,7 @@
     </div>
 
     <%- include('partials/footer') %>
-    <script>window.ADMIN_CHAT = <%- JSON.stringify({ channels: chatChannels }) %>;</script>
+    <script>window.ADMIN_CHAT = <%- JSON.stringify({ channels: chatChannels, apiBase: typeof adminChatApiBase !== 'undefined' ? adminChatApiBase : '/api/admin', openBase: typeof adminChatOpen !== 'undefined' ? adminChatOpen : '/warden/moment-editor' }) %>;</script>
     <script defer src="/js/chat-feed.js"></script>
     <script defer src="/js/admin-chat.js"></script>
 </body>

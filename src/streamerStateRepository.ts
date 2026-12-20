@@ -2111,6 +2111,36 @@ export class StreamerStateRepository {
             }
         }
 
+        // Streamer Tools ownership (claims + verifications) — imported so a
+        // moved database keeps the confirmed owners' /tools access.
+        if (data.streamer_claims && Array.isArray(data.streamer_claims)) {
+            for (const c of data.streamer_claims) {
+                this.db.prepare(
+                    "INSERT OR REPLACE INTO streamer_claims (id, username, user_id, status, created_at, resolved_at, resolved_by) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                ).run(
+                    c.id,
+                    String(c.username || '').toLowerCase().replace(/^#/, ''),
+                    c.user_id,
+                    ['pending', 'approved', 'denied'].includes(String(c.status)) ? String(c.status) : 'pending',
+                    c.created_at || null,
+                    c.resolved_at || null,
+                    c.resolved_by || null
+                );
+            }
+        }
+        if (data.streamer_verifications && Array.isArray(data.streamer_verifications)) {
+            for (const v of data.streamer_verifications) {
+                this.db.prepare(
+                    "INSERT OR REPLACE INTO streamer_verifications (username, user_id, verified_by, verified_at) VALUES (?, ?, ?, ?)"
+                ).run(
+                    String(v.username || '').toLowerCase().replace(/^#/, ''),
+                    v.user_id,
+                    v.verified_by || '',
+                    v.verified_at || null
+                );
+            }
+        }
+
         if (data.streamer_status && Array.isArray(data.streamer_status)) {
             for (const status of data.streamer_status) {
                 this.db.prepare(

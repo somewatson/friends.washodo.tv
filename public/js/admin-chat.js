@@ -30,16 +30,18 @@
 
     // "✂️ cut here": find the VOD whose stream window contains this message's
     // wall-clock time, then hand the moment cutter a pre-loaded workspace.
+    // The resolver + cutter are configurable — the Streamer Tools chat page
+    // points them at the scoped /api/tools surface (see ADMIN_CHAT).
     function cutHere(m) {
         var ch = String(m.channel || '').toLowerCase().replace(/^#/, '');
         var t = Number(m.tmi_sent_ts) || (m.created_at ? new Date(m.created_at).getTime() : 0);
         if (!ch || !(t > 0)) { putMsg('this message has no usable timestamp', true); return; }
         putMsg('looking up the VOD covering that moment…');
-        fetch('/api/admin/vod-clips/vod-at?channel=' + encodeURIComponent(ch) + '&at=' + encodeURIComponent(String(t)), { credentials: 'same-origin' })
+        fetch((cfg.apiBase || '/api/admin') + '/vod-clips/vod-at?channel=' + encodeURIComponent(ch) + '&at=' + encodeURIComponent(String(t)), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 if (!d || !d.ok) { putMsg((d && d.error) || 'could not find a VOD for that time', true); return; }
-                window.location.href = '/warden/moment-editor?channel=' + encodeURIComponent(d.channel) +
+                window.location.href = (cfg.openBase || '/warden/moment-editor') + '?channel=' + encodeURIComponent(d.channel) +
                     '&vod=' + encodeURIComponent(d.vod.id) + '&start=' + encodeURIComponent(String(d.startSeconds));
             })
             .catch(function (e) { putMsg('lookup failed: ' + ((e && e.message) || e), true); });

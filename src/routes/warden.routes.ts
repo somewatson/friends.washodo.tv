@@ -238,6 +238,16 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         }
         const users = await repo.listUsersForAdmin(200);
         const tiers = postRepo()?.getTiers() || [];
+        // Creator tools summary per user (which streamer pages they own).
+        const access = (mainApp as any)?.streamerAccessRepo;
+        const verifiedPagesByUser: Record<number, string[]> = {};
+        if (access?.listAllVerifications) {
+            for (const v of access.listAllVerifications() || []) {
+                const uid = Number(v.userId);
+                if (!verifiedPagesByUser[uid]) verifiedPagesByUser[uid] = [];
+                if (!verifiedPagesByUser[uid].includes(String(v.username))) verifiedPagesByUser[uid].push(String(v.username));
+            }
+        }
         // Grants administration: pending claims + reward mappings for the
         // automatic intakes (Ko-fi webhook + Twitch channel points).
         const grantsRepo = (mainApp as any)?.grantRepo;
@@ -255,6 +265,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             koFiRewards,
             channelPointRewards,
             recentGrants,
+            verifiedPagesByUser,
         });
     }));
 
@@ -381,7 +392,81 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
             youtube: data.youtube, links: data.links,
             prev, next, position: idx >= 0 ? idx + 1 : 0, total: list.length,
             ytApiStatus: await youtubeApiStatus(),
+            creatorTools: await creatorToolsFor(username),
+            allUsers: (userRepo()?.listUsersForAdmin ? userRepo().listUsersForAdmin(200) : []) as any[],
         });
+    }));
+
+    // Creator Tools ownership card data + confirm/deny (Streamer Tools).
+    // A verified user gets the /tools panel for this page; claims come from the
+    // streamer themselves via POST /api/tools/claim. The idMatch flag is the
+    // strongest proof: the claimant's Twitch OAuth `sub` == the streamer's real
+    // Twitch user id (same account, cryptographically).
+    async function creatorToolsFor(username: string): Promise<any> {
+        const access = (mainApp as any)?.streamerAccessRepo;
+        const repo = userRepo();
+        if (!access?.getClaimsForStreamer || !repo?.getUserById) {
+            return { enabled: false, claims: [], verified: [], streamerTwitchId: null };
+        }
+        let streamerTwitchId: string | null = null;
+        try {
+            const users = await twitch.getUsers([username]).catch(() => []);
+            streamerTwitchId = String(users?.[0]?.id || '') || null;
+        } catch { streamerTwitchId = null; }
+        const claims = (access.getClaimsForStreamer(username) || []).map((c: any) => {
+            const u = repo.getUserById(c.userId);
+            const identities = repo.getOAuthIdentitiesForUser ? repo.getOAuthIdentitiesForUser(c.userId) : [];
+            const twitchId = identities.find((i: any) => i.provider === 'twitch') || null;
+            return {
+                id: c.id,
+                userId: c.userId,
+                status: c.status,
+                displayName: u?.display_name || u?.email || `user#${c.userId}`,
+                email: u?.email || '',
+                twitchLogin: String(twitchId?.displayName || ''),
+                twitchUserId: String(twitchId?.providerUserId || ''),
+                idMatch: Boolean(streamerTwitchId && twitchId?.providerUserId && String(twitchId.providerUserId) === streamerTwitchId),
+                createdAt: c.createdAt,
+                resolvedBy: c.resolvedBy || null,
+                resolvedAt: c.resolvedAt || null,
+            };
+        });
+        const verified = (access.getVerificationsForStreamer(username) || []).map((v: any) => {
+            const u = repo.getUserById(v.userId);
+            return { userId: v.userId, user: u?.displayName || u?.email || `user#${v.userId}`, verifiedBy: v.verifiedBy, verifiedAt: v.verifiedAt };
+        });
+        return { enabled: true, claims, verified, streamerTwitchId };
+    }
+
+    router.post('/api/admin/streamers/:username/verify', requireAuth(async (req, res) => {
+        try {
+            const access = (mainApp as any)?.streamerAccessRepo;
+            if (!access?.verify) return res.status(503).json({ ok: false, error: 'Creator tools are not enabled on this instance.' });
+            const username = String(req.params.username || '').toLowerCase();
+            const userId = Number((req.body || {}).userId);
+            const user = userRepo()?.getUserById ? userRepo().getUserById(userId) : null;
+            if (!Number.isFinite(userId) || !user) return res.status(400).json({ ok: false, error: 'Pick a valid account.' });
+            const operator = String(process.env.ADMIN_USERNAME || 'warden');
+            const ok = access.verify(username, userId, operator);
+            if (!ok) return res.status(400).json({ ok: false, error: 'Could not verify that account.' });
+            Logger.info('Warden', `Verified @${username} → user ${userId} for Streamer Tools | Context: { by: ${operator}, username: ${username}, userId: ${userId} }`);
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || 'Verification failed.' });
+        }
+    }));
+
+    router.post('/api/admin/streamers/:username/claims/:id/deny', requireAuth(async (req, res) => {
+        try {
+            const access = (mainApp as any)?.streamerAccessRepo;
+            if (!access?.denyClaim) return res.status(503).json({ ok: false, error: 'Creator tools are not enabled on this instance.' });
+            const ok = access.denyClaim(Number(req.params.id), String(process.env.ADMIN_USERNAME || 'warden'));
+            if (!ok) return res.status(400).json({ ok: false, error: 'That claim is already resolved.' });
+            Logger.info('Warden', `Denied creator claim | Context: { claim: ${String(req.params.id)}, username: ${String(req.params.username || '')} }`);
+            res.json({ ok: true });
+        } catch (error: any) {
+            res.status(500).json({ ok: false, error: error?.message || 'Could not deny the claim.' });
+        }
     }));
 
     // Remove-confirmation page. Every destructive action on the streamers list
@@ -3669,7 +3754,7 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         const dbPath = process.env.DATABASE_PATH || './data/streamers.db';
         const { DatabaseSync } = require('node:sqlite');
         const db = new DatabaseSync(dbPath);
-        const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'webhooks', 'tracked_entities'];
+        const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'webhooks', 'tracked_entities', 'streamer_claims', 'streamer_verifications'];
         const data: any = {};
         for (const table of tables) {
             data[table] = db.prepare(`SELECT * FROM ${table}`).all();

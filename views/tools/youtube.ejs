@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="tools-youtube">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { streamer, active: 'youtube' }) %>
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2 style="margin:0;">📺 YouTube Channels</h2>
+                <p style="color:#6b7280; margin:4px 0 0;">The YouTube channels tied to your page. <strong>Visible</strong> shows them on your profile; <strong>Notify</strong> decides whether live videos/notifications keep going out.</p>
+            </div>
+            <%- include('../admin/partials/youtube-channels-card', { username: streamer, youtube: channels, apiBase, redirectBase: '/tools/' + encodeURIComponent(streamer) + '/youtube', toolsMode: true, resolveUrl: '/api/tools/youtube/resolve' }) %>
+        </div>
+    </div>
+    <%- include('partials/footer') %>

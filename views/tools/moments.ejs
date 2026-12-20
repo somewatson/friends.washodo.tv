@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="tools-moments">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { streamer, active: 'moments' }) %>
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+                    <div>
+                        <h2 style="margin:0;">🎥 Moments</h2>
+                        <p style="color:#6b7280; margin:4px 0 0;">Short cuts from your VODs — pick a moment in a past stream, cut it here, and publish it to the public Moments page.</p>
+                    </div>
+                    <a class="btn-primary" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(streamer) %>/moments/editor">✂️ Cut a moment</a>
+                </div>
+            </div>
+
+            <% if (scribe && !scribe.configured) { %>
+                <div class="card" style="margin-bottom:14px;"><p style="color:#b45309; margin:0;">Scribe is not configured — you can preview a cut window, but cuts can't actually start until it's enabled.</p></div>
+            <% } else if (scribe) { %>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin:0 0 14px;">
+                    <span class="status-pill" style="--pill-color:#16a34a;">Scribe: configured</span>
+                    <span class="status-pill" style="--pill-color:<%= scribe.whisperReady ? '#16a34a' : '#b45309' %>;">whisper <%= scribe.whisperReady ? 'ready' : 'starting' %></span>
+                    <span class="status-pill" style="--pill-color:<%= scribe.copypartyEnabled ? '#16a34a' : '#b45309' %>;">copyparty <%= scribe.copypartyEnabled ? 'on' : 'off' %></span>
+                </div>
+            <% } %>
+
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+                <a class="btn <%= clipsFilter === 'all' ? 'btn-primary' : '' %>" style="padding:7px 14px; text-decoration:none;" href="?filter=all">All (<%= clipsStats.total %>)</a>
+                <a class="btn <%= clipsFilter === 'needs' ? 'btn-primary' : '' %>" style="padding:7px 14px; text-decoration:none;" href="?filter=needs">Need transcript (<%= clipsStats.needs %>)</a>
+                <a class="btn <%= clipsFilter === 'transcribed' ? 'btn-primary' : '' %>" style="padding:7px 14px; text-decoration:none;" href="?filter=transcribed">Transcribed (<%= clipsStats.transcribed %>)</a>
+                <a class="btn <%= clipsFilter === 'quiet' ? 'btn-primary' : '' %>" style="padding:7px 14px; text-decoration:none;" href="?filter=quiet">Quiet (<%= clipsStats.quiet %>)</a>
+                <a class="btn <%= clipsFilter === 'ready' ? 'btn-primary' : '' %>" style="padding:7px 14px; text-decoration:none;" href="?filter=ready">Ready to publish (<%= clipsStats.ready %>)</a>
+                <span style="flex:1;"></span>
+                <a class="btn <%= sortViews ? 'btn-primary' : '' %>" style="padding:7px 14px; text-decoration:none;" href="?sort=<%= sortViews ? 'newest' : 'views' %>">Sort by <%= sortViews ? 'newest' : 'views' %></a>
+            </div>
+
+            <% if (!clips.length) { %>
+                <div class="card"><div class="empty-state"><div class="icon">🎥</div><h3>No moments yet</h3><p>Cut your first moment from a past stream — pick a VOD and a window in the editor.</p></div></div>
+            <% } else { %>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr)); gap:14px;">
+                    <% clips.forEach(function (c) { %>
+                        <% var stc = c.status === 'completed' ? '#16a34a' : c.status === 'failed' ? '#b60076' : (c.status === 'cancelled' ? '#6b7280' : '#f59e0b'); %>
+                        <div class="card" style="margin:0; display:flex; flex-direction:column; gap:8px;">
+                            <div style="display:flex; gap:10px; align-items:flex-start;">
+                                <% if (c.poster_url) { %><a href="<%= c.video_url || c.poster_url %>" target="_blank" rel="noopener"><img src="<%= c.poster_url %>" alt="" loading="lazy" style="width:96px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);"></a><% } %>
+                                <div style="min-width:0;">
+                                    <div style="font-weight:600; line-height:1.3;"><%= c.title || (c.vod_title || c.id) %></div>
+                                    <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
+                                        <%= c.vod_id ? '🎞 ' + c.vod_id : '' %>
+                                        <% if (c.views != null && c.views != undefined) { %> · 👁 <%= c.views %><% } %>
+                                        <% if (Number(c.chat_count) > 0) { %> · 💬 <%= c.chat_count %><% } %>
+                                    </div>
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <span class="status-pill" style="--pill-color:<%= stc %>;"><%= c.status || 'queued' %></span>
+                                <% if (c.transcript) { %><span class="status-pill" style="--pill-color:#38bdf8;">🎙 transcribed</span><% } %>
+                                <% if (String(c.caption || '').trim()) { %><span class="status-pill" style="--pill-color:#a970ff;"><%= Number(c.hand_reviewed) === 1 ? 'hand reviewed' : 'AI caption' %></span><% } %>
+                            </div>
+                            <% if (c.error || c.error_code) { %><div style="font-size:0.82em; color:#b60076;">❌ <%= c.error_code || 'error' %><% if (c.error) { %> — <%= c.error %><% } %> (sub-only/region clips hand off to Twitch's own clipping)</div><% } %>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                                <% if (c.status === 'completed' && c.video_url) { %>
+                                    <span class="status-pill" style="--pill-color:<%= Number(c.public_visible) === 1 ? '#16a34a' : '#6b7280' %>;"><%= Number(c.public_visible) === 1 ? 'public on /moments' : 'private' %></span>
+                                    <label class="switch" title="Show / hide on the public Moments page">
+                                        <input type="checkbox" <%= Number(c.public_visible) === 1 ? 'checked' : '' %> data-change-action="post" data-url="/api/tools/vod-clips/<%= encodeURIComponent(c.id) %>/public" data-params='<%- JSON.stringify({ visible: '__CHECKED__' }) %>' data-redirect="/tools/<%= encodeURIComponent(streamer) %>/moments?filter=<%= encodeURIComponent(clipsFilter) %>">
+                                        <span class="slider"></span>
+                                    </label>
+                                    <% if (Number(c.public_visible) === 1) { %><a class="btn" style="padding:4px 8px; font-size:0.78rem; text-decoration:none;" href="/moment/<%= encodeURIComponent(c.id) %>" target="_blank" rel="noopener">open ↗</a><% } %>
+                                <% } %>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:auto;">
+                                <a class="btn" style="padding:6px 12px; font-size:0.85rem; text-decoration:none;" href="/tools/<%= encodeURIComponent(streamer) %>/moments/<%= encodeURIComponent(c.id) %>">✏️ Edit</a>
+                                <% if (c.status === 'completed') { %>
+                                    <button class="btn" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/tools/vod-clips/<%= encodeURIComponent(c.id) %>/caption" data-confirm="Generate (or re-generate) the AI caption?" data-flash="Captioned" data-redirect="<%= '/tools/' + encodeURIComponent(streamer) + '/moments?filter=' + encodeURIComponent(clipsFilter) %>">✨ Caption</button>
+                                    <button class="btn" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/tools/vod-clips/<%= encodeURIComponent(c.id) %>/retranscribe" data-confirm="Re-run whisper transcription on the same window?" data-flash="Transcription queued" data-redirect="<%= '/tools/' + encodeURIComponent(streamer) + '/moments?filter=' + encodeURIComponent(clipsFilter) %>">🎙 Re-transcribe</button>
+                                <% } %>
+                                <button class="btn-danger" style="padding:6px 12px; font-size:0.85rem;" data-action="del" data-url="/api/tools/vod-clips/<%= encodeURIComponent(c.id) %>" data-confirm="Delete this moment? If it's public, its file is removed from Copyparty too." data-flash="Deleted" data-redirect="<%= '/tools/' + encodeURIComponent(streamer) + '/moments' %>">🗑 Delete</button>
+                            </div>
+                        </div>
+                    <% }); %>
+                </div>
+            <% } %>
+        </div>
+    </div>
+    <%- include('partials/footer') %>

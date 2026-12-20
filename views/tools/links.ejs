@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="tools-links">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { streamer, active: 'links' }) %>
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h2 style="margin:0;">🔗 Links</h2>
+                <p style="color:#6b7280; margin:4px 0 0;">Social profiles and links shown on your public profile page — visitors see them at <a href="/streamer/<%= encodeURIComponent(streamer) %>" target="_blank" rel="noopener">twitch.friends.washodo.tv/<%= streamer %></a>.<br>Tip: keep the label short; the preview card is generated from the link itself.</p>
+            </div>
+            <%- include('../admin/partials/links-card', { username: streamer, links, apiBase, redirectBase: '/tools/' + encodeURIComponent(streamer) + '/links', toolsMode: true }) %>
+        </div>
+    </div>
+    <%- include('partials/footer') %>

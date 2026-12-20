@@ -17,7 +17,7 @@ async function run() {
 
     if (mode === 'export') {
         const db = new DatabaseSync(dbPath);
-        const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'webhooks', 'tracked_entities'];
+        const tables = ['streamer_status', 'notification_log', 'discord_integrations', 'mattermost_configs', 'webhooks', 'tracked_entities', 'streamer_claims', 'streamer_verifications'];
         const data: any = {};
 
         for (const table of tables) {

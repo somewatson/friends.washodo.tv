@@ -773,7 +773,7 @@
         if (isNaN(a.getTime())) { el.innerHTML = ''; return; }
         var s = state.start, e = state.start + state.dur;
         var fromMs = a.getTime() + s * 1000, toMs = a.getTime() + (s + state.dur) * 1000;
-        fetch('/api/admin/vod-clips/chat-check?channel=' + encodeURIComponent(state.channel) +
+        fetch((state.apiBase || '/api/admin') + '/vod-clips/chat-check?channel=' + encodeURIComponent(state.channel) +
             '&from=' + encodeURIComponent(new Date(fromMs).toISOString()) +
             '&to=' + encodeURIComponent(new Date(toMs).toISOString()),
             { credentials: 'same-origin', headers: { Accept: 'application/json' } })
@@ -802,7 +802,7 @@
         return new Promise(function (resolve) {
             var attempts = 0;
             (function tick() {
-                fetch('/api/admin/vod-clips/jobs/' + encodeURIComponent(id), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                fetch((state.apiBase || '/api/admin') + '/vod-clips/jobs/' + encodeURIComponent(id), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
                     .then(function (r) { return r.json(); })
                     .then(function (d) {
                         var row = d.row || {};
@@ -834,7 +834,7 @@
         box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#6b7280;">submitting to Scribe…</div>';
         var cutBtn = $id('vc-cut');
         cutBtn.disabled = true;
-        fetch('/api/admin/vod-clips', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        fetch((state.apiBase || '/api/admin') + '/vod-clips', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
             .then(function (r) {
                 if (!r.ok) throw new Error((r.d && r.d.error) || 'could not start the cut');
@@ -847,7 +847,7 @@
             .then(function (row) {
                 var st = String((row && row.status) || '');
                 if (st === 'completed') {
-                    box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#16a34a;">✓ cut finished — <a href="' + esc('/warden/vod-clips?channel=' + encodeURIComponent(state.channel)) + '">new moment on the Moments page ↗</a> (cut another from here anytime)</div>';
+                    box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#16a34a;">✓ cut finished — <a href="' + esc(state.momentsUrl || ('/warden/vod-clips?channel=' + encodeURIComponent(state.channel))) + '">new moment on the Moments page ↗</a> (cut another from here anytime)</div>';
                 } else if (st === 'failed') {
                     box.innerHTML = '<div class="recap-status" style="font-size:0.85em; color:#b60076;">✖ cut failed: ' + esc((row && (row.error_code || row.error)) || 'unknown') + ' — see the Moments card</div>';
                 } else {

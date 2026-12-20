@@ -5,7 +5,11 @@
 </head>
 <body data-loaded="true" data-route="warden-moment-edit">
     <%- include('../partials/env-banner', { env }) %>
-    <%- include('partials/nav', { active }) %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/nav', { streamer: channel || '', active: 'moments' }) %>
+    <% } else { %>
+        <%- include('partials/nav', { active }) %>
+    <% } %>
 
     <% var windowLabel = (function () { var ck = function (x) { x = Math.max(0, Math.floor(Number(x) || 0)); var h = Math.floor(x / 3600), mm = Math.floor((x % 3600) / 60), q = x % 60; var M = String(mm).padStart(2, '0'), S = String(q).padStart(2, '0'); return h ? h + ':' + M + ':' + S : M + ':' + S; }; return function (r) { return ck(Number(r.start_seconds)) + '–' + ck(Number(r.end_seconds)); }; })(); %>
 
@@ -115,10 +119,16 @@
     </div>
 
     <script>
+    // --- API base for scoped tool endpoints (warden keeps /api/admin).
+    window.MOMENT_EDIT = {
+        apiBase: <%- JSON.stringify(typeof apiBase !== 'undefined' ? apiBase : '/api/admin') %>,
+        backUrl: <%- JSON.stringify(typeof backUrl !== 'undefined' ? backUrl : '/warden/vod-clips') %>
+    };
     // --- Editable fields save (mirrors the clip edit flow: marks hand reviewed)
     <% var escJs = function (s) { return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }; %>
     (function () {
         var id = '<%= momentId %>';
+        var API = window.MOMENT_EDIT.apiBase;
         function post(url, body) {
             return fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
                 .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); });
@@ -131,7 +141,7 @@
             var caption = form.querySelector('[name="caption"]').value;
             var captionDesc = form.querySelector('[name="captionDesc"]').value;
             st.textContent = 'saving…';
-            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/edit', { title: title, caption: caption, captionDesc: captionDesc })
+            post(API + '/vod-clips/' + encodeURIComponent(id) + '/edit', { title: title, caption: caption, captionDesc: captionDesc })
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'save failed');
                     st.textContent = '✓ saved (hand reviewed) — reloading…';
@@ -145,7 +155,7 @@
         if (ts) ts.addEventListener('click', function () {
             var lines = document.getElementById('transcript-box').value.split('\n');
             trSt.textContent = 'saving…';
-            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/transcript', { lines: lines })
+            post(API + '/vod-clips/' + encodeURIComponent(id) + '/transcript', { lines: lines })
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'save failed');
                     trSt.textContent = '✓ transcript saved — reloading…';
@@ -158,7 +168,7 @@
         if (rt) rt.addEventListener('click', function () {
             rt.disabled = true;
             trSt.textContent = 'transcribing (whisper, audio-only)…';
-            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/retranscribe', {})
+            post(API + '/vod-clips/' + encodeURIComponent(id) + '/retranscribe', {})
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
                     trSt.textContent = '✓ ' + (r.d.segments || 0) + ' lines — reloading…';
@@ -172,7 +182,7 @@
         if (cap) cap.addEventListener('click', function () {
             cap.disabled = true;
             capSt.textContent = 'generating…';
-            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/caption', {})
+            post(API + '/vod-clips/' + encodeURIComponent(id) + '/caption', {})
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
                     capSt.textContent = '✓ caption ready — reloading…';
@@ -188,7 +198,7 @@
             var hint = (hintEl ? hintEl.value : '') || '';
             hintBtn.disabled = true;
             hintSt.textContent = hint.trim() ? 'generating (hint included)…' : 'generating…';
-            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/caption', { hint: hint })
+            post(API + '/vod-clips/' + encodeURIComponent(id) + '/caption', { hint: hint })
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
                     hintSt.textContent = '✓ caption ready — reloading…';
@@ -203,7 +213,7 @@
             var want = pub.checked;
             if (want && !window.confirm('Make this moment public on /moments?')) { pub.checked = false; return; }
             pub.disabled = true;
-            post('/api/admin/vod-clips/' + encodeURIComponent(id) + '/public', { value: want ? 1 : 0 })
+            post(API + '/vod-clips/' + encodeURIComponent(id) + '/public', { value: want ? 1 : 0 })
                 .then(function (r) {
                     if (!r.ok) throw new Error((r.d && r.d.error) || 'failed');
                     window.location.reload();
@@ -216,17 +226,21 @@
         if (del) del.addEventListener('click', function () {
             if (!window.confirm('Delete this moment? The Scribe job is removed — and if it was public, its Copyparty copy is deleted too (when the file server allows).')) return;
             del.disabled = true;
-            fetch('/api/admin/vod-clips/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
+            fetch(API + '/vod-clips/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
                 .then(function (r) { return r.json(); })
                 .then(function (d) {
                     if (!d || d.ok !== true) throw new Error((d && d.error) || 'delete failed');
-                    window.location.href = '/warden/vod-clips';
+                    window.location.href = window.MOMENT_EDIT.backUrl;
                 })
                 .catch(function (err) { del.disabled = false; delSt.textContent = (err && err.message) || 'failed'; });
         });
     })();
     </script>
 
-    <%- include('partials/footer') %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/footer') %>
+    <% } else { %>
+        <%- include('partials/footer') %>
+    <% } %>
 </body>
 </html>

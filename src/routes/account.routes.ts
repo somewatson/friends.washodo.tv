@@ -18,6 +18,7 @@ export function createAccountRouter(deps: {
     getVapidPublicKey: () => string;
     getTiers: () => Array<{ slug: string; name: string; price_cents: number; daily_post_limit: number }>;
     isBillingEnabled: () => boolean;
+    streamerAccessRepo?: any;
 }): Router {
     const { auth, userRepo, getTrackedStreamers, getVapidPublicKey, getTiers, isBillingEnabled } = deps;
     const router = Router();
@@ -49,6 +50,25 @@ export function createAccountRouter(deps: {
             getTrackedStreamers(),
         ]);
 
+        // Creator tools: which pages this user operates, and which tracked
+        // channels they could claim (their Twitch login matching or not).
+        const accessRepo = deps.streamerAccessRepo;
+        let creatorTools = { enabled: Boolean(accessRepo), hasTwitch: false, pages: [] as Array<{ username: string; verifiedAt: string }>, claimable: [] as Array<{ username: string; mayClaim: boolean; pending: boolean }> };
+        if (accessRepo?.getVerificationsForUser) {
+            const identities = userRepo.getOAuthIdentitiesForUser(user.id) || [];
+            const twitchLogins = identities.filter((i: any) => i.provider === 'twitch').map((i: any) => String(i.displayName || '').toLowerCase()).filter(Boolean);
+            creatorTools.hasTwitch = twitchLogins.length > 0;
+            creatorTools.pages = (accessRepo.getVerificationsForUser(user.id) || []).map((v: any) => ({ username: String(v.username || ''), verifiedAt: String(v.verifiedAt || '') }));
+            const ownedSet = new Set(creatorTools.pages.map((p) => p.username));
+            const pendingSet = new Set((accessRepo.getClaimsForUser ? accessRepo.getClaimsForUser(user.id) : [])
+                .filter((c: any) => c.status === 'pending').map((c: any) => String(c.username || '')));
+            for (const s of trackedStreamers || []) {
+                const name = String(s?.username || '').toLowerCase();
+                if (!name || ownedSet.has(name)) continue;
+                creatorTools.claimable.push({ username: name, mayClaim: twitchLogins.includes(name), pending: pendingSet.has(name) });
+            }
+        }
+
         res.render('account', {
             env: env(),
             umamiWebsiteId: UMAMI_WEBSITE_ID,
@@ -62,6 +82,7 @@ export function createAccountRouter(deps: {
             oauthConnections,
             follows,
             trackedStreamers,
+            creatorTools,
             pushEnabled: userRepo.countPushSubscriptions(user.id) > 0,
             emailAlerts: userRepo.isEmailChannelActive(user.id),
             vapidPublicKey: getVapidPublicKey(),

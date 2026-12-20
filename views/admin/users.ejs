@@ -39,6 +39,7 @@
                                 <th class="wu-c">Sessions</th>
                                 <th class="wu-c">Posts</th>
                                 <th>Set tier</th>
+                                <th>Tools pages</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -64,10 +65,14 @@
                                             <button type="submit" class="btn-primary" style="padding:9px 16px; font-size:0.82rem;">Save</button>
                                         </form>
                                     </td>
+                                    <td>
+                                        <% var tpages = (typeof verifiedPagesByUser !== 'undefined' && verifiedPagesByUser[u.id]) ? verifiedPagesByUser[u.id] : []; %>
+                                        <% if (tpages.length) { tpages.forEach(function (p) { %><a class="status-pill" style="--pill-color:#16a34a; text-decoration:none; display:inline-block; margin:1px;" href="/warden/streamers/<%= encodeURIComponent(p) %>">@<%= p %></a><% }); } else { %><span style="color:#9ca3af;">—</span><% } %>
+                                    </td>
                                 </tr>
                             <% }); %>
                             <% if (!users.length) { %>
-                                <tr><td colspan="10" style="text-align:center; color:#6b7280; padding:18px;">No accounts yet.</td></tr>
+                                <tr><td colspan="11" style="text-align:center; color:#6b7280; padding:18px;">No accounts yet.</td></tr>
                             <% } %>
                         </tbody>
                     </table>

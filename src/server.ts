@@ -36,6 +36,7 @@ import { GrantRepository } from './repositories/grantRepository';
 import { createBillingRouter } from './routes/billing.routes';
 import { createScribeRouter } from './routes/scribe.routes';
 import { createVodClipsRouter } from './routes/vodclips.routes';
+import { createToolsRouter } from './routes/tools.routes';
 import { ensureCsrfCookie, sessionMiddleware } from './services/auth.middleware';
 import { AuthService } from './services/auth.service';
 import { PushService } from './services/push.service';
@@ -338,6 +339,9 @@ export class ApiServer {
                 '/verify-email',
                 '/account',
                 '/clips',
+                // Streamer Tools (browser-visited; session + CSRF guards live
+                // inside routes/tools.routes.ts)
+                '/tools',
             ];
 
             const PUBLIC_PREFIXES = [
@@ -350,6 +354,7 @@ export class ApiServer {
                 '/api/feed',
                 '/api/chat',
                 '/warden/',
+                '/tools/',
                 '/moment/',
                 '/api/discord/callback',
                 '/api/twitch/callback',
@@ -362,6 +367,7 @@ export class ApiServer {
                 '/reset-password',
                 '/api/auth',
                 '/api/account',
+                '/api/tools',
                 '/api/notifications',
                 '/api/billing',
                 '/api/stripe/webhook',
@@ -542,6 +548,10 @@ export class ApiServer {
         this.app.use(createScribeRouter({ mainApp: this.mainApp }));
         // Warden "VOD Clips" — internal cut UX over the Scribe worker.
         this.app.use(createVodClipsRouter({ stateRepo: this.stateRepo, twitch: this.twitch, mainApp: this.mainApp }));
+
+        // Streamer Tools — the verified streamer's own panel (session-gated,
+        // scoped to their pages; see routes/tools.routes.ts).
+        this.app.use(createToolsRouter({ stateRepo: this.stateRepo, twitch: this.twitch, mainApp: this.mainApp }));
         
         // Inject dependencies for API access
         const ytRepo = (this.mainApp as any).ytRepo;
@@ -577,6 +587,7 @@ export class ApiServer {
                     getVapidPublicKey: () => pushService?.publicKey || '',
                     getTiers: () => (postRepo?.getTiers ? postRepo.getTiers() : []),
                     isBillingEnabled: () => Boolean((this.mainApp as any)?.stripeService?.isConfigured),
+                    streamerAccessRepo: (this.mainApp as any)?.streamerAccessRepo,
                 }));
             }
             if (userRepo && pushService) {
@@ -955,6 +966,20 @@ export class ApiServer {
                 const profileMomentCount = ((lib?.listPublicMoments?.(200) || []) as Array<Record<string, any>>)
                     .filter((x: any) => String(x.channel || '').toLowerCase() === String(username).toLowerCase()).length;
 
+                // Creator tools CTA: the signed-in visitor either OWNS this page
+                // (→ /tools) or can claim it (they have a linked Twitch identity —
+                // the actual eligibility check runs on /tools). Everything else stays quiet.
+                const detailAccess = (this.mainApp as any)?.streamerAccessRepo;
+                let creatorCta: { owned: boolean; canClaim: boolean } = { owned: false, canClaim: false };
+                if (detailViewer && detailAccess) {
+                    creatorCta.owned = Boolean(detailAccess.isVerified?.(detailViewer.id, username));
+                    if (!creatorCta.owned) {
+                        const dRepo = (this.mainApp as any)?.userRepo;
+                        const twitchId = (dRepo?.getOAuthIdentitiesForUser?.(detailViewer.id) || []).find((i: any) => i.provider === 'twitch');
+                        creatorCta.canClaim = Boolean(twitchId);
+                    }
+                }
+
                 res.render('streamer-detail', {
                     pageTitle: `${username} | Washodo Stream Status`,
                     description: `${isLive ? 'Live' : 'Offline'} streamer ${username} on Washodo Friends.`,
@@ -983,6 +1008,7 @@ export class ApiServer {
                     profileMoments,
                     profileClipCount,
                     profileMomentCount,
+                    creatorCta,
                 });
             } catch (error) {
                 Logger.error('Status Page', `Error rendering status page for ${username}:`, error);

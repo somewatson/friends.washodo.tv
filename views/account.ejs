@@ -116,6 +116,44 @@
             <% } %>
 
             <section class="account-card">
+                <h2 class="account-card-title">Creator tools</h2>
+                <% if (typeof creatorTools !== 'undefined' && creatorTools.enabled && (creatorTools.pages.length || creatorTools.claimable.length)) { %>
+                    <% if (creatorTools.pages.length) { %>
+                        <p class="account-muted">You manage these pages — everything there (links, clips, moments, chat) is yours.</p>
+                        <% creatorTools.pages.forEach(function (p) { %>
+                            <div class="account-row">
+                                <span class="account-label"><span class="badge-verified">@<%= p.username %></span></span>
+                                <span class="account-value"><span class="account-muted">verified</span></span>
+                                <a class="btn-plain" href="/tools/<%= encodeURIComponent(p.username) %>">Open tools →</a>
+                            </div>
+                        <% }); %>
+                    <% } else { %>
+                        <p class="account-muted">You're on the network — claim your page to unlock your own tools (<code>/tools</code>): manage your links, YouTube channels, clips, moments and chat, all scoped to your channel.</p>
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            <% creatorTools.claimable.filter(function (c) { return c.mayClaim || !c.pending; }).forEach(function (c) { %>
+                                <div class="account-row">
+                                    <span class="account-label"><a class="follow-name" href="/streamer/<%= c.username %>">@<%= c.username %></a>
+                                        <% if (c.mayClaim) { %> <span class="badge-verified">matches your Twitch</span><% } %>
+                                        <% if (c.pending) { %> <span class="badge-unverified">claim pending</span><% } %>
+                                    </span>
+                                    <span class="account-value"></span>
+                                    <% if (c.pending) { %>
+                                        <a class="btn-plain" href="/tools">Status</a>
+                                    <% } else { %>
+                                        <a class="btn-plain" href="/tools">Claim →</a>
+                                    <% } %>
+                                </div>
+                            <% }); %>
+                        </div>
+                        <p class="account-muted" style="margin-top:10px;"><a href="/tools">Open Streamer Tools →</a></p>
+                    <% } %>
+                <% } else { %>
+                    <p class="account-muted">Running a channel on the Washodo network? Once it's tracked and you've <em>signed in with Twitch</em>, you can claim your page and manage everything about it yourself (links, clips, moments, chat).</p>
+                    <a class="btn-plain" href="/tools">Open Streamer Tools →</a>
+                <% } %>
+            </section>
+
+            <section class="account-card">
                 <h2 class="account-card-title">Notifications</h2>
                 <div class="account-row">
                     <span class="account-label">Email alerts</span>

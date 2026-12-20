@@ -1,0 +1,40 @@
+<% // Shared "Other Links" card — /warden/streamers/:username and /tools/<name>/links.
+   // Same apiBase / redirectBase / toolsMode contract as youtube-channels-card.ejs.
+   var api = typeof apiBase !== 'undefined' ? apiBase : '/api/admin/streamers/' + encodeURIComponent(String(username));
+   var redir = typeof redirectBase !== 'undefined' ? redirectBase : '/warden/streamers/' + encodeURIComponent(String(username)); %>
+<div class="card">
+    <h3 style="margin:0 0 4px;">🔗 Other Links</h3>
+    <p style="color:#6b7280; margin:0 0 16px;">Social profiles and links shown on the public profile page.</p>
+
+    <form class="form-group" action="<%= api %>/links" method="post" data-form="record">
+        <input type="text" name="label" placeholder="Label (e.g. Twitter)" required>
+        <input type="text" name="url" placeholder="URL" required>
+        <button class="btn-primary" type="submit">Add Link</button>
+    </form>
+
+    <% if (!links || !links.length) { %>
+        <div class="empty-state"><div class="icon">🔗</div><h3>No Links</h3><p>Add social profiles to display on the profile page.</p></div>
+    <% } else { %>
+        <div class="table-responsive">
+            <table>
+                <thead><tr><th>Order</th><th>Label</th><th>URL</th><th>Actions</th></tr></thead>
+                <tbody>
+                    <% links.forEach(function (l, index) { %>
+                        <tr>
+                            <td class="text-center">
+                                <button class="btn-icon btn-primary" data-action="post" data-url="<%= api %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="<%= redir %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
+                                <button class="btn-icon btn-primary" data-action="post" data-url="<%= api %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="<%= redir %>" <%= index === links.length - 1 ? 'disabled' : '' %>>↓</button>
+                            </td>
+                            <td style="font-weight:600;"><%= l.label %></td>
+                            <td><a href="<%= l.url %>" target="_blank"><%= l.url %></a></td>
+                            <td>
+                                <button class="btn-primary" data-action="post" data-url="<%= api %>/links/<%= l.id %>/refresh" data-redirect="<%= redir %>" title="Refresh link preview metadata">↻ Refresh</button>
+                                <button class="btn-danger" data-action="del" data-url="<%= api %>/links/<%= l.id %>" data-confirm="Remove this link?" data-redirect="<%= redir %>">Remove</button>
+                            </td>
+                        </tr>
+                    <% }) %>
+                </tbody>
+            </table>
+        </div>
+    <% } %>
+</div>

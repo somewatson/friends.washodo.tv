@@ -43,115 +43,86 @@
                 <div id="live-preview-panel" hidden style="margin-top:12px;"></div>
             </div>
 
-            <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
-                    <div>
-                        <h3 style="margin:0 0 4px;">📺 YouTube Channels</h3>
-                        <p style="color:#6b7280; margin:0;">Channels where live video notifications are published.</p>
-                    </div>
-                    <button class="btn-primary" data-action="post" data-url="/api/admin/youtube/check" data-redirect="/warden/streamers/<%= username %>">⚡ Check now</button>
-                </div>
+            <%# Shared cards: same markup as the Streamer Tools pages. %>
+            <%- include('partials/youtube-channels-card', { username, youtube, ytApiStatus }) %>
+            <%- include('partials/links-card', { username, links }) %>
 
-                <% if (ytApiStatus) { %>
-                <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-bottom:16px; border:1px solid #e4e2dd; background: <%= ytApiStatus.active ? 'rgba(22,163,74,0.08)' : 'rgba(27,28,25,0.04)' %>;">
-                    <span class="status-pill" style="--pill-color:<%= ytApiStatus.active ? '#16a34a' : (ytApiStatus.configured ? '#b45309' : '#dc2626') %>;"><%= ytApiStatus.active ? 'API OK' : (ytApiStatus.configured ? 'API ERROR' : 'No API Key') %></span>
-                    <span style="font-size:0.85rem; color:#374151;"><%= ytApiStatus.message %></span>
-                </div>
-                <% } %>
+            <%# Creator Tools ownership: who is confirmed to run the /tools panel for this page. %>
+            <div class="card" style="border-color:rgba(169,112,255,.35);">
+                <h3 style="margin:0 0 4px;">🛠 Creator tools access</h3>
+                <p style="color:#6b7280; margin:0 0 14px;">
+                    The confirmed owner can manage this page's links, YouTube channels, clips, moments and chat
+                    on the <em>Streamer Tools</em> panel (<code>/tools/<%= encodeURIComponent(username) %></code>).
+                    Claims come from the streamer themselves ("This is me — verify me" on their profile); confirm
+                    them here when the Twitch identity matches.
+                </p>
 
-                <form class="form-group" action="/api/admin/streamers/<%= username %>/youtube" method="post" data-form="record">
-                    <div class="input-wrapper" style="grid-column:1/-1;">
-                        <div style="display:flex; gap:8px; align-items:stretch;">
-                            <input id="yt-channel-lookup" placeholder="YouTube link or @handle — e.g. https://youtube.com/@Name" style="flex:1;" autocomplete="off">
-                            <button class="btn-primary" type="button" data-resolve-channel data-lookup="yt-channel-lookup" data-fill='{"yt-channel-id":"channel_id","yt-channel-name":"channel_name","yt-channel-url":"url"}'>🔍 Look up</button>
+                <% if (!creatorTools || !creatorTools.enabled) { %>
+                    <div class="empty-state"><div class="icon">🛠</div><h3>Not enabled</h3><p>Creator tools are not wired up on this instance.</p></div>
+                <% } else { %>
+
+                    <% if (creatorTools.verified && creatorTools.verified.length) { %>
+                        <div style="margin-bottom:14px;">
+                            <div style="font-weight:600; margin-bottom:6px;">Confirmed owners</div>
+                            <% creatorTools.verified.forEach(function (v) { %>
+                                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; border:1px solid #e4e2dd; border-radius:8px; margin-bottom:6px;">
+                                    <span class="status-pill" style="--pill-color:#16a34a;">@<%= encodeURIComponent(username) %></span>
+                                    <strong><%= v.user %></strong>
+                                    <span style="color:#6b7280; font-size:0.85em;">verified by <%= v.verifiedBy %> · <span data-utc="<%= v.verifiedAt %>">—</span></span>
+                                    <a class="btn-primary" style="padding:6px 12px; text-decoration:none; margin-left:auto;" href="/tools/<%= encodeURIComponent(username) %>" target="_blank" rel="noopener">Open their tools ↗</a>
+                                </div>
+                            <% }); %>
                         </div>
-                    </div>
-                    <div class="input-wrapper">
-                        <input id="yt-channel-id" name="channel_id" placeholder="Channel ID (auto-filled)" required autocomplete="off">
-                    </div>
-                    <div class="input-wrapper">
-                        <input id="yt-channel-name" name="channel_name" placeholder="Channel Name" required autocomplete="off">
-                    </div>
-                    <div class="input-wrapper">
-                        <input id="yt-channel-url" name="url" placeholder="Channel URL" required autocomplete="off">
-                    </div>
-                    <button class="btn-primary" type="submit">Add Channel</button>
-                </form>
+                    <% } %>
 
-                <% if (!youtube.length) { %>
-                    <div class="empty-state"><div class="icon">📺</div><h3>No YouTube Channels</h3><p>Add a channel, then enable live notifications.</p></div>
-                <% } else { %>
-                    <div class="table-responsive">
-                        <table>
-                            <thead><tr><th>Order</th><th>Channel</th><th class="text-center">Visible</th><th class="text-center">Notify</th><th>Actions</th></tr></thead>
-                            <tbody>
-                                <% youtube.forEach(function (c, index) { %>
-                                    <tr>
-                                        <td class="text-center">
-                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
-                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === youtube.length - 1 ? 'disabled' : '' %>>↓</button>
-                                        </td>
-                                        <td>
-                                            <a href="<%= c.url %>" target="_blank" style="color:#111; font-weight:bold;"><%= c.channel_name %></a>
-                                            <div style="color:#6b7280; font-size:0.8em;"><%= c.channel_id %></div>
-                                        </td>
-                                        <td class="col-toggle text-center">
-                                            <label class="switch">
-                                                <input type="checkbox" <%= c.is_visible ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/visibility" data-params='<%- JSON.stringify({ visible: '__CHECKED__' }) %>' data-redirect="/warden/streamers/<%= username %>">
-                                                <span class="slider"></span>
-                                            </label>
-                                        </td>
-                                        <td class="col-toggle text-center">
-                                            <label class="switch">
-                                                <input type="checkbox" <%= c.notifications_enabled ? 'checked' : '' %> data-change-action="post" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>/notify" data-params='<%- JSON.stringify({ enabled: '__CHECKED__' }) %>' data-redirect="/warden/streamers/<%= username %>">
-                                                <span class="slider"></span>
-                                            </label>
-                                        </td>
-                                        <td>
-                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= username %>/youtube/<%= c.id %>" data-confirm="Remove this YouTube channel?" data-redirect="/warden/streamers/<%= username %>">Remove</button>
-                                        </td>
-                                    </tr>
-                                <% }) %>
-                            </tbody>
-                        </table>
-                    </div>
-                <% } %>
-            </div>
+                    <% var pendingClaims = (creatorTools.claims || []).filter(function (c) { return c.status === 'pending'; }); %>
+                    <% if (pendingClaims.length) { %>
+                        <div style="margin-bottom:14px;">
+                            <div style="font-weight:600; margin-bottom:6px;">Pending claims</div>
+                            <% pendingClaims.forEach(function (c) { %>
+                                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; border:1px solid #fde68a; background:rgba(251,191,36,.06); border-radius:8px; margin-bottom:6px;">
+                                    <strong><%= c.displayName %></strong>
+                                    <% if (c.email) { %><span style="color:#6b7280; font-size:0.85em;"><%= c.email %></span><% } %>
+                                    <% if (c.twitchLogin) { %><span class="status-pill" style="--pill-color:#a970ff;">twitch.tv/<%= c.twitchLogin %></span><% } %>
+                                    <% if (c.idMatch) { %>
+                                        <span class="status-pill" style="--pill-color:#16a34a;" title="Their connected Twitch account's user id matches @<%= username %>'s real Twitch id — same account.">✓ Twitch id match</span>
+                                    <% } else if (creatorTools.streamerTwitchId) { %>
+                                        <span class="status-pill" style="--pill-color:#b45309;" title="Their connected Twitch account does not match @<%= username %>'s real Twitch id — double-check before confirming.">✗ Twitch id mismatch</span>
+                                    <% } %>
+                                    <span style="color:#9ca3af; font-size:0.85em;">claimed <span data-utc="<%= c.createdAt %>">—</span></span>
+                                    <div style="margin-left:auto; display:flex; gap:8px;">
+                                        <button class="btn-success" data-action="post" data-url="/api/admin/streamers/<%= encodeURIComponent(username) %>/verify" data-params='<%- JSON.stringify({ userId: c.userId }) %>' data-confirm="Confirm <%= c.displayName %> as the owner of @<%= username %>?" data-redirect="/warden/streamers/<%= encodeURIComponent(username) %>">✓ Confirm</button>
+                                        <button class="btn-danger" data-action="post" data-url="/api/admin/streamers/<%= encodeURIComponent(username) %>/claims/<%= c.id %>/deny" data-confirm="Deny this claim?" data-redirect="/warden/streamers/<%= encodeURIComponent(username) %>">Deny</button>
+                                    </div>
+                                </div>
+                            <% }); %>
+                        </div>
+                    <% } %>
 
-            <div class="card">
-                <h3 style="margin:0 0 4px;">🔗 Other Links</h3>
-                <p style="color:#6b7280; margin:0 0 16px;">Social profiles and links shown on the public profile page.</p>
+                    <% var resolvedClaims = (creatorTools.claims || []).filter(function (c) { return c.status !== 'pending'; }); %>
+                    <% if (resolvedClaims.length) { %>
+                        <details style="font-size:0.85em; margin-bottom:14px;">
+                            <summary style="cursor:pointer; color:#6b7280;">Past claims (<%= resolvedClaims.length %>)</summary>
+                            <% resolvedClaims.forEach(function (c) { %>
+                                <div style="padding:6px 0; border-bottom:1px dashed #e4e2dd;">
+                                    <%= c.displayName %> — <span class="status-pill" style="--pill-color:<%= c.status === 'approved' ? '#16a34a' : '#6b7280' %>;"><%= c.status %></span>
+                                    <% if (c.resolvedBy) { %> · by <%= c.resolvedBy %><% } %>
+                                    <% if (c.twitchLogin) { %> · twitch.tv/<%= c.twitchLogin %><% } %>
+                                </div>
+                            <% }); %>
+                        </details>
+                    <% } %>
 
-                <form class="form-group" action="/api/admin/streamers/<%= username %>/links" method="post" data-form="record">
-                    <input type="text" name="label" placeholder="Label (e.g. Twitter)" required>
-                    <input type="text" name="url" placeholder="URL" required>
-                    <button class="btn-primary" type="submit">Add Link</button>
-                </form>
-
-                <% if (!links.length) { %>
-                    <div class="empty-state"><div class="icon">🔗</div><h3>No Links</h3><p>Add social profiles to display on the profile page.</p></div>
-                <% } else { %>
-                    <div class="table-responsive">
-                        <table>
-                            <thead><tr><th>Order</th><th>Label</th><th>URL</th><th>Actions</th></tr></thead>
-                            <tbody>
-                                <% links.forEach(function (l, index) { %>
-                                    <tr>
-                                        <td class="text-center">
-                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'up' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === 0 ? 'disabled' : '' %>>↑</button>
-                                            <button class="btn-icon btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/move" data-params='<%- JSON.stringify({ direction: 'down' }) %>' data-redirect="/warden/streamers/<%= username %>" <%= index === links.length - 1 ? 'disabled' : '' %>>↓</button>
-                                        </td>
-                                        <td style="font-weight:600;"><%= l.label %></td>
-                                        <td><a href="<%= l.url %>" target="_blank"><%= l.url %></a></td>
-                                        <td>
-                                            <button class="btn-primary" data-action="post" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>/refresh" data-redirect="/warden/streamers/<%= username %>" title="Refresh link preview metadata">↻ Refresh</button>
-                                            <button class="btn-danger" data-action="del" data-url="/api/admin/streamers/<%= username %>/links/<%= l.id %>" data-confirm="Remove this link?" data-redirect="/warden/streamers/<%= username %>">Remove</button>
-                                        </td>
-                                    </tr>
-                                <% }) %>
-                            </tbody>
-                        </table>
-                    </div>
+                    <details style="font-size:0.85em;">
+                        <summary style="cursor:pointer; color:#a970ff;">Confirm a user directly (no claim)</summary>
+                        <form class="form-group" action="/api/admin/streamers/<%= encodeURIComponent(username) %>/verify" method="post" data-form="record" data-redirect="/warden/streamers/<%= encodeURIComponent(username) %>">
+                            <select name="userId" required style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                                <option value="">Pick an account…</option>
+                                <% (allUsers || []).forEach(function (u) { %><option value="<%= u.id %>"><%= u.email %><% if (u.displayName) { %> (<%= u.displayName %>)<% } %></option><% }); %>
+                            </select>
+                            <button class="btn-primary" type="submit">Verify account</button>
+                        </form>
+                    </details>
                 <% } %>
             </div>
 

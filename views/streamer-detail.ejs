@@ -41,6 +41,11 @@
                     <% } else { %>
                         <a class="detail-follow-toggle" href="/login?next=<%= encodeURIComponent('/streamer/' + username) %>">Sign in to follow</a>
                     <% } %>
+                    <% if (typeof creatorCta !== 'undefined' && creatorCta.owned) { %>
+                        <a class="detail-follow-toggle" style="border-color:#a970ff; color:#a970ff;" href="/tools/<%= encodeURIComponent(username) %>">🛠 Manage this page</a>
+                    <% } else if (typeof creatorCta !== 'undefined' && creatorCta.canClaim) { %>
+                        <a class="detail-follow-toggle" style="border-color:#a970ff; color:#a970ff;" href="/tools">🛠 This is your channel? Verify</a>
+                    <% } %>
                 </div>
             </div>
 

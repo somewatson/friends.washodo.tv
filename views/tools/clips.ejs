@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="tools-clips">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { streamer, active: 'clips' }) %>
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+                    <div>
+                        <h2 style="margin:0;">✂️ Clips</h2>
+                        <p style="color:#6b7280; margin:4px 0 0;">Captioned clips from your chat (crawled + imported). Toggle <strong>public</strong> to show one on the site, or hide it. Captions are AI-drafted; edit them on each clip's page.</p>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <a class="btn-primary" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(streamer) %>/clips/import">⬇ Import from Twitch</a>
+                        <% if (missingCount > 0) { %>
+                            <button class="btn-primary" data-action="post" data-url="/api/tools/clips/caption-missing/run" data-params='<%- JSON.stringify({ streamer }) %>' data-flash="Queued {total} caption job(s)" data-redirect="<%= currentUrl %>">✨ Caption <%= missingCount %> missing</button>
+                        <% } %>
+                    </div>
+                </div>
+            </div>
+
+            <form id="clip-toolbar" method="get" action="<%= currentUrl %>" class="card" style="margin-bottom:14px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+                <input type="search" name="q" value="<%= q || '' %>" placeholder="Search clips…" style="flex:1; min-width:180px; padding:9px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                <select name="caption" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                    <option value="all" <%= caption === 'all' ? 'selected' : '' %>>any caption</option>
+                    <option value="captioned" <%= caption === 'captioned' ? 'selected' : '' %>>has caption</option>
+                    <option value="missing" <%= caption === 'missing' ? 'selected' : '' %>>missing caption</option>
+                </select>
+                <select name="sort" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                    <% (sortOptions || []).forEach(function (o) { %>
+                        <option value="<%= o.value %>" <%= sort === o.value ? 'selected' : '' %>><%= o.label %></option>
+                    <% }); %>
+                </select>
+                <select name="pub" style="padding:9px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                    <option value="" <%= !pub ? 'selected' : '' %>>any visibility</option>
+                    <option value="shown" <%= pub === 'shown' ? 'selected' : '' %>>public on the site</option>
+                    <option value="hidden" <%= pub === 'hidden' ? 'selected' : '' %>>hidden</option>
+                    <option value="needs-save" <%= pub === 'needs-save' ? 'selected' : '' %>>not saved yet</option>
+                </select>
+                <button class="btn-primary" type="submit" style="padding:9px 16px;">Filter</button>
+                <a href="/tools/<%= encodeURIComponent(streamer) %>/clips" style="font-size:0.85em; color:#6b7280;">Reset</a>
+            </form>
+
+            <% if (!clips.length) { %>
+                <div class="card"><div class="empty-state"><div class="icon">✂️</div><h3>No clips</h3><p>Nothing matches here yet. Import your Twitch clips, or check back once the crawl has run.</p></div></div>
+            <% } else { %>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:14px;">
+                    <% clips.forEach(function (c) { %>
+                        <div class="card" style="margin:0; display:flex; flex-direction:column; gap:8px;">
+                            <div style="display:flex; gap:10px; align-items:flex-start;">
+                                <% if (c.thumbnail) { %><img src="<%= c.thumbnail %>" alt="" loading="lazy" style="width:110px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);"><% } %>
+                                <div style="min-width:0;">
+                                    <div style="font-weight:600; line-height:1.3;"><%= c.title || '(untitled clip)' %></div>
+                                    <div style="font-size:0.82em; color:#6b7280; margin-top:2px;">
+                                        <% if (c.creator) { %>by <%= c.creator %> · <% } %><%= Number(c.views || 0).toLocaleString() %> views
+                                        <% if (c.clipped_at) { %> · <%= new Date(c.clipped_at).toLocaleDateString() %><% } %>
+                                    </div>
+                                </div>
+                            </div>
+                            <div style="font-size:0.88em; background:rgba(169,112,255,0.08); border:1px solid rgba(169,112,255,0.25); border-radius:6px; padding:8px 10px;">
+                                <% if (String(c.caption || '').trim()) { %>
+                                    <span>💬 <%= c.caption %></span>
+                                    <% if (Number(c.hand_reviewed) === 1) { %><span class="status-pill" style="--pill-color:#16a34a;">hand reviewed</span><% } else { %><span class="status-pill" style="--pill-color:#6b7280;">AI caption</span><% } %>
+                                <% } else { %>
+                                    <span style="color:#b45309;">No caption yet — add one on the edit page or use "✨ Caption missing".</span>
+                                <% } %>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                                <% if (c.copyparty_saved) { %>
+                                    <% if (Number(c.public_visible) === 1) { %><span class="status-pill" style="--pill-color:#16a34a;">public on the site</span><% } else { %><span class="status-pill" style="--pill-color:#6b7280;">hidden</span><% } %>
+                                    <label class="switch" title="Show / hide on the public page">
+                                        <input type="checkbox" <%= Number(c.public_visible) === 1 ? 'checked' : '' %> data-change-action="post" data-url="/api/tools/clips/<%= encodeURIComponent(c.clip_id) %>/visibility" data-params='<%- JSON.stringify({ visible: '__CHECKED__' }) %>' data-redirect="<%= currentUrl %>">
+                                        <span class="slider"></span>
+                                    </label>
+                                    <% if (Number(c.public_visible) === 1) { %><a class="btn" style="padding:4px 8px; font-size:0.78rem; text-decoration:none;" href="<%= c.permalink %>" target="_blank" rel="noopener">open ↗</a><% } %>
+                                <% } else { %>
+                                    <span class="status-pill" style="--pill-color:#b45309;">not saved yet</span>
+                                <% } %>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:auto;">
+                                <a class="btn-primary" style="padding:6px 12px; font-size:0.85rem; text-decoration:none;" href="/tools/<%= encodeURIComponent(streamer) %>/clips/<%= encodeURIComponent(c.clip_id) %>">✏️ Edit</a>
+                                <button class="btn" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/tools/clips/<%= encodeURIComponent(c.clip_id) %>/caption" data-confirm="Re-generate the caption with the AI? It overwrites the current one." data-flash="Caption queued" data-redirect="<%= currentUrl %>">↻ Caption</button>
+                                <% if (!c.copyparty_saved) { %>
+                                    <button class="btn" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/tools/clips/<%= encodeURIComponent(c.clip_id) %>/video" data-confirm="Download the MP4 so it can be published? (Copyparty must be connected.)" data-flash="Video download queued" data-redirect="<%= currentUrl %>">📥 Fetch video</button>
+                                    <button class="btn" style="padding:6px 12px; font-size:0.85rem;" data-action="post" data-url="/api/tools/clips/<%= encodeURIComponent(c.clip_id) %>/save" data-confirm="Save this clip to Copyparty so it can be shown publicly?" data-flash="Saved" data-redirect="<%= currentUrl %>">📤 Save</button>
+                                <% } %>
+                            </div>
+                        </div>
+                    <% }); %>
+                </div>
+            <% } %>
+        </div>
+    </div>
+    <%- include('partials/footer') %>

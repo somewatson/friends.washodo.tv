@@ -1,5 +1,15 @@
 # Streamer Tools: verified streamers get their own scoped panel
 
+Status: **Implemented** (2026-12-18; Tier 1 shipped — verification via self-claim + admin
+confirm, `/tools` surface for links/YouTube/clips/moments/chat, tests green: 719 passing across
+83 suites, lint + build clean).
+
+Implementation notes (deviations from this plan are recorded in the Decision log below;
+the gist: the two big Warden list pages — `clips.ejs` / `vod-clips.ejs` — were **not**
+parameterized into tools mode; tools got dedicated lean list pages instead, while the small
+shared pages (clip-edit, moment-edit, moment-editor, chat-history) and the links/YouTube
+cards were reused via `apiBase` / `toolsMode` locals. The Warden pages render byte-identical.)
+
 Build plan for exposing a subset of the Warden admin panel to streamers themselves. A streamer
 signs into the public site via Twitch OAuth; an admin confirms they are the real streamer
 (the owner of a tracked channel); the streamer then gets a scoped **Tools** surface covering
@@ -222,3 +232,29 @@ state must be explainable (show the Scribe health line, same as warden).
   links/YouTube cards keeps the warden page identical.
 - **Channel always derived server-side.** The strongest invariant — a tools request can never
   read or write another channel even with a forged body/query.
+
+## Implementation log (post-build decisions)
+
+- **Lean list pages, not parameterized giants.** Parameterizing the 916-line `clips.ejs` and
+  567-line `vod-clips.ejs` with tools-mode branches risked silently changing the Warden pages.
+  Shipped: dedicated `views/tools/clips.ejs` + `views/tools/moments.ejs` (compact, scoped to
+  self) plus `views/tools/{dashboard,links,youtube,clips-import,need-verify}.ejs`. The **small**
+  shared pages WERE reused via locals: `admin/clip-edit.ejs`, `admin/moment-edit.ejs`,
+  `admin/moment-editor.ejs`, `admin/chat-history.ejs` (each gains an `apiBase`/`toolsMode`
+  local; their inline JS or shared JS reads the API root from a window config), and the
+  links/YouTube cards were extracted into `admin/partials/{links,youtube-channels}-card.ejs`
+  with warden-default locals (renders identical).
+- **`tools.js` carries the CSRF token** (double-submit cookie) because `/api/tools` is NOT
+  exempted like `/api/admin`. It mirrors the generic `data-action`/`data-change-action`/
+  `data-form`/`data-resolve-channel` behaviours admin.js provides for Warden.
+- **Cut origin hardened**: the tools cut endpoint verifies the target VOD actually belongs to
+  the caller's channel (`getVideosById` → `user_login`) before submitting to Scribe — stronger
+  than the Warden surface (which trusts the channel param).
+- **DB portability**: `streamer_claims` / `streamer_verifications` added to the Warden export
+  (+ `importData`) and `scripts/db-portable.ts`, so verified ownership survives a DB move.
+- **Entry points**: `/tools` (dashboard/claim), a Creator tools card on `/account`, and a
+  "Manage this page"/"This is your channel? Verify" CTA on the public `/streamer/:username`
+  page.
+- **Tests**: `tests/streamerAccess.test.ts` (repo claim lifecycle + supertest ownership/claim
+  route tests) and `tests/tools.pages.render.test.ts` (EJS render of every tools page + the
+  parameterized shared pages in tools mode). Full suite: 719 tests / 83 suites green.

@@ -30,6 +30,7 @@ import { YouTubeNotificationService } from './services/youtube.notification.serv
 import { YouTubeClient } from './clients/youtube.client';
 import { StreamStatsRepository } from './streamStatsRepository';
 import { UserRepository } from './repositories/userRepository';
+import { StreamerAccessRepository } from './repositories/streamerAccessRepository';
 import { PostRepository } from './repositories/postRepository';
 import { InteractionsRepository } from './repositories/interactionsRepository';
 import { GrantRepository } from './repositories/grantRepository';
@@ -576,6 +577,12 @@ export class WashodoWardApp {
             const authService = new AuthService(userRepo);
             (this as any).userRepo = userRepo;
             (this as any).authService = authService;
+
+            // Streamer Tools ownership: who is the confirmed owner of which
+            // tracked page (claims + verifications). Drives /tools access.
+            const streamerAccessRepo = new StreamerAccessRepository();
+            await streamerAccessRepo.init();
+            (this as any).streamerAccessRepo = streamerAccessRepo;
 
             // Community posts + tier limits.
             const postRepo = new PostRepository();

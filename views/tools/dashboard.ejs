@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body<%- typeof bodyAttrs !== 'undefined' ? bodyAttrs : '' %>>
+    <%- include('../partials/env-banner', { env }) %>
+    <div class="tools-nav">
+        <div class="container" style="display:flex; align-items:center; gap:14px;">
+            <span style="font-weight:700; color:#a970ff;">🛠 Streamer Tools</span>
+            <span style="color:#6b7280; font-size:0.9em;"><%= user.displayName %></span>
+            <div style="margin-left:auto; display:flex; gap:12px; align-items:center;">
+                <a href="/account" style="font-size:0.85em; color:#6b7280; text-decoration:none;">Account</a>
+                <a href="/" style="font-size:0.85em; color:#6b7280; text-decoration:none;">Back to site</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <h1 style="margin:0 0 4px;">Streamer Tools</h1>
+                <p style="color:#6b7280; margin:0;">Manage your Washodo Friends page — links, YouTube channels, clips, moments and chat. Everything here is scoped to <strong>your own channel</strong>; the crew handles the rest of the network.</p>
+            </div>
+
+            <% if (isOwner && pages.length) { %>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:14px; margin-bottom:14px;">
+                    <% pages.forEach(function (p) { %>
+                        <div class="card" style="margin:0;">
+                            <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+                                <span style="font-weight:700; font-size:1.05rem;"><a href="/streamer/<%= encodeURIComponent(p.username) %>" target="_blank" rel="noopener" style="color:#111; text-decoration:none;">@<%= p.username %> ↗</a></span>
+                            </div>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                                <span class="status-pill" style="--pill-color:#a970ff;"><%= Number(p.followerCount || 0).toLocaleString() %> followers</span>
+                                <span class="status-pill" style="--pill-color:#38bdf8;"><%= p.publicMoments %> public moments</span>
+                                <span class="status-pill" style="--pill-color:<%= p.missingCaptions ? '#b45309' : '#16a34a' %>;"><%= p.missingCaptions %> clips need captions</span>
+                                <span class="status-pill" style="--pill-color:<%= p.chatCaptured ? '#16a34a' : '#6b7280' %>;">chat <%= p.chatCaptured ? 'captured' : 'not seen yet' %></span>
+                            </div>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <a class="btn-primary" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(p.username) %>/clips">✂️ Clips</a>
+                                <a class="btn-primary" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(p.username) %>/moments">🎥 Moments</a>
+                                <a class="btn" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(p.username) %>/links">🔗 Links</a>
+                                <a class="btn" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(p.username) %>/youtube">📺 YouTube</a>
+                                <a class="btn" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(p.username) %>/chat">🗣️ Chat</a>
+                            </div>
+                        </div>
+                    <% }); %>
+                </div>
+            <% } else { %>
+                <div class="card">
+                    <div class="empty-state">
+                        <div class="icon">🛠</div>
+                        <h3>You don't manage any streamer pages yet</h3>
+                        <p>If you're on the Washodo network, claim your page below — a crew member will confirm you're the real streamer, and your tools unlock here. Sign in with the Twitch account you stream with for the fastest approval.</p>
+                    </div>
+                </div>
+            <% } %>
+
+            <% if (!isOwner) { %>
+                <div class="card" style="border-color:rgba(169,112,255,.35);">
+                    <h3 style="margin:0 0 4px;">Claim your page</h3>
+                    <p style="color:#6b7280; margin:0 0 12px;">Pick the channel that's yours, or type its name. Claims are approved in the admin panel.</p>
+
+                    <% if (claimable.length) { %>
+                        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
+                            <% claimable.forEach(function (c) { %>
+                                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; border:1px solid #e4e2dd; border-radius:8px;">
+                                    <strong>@<%= c.username %></strong>
+                                    <% if (c.mayClaim) { %>
+                                        <span class="status-pill" style="--pill-color:#16a34a;" title="Your connected Twitch login matches this page — fast approval.">connected Twitch matches</span>
+                                    <% } else { %>
+                                        <span class="status-pill" style="--pill-color:#6b7280;" title="Sign in with the Twitch account you stream with to prove it's you (account → Sign-in methods).">no matching Twitch login</span>
+                                    <% } %>
+                                    <% if (c.pending) { %>
+                                        <span class="status-pill" style="--pill-color:#b45309;">claim pending</span>
+                                    <% } else { %>
+                                        <form data-form action="/api/tools/claim" data-redirect="/tools" style="display:flex; gap:8px; margin-left:auto;">
+                                            <input type="hidden" name="username" value="<%= c.username %>">
+                                            <button class="btn-primary" type="submit" style="padding:6px 12px;">This is mine</button>
+                                        </form>
+                                    <% } %>
+                                </div>
+                            <% }); %>
+                        </div>
+                    <% } %>
+
+                    <form data-form action="/api/tools/claim" data-redirect="/tools" class="form-group">
+                        <div class="input-wrapper">
+                            <input type="text" name="username" placeholder="Your Twitch username (e.g. axolotl)" required autocomplete="off">
+                        </div>
+                        <button class="btn-primary" type="submit">Claim this page</button>
+                    </form>
+                </div>
+            <% } %>
+
+            <div class="card" style="margin-top:14px;">
+                <h3 style="margin:0 0 6px;">How verification works</h3>
+                <div style="color:#6b7280; line-height:1.6; font-size:0.92rem;">
+                    <div>1. <strong>Claim</strong> a page above (sign in with your streaming Twitch account if you can — it makes approval near-instant).</div>
+                    <div>2. A Washodo crew member <strong>confirms</strong> you're the real streamer in the admin panel (they compare your connected Twitch identity against the channel's).</div>
+                    <div>3. Your tools unlock here and stay scoped to <strong>your own pages only</strong> — you never see the network or other streamers' data.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/footer') %>

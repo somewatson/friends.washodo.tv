@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <%- include('partials/head', { pageTitle }) %>
+</head>
+<body data-loaded="true" data-route="tools-clips-import">
+    <%- include('../partials/env-banner', { env }) %>
+    <%- include('partials/nav', { streamer, active: 'clips' }) %>
+    <div class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+                    <div>
+                        <h2 style="margin:0;">⬇ Import clips from Twitch</h2>
+                        <p style="color:#6b7280; margin:4px 0 0;">Browse your recent Twitch clips and add them to your library. Imported clips can be captioned and published.</p>
+                    </div>
+                    <a class="btn" style="padding:8px 14px; text-decoration:none;" href="/tools/<%= encodeURIComponent(streamer) %>/clips">← Back to clips</a>
+                </div>
+            </div>
+
+            <div class="card" style="margin-bottom:14px;">
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <label for="imp-days" style="font-size:0.9em; color:#6b7280;">Window</label>
+                    <select id="imp-days" style="padding:8px 10px; border:1px solid var(--border-color); border-radius:6px;">
+                        <option value="7">last 7 days</option>
+                        <option value="30" selected>last 30 days</option>
+                        <option value="90">last 90 days</option>
+                    </select>
+                    <button class="btn-primary" id="imp-reload" type="button">Reload from Twitch</button>
+                    <span id="imp-status" style="font-size:0.85em; color:#6b7280;" role="status" aria-live="polite"></span>
+                </div>
+            </div>
+
+            <div id="imp-grid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr)); gap:14px;">
+                <div class="card" style="margin:0;"><div class="empty-state"><div class="icon">⬇</div><h3>Loading your clips…</h3></div></div>
+            </div>
+        </div>
+    </div>
+    <%- include('partials/footer') %>
+    <script>
+    (function () {
+        'use strict';
+        var STREAMER = '<%= streamer %>';
+        var grid = document.getElementById('imp-grid');
+        var status = document.getElementById('imp-status');
+        var daysEl = document.getElementById('imp-days');
+
+        function putStatus(text, isErr) {
+            if (!status) return;
+            status.textContent = text || '';
+            status.style.color = isErr ? '#b45309' : '#6b7280';
+        }
+
+        function card(c) {
+            var out = document.createElement('div');
+            out.className = 'card';
+            out.style.cssText = 'margin:0; display:flex; flex-direction:column; gap:8px;';
+            var thumb = '';
+            if (c.thumbnail) thumb = '<img src="' + c.thumbnail.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '" alt="" loading="lazy" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);">';
+            out.innerHTML =
+                thumb +
+                '<div style="font-weight:600; line-height:1.35;">' + c.title.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</div>' +
+                '<div style="font-size:0.82em; color:#6b7280;">' + (c.creator ? 'by ' + c.creator + ' · ' : '') + c.views.toLocaleString() + ' views</div>' +
+                '<button type="button" class="btn-primary" ' + (c.inLibrary ? 'disabled' : '') + ' style="margin-top:auto;" data-id="' + c.clipId.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '" data-inlib="' + (c.inLibrary ? '1' : '0') + '">' + (c.inLibrary ? 'Already imported' : 'Import') + '</button>';
+            out.querySelector('button').addEventListener('click', function () {
+                var btn = this;
+                btn.disabled = true;
+                btn.textContent = 'Importing…';
+                window.toolsApi('/api/tools/clips/import', 'POST', { streamer: STREAMER, clipId: c.clipId })
+                    .then(function (d) { if (d && d.ok === false) throw new Error(d.error || 'import failed'); btn.textContent = '✓ imported'; putStatus(c.title + ' — imported.'); })
+                    .catch(function (e) { btn.textContent = 'Import'; btn.disabled = false; putStatus((e && e.message) || 'import failed', true); });
+            });
+            return out;
+        }
+
+        function load() {
+            var days = Number(daysEl.value) || 30;
+            putStatus('loading…');
+            window.toolsApi('/api/tools/clips/browse?streamer=' + encodeURIComponent(STREAMER) + '&days=' + days, 'GET')
+                .then(function (d) {
+                    if (!d || d.ok === false) throw new Error((d && d.error) || 'could not load clips');
+                    grid.innerHTML = '';
+                    if (!d.clips.length) { grid.innerHTML = '<div class="card" style="margin:0;"><div class="empty-state"><div class="icon">⬇</div><h3>No clips in this window</h3></div></div>'; }
+                    d.clips.forEach(function (c) { grid.appendChild(card(c)); });
+                    putStatus(d.clips.length + ' clip(s) found' + (d.total ? ' (' + d.total + ' total on Twitch)' : ''));
+                })
+                .catch(function (e) { grid.innerHTML = '<div class="card" style="margin:0;"><div class="empty-state"><h3>Could not load clips</h3><p>' + String(e && e.message || e).replace(/</g, '&lt;') + '</p></div></div>'; putStatus('', true); });
+        }
+
+        document.getElementById('imp-reload').addEventListener('click', load);
+        load();
+    })();
+    </script>

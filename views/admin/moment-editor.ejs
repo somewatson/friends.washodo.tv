@@ -5,7 +5,11 @@
 </head>
 <body data-loaded="true" data-route="warden-moment-editor">
     <%- include('../partials/env-banner', { env }) %>
-    <%- include('partials/nav', { active }) %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/nav', { streamer: channel || '', active: 'moments' } ) %>
+    <% } else { %>
+        <%- include('partials/nav', { active }) %>
+    <% } %>
 
     <% var sc = typeof scribe !== 'undefined' ? scribe : {}; %>
     <div class="main-content">
@@ -177,10 +181,14 @@
     </div>
 
     <script>
-        window.MOMENT_EDITOR = <%- JSON.stringify({ host: host, channel: channel || '', vod: vod || null, vodId: (vod && vod.id) || '', vodError: vodError || null, start: typeof start === 'number' ? start : 30, dur: typeof dur === 'number' ? dur : 30, configured: Boolean(sc.configured) }).replace(/</g, '\\u003c') %>;
+        window.MOMENT_EDITOR = <%- JSON.stringify({ host: host, channel: channel || '', vod: vod || null, vodId: (vod && vod.id) || '', vodError: vodError || null, start: typeof start === 'number' ? start : 30, dur: typeof dur === 'number' ? dur : 30, configured: Boolean(sc.configured), apiBase: typeof apiBase !== 'undefined' ? apiBase : '/api/admin', momentsUrl: typeof momentsUrl !== 'undefined' ? momentsUrl : null }).replace(/</g, '\\u003c') %>;
     </script>
     <script src="/js/moment-editor.js" defer></script>
 
-    <%- include('partials/footer') %>
+    <% if (typeof toolsMode !== 'undefined' && toolsMode) { %>
+        <%- include('../tools/partials/footer') %>
+    <% } else { %>
+        <%- include('partials/footer') %>
+    <% } %>
 </body>
 </html>
