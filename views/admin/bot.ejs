@@ -206,7 +206,7 @@
                                 <input type="checkbox" name="enabled" <%= settings.enabled ? 'checked' : '' %>>
                                 <span class="slider"></span>
                             </label>
-                            <span style="font-size:0.85em; color:#6b7280;">When on, the bot answers short greetings (<em>hello</em>, <em>hey</em>, <em>yo</em>, …).</span>
+                            <span style="font-size:0.85em; color:#6b7280;">When on, the bot answers short greetings (<em>hello</em>, <em>hey</em>, <em>yo</em>, <em>yooo</em>, <em>yoyo</em>, …).</span>
                         </div>
                     </div>
 
@@ -232,7 +232,7 @@
                     <div class="input-wrapper">
                         <label for="bot-cooldown" style="font-weight:600;">Chat-back cooldown (seconds)</label>
                         <input id="bot-cooldown" type="number" name="cooldown" min="5" max="1800" step="5" value="<%= settings.cooldownSeconds %>">
-                        <span style="font-size:0.85em; color:#6b7280;">At most one chat-back per channel per this many seconds.</span>
+                        <span style="font-size:0.85em; color:#6b7280;">Per channel: at most ONE chat-back reply every this many seconds. A greeting sent inside an active window is still recognised — it just goes unanswered (logged as <code>cooldown_skipped</code>).</span>
                     </div>
 
                     <div class="input-wrapper" style="grid-column:1/-1;">
@@ -375,7 +375,18 @@
 
             <div class="card">
                 <h3 style="margin:0 0 4px;">🤖 How the bot chats</h3>
-                <p style="color:#6b7280; margin:0 0 16px;">Same behaviour on Discord and Mattermost. Greetings only work in short messages (a few words); paragraphs are ignored.</p>
+                <p style="color:#6b7280; margin:0 0 16px;">The same rules run on Discord, Mattermost and Twitch — with platform gates: on Twitch the bot only chats in channels where it is <strong>modded</strong> and the streamer&rsquo;s &ldquo;Bot chats here&rdquo; toggle is on (<a href="/warden/streamers">/warden/streamers</a>). Greetings only work in short messages (a few words); paragraphs are ignored. Every yo-family form counts — <code>yo</code>, <code>yoo</code>, <code>yoooo</code>, <code>yoyo</code>, <code>yoyoyo</code> — while <code>yolo</code> or <code>yellow</code> never do.</p>
+
+                <div style="padding:14px 16px; border-radius:8px; margin:0 0 16px; border:1px solid rgb(169 112 255 / 30%); background:rgb(169 112 255 / 8%); line-height:1.6; font-size:0.95rem; color:var(--text-color);">
+                    <strong>How chat-back actually works</strong>
+                    <ul style="margin:8px 0 0; padding-left:20px;">
+                        <li><strong>Recognition comes first.</strong> A greeting (incl. the whole yo-family) is always <em>recognised</em> — whether it gets a <em>reply</em> depends on the cooldown and the gates below.</li>
+                        <li><strong>Cooldown is per channel</strong> (currently <%= settings.cooldownSeconds %>s, set above): at most one chat-back reply per channel per window. Extra greetings inside the window are recognised but <strong>silent</strong> — saved in the interaction log as <code>cooldown_skipped</code>, never spammed.</li>
+                        <li><strong>Twitch only replies where the bot is modded</strong> and the streamer&rsquo;s &ldquo;Bot chats here&rdquo; toggle is on; in shared chat it only replies in the room the message was sent from.</li>
+                        <li><strong>Commands always win</strong> and are never cooldown-limited. A mention (<code>@wardbot&hellip;</code>) chats back even with the &ldquo;Only when mentioned&rdquo; scope.</li>
+                        <li><strong>24/7 rooms:</strong> a first-timer&rsquo;s very first message gets the 24/7 welcome instead of a generic greeting reply.</li>
+                    </ul>
+                </div>
 
                 <div class="table-responsive" style="margin-top:0;">
                     <table>
@@ -398,6 +409,10 @@
                                 <td>Chats back (<em>if</em> chat-back is on and the scope allows it) — and when <strong>Reply GIFs</strong> is set to <em>Greetings only</em> or <em>All reply types</em>, Discord &amp; Mattermost replies also attach the matching reaction GIF (uploaded above). The greeting is then saved to the interaction log under <code>greeting</code>.</td>
                             </tr>
                             <tr>
+                                <td><code>yo</code> → <code>yoyo</code> → <code>yoooo</code> — repeated greetings</td>
+                                <td>Only the first gets an answer; the rest are recognised but silenced by the per-channel cooldown (saved as <code>cooldown_skipped</code> in the interaction log).</td>
+                            </tr>
+                            <tr>
                                 <td><code>thanks</code>, <code>bye</code>, <code>how are you</code> — pleasantries</td>
                                 <td>Chats back when "Pleasantries" is on.</td>
                             </tr>
@@ -415,7 +430,7 @@
 
                 <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; margin-top:16px; border:1px solid #e4e2dd; background:rgba(56,189,248,0.07);">
                     <span class="status-pill" style="--pill-color:#38bdf8;">Cooldown</span>
-                    <span style="font-size:0.85rem; color:#374151;">To avoid spam, the bot replies to at most one chat-back greeting per channel every <%= settings.cooldownSeconds %>s (set above). Commands are never cooldown-limited.</span>
+                    <span style="font-size:0.85rem; color:#374151;">To avoid spam, the bot replies to at most one chat-back per channel every <strong><%= settings.cooldownSeconds %>s</strong> (set above) — further greetings inside that window are recognised but go unanswered (<code>cooldown_skipped</code> in the interaction log). Commands are never cooldown-limited.</span>
                 </div>
             </div>
         </div>
