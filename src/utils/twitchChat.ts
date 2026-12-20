@@ -69,3 +69,44 @@ export function applyUserStateMod(map: Map<string, boolean>, room: string, mod: 
     map.set(room, true);
     return 'upgraded';
 }
+
+/**
+ * Compare two chat texts for the broadcast dedup: case-fold, trim, and collapse
+ * any run of whitespace to a single space. The bot stores exactly the text it
+ * sent, so this only needs to shrug off cosmetic variance (edited trailing
+ * spaces, an extra line break), not semantic differences. Two empty strings are
+ * "no message", never "the same message".
+ */
+export function sameTwitchMessage(a: string | null | undefined, b: string | null | undefined): boolean {
+    const norm = (s: string | null | undefined) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const na = norm(a);
+    const nb = norm(b);
+    if (!na && !nb) return false;
+    return na === nb;
+}
+
+/**
+ * The pure broadcast/one-off-send dedup decision. The chat-runner feeds it the
+ * echo-confirmed ground truth (the most recent bot message in the channel and
+ * the bot messages within the dedup window) and it answers "repeat or not":
+ *   - `force` — trusted operator override, never a duplicate;
+ *   - the most recent bot message matching the text ⇒ `last-message`;
+ *   - any bot message within the window matching the text ⇒ `recent-window`.
+ * The caller is responsible for fetching the window rows and for logging the
+ * skip (this returns the decision + reason only).
+ */
+export function evaluateSendDedup(opts: {
+    text: string | null | undefined;
+    force?: boolean;
+    lastBotMessage?: string | null;
+    recentWindowMessages?: Array<string>;
+}): { duplicate: boolean, reason: 'last-message' | 'recent-window' | null } {
+    if (opts.force) return { duplicate: false, reason: null };
+    const text = String(opts.text || '').trim();
+    if (!text) return { duplicate: false, reason: null };
+    if (sameTwitchMessage(opts.lastBotMessage, text)) return { duplicate: true, reason: 'last-message' };
+    for (const m of opts.recentWindowMessages || []) {
+        if (sameTwitchMessage(m, text)) return { duplicate: true, reason: 'recent-window' };
+    }
+    return { duplicate: false, reason: null };
+}

@@ -143,6 +143,21 @@
                         <% if (!botOk) { %><div style="margin-top:4px; color:#6b7280;">Reconnect on <a href="/warden/bot">/warden/bot</a> (or clear a stale token there) to resume sending.</div><% } %>
                     </div>
                 </div>
+                <div style="margin-top:12px; border-top:1px solid #e5e7eb; padding-top:10px; font-size:0.82em; line-height:1.7;">
+                    <strong>🛡️ Recent broadcast dedup-skips</strong> — chats where washodobot had <em>already shown this exact message</em>,
+                    so the runner deliberately did not post it again (the "deduped" count on <a href="/warden/broadcasts">broadcasts</a>).
+                    <% var dedupSkips = (twRunn && Array.isArray(twRunn.recentDedups) ? twRunn.recentDedups : []); %>
+                    <% if (dedupSkips.length) { %>
+                        <ul style="margin:6px 0 0; padding-left:18px; color:#374151;">
+                            <% dedupSkips.slice(0, 8).forEach(function (d) { %>
+                                <li><b>#<%- d.channel %></b> — <code><%- d.preview %></code> <span style="color:#9ca3af;">(<%= d.reason %> · deduped <%= d.ageSec || 0 %>s ago)</span></li>
+                            <% }) %>
+                        </ul>
+                        <% if (dedupSkips.length > 8) { %><span style="color:#9ca3af;">… and <%= dedupSkips.length - 8 %> more.</span><% } %>
+                    <% } else { %>
+                        <div style="color:#6b7280; margin-top:4px;">None recently — every broadcast/greeting went out (or was skipped because the bot isn&rsquo;t modded there, which shows as &ldquo;skipped&rdquo; not &ldquo;deduped&rdquo;).</div>
+                    <% } %>
+                </div>
             </div>
 
             <div class="card">

@@ -1,4 +1,4 @@
-import { twitchPlainText, stripBotMention } from '../src/utils/twitchChat';
+import { twitchPlainText, stripBotMention, sameTwitchMessage, evaluateSendDedup } from '../src/utils/twitchChat';
 
 describe('twitchPlainText (strip Markdown for Twitch chat)', () => {
     it('removes bold and code markers, keeping the words', () => {
@@ -36,5 +36,52 @@ describe('stripBotMention (leading @bot mention)', () => {
         expect(stripBotMention('@washodobotx !help', 'washodobot', null)).toBe('@washodobotx !help');
         // mention alone collapses to empty (nothing to respond to)
         expect(stripBotMention('@washodobot', 'washodobot', null)).toBe('');
+    });
+});
+
+describe('sameTwitchMessage (broadcast dedup text compare)', () => {
+    it('matches identical text', () => {
+        expect(sameTwitchMessage('See who\'s live — friends.washodo.tv 👀', 'See who\'s live — friends.washodo.tv 👀')).toBe(true);
+    });
+
+    it('tolerates case and cosmetic whitespace (trim / collapsed runs)', () => {
+        expect(sameTwitchMessage('  See  who\'s live ➜ friends.washodo.tv ', 'see who\'s live ➜ friends.washodo.tv')).toBe(true);
+        expect(sameTwitchMessage('Hello\n\nWorld', 'Hello World')).toBe(true);
+    });
+
+    it('treats only-insignificant differences as equal but two empties as NOT the same message', () => {
+        expect(sameTwitchMessage('A  B', 'a b')).toBe(true);
+        expect(sameTwitchMessage('', '')).toBe(false);
+        expect(sameTwitchMessage('', '  ')).toBe(false);
+        expect(sameTwitchMessage(null, undefined)).toBe(false);
+    });
+
+    it('distinguishes different content', () => {
+        expect(sameTwitchMessage('See who\'s live ➜ friends.washodo.tv 👀', 'Welcome! This is a 24/7 VOD channel.')).toBe(false);
+    });
+});
+
+describe('evaluateSendDedup (broadcast/greeting dedup decision)', () => {
+    const BROADCAST = 'See who\'s live across the Washodo crew — one hub, all the chats ➜ friends.washodo.tv 👀';
+
+    it('skips when the most recent bot message is the same text (last-message)', () => {
+        expect(evaluateSendDedup({ text: BROADCAST, lastBotMessage: BROADCAST })).toEqual({ duplicate: true, reason: 'last-message' });
+    });
+
+    it('skips when the same text is within the window but the last message differs (recent-window)', () => {
+        expect(evaluateSendDedup({ text: BROADCAST, lastBotMessage: 'Welcome! 👋', recentWindowMessages: [BROADCAST] })).toEqual({ duplicate: true, reason: 'recent-window' });
+    });
+
+    it('sends when the text is new (last differs, window clean)', () => {
+        expect(evaluateSendDedup({ text: BROADCAST, lastBotMessage: 'Welcome! 👋', recentWindowMessages: ['some other message'] })).toEqual({ duplicate: false, reason: null });
+        expect(evaluateSendDedup({ text: BROADCAST })).toEqual({ duplicate: false, reason: null });
+    });
+
+    it('force bypasses an otherwise-duplicate send', () => {
+        expect(evaluateSendDedup({ text: BROADCAST, lastBotMessage: BROADCAST, force: true })).toEqual({ duplicate: false, reason: null });
+    });
+
+    it('an empty payload never dedups', () => {
+        expect(evaluateSendDedup({ text: '', lastBotMessage: BROADCAST })).toEqual({ duplicate: false, reason: null });
     });
 });

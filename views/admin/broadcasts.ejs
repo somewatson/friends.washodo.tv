@@ -89,8 +89,12 @@
                                     <div>
                                         <button class="btn-primary" data-ann-preview-btn="<%= a.id %>">👁 Preview</button>
                                         <a class="btn-primary" href="/warden/broadcasts/<%= a.id %>/edit">Edit</a>
-                                        <button class="btn-success" data-action="post" data-url="/api/admin/announcements/<%= a.id %>/test" data-flash="Test broadcast sent (this announcement only)" data-redirect="/warden/broadcasts">Test Now</button>
+                                        <label style="display:inline-flex; gap:6px; align-items:center; font-size:0.82em; color:#6b7280; cursor:pointer;" title="Twitch chat only: re-send even when the exact same message was already displayed in a chat (skips the dedup for this one test).">
+                                            <input type="checkbox" class="force-resend" data-force-target="<%= a.id %>"> Force re-send
+                                        </label>
+                                        <button class="btn-success" data-action="post" data-url="/api/admin/announcements/<%= a.id %>/test" data-test-id="<%= a.id %>" data-flash="Test broadcast sent — {summary}" data-redirect="/warden/broadcasts">Test Now</button>
                                         <button class="btn-danger" data-action="del" data-url="/api/admin/announcements/<%= a.id %>" data-confirm="Delete this announcement?" data-redirect="/warden/broadcasts">Remove</button>
+                                        <div style="font-size:0.78em; color:#9ca3af; margin-top:4px;">Dedup: a chat where washodobot already posted this exact message is skipped (see "Last sent" below &amp; the 🤖 skip log).</div>
                                     </div>
                                 </div>
                             </div>
@@ -117,6 +121,17 @@
     // Fill each row's "local" next-run time client-side: the UTC stamp is
     // server-rendered above, this shows the admin's own timezone.
     document.addEventListener('DOMContentLoaded', function () {
+        // "Force re-send" — when checked, the row's Test Now button sends
+        // { force: true } so a deliberate re-send ignores the chat dedup.
+        document.querySelectorAll('input.force-resend').forEach(function (cb) {
+            cb.addEventListener('change', function () {
+                var btn = document.querySelector('[data-test-id="' + cb.getAttribute('data-force-target') + '"]');
+                if (!btn) return;
+                if (cb.checked) btn.setAttribute('data-params', JSON.stringify({ force: true }));
+                else btn.removeAttribute('data-params');
+            });
+        });
+
         document.querySelectorAll('[data-next-run-local]').forEach(function (el) {
             var iso = el.getAttribute('data-next-run-local');
             try {

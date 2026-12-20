@@ -148,26 +148,27 @@ export class WashodoWardApp {
     /**
      * Send a SINGLE announcement immediately (per-row "Test Now"). Unlike
      * triggerForcedBroadcast this must never send the other announcements.
-     * Returns false when the id doesn't exist.
+     * Returns the send summary string, or null when the id doesn't exist.
+     * `opts.force` bypasses the Twitch-chat dedup (repeating a message the bot
+     * already displayed).
      */
-    async triggerSingleBroadcast(announcementId: number, mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient): Promise<boolean> {
+    async triggerSingleBroadcast(announcementId: number, mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient, opts?: { force?: boolean }): Promise<string | null> {
         const announcements = await this.stateRepo.getAnnouncements();
         const ann = (announcements || []).find((a: any) => Number(a.id) === Number(announcementId));
-        if (!ann) return false;
+        if (!ann) return null;
         Logger.info('SYSTEM', `Manual trigger: Test broadcast for announcement ${ann.id}...`);
-        await this.executeBroadcast(ann, mattermostNotifier, discordNotifier, twitchChatClient);
-        return true;
+        return this.executeBroadcast(ann, mattermostNotifier, discordNotifier, twitchChatClient, opts);
     }
 
 
-    private async executeBroadcast(ann: any, mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient) {
+    private async executeBroadcast(ann: any, mattermostNotifier: MattermostNotifier, discordNotifier: DiscordNotifier, twitchChatClient: TwitchChatClient, opts?: { force?: boolean }): Promise<string> {
         try {
             const assembled = await AnnouncementAssembler.assemble([ann], 0);
             if (!assembled.discord && !assembled.mattermost && !assembled.twitch) {
                 if (process.env.DEBUG === 'true') {
                     Logger.debug('BROADCAST', `Announcement ${ann.id} has no content for any enabled platform; skipping execution.`);
                 }
-                return;
+                return 'no enabled platforms';
             }
     
             const notifications: Promise<any>[] = [];
@@ -182,7 +183,8 @@ export class WashodoWardApp {
 
             // Twitch leg: send through the chat-runner, which only chats where
             // the bot is modded (our standard). Non-modded channels are skipped
-            // and reported so the admin can see who still needs a /mod.
+            // and dedup-skipped channels are reported separately — a repeated
+            // identical message the bot already displayed never spams a chat.
             let twitchSummary = '';
             if (assembled.twitch && ann.twitch_enabled) {
                 notifications.push((async () => {
@@ -191,8 +193,9 @@ export class WashodoWardApp {
                         twitchSummary = 'no Twitch chats enabled';
                         return;
                     }
-                    const result = await twitchChatClient.broadcast(`${getEnvPrefix()}${assembled.twitch}`, channels);
+                    const result = await twitchChatClient.broadcast(`${getEnvPrefix()}${assembled.twitch}`, channels, { force: opts?.force === true });
                     const parts = [`📡 ${result.sentCount || 0} chat(s)`];
+                    if (result.dedupedCount) parts.push(`${result.dedupedCount} deduped (same message)`);
                     if (result.skippedCount) parts.push(`${result.skippedCount} skipped (bot not modded)`);
                     if (result.failedCount) parts.push(`${result.failedCount} failed`);
                     twitchSummary = parts.join(' · ');
@@ -209,8 +212,10 @@ export class WashodoWardApp {
             if (summaryBits.length) {
                 await this.stateRepo.recordBroadcastSent(ann.id, summaryBits.join(' · ')).catch(() => { /* non-critical */ });
             }
+            return summaryBits.join(' · ');
         } catch (error) {
             Logger.error('BROADCAST', `Error executing announcement ${ann.id}`, error);
+            return 'error (see logs)';
         }
     }
 
@@ -785,6 +790,10 @@ export class WashodoWardApp {
             (this as any).llmClient = llmClient;
             (this as any).chatIntelligence = chatIntelligence;
             (this as any).errorReporter = errorReporter;
+            // Resume any pending clip-transcription replies that outlived the
+            // restart (fire-and-forget — a transcript may have landed while the
+            // app was down; never blocks boot).
+            chatIntelligence.reconcilePendingTranscripts().catch(err => Logger.warn('BOOT', `Pending-transcript reconcile failed | Context: ${err?.message || err}`));
 
             const receiver = new InteractiveReceiver(twitchClient, stateRepo, liveBatch, chatIntelligence);
             // Exposed for admin endpoints (e.g. the crew-test button arms a

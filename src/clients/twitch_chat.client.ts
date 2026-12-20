@@ -21,8 +21,12 @@ export class TwitchChatClient {
     /** Send a single chat message into one channel (best-effort, never throws). */
     async sendMessage(channel: string, message: string): Promise<void> {
         try {
-            await this.post('/send', { channel: String(channel), message: String(message) });
-            Logger.info('TwitchChatClient', `Sent message to ${channel}.`);
+            const data = await this.post('/send', { channel: String(channel), message: String(message) });
+            if (data?.deduped) {
+                Logger.info('TwitchChatClient', `Skipped message to ${channel} — identical to an already-displayed bot message.`);
+            } else {
+                Logger.info('TwitchChatClient', `Sent message to ${channel}.`);
+            }
         } catch (error: any) {
             Logger.warn('TwitchChatClient', `Failed to send message to ${channel} | Context: ${error?.message}`);
         }
@@ -30,18 +34,22 @@ export class TwitchChatClient {
 
     /**
      * Broadcast `text` into `channels` via the chat-runner (paced per channel).
-     * Returns per-channel results; never throws.
+     * The runner skips any channel where the exact same message was already
+     * displayed (echo-confirmed) — those land in the `deduped` bucket, kept
+     * separate from `skipped` (bot not modded) and `failed`. `opts.force`
+     * bypasses the dedup for a deliberate re-send. Never throws.
      */
-    async broadcast(text: string, channels: string[]): Promise<{ sent: string[], skipped: string[], failed: { channel: string, error: string }[], sentCount: number, skippedCount: number, failedCount: number }> {
+    async broadcast(text: string, channels: string[], opts?: { force?: boolean }): Promise<{ sent: string[], deduped: string[], skipped: string[], failed: { channel: string, error: string }[], sentCount: number, dedupedCount: number, skippedCount: number, failedCount: number }> {
         try {
-            const data = await this.post('/broadcast', { text: String(text), channels: channels || [] });
+            const data = await this.post('/broadcast', { text: String(text), channels: channels || [], force: opts?.force === true });
             const sent = Array.isArray(data.sent) ? data.sent : [];
+            const deduped = Array.isArray(data.deduped) ? data.deduped : [];
             const skipped = Array.isArray(data.skipped) ? data.skipped : [];
             const failed = Array.isArray(data.failed) ? data.failed : [];
-            return { sent, skipped, failed, sentCount: sent.length, skippedCount: skipped.length, failedCount: failed.length };
+            return { sent, deduped, skipped, failed, sentCount: sent.length, dedupedCount: deduped.length, skippedCount: skipped.length, failedCount: failed.length };
         } catch (error: any) {
             Logger.warn('TwitchChatClient', `Broadcast failed | Context: ${error?.message}`);
-            return { sent: [], skipped: [], failed: [], sentCount: 0, skippedCount: 0, failedCount: 0 };
+            return { sent: [], deduped: [], skipped: [], failed: [], sentCount: 0, dedupedCount: 0, skippedCount: 0, failedCount: 0 };
         }
     }
 

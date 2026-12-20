@@ -9,7 +9,7 @@ import { TwitchClient } from '../../clients/twitch.client';
 import { TwitchChatbotService } from '../twitch-chatbot.service';
 import { Smalltalk, loadChatConfig, smalltalkReply } from '../../utils/smalltalk';
 import { isCommandAllowed, respondToCommand } from '../command.responder';
-import { applyUserStateMod, stripBotMention, twitchPlainText } from '../../utils/twitchChat';
+import { applyUserStateMod, stripBotMention, twitchPlainText, sameTwitchMessage, evaluateSendDedup } from '../../utils/twitchChat';
 import { loadWelcome247Config, buildWelcomeMessage } from '../../utils/twitchWelcome';
 import { LlmRepository } from '../../repositories/llmRepository';
 import { MattermostNotifier } from '../mattermost.notifier';
@@ -66,6 +66,19 @@ const lastWelcomeAt = new Map<string, number>();
 const WELCOME_PACING_MS = 2500;
 let lastMessageAt: number | null = null;
 const startedAt = Date.now();
+
+// ---- broadcast dedup (source of truth = what Twitch actually displayed) ----
+/** Just-sent, not-yet-echoed messages. The dedup's only send-side input and a
+ *  RACE GUARD for the sub-second echo gap — entries expire (TTL), so a message
+ *  Twitch drops (no echo ever arrives) stops protecting after a few seconds
+ *  and can never block a re-send. Also annotates `kind` on the echo. */
+const pendingSends = new Map<string, { text: string, kind: string, at: number }>();
+const PENDING_TTL_MS = 10_000;
+/** Recent dedup skips (channel, preview, reason) for /status + the Warden card. */
+const recentDedups: Array<{ channel: string, preview: string, at: number, reason: string }> = [];
+const RECENT_DEDUP_RING = 20;
+/** Echo-confirmed bot messages captured this session (for /status). */
+let botSendCount = 0;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -163,6 +176,75 @@ function canChatIn(channel: string): boolean {
 }
 
 /**
+ * Remember a message we just sent into a channel. RACE GUARD only — the dedup
+ * authority is the echo table (what Twitch actually displayed). The entry
+ * expires after ~10s; if no echo ever arrives (Twitch dropped the message) it
+ * simply stops existing, so it can never hold a re-send hostage.
+ */
+function noteBotSent(room: string, text: string, kind: string): void {
+    const ch = String(room || '').toLowerCase().replace(/^#/, '');
+    if (!ch) return;
+    pendingSends.set(ch, { text: String(text || ''), kind: String(kind || 'bot'), at: Date.now() });
+}
+
+/** Broadcast dedup window (bot_settings.broadcast_dedup_minutes, default 60, clamp 1..1440). */
+async function dedupWindowMs(): Promise<number> {
+    try {
+        const row = await stateRepo.getBotSetting('broadcast_dedup_minutes').catch(() => null);
+        const mins = Number(row?.value);
+        if (Number.isFinite(mins) && mins > 0) return Math.min(1440, Math.max(1, mins)) * 60_000;
+    } catch { /* fall through to the default */ }
+    return 60 * 60_000;
+}
+
+/**
+ * Would sending `text` into `room` repeat a message the bot already displayed
+ * there? Ground truth = echo-confirmed bot messages (id desc): the most recent
+ * message being the same text, OR the same text within the dedup window. The
+ * pendingSends guard covers the sub-second echo gap. Every skip is logged
+ * (INFO) and pushed to the /status "recent dedups" ring — a skipped channel is
+ * never silent. `force` bypasses the check entirely.
+ */
+async function isDuplicateSend(room: string, text: string, force?: boolean): Promise<boolean> {
+    if (force) return false;
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return false;
+    const windowMs = await dedupWindowMs();
+    const now = Date.now();
+    let lastMessage: string | null = null;
+    let lastAt: number | null = null;
+    const windowMessages: Array<{ text: string, at: number }> = [];
+    try {
+        const rows = await stateRepo.getRecentBotChatMessages(room, { limit: 50 });
+        for (const r of rows || []) {
+            const at = new Date(String(r.sent_at || '')).getTime();
+            if (!Number.isFinite(at)) continue;
+            if (lastMessage === null) { lastMessage = String(r.message || ''); lastAt = at; }
+            if (at >= now - windowMs) windowMessages.push({ text: String(r.message || ''), at });
+        }
+    } catch (error: any) {
+        Logger.debug('ChatRunner', `Dedup history read failed for #${room} | Context: ${error?.message}`);
+    }
+    const pending = pendingSends.get(room);
+    if (pending && now - pending.at <= PENDING_TTL_MS) windowMessages.push({ text: pending.text, at: pending.at });
+
+    const { duplicate, reason } = evaluateSendDedup({
+        text: trimmed,
+        lastBotMessage: lastMessage,
+        recentWindowMessages: windowMessages.map((w) => w.text),
+    });
+    if (!duplicate) return false;
+
+    const hit = windowMessages.find((w) => sameTwitchMessage(w.text, trimmed));
+    const refAt = (reason === 'last-message' && lastAt != null) ? lastAt : (hit ? hit.at : null);
+    const refAgeSec = refAt != null ? Math.max(0, Math.round((now - refAt) / 1000)) : null;
+    recentDedups.push({ channel: room, preview: trimmed.slice(0, 60), at: now, reason: reason || 'last-message' });
+    if (recentDedups.length > RECENT_DEDUP_RING) recentDedups.shift();
+    Logger.info('ChatRunner', `Dedup-skip #${room} — identical to an already-displayed bot message | Context: { reason: ${reason || '?'}, sent: ${refAgeSec != null ? `${refAgeSec}s ago` : 'recently'}, message: ${trimmed.slice(0, 60)} }`);
+    return true;
+}
+
+/**
  * Fire-and-forget bookkeeping for a bot-directed interaction: persist to the
  * interaction log + count in Umami. Never blocks or retries chat delivery —
  * logging is a side effect, exactly like the Discord command handler.
@@ -197,7 +279,6 @@ function tagChatReply(msgId: string, reply: string | null): void {
 }
 
 async function onMessage(channel: string, tags: any, message: string, self: boolean): Promise<void> {
-    if (self) return;
     lastMessageAt = Date.now();
     const room = String(channel || '').replace(/^#/, '').toLowerCase();
     const msgId = String(tags?.id || '');
@@ -210,6 +291,27 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
     const isSource = !sourceId || !sourceRoomId || sourceRoomId === roomId;
 
     const messageType = String(tags?.['message-type'] || 'chat');
+
+    // ---- capture OUR OWN messages (echo-confirmed) -------------------------
+    // Twitch echoes back the messages it ACCEPTED, so this is the ground truth
+    // for the broadcast dedup — never a send-side assumption. Feed-neutral
+    // (dedicated table — not the /chat feed or the analysis windows), and it
+    // never chats back to ourselves: after capture we're done.
+    if (self) {
+        if (msgId && room && (messageType === 'chat' || messageType === 'action')) {
+            try {
+                const text = String(message || '');
+                const pending = pendingSends.get(room);
+                const kind = (pending && Date.now() - pending.at <= PENDING_TTL_MS && pending.text === text) ? pending.kind : 'bot';
+                await stateRepo.recordBotChatMessage(room, text, kind);
+                botSendCount += 1;
+                Logger.debug('ChatRunner', `Captured own message in #${room} | Context: { kind: ${kind}, message: ${text.slice(0, 60)} }`);
+            } catch (error: any) {
+                Logger.debug('ChatRunner', `Own-message capture failed | Context: ${error?.message}`);
+            }
+        }
+        return;
+    }
 
     // ---- capture ------------------------------------------------------------
     if (msgId && room && (messageType === 'chat' || messageType === 'action')) {
@@ -261,6 +363,7 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                 const flavor = await welcomeFlavorLine(room);
                 if (flavor) welcomeText = `${welcomeText} ${flavor}`;
                 await client.say(room, welcomeText);
+                noteBotSent(room, welcomeText, 'welcome');
                 lastWelcomeAt.set(room, Date.now());
                 tagChatReply(msgId, welcomeText);
                 logInteraction(room, tags, 'welcome', message, welcomeText);
@@ -301,6 +404,7 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                         const trimmed = reply.length > 500 ? `${reply.slice(0, 497)}…` : reply;
                         const said = twitchPlainText(trimmed);
                         await client.say(room, said);
+                        noteBotSent(room, said, 'command');
                         tagChatReply(msgId, said);
                     }
                 } catch (error: any) {
@@ -317,7 +421,7 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
         const pure = smalltalkReply(text, cfg.pleasantries);
         const reply = smalltalk.maybeReply(text, room);
         if (reply) {
-            try { await client.say(room, reply); tagChatReply(msgId, reply); }
+            try { await client.say(room, reply); noteBotSent(room, reply, 'chatback'); tagChatReply(msgId, reply); }
             catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
         }
         // Interaction logging: every chat-back the bot SENDS counts (it talked
@@ -517,7 +621,7 @@ async function ensureTokenFresh(): Promise<void> {
 // ---- internal API -----------------------------------------------------------
 
 app.post('/send', async (req, res) => {
-    const { channel, message } = req.body || {};
+    const { channel, message, force } = req.body || {};
     if (!channel || !message) return res.status(400).json({ error: 'Missing channel or message' });
     if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected' });
     if (!identity) return res.status(400).json({ error: 'No chatbot connected — sending requires chat:edit' });
@@ -525,8 +629,15 @@ app.post('/send', async (req, res) => {
     if (!canChatIn(ch)) {
         return res.status(403).json({ error: `Not modded in #${ch} (or chat participation off)` });
     }
+    const msg = String(message);
+    // Don't post a message identical to one the bot already displayed in this
+    // chat (this moment, or within the dedup window) — unless forced.
+    if (await isDuplicateSend(ch, msg, force === true || force === 1)) {
+        return res.json({ success: true, deduped: true, reason: 'identical to an already-displayed bot message' });
+    }
     try {
-        await client.say(ch, String(message));
+        await client.say(ch, msg);
+        noteBotSent(ch, msg, 'send');
         stateRepo.bumpNotificationVolume('chat', 'message').catch(() => { /* non-critical */ });
         res.json({ success: true });
     } catch (error: any) {
@@ -535,17 +646,18 @@ app.post('/send', async (req, res) => {
 });
 
 app.post('/broadcast', async (req, res) => {
-    const { text, channels } = req.body || {};
+    const { text, channels, force } = req.body || {};
     const body = String(text || '').trim();
     const list = Array.isArray(channels) ? channels : [];
     if (!body || !list.length) return res.status(400).json({ error: 'Missing text or channels' });
-    if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected', sent: [], skipped: [], failed: [] });
-    if (!identity) return res.status(400).json({ error: 'No chatbot connected — broadcasts require chat:edit', sent: [], skipped: [], failed: [] });
+    if (!client || !connected) return res.status(503).json({ error: 'Chat runner not connected', sent: [], deduped: [], skipped: [], failed: [] });
+    if (!identity) return res.status(400).json({ error: 'No chatbot connected — broadcasts require chat:edit', sent: [], deduped: [], skipped: [], failed: [] });
 
     const unique = [...new Set(list
         .map((c: any) => String(c || '').toLowerCase().replace(/^#/, '').trim())
         .filter(Boolean))];
     const sent: string[] = [];
+    const deduped: string[] = [];      // exact same message already shown in this chat
     const skipped: string[] = [];      // not modded (or participation off) → per standard, don't chat
     const failed: { channel: string, error: string }[] = [];
     for (const ch of unique) {
@@ -554,8 +666,13 @@ app.post('/broadcast', async (req, res) => {
             continue;
         }
         const msg = body.length > 500 ? `${body.slice(0, 497)}…` : body;
+        if (await isDuplicateSend(ch, msg, force === true || force === 1)) {
+            deduped.push(ch);
+            continue;
+        }
         try {
             await client.say(ch, msg);
+            noteBotSent(ch, msg, 'broadcast');
             sent.push(ch);
         } catch (error: any) {
             failed.push({ channel: ch, error: error?.message || String(error) });
@@ -565,8 +682,8 @@ app.post('/broadcast', async (req, res) => {
         await sleep(1000);
     }
     stateRepo.bumpNotificationVolume('chat', 'broadcast').catch(() => { /* non-critical */ });
-    Logger.info('ChatRunner', `Broadcast → sent ${sent.length}, skipped ${skipped.length} (not modded), failed ${failed.length}.`);
-    res.json({ sent, skipped, failed, sentCount: sent.length, skippedCount: skipped.length, failedCount: failed.length });
+    Logger.info('ChatRunner', `Broadcast → sent ${sent.length}, deduped ${deduped.length} (already shown), skipped ${skipped.length} (not modded), failed ${failed.length}.`);
+    res.json({ sent, deduped, skipped, failed, sentCount: sent.length, dedupedCount: deduped.length, skippedCount: skipped.length, failedCount: failed.length });
 });
 
 app.post('/reload', async (_req, res) => {
@@ -680,6 +797,8 @@ app.get('/status', (_req, res) => {
         awaitingMod: Array.from(chatEnabled.entries()).filter(([ch]) => chatEnabled.get(ch) && modStates.get(ch) !== true).map(([ch]) => ch).sort(),
         channels: Array.from(joinedChannels).sort(),
         lastMessageAt,
+        botSendCount,
+        recentDedups: Array.from(recentDedups).map((d) => ({ channel: d.channel, preview: d.preview, reason: d.reason, ageSec: Math.max(0, Math.round((Date.now() - d.at) / 1000)) })),
         uptimeMs: Date.now() - startedAt,
     });
 });
@@ -712,6 +831,9 @@ async function bootstrap() {
         setInterval(() => {
             stateRepo.pruneChatMessages(30).then((n) => {
                 if (n > 0) Logger.info('ChatRunner', `Pruned ${n} chat message(s) older than 30 days.`);
+            }).catch(() => { /* non-critical */ });
+            stateRepo.pruneChatBotMessages(30).then((n) => {
+                if (n > 0) Logger.info('ChatRunner', `Pruned ${n} echo-confirmed bot message(s) older than 30 days.`);
             }).catch(() => { /* non-critical */ });
             stateRepo.pruneTwitchBotInteractions(180).then((n) => {
                 if (n > 0) Logger.info('ChatRunner', `Pruned ${n} bot interaction(s) older than 180 days.`);

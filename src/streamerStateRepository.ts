@@ -287,6 +287,23 @@ export class StreamerStateRepository {
         `);
         try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_raid_events_channel_ts ON chat_raid_events (channel, occurred_at)'); } catch { /* index best-effort */ }
 
+        // Echo-confirmed bot messages — Twitch echoes the bot's OWN accepted
+        // messages back over IRC, and the chat-runner stores ONLY those echoes
+        // (never "we called client.say" assumptions). This table is the ground
+        // truth for the broadcast dedup ("did washodobot already show this exact
+        // text in this chat?"). Feed-neutral: not part of the public /chat feed
+        // or the moderation/recap analysis windows.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS chat_bot_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel TEXT NOT NULL,
+                message TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                sent_at TEXT NOT NULL
+            )
+        `);
+        try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_bot_messages_channel ON chat_bot_messages (channel, id)'); } catch { /* index best-effort */ }
+
         // Connected Twitch chatbot account (OAuth user token with chat:read/edit).
         // Single row; secrets live only here, never rendered to the UI or logged.
         this.db.exec(`
@@ -1265,6 +1282,54 @@ export class StreamerStateRepository {
         if (!this.db) return 0;
         const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
         const res = this.db.prepare('DELETE FROM chat_messages WHERE created_at < ?').run(cutoff);
+        return Number(res.changes || 0);
+    }
+
+    /**
+     * Record one ECHO-CONFIRMED bot message — a message Twitch actually
+     * displayed in a chat, which the chat-runner received back over IRC (never
+     * a send-time assumption). This is the ground truth for the broadcast
+     * dedup: a message Twitch dropped has no row, so a repeat is never blocked
+     * by a send that never appeared.
+     */
+    async recordBotChatMessage(channel: string, message: string, kind: string): Promise<void> {
+        if (!this.db) return;
+        this.db.prepare(`
+            INSERT INTO chat_bot_messages (channel, message, kind, sent_at)
+            VALUES (?, ?, ?, ?)
+        `).run(
+            String(channel || '').toLowerCase().replace(/^#/, ''),
+            String(message || ''),
+            String(kind || 'bot'),
+            new Date().toISOString(),
+        );
+    }
+
+    /**
+     * Recent echo-confirmed bot messages for a channel, newest first (id desc).
+     * `sinceIso` narrows to the dedup window; `limit` bounds the scan (a
+     * channel carries only a handful of window rows, so the (channel, id)
+     * index keeps this cheap). Powers both dedup checks: the "most recent bot
+     * message is this text" and the "same text within the window" rules.
+     */
+    async getRecentBotChatMessages(channel: string, opts: { sinceIso?: string | null, limit?: number } = {}): Promise<Array<Record<string, any>>> {
+        if (!this.db) return [];
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '');
+        if (!ch) return [];
+        const limit = Math.min(Math.max(1, Number(opts.limit) || 50), 200);
+        let sql = 'SELECT id, channel, message, kind, sent_at FROM chat_bot_messages WHERE channel = ?';
+        const params: any[] = [ch];
+        if (opts.sinceIso) { sql += ' AND sent_at >= ?'; params.push(String(opts.sinceIso)); }
+        sql += ' ORDER BY id DESC LIMIT ?';
+        params.push(limit);
+        return (this.db.prepare(sql).all(...params) as any[]) || [];
+    }
+
+    /** Delete echo-confirmed bot messages older than `days` days; returns the row count removed. */
+    async pruneChatBotMessages(days: number): Promise<number> {
+        if (!this.db) return 0;
+        const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
+        const res = this.db.prepare('DELETE FROM chat_bot_messages WHERE sent_at < ?').run(cutoff);
         return Number(res.changes || 0);
     }
 

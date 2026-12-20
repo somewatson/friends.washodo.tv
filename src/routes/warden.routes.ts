@@ -3243,9 +3243,10 @@ export function createWardenRouter(deps: { stateRepo: any, twitch: any, mainApp:
         try {
             if (!mainApp) return res.status(500).json({ error: 'Main app reference not initialized' });
             const id = Number(req.params.id);
-            const sent = await mainApp.triggerSingleBroadcast(id, mainApp.mattermostNotifier, mainApp.discordNotifier, mainApp.twitchChatClient);
-            if (!sent) return res.status(404).json({ error: `Announcement ${id} not found` });
-            res.json({ success: true, message: `Test broadcast sent for announcement ${id}` });
+            const force = String(req.body?.force) === 'true' || String(req.body?.force) === '1';
+            const summary = await mainApp.triggerSingleBroadcast(id, mainApp.mattermostNotifier, mainApp.discordNotifier, mainApp.twitchChatClient, { force });
+            if (summary === null) return res.status(404).json({ error: `Announcement ${id} not found` });
+            res.json({ success: true, message: `Test broadcast sent for announcement ${id}`, summary });
         } catch (error: any) { res.status(500).json({ error: 'Failed to test broadcast', details: error.message }); }
     });
 
