@@ -364,6 +364,9 @@ export class ApiServer {
                 '/css/',
                 '/js/',
                 '/images/',
+                // Same-origin asset proxy (Google Fonts + Phosphor) — browsers
+                // on public pages must be able to load it without X-API-KEY.
+                '/assets',
                 '/reset-password',
                 '/api/auth',
                 '/api/account',

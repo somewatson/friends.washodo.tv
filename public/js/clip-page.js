@@ -33,7 +33,12 @@
     document.addEventListener('DOMContentLoaded', function () {
         var page = document.querySelector('[data-clip-page]') || document.querySelector('[data-moment-page]');
         if (!page) return;
-        var isClip = !!page.getAttribute('data-clip-page');
+        // Value-less attributes (data-clip-page / data-moment-page) → check
+        // PRESENCE, not truthiness of the value: getAttribute() returns "" for
+        // a valueless attribute, so !!getAttribute('data-clip-page') was false
+        // on every clip page — killing the frame lightbox and pointing comment
+        // posts at the /api/moments API.
+        var isClip = page.hasAttribute('data-clip-page');
         var clipId = page.getAttribute('data-clip') || page.getAttribute('data-moment');
         var csrf = page.getAttribute('data-csrf') || '';
         var commentsApi = '/api/' + (isClip ? 'clips' : 'moments') + '/' + encodeURIComponent(clipId) + '/comments';
