@@ -134,6 +134,31 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
             const decorated = comments.map((c: any) => ({ ...c, authorName: publicUser(c.user_id)?.displayName || 'Member' }));
             const { prev: navPrev, next: navNext } = clipNeighbours(clipId);
 
+            // Chat chatter around this clip (mirrors the moment page's "what
+            // chat said around this moment" block and the MM caption-thread
+            // reply): the ~10-min window before the clip was cut, newest-first
+            // from the store, then displayed oldest→newest. @mentions link to
+            // streamer profiles. This is public Twitch chat, quoted in context
+            // — the same surface the moments page already ships.
+            const clipChatWindowMs = 10 * 60 * 1000;
+            const clipChatLines = 10;
+            const linkMentions = (text: string): string => {
+                const esc = (s: string) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
+                return String(text || '').replace(/@([A-Za-z0-9_]{2,30})/g, (_all, uname) => {
+                    const u = String(uname).toLowerCase();
+                    return `<a href="/streamer/${encodeURIComponent(u)}" class="post-link">@${esc(String(uname))}</a>`;
+                });
+            };
+            const clippedMs = new Date(String(row.clipped_at || row.created_at || '')).getTime() || Date.now();
+            const chatRows = (llmRepo?.listMessagesBetween
+                ? llmRepo.listMessagesBetween(String(row.channel || ''), new Date(clippedMs - clipChatWindowMs).toISOString(), new Date(clippedMs).toISOString(), clipChatLines)
+                : []) as Array<Record<string, any>>;
+            const clipChat = chatRows.slice().reverse().map((m) => ({
+                username: m.username != null ? String(m.username) : null,
+                message: String(m.message || '').slice(0, 200),
+                html: linkMentions(String(m.message || '').slice(0, 200)),
+            }));
+
             res.render('clip', {
                 title: `${String(row.title || 'A clip')} | Washodo Friends`,
                 description: String(row.caption || row.description || `A clip from #${String(row.channel || '')}.`).slice(0, 140),
@@ -153,6 +178,7 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
                 frames,
                 navPrev,
                 navNext,
+                clipChat,
                 comments: decorated,
                 nextBefore,
                 commentTotal,

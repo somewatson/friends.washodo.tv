@@ -74,6 +74,14 @@
                         </div>
                     </div>
                 <% } %>
+                <% if (clipChat && clipChat.length) { %>
+                    <details class="clip-details" style="margin-top:12px;">
+                        <summary class="post-muted" style="cursor:pointer;">💬 what chat said around this clip (<%= clipChat.length %>)</summary>
+                        <div style="display:flex; flex-direction:column; gap:3px; margin-top:6px;">
+                            <% clipChat.forEach(function (c) { %><div><strong><%= c.username || '?' %>:</strong> <span><%- c.html %></span></div><% }) %>
+                        </div>
+                    </details>
+                <% } %>
             </article>
 
             <section class="comments">

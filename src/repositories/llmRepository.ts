@@ -386,6 +386,22 @@ export class LlmRepository {
         } catch { /* concurrent migration */ }
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_clip_entries_channel ON clip_entries (channel, created_at)');
 
+        // Clip caption threads waiting for a whisper transcript that wasn't
+        // ready when the card was posted. Persisted (not in-memory) so a
+        // restart can resume the "send the Transcription reply later" job.
+        // refs_json = [{server_url, channel_id, post_id}] for every Mattermost
+        // thread the clip caption was posted to.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS pending_transcript_threads (
+                clip_id TEXT PRIMARY KEY,
+                refs_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        `);
+
         // Internal (Washodo Friends) clips: moments cut from VODs by the Scribe
         // worker. Ward stores METADATA + Copyparty permalinks only — the media
         // bytes live on Copyparty (Scribe uploads them), never in data/.
@@ -1037,6 +1053,59 @@ export class LlmRepository {
         } catch {
             return null;
         }
+    }
+
+    /** Persist (or replace) the Mattermost threads waiting on a clip
+     *  transcription reply. `refs` replace the stored list — callers merge
+     *  before saving when a new caption thread joins an already-pending clip. */
+    savePendingTranscriptThread(clipId: string, refs: Array<{ server_url: string, channel_id: string, post_id: string }>, status = 'pending', attempts = 0): void {
+        if (!this.db) return;
+        const now = new Date().toISOString();
+        this.db.prepare(`
+            INSERT INTO pending_transcript_threads (clip_id, refs_json, status, attempts, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(clip_id) DO UPDATE SET
+                refs_json = excluded.refs_json,
+                status = excluded.status,
+                attempts = excluded.attempts,
+                updated_at = excluded.updated_at
+        `).run(
+            String(clipId || ''),
+            JSON.stringify(Array.isArray(refs) ? refs : []),
+            String(status || 'pending'),
+            Math.max(0, Number(attempts) || 0),
+            now,
+            now,
+        );
+    }
+
+    /** Every clip whose Transcription reply is still owed (thread refs parsed). */
+    listPendingTranscriptThreads(): Array<{ clip_id: string, refs: Array<{ server_url: string, channel_id: string, post_id: string }>, status: string, attempts: number, created_at: string, updated_at: string }> {
+        if (!this.db) return [];
+        const rows = this.db.prepare('SELECT * FROM pending_transcript_threads ORDER BY created_at ASC').all() as Array<Record<string, any>> || [];
+        return (rows || []).map((r) => {
+            let refs: Array<{ server_url: string, channel_id: string, post_id: string }> = [];
+            try {
+                const parsed = JSON.parse(String(r.refs_json || '[]'));
+                if (Array.isArray(parsed)) refs = parsed.filter((x: any) => x && String(x.server_url) && String(x.channel_id) && String(x.post_id)).map((x: any) => ({
+                    server_url: String(x.server_url), channel_id: String(x.channel_id), post_id: String(x.post_id),
+                }));
+            } catch { /* malformed refs — drop */ }
+            return {
+                clip_id: String(r.clip_id || ''),
+                refs,
+                status: String(r.status || 'pending'),
+                attempts: Number(r.attempts) || 0,
+                created_at: String(r.created_at || ''),
+                updated_at: String(r.updated_at || ''),
+            };
+        });
+    }
+
+    /** Forget a pending transcription reply (delivered, or given up on). */
+    clearPendingTranscriptThread(clipId: string): void {
+        if (!this.db) return;
+        this.db.prepare('DELETE FROM pending_transcript_threads WHERE clip_id = ?').run(String(clipId || ''));
     }
 
     /** Scalar comment count per clip; reused by the 'comments' sort AND the

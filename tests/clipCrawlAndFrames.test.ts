@@ -30,6 +30,11 @@ describe('clip crawl + frame-grab jobs', () => {
             })),
             getClipTranscript: jest.fn(() => null),
             saveClipTranscript: jest.fn(),
+            listPendingTranscriptThreads: jest.fn(() => []),
+            savePendingTranscriptThread: jest.fn(),
+            clearPendingTranscriptThread: jest.fn(),
+            upsertInternalClip: jest.fn(),
+            setInternalClipHandReviewed: jest.fn(),
             listClips: jest.fn(() => []),
         } as any;
     }
@@ -405,5 +410,153 @@ describe('clip crawl + frame-grab jobs', () => {
         bare.page.locator = (sel: string) => (sel === 'video' ? { boundingBox: async () => null } : { count: async () => 0, first: () => ({ count: async () => 0, click: async () => {}, check: async () => {} }), click: async () => {}, check: async () => {} });
         await (svc as any).hidePlayerChrome(bare.page);
         expect(bare.state.moved[0]).toEqual({ x: 1272, y: 24 });
+    });
+
+    // --- Transcription reply in the caption thread (sync + async queue) -------
+
+    function makeCaptionNotifier() {
+        const roots = [{ server_url: 'https://mm.example', channel_id: 'crew', post_id: 'p1' }];
+        return {
+            notifier: {
+                postToActionThreaded: jest.fn(async () => ({ sent: 1, replies: 1, roots, uploads: { attempted: 0, ok: 0, error: undefined } })),
+                postThreadReply: jest.fn(async () => true),
+                postToAction: jest.fn(async () => 1),
+                permalinkOf: jest.fn(async () => null),
+            } as any,
+            roots,
+        };
+    }
+
+    const captionRow = {
+        clip_id: 'c1', channel: 'alice', title: 'the moment', url: 'https://clips.twitch.tv/c1',
+        thumbnail: null, creator: 'alice', clipped_at: '2026-01-01T00:00:00.000Z', views: 5, hand_reviewed: 0,
+    };
+
+    it('postClipCaption: stored transcript → Transcription reply after chat, before the hint', async () => {
+        const repo = makeRepo();
+        repo.getClipTranscript = jest.fn(() => ({ language: 'en', segments: [
+            { start: 0, text: 'oh no he is back' },
+            { start: 1.5, text: 'that was insane' },
+        ] }));
+        const { notifier, roots } = makeCaptionNotifier();
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, {} as any, notifier, {} as any);
+        const posted = await (svc as any).postClipCaption(captionRow, 'alice', 'the hook', null, 0, [], captionRow, [], undefined);
+        expect(posted).toHaveLength(1);
+        const chats = (notifier.postThreadReply as jest.Mock).mock.calls;
+        const chatIdx = chats.findIndex((c: any[]) => String(c[1]) === 'Chat around the clip');
+        const trIdx = chats.findIndex((c: any[]) => String(c[1]) === 'Transcription');
+        const hintIdx = chats.findIndex((c: any[]) => String(c[1]).includes('Re-caption'));
+        // Thread order: chat → transcription → hint (the hint stays on top).
+        expect(chatIdx).toBeGreaterThanOrEqual(0);
+        expect(trIdx).toBeGreaterThan(chatIdx);
+        expect(hintIdx).toBeGreaterThan(trIdx);
+        const trCall = chats[trIdx];
+        expect(trCall[0]).toEqual(roots[0]);
+        expect(trCall[2][0].title).toBe('Transcription');
+        expect(trCall[2][0].text).toContain('oh no he is back');
+        expect(repo.savePendingTranscriptThread).not.toHaveBeenCalled(); // sync case never queues
+    });
+
+    it('postClipCaption: transcript missing → refs persisted, reply posted when Scribe resolves later', async () => {
+        const repo = makeRepo();
+        repo.getClipTranscript = jest.fn(() => null); // nothing stored at post time
+        const { notifier, roots } = makeCaptionNotifier();
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, {} as any, notifier, {} as any);
+        (svc as any).scribe = {
+            isConfigured: () => true,
+            healthz: jest.fn(async () => ({ whisper_ready: true })),
+            // Resolve AFTER a beat so the "nothing posted yet at post time" state
+            // is observable (the reply must arrive async, not inline).
+            transcribeClip: jest.fn(async () => { await sleep(30); return { language: 'en', segments: [{ start: 0, text: 'oh no' }] }; }),
+        };
+        await (svc as any).postClipCaption(captionRow, 'alice', 'the hook', null, 0, [], captionRow, [], undefined);
+        // The thread refs are durable (SQLite queue); no reply posted yet.
+        expect(repo.savePendingTranscriptThread).toHaveBeenCalledWith('c1', expect.arrayContaining([roots[0]]), 'pending', 0);
+        expect((notifier.postThreadReply as jest.Mock).mock.calls.some((c: any[]) => String(c[1]) === 'Transcription')).toBe(false);
+        // Background fetch resolves → transcript persisted → reply delivered → queue cleared.
+        for (let i = 0; i < 100 && !(repo.clearPendingTranscriptThread as jest.Mock).mock.calls.length; i += 1) await sleep(10);
+        expect(repo.saveClipTranscript).toHaveBeenCalledWith('c1', expect.objectContaining({ segments: [{ start: 0, text: 'oh no' }] }));
+        const trCall = (notifier.postThreadReply as jest.Mock).mock.calls.find((c: any[]) => String(c[1]) === 'Transcription');
+        expect(trCall).toBeTruthy();
+        expect(trCall[0]).toEqual(roots[0]);
+        expect(trCall[2][0].title).toBe('Transcription');
+        expect(repo.clearPendingTranscriptThread).toHaveBeenCalledWith('c1');
+    });
+
+    it('postClipCaption: clip_caption_use_transcript off → no queue, no Scribe fetch', async () => {
+        const repo = makeRepo();
+        const { notifier } = makeCaptionNotifier();
+        const scribe = { isConfigured: jest.fn(() => true), healthz: jest.fn(), transcribeClip: jest.fn() };
+        const svc = new ChatIntelligenceService(makeStateRepo({ clip_caption_use_transcript: '0' }), repo, {} as any, notifier, {} as any);
+        (svc as any).scribe = scribe;
+        await (svc as any).postClipCaption(captionRow, 'alice', 'the hook', null, 0, [], captionRow, [], undefined);
+        await sleep(30); // give any (wrongly) queued job a chance to start
+        expect(repo.savePendingTranscriptThread).not.toHaveBeenCalled();
+        expect(scribe.transcribeClip).not.toHaveBeenCalled();
+        expect((notifier.postThreadReply as jest.Mock).mock.calls.some((c: any[]) => String(c[1]) === 'Transcription')).toBe(false);
+    });
+
+    it('reconcilePendingTranscripts: persisted thread + stored transcript → delivers at boot', async () => {
+        const repo = makeRepo();
+        repo.listPendingTranscriptThreads = jest.fn(() => [{
+            clip_id: 'rc1', refs: [{ server_url: 'https://mm.example', channel_id: 'crew', post_id: 'p9' }],
+            status: 'pending', attempts: 0, created_at: 'x', updated_at: 'x',
+        }]);
+        repo.getClipTranscript = jest.fn(() => ({ language: 'en', segments: [{ start: 0, text: 'welcome back' }] }));
+        const { notifier } = makeCaptionNotifier();
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, {} as any, notifier, {} as any);
+        const out = await svc.reconcilePendingTranscripts();
+        expect(out.done).toBe(1);
+        const trCall = (notifier.postThreadReply as jest.Mock).mock.calls.find((c: any[]) => String(c[1]) === 'Transcription');
+        expect(trCall).toBeTruthy();
+        expect(trCall[0]).toEqual({ server_url: 'https://mm.example', channel_id: 'crew', post_id: 'p9' });
+        expect(repo.clearPendingTranscriptThread).toHaveBeenCalledWith('rc1');
+    });
+
+    it('reconcilePendingTranscripts: still-waiting clip re-kicks a bounded Scribe fetch', async () => {
+        const repo = makeRepo();
+        repo.listPendingTranscriptThreads = jest.fn(() => [{
+            clip_id: 'rc2', refs: [{ server_url: 'https://mm.example', channel_id: 'crew', post_id: 'p2' }],
+            status: 'pending', attempts: 1, created_at: 'x', updated_at: 'x',
+        }]);
+        repo.getClipTranscript = jest.fn(() => null);
+        repo.getClip = jest.fn(() => ({ ...captionRow, clip_id: 'rc2' }));
+        const scribe = {
+            isConfigured: () => true,
+            healthz: jest.fn(async () => ({ whisper_ready: true })),
+            transcribeClip: jest.fn(async () => ({ language: 'en', segments: [{ start: 0, text: 'finally said it' }] })),
+        };
+        const { notifier } = makeCaptionNotifier();
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, {} as any, notifier, {} as any);
+        (svc as any).scribe = scribe;
+        const out = await svc.reconcilePendingTranscripts();
+        expect(out.queued).toBe(1);
+        expect(repo.savePendingTranscriptThread).toHaveBeenCalledWith('rc2', expect.arrayContaining([{ server_url: 'https://mm.example', channel_id: 'crew', post_id: 'p2' }]), 'pending', 2);
+        for (let i = 0; i < 100 && !(repo.clearPendingTranscriptThread as jest.Mock).mock.calls.length; i += 1) await sleep(10);
+        expect(scribe.transcribeClip).toHaveBeenCalled();
+        expect((notifier.postThreadReply as jest.Mock).mock.calls.some((c: any[]) => String(c[1]) === 'Transcription')).toBe(true);
+        expect(repo.clearPendingTranscriptThread).toHaveBeenCalledWith('rc2');
+    });
+
+    it('internalClipCaption: transcript on the row rides on the caption card', async () => {
+        const repo = makeRepo();
+        repo.getInternalClip = jest.fn(() => ({
+            id: 'm1', channel: 'alice', title: 'the cursed milk', start_seconds: 10, end_seconds: 20,
+            vod_title: 'the stream', vod_url: 'https://www.twitch.tv/videos/1', video_url: 'https://cp.example/m1.mp4',
+            chat_snippet: '[]', transcript: JSON.stringify({ language: 'en', segments: [{ start: 1, text: 'oh no the milk' }] }),
+        }));
+        const llm = {
+            isConfigured: () => true,
+            endpoint: () => ({ name: 'primary', model: 'test' }),
+            complete: jest.fn(async () => ({ data: { caption: 'cursed milk', description: 'he drinks it anyway', tags: ['milk'] } })),
+        } as any;
+        const { notifier } = makeCaptionNotifier();
+        const svc = new ChatIntelligenceService(makeStateRepo(), repo, llm, notifier, {} as any);
+        const out = await svc.internalClipCaption('m1');
+        expect(out.ok).toBe(true);
+        expect(notifier.postToAction).toHaveBeenCalled();
+        const text = notifier.postToAction.mock.calls[0][2] && notifier.postToAction.mock.calls[0][2][0] ? String(notifier.postToAction.mock.calls[0][2][0].text || '') : '';
+        expect(text).toContain('**Transcription**');
+        expect(text).toContain('oh no the milk');
     });
 });

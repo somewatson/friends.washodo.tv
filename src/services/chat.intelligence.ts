@@ -190,6 +190,11 @@ interface VideoJob {
 }
 const videoJobs = new Map<string, VideoJob>();
 
+/** Clip ids whose background Scribe transcription fetch is currently running.
+ *  In-process dedupe only — the durable "threads waiting for a transcript"
+ *  state lives in SQLite (pending_transcript_threads) so restarts can resume. */
+const pendingTranscriptInFlight = new Set<string>();
+
 /** A Mattermost thread/card that triggered a bot action (rescan / re-caption) —
  *  used to reply with permalinks to the fresh cards, and to link back from
  *  them. `label` is the human-friendly name shown in the link list. */
@@ -1815,10 +1820,16 @@ export class ChatIntelligenceService {
             // Fresh AI output — the "hand reviewed" pill must flip back.
             this.llmRepo.setInternalClipHandReviewed?.(String(row.id), 0);
             if (caption) {
+                // The transcript rides on the card when it exists (bounded — the
+                // moment edit page / clip.studio carry the full text). No transcript
+                // (transcribe:false cuts, Scribe still busy) → card is unchanged.
+                const trBlock = transcriptLines.length
+                    ? `\n\n**Transcription**\n${transcriptLines.slice(0, 10).join('\n')}`
+                    : '';
                 await this.notifier.postToAction('clips', `${getEnvPrefix()}✨ Internal clip caption — #${channel}`, mmAttachments({
                     color: mmColor('purple'),
                     title: caption.slice(0, 120),
-                    text: `${description}\n\n▶ [Play the clip](${String(row.video_url || row.folder_url || '/warden/vod-clips')})`,
+                    text: `${description}${trBlock}\n\n▶ [Play the clip](${String(row.video_url || row.folder_url || '/warden/vod-clips')})`,
                 })).catch(() => null);
             }
             return { ok: true, caption, description };
@@ -1826,6 +1837,160 @@ export class ChatIntelligenceService {
             Logger.warn('ChatIntelligence', `Internal clip caption failed (${row.id}) | Context: ${err?.message || err}`);
             return { ok: false, error: String(err?.message || err).slice(0, 300) };
         }
+    }
+
+    /** Remember a caption thread whose clip had no transcript at post time, and
+     *  start (or join) a background Scribe fetch to deliver the Transcription
+     *  reply later. The thread refs are persisted in SQLite so a restart can
+     *  resume the job; the in-process set only stops duplicate fetches in one run. */
+    private async queuePendingTranscript(
+        clipId: string,
+        refs: Array<{ server_url: string, channel_id: string, post_id: string }>,
+        url: string,
+    ): Promise<void> {
+        if (!clipId || !refs.length) return;
+        // Same opt-out as the caption grounding: the transcript toggle gates ALL
+        // Scribe transcription spend, including this follow-up.
+        const toggle = String((await this.stateRepo?.getBotSetting?.('clip_caption_use_transcript').catch(() => null))?.value || '1') === '1';
+        if (!toggle) {
+            Logger.debug('ChatIntelligence', `Transcript follow-up skipped (${clipId}) | Context: clip_caption_use_transcript off`);
+            return;
+        }
+        if (!this.scribe?.isConfigured?.()) {
+            Logger.debug('ChatIntelligence', `Transcript follow-up skipped (${clipId}) | Context: Scribe not configured`);
+            return;
+        }
+        // Merge this thread into any already-pending entry (a re-caption of the
+        // same clip adds its own thread to the same pending row).
+        const existing = this.llmRepo.listPendingTranscriptThreads?.().find((p: any) => String(p.clip_id) === clipId) || null;
+        const seen = new Set<string>((existing?.refs || []).map((r: any) => `${r.server_url}|${r.channel_id}|${r.post_id}`));
+        const merged: Array<{ server_url: string, channel_id: string, post_id: string }> = [...((existing as any)?.refs || [])];
+        for (const r of refs) {
+            const key = `${r.server_url}|${r.channel_id}|${r.post_id}`;
+            if (!seen.has(key)) { seen.add(key); merged.push(r); }
+        }
+        this.llmRepo.savePendingTranscriptThread?.(clipId, merged, String((existing as any)?.status || 'pending'), Number((existing as any)?.attempts) || 0);
+        if (pendingTranscriptInFlight.has(clipId)) {
+            Logger.debug('ChatIntelligence', `Transcript follow-up already running (${clipId}) | Context: { threads: ${merged.length} }`);
+            return;
+        }
+        pendingTranscriptInFlight.add(clipId);
+        this.startPendingTranscriptFetch(clipId, merged, String(url || `https://clips.twitch.tv/${clipId}`)).catch(() => null);
+    }
+
+    /** One background Scribe transcription for a caption that had none yet;
+     *  posts the Transcription reply to the persisted threads when it lands. */
+    private async startPendingTranscriptFetch(
+        clipId: string,
+        refs: Array<{ server_url: string, channel_id: string, post_id: string }>,
+        url: string,
+    ): Promise<void> {
+        try {
+            const hz = await this.scribe.healthz().catch(() => null);
+            if (!hz || hz.whisper_ready === false) {
+                Logger.debug('ChatIntelligence', `Transcript follow-up skipped (${clipId}) | Context: whisper not ready`);
+                return;
+            }
+            const t = await this.scribe.transcribeClip({
+                url,
+                // nonce so a stuck Scribe job (sticky idempotency) can be retried
+                idempotencyKey: `mm_${clipId}_${Date.now()}`,
+                timeoutMs: 600000,
+            });
+            if (!t || !Array.isArray(t.segments) || !t.segments.length) {
+                Logger.debug('ChatIntelligence', `Transcript follow-up had no speech (${clipId})`);
+                return;
+            }
+            this.llmRepo.saveClipTranscript(clipId, { language: t.language ?? null, duration: t.duration ?? null, segments: t.segments });
+            const lines = condenseTranscript(t.segments);
+            if (!lines.length) {
+                Logger.debug('ChatIntelligence', `Transcript follow-up had no speech lines (${clipId}) — nothing to post`);
+                return;
+            }
+            const reply: object[] = mmAttachments([{
+                color: mmColor('blue'),
+                title: 'Transcription',
+                text: lines.join('\n').slice(0, 1500),
+            }]);
+            let posted = 0;
+            for (const r of refs || []) {
+                const ok = await this.notifier.postThreadReply(
+                    { server_url: String(r.server_url), channel_id: String(r.channel_id), post_id: String(r.post_id) },
+                    'Transcription',
+                    reply,
+                ).catch(() => false);
+                if (ok) posted += 1;
+            }
+            Logger.info('ChatIntelligence', `Transcript reply posted after async fetch (${clipId}) | Context: { threads: ${posted}/${(refs || []).length} }`);
+            this.llmRepo.clearPendingTranscriptThread?.(clipId);
+        } catch (err: any) {
+            Logger.debug('ChatIntelligence', `Transcript follow-up failed (${clipId}) | Context: ${err?.message || err}`);
+        } finally {
+            pendingTranscriptInFlight.delete(clipId);
+        }
+    }
+
+    /** Boot pass: resume any pending transcription replies that survived a
+     *  restart. Delivers immediately when the transcript already landed (the
+     *  fetch completed while the app was down), re-kicks a bounded Scribe fetch
+     *  when it didn't. Fire-and-forget — never blocks boot. */
+    async reconcilePendingTranscripts(): Promise<{ done: number, queued: number, skipping: number, errors: number }> {
+        const rows = this.llmRepo.listPendingTranscriptThreads?.() || [];
+        const summary = { done: 0, queued: 0, skipping: 0, errors: 0 };
+        for (const row of rows) {
+            const clipId = String(row.clip_id || '');
+            const refs = Array.isArray(row.refs) ? row.refs : [];
+            try {
+                if (!clipId || !refs.length) { this.llmRepo.clearPendingTranscriptThread?.(clipId); summary.skipping += 1; continue; }
+                if (pendingTranscriptInFlight.has(clipId)) { summary.skipping += 1; continue; }
+                const stored = this.llmRepo.getClipTranscript(clipId);
+                if (stored && Array.isArray(stored.segments) && stored.segments.length) {
+                    const lines = condenseTranscript(stored.segments);
+                    if (lines.length) {
+                        const reply: object[] = mmAttachments([{
+                            color: mmColor('blue'),
+                            title: 'Transcription',
+                            text: lines.join('\n').slice(0, 1500),
+                        }]);
+                        for (const r of refs) {
+                            await this.notifier.postThreadReply(
+                                { server_url: String(r.server_url), channel_id: String(r.channel_id), post_id: String(r.post_id) },
+                                'Transcription',
+                                reply,
+                            ).catch(() => null);
+                        }
+                        Logger.info('ChatIntelligence', `Pending transcript delivered at boot (${clipId}) | Context: { threads: ${refs.length} }`);
+                        summary.done += 1;
+                    } else {
+                        // Stored but silent (music/no speech) — nothing to post.
+                        Logger.debug('ChatIntelligence', `Pending transcript had no speech lines (${clipId}) — dropped`);
+                    }
+                    this.llmRepo.clearPendingTranscriptThread?.(clipId);
+                    continue;
+                }
+                // Still waiting on Scribe: re-kick a bounded fetch (a clip can
+                // be fetched at most 3 boot passes before we drop it).
+                if (Number(row.attempts) >= 3) {
+                    Logger.info('ChatIntelligence', `Pending transcript gave up after ${row.attempts} attempts (${clipId})`);
+                    this.llmRepo.clearPendingTranscriptThread?.(clipId);
+                    summary.skipping += 1;
+                    continue;
+                }
+                const toggle = String((await this.stateRepo?.getBotSetting?.('clip_caption_use_transcript').catch(() => null))?.value || '1') === '1';
+                if (!toggle || !this.scribe?.isConfigured?.()) { summary.skipping += 1; continue; }
+                const clipRow = this.llmRepo.getClip(clipId);
+                const url = String(clipRow?.url || `https://clips.twitch.tv/${clipId}`);
+                this.llmRepo.savePendingTranscriptThread?.(clipId, refs, 'pending', Number(row.attempts) + 1);
+                pendingTranscriptInFlight.add(clipId);
+                this.startPendingTranscriptFetch(clipId, refs, url).catch(() => null);
+                summary.queued += 1;
+            } catch (err: any) {
+                summary.errors += 1;
+                Logger.warn('ChatIntelligence', `Pending transcript reconcile failed (${clipId}) | Context: ${err?.message || err}`);
+            }
+        }
+        if (rows.length) Logger.info('ChatIntelligence', `Pending transcript reconcile | Context: ${JSON.stringify(summary)}`);
+        return summary;
     }
 
     /** Kick off an async, streaming re-caption so the UI can show live progress.
@@ -2568,7 +2733,7 @@ export class ChatIntelligenceService {
             }
             // The chat around the clip lives in the THREAD as its own reply, right
             // after the LLM-details reply — never on the main card — so the thread
-            // reads: card → LLM details → chat context → action hint.
+            // reads: card → LLM details → chat context → transcription → action hint.
             const chatReply: object[] = mmAttachments([{
                 color: mmColor('blue'),
                 title: 'Chat around the clip',
@@ -2581,6 +2746,34 @@ export class ChatIntelligenceService {
                     { server_url: root.server_url, channel_id: root.channel_id, post_id: root.post_id },
                     'Chat around the clip',
                     chatReply,
+                ).catch(() => null);
+            }
+            // The whisper transcript (what was said) gets its own reply right
+            // after the chat context. When a stored transcript exists (the
+            // caption was grounded in one) it posts immediately; otherwise the
+            // thread refs are persisted and a background Scribe fetch posts the
+            // reply when the transcript lands — never a silent miss.
+            const storedTranscript = this.llmRepo.getClipTranscript(String(row.clip_id || ''));
+            const trLines = storedTranscript && Array.isArray(storedTranscript.segments) ? condenseTranscript(storedTranscript.segments) : [];
+            if (trLines.length) {
+                const trReply: object[] = mmAttachments([{
+                    color: mmColor('blue'),
+                    title: 'Transcription',
+                    text: trLines.join('\n').slice(0, 1500),
+                }]);
+                for (const root of roots || []) {
+                    await this.notifier.postThreadReply(
+                        { server_url: root.server_url, channel_id: root.channel_id, post_id: root.post_id },
+                        'Transcription',
+                        trReply,
+                    ).catch(() => null);
+                }
+                Logger.info('ChatIntelligence', `Transcription reply posted (${row.clip_id}) | Context: { threads: ${(roots || []).length} }`);
+            } else {
+                await this.queuePendingTranscript(
+                    String(row.clip_id || ''),
+                    (roots || []).map((r) => ({ server_url: r.server_url, channel_id: r.channel_id, post_id: r.post_id })),
+                    String(row.url || ''),
                 ).catch(() => null);
             }
             // The LAST message in the thread is always the action hint — a neat
