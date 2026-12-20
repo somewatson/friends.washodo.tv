@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { PermissionFlagsBits } from 'discord.js';
 import { withRetry, LogThrottler } from '../utils/resilience';
 import { getEnvPrefix } from '../utils/env';
 import { resolveCooldownMinutes, starCount } from '../utils/notification';
@@ -9,6 +10,25 @@ import { DiscordConfig, DISCORD_COOLDOWNS } from './discord/types';
 import { UmamiAnalytics } from './umami.service';
 
 const BOT_RUNNER_URL = process.env.DISCORD_BOT_RUNNER_URL || 'http://localhost:3001';
+
+/**
+ * Least-privilege invite permissions for the bot — deliberately NOT the old
+ * `permissions=8` (Administrator), which made moderators reluctant to approve.
+ * Mapped one-to-one from what the bot actually does:
+ *  - ManageChannels: create/rename/delete #📯-ward-live + #📌-ward-digest and
+ *    apply the staff-only posting lock (also covers permission overwrites).
+ *  - ManageMessages: delete a stray post from the Warden message viewer.
+ *  - ViewChannel + SendMessages + EmbedLinks: post rich alert embeds.
+ *  - ReadMessageHistory: answer commands and mentions addressed to it.
+ * Decimal bitfield: 93200.
+ */
+const INVITE_PERMISSIONS =
+    PermissionFlagsBits.ManageChannels |
+    PermissionFlagsBits.ViewChannel |
+    PermissionFlagsBits.SendMessages |
+    PermissionFlagsBits.ManageMessages |
+    PermissionFlagsBits.ReadMessageHistory |
+    PermissionFlagsBits.EmbedLinks;
 
 export class DiscordNotifier {
     private configs: DiscordConfig[] = [];
@@ -217,7 +237,7 @@ export class DiscordNotifier {
         if (!clientId) {
             throw new Error('DISCORD_CLIENT_ID not configured in environment');
         }
-        return `https://discord.com/api/oauth2/authorize?client_id=${clientId}&permissions=8&scope=bot%20applications.commands`;
+        return `https://discord.com/api/oauth2/authorize?client_id=${clientId}&permissions=${INVITE_PERMISSIONS}&scope=bot%20applications.commands`;
     }
 
     async isRateLimited(): Promise<boolean> {

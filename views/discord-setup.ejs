@@ -160,7 +160,7 @@
                 </li>
                 <li class="step-item">
                     <div class="step-number">3</div>
-                    <div>Review the requested permissions on the Discord authorization screen. The bot is added with <strong>Administrator</strong>, used only to post stream alerts and manage its own channel (details below).</div>
+                    <div>Review the requested permissions on the Discord authorization screen. The bot asks for a <strong>narrow set</strong> — manage its own channels, post alerts and read message history; <strong>no Administrator</strong> (details below).</div>
                 </li>
                 <li class="step-item">
                     <div class="step-number">4</div>
@@ -180,11 +180,12 @@
 
             <div class="perm-box bot-box">
                 <span class="perm-title">What the bot gets</span>
-                <p>The bot is added with <strong>Administrator</strong> on your server — a broad Discord permission — but it only uses that access for three things:</p>
+                <p>The bot is added with a <strong>narrow permission list — no Administrator</strong> — and only uses those permissions for:</p>
                 <ul>
-                    <li>Create a dedicated <code>#📯-ward-bot</code> announcement channel.</li>
-                    <li>Post live stream alerts as rich embed messages (with thumbnails and links).</li>
-                    <li>Read message history so it can answer commands and mentions addressed to it, like <code>!streamers</code>.</li>
+                    <li><strong>Manage Channels</strong> — create and maintain two dedicated channels (<code>#📯-ward-live</code> for live alerts, <code>#📌-ward-digest</code> for broadcasts) and the staff-only posting lock.</li>
+                    <li><strong>View Channels</strong> + <strong>Send Messages</strong> + <strong>Embed Links</strong> — post live stream alerts as rich embed messages (with thumbnails and links).</li>
+                    <li><strong>Read Message History</strong> — answer commands and mentions addressed to it, like <code>!streamers</code>.</li>
+                    <li><strong>Manage Messages</strong> — delete a stray post via the admin panel viewer.</li>
                 </ul>
                 <p style="margin-top:10px;">What it posts, and when, is controlled entirely by the server's configuration.</p>
             </div>
