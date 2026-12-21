@@ -60,16 +60,39 @@ export function createMomentsPublicRouter(deps: { mainApp?: any }): Router {
             return vodId ? { url: `https://www.twitch.tv/videos/${vodId}?t=${h}h${m}m${s}s`, label: `⏱ Watch the VOD at ${h ? `${h}h ` : ''}${m}m ${s}s` } : null;
         })();
         let chat: Array<{ u: string | null, m: string, html: string }> = [];
-        try {
-            const sn = JSON.parse(String(row.chat_snippet || '[]'));
-            if (Array.isArray(sn)) {
-                chat = sn.slice(0, 10).map((x: any) => {
-                    const u = x?.u || null;
-                    const m = String(x?.m || '').slice(0, 200);
+        const wallStart = row ? (row.wall_clock_start || null) : null;
+        const wallEnd = row ? (row.wall_clock_end || null) : null;
+        // Live window first: the moment's wall-clock span, skipping messages a
+        // channel mod removed (deleted_at) so the panel mirrors what's still in
+        // chat — the clip page uses the same query + filter.
+        if (wallStart && wallEnd && llmRepo()?.listMessagesBetween) {
+            try {
+                const rows = llmRepo()!.listMessagesBetween!(
+                    String(row.channel || ''), String(wallStart), String(wallEnd), 10, { excludeDeleted: true }
+                ) as Array<Record<string, any>>;
+                // Newest-first from the store → old-to-new for display (parity
+                // with the clip page's context block).
+                chat = rows.slice().reverse().map((x: any) => {
+                    const u = x.username != null ? String(x.username) : null;
+                    const m = String(x.message || '').slice(0, 200);
                     return { u, m, html: linkMentions(m) };
                 });
-            }
-        } catch { /* none */ }
+            } catch { /* fall back to the stored snippet below */ }
+        }
+        // Fallback: old moments without a wall-clock window keep the frozen
+        // chat_snippet captured at cut time.
+        if (!chat.length) {
+            try {
+                const sn = JSON.parse(String(row.chat_snippet || '[]'));
+                if (Array.isArray(sn)) {
+                    chat = sn.slice(0, 10).map((x: any) => {
+                        const u = x?.u || null;
+                        const m = String(x?.m || '').slice(0, 200);
+                        return { u, m, html: linkMentions(m) };
+                    });
+                }
+            } catch { /* none */ }
+        }
         let captions: Array<{ s: number, e: number, text: string }> = [];
         try {
             const tr = JSON.parse(String(row.transcript || '{}'));

@@ -1794,8 +1794,10 @@ export class LlmRepository {
         }
     }
 
-    /** Captured messages inside a window (newest-first), for clip chat context. */
-    listMessagesBetween(channel: string, fromIso: string, toIso: string, limit = 12): Array<Record<string, any>> {
+    /** Captured messages inside a window (newest-first), for clip chat context.
+     *  `opts.excludeDeleted` drops messages a channel mod removed (`deleted_at`
+     *  stamped — see chat-runner) so public panels only show what's still live. */
+    listMessagesBetween(channel: string, fromIso: string, toIso: string, limit = 12, opts: { excludeDeleted?: boolean } = {}): Array<Record<string, any>> {
         if (!this.db) return [];
         const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
         if (!ch) return [];
@@ -1804,9 +1806,10 @@ export class LlmRepository {
         const to = new Date(toIso).getTime();
         if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return [];
         try {
-            return this.db.prepare(
-                'SELECT * FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts BETWEEN ? AND ? ORDER BY tmi_sent_ts DESC LIMIT ?'
-            ).all(ch, from, to, lim) as unknown as Array<Record<string, any>>;
+            const sql = opts.excludeDeleted
+                ? 'SELECT * FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts BETWEEN ? AND ? AND deleted_at IS NULL ORDER BY tmi_sent_ts DESC LIMIT ?'
+                : 'SELECT * FROM chat_messages WHERE channel = ? AND tmi_sent_ts IS NOT NULL AND tmi_sent_ts BETWEEN ? AND ? ORDER BY tmi_sent_ts DESC LIMIT ?';
+            return this.db.prepare(sql).all(ch, from, to, lim) as unknown as Array<Record<string, any>>;
         } catch {
             return [];
         }

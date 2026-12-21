@@ -293,6 +293,23 @@ describe('clip_entries + chat reads', () => {
         expect(llm.flagExists('alice', 'm1', 'on_topic')).toBe(false); // different category
     });
 
+    it('excludeDeleted drops mod-removed rows from the window query only when asked', async () => {
+        const { llm, state } = await freshRepos();
+        const base = Date.UTC(2026, 5, 1, 12, 0, 0);
+        for (let i = 0; i < 3; i++) {
+            state.insertChatMessage({ msg_id: `d${i}`, channel: 'alice', user_id: 'u1', username: 'bob', message: `still ${i}`, tmi_sent_ts: base + i * 60000 });
+        }
+        const from = new Date(base).toISOString();
+        const to = new Date(base + 3 * 60000).toISOString();
+        // Default: mod-deleted rows still appear (analysis/caption reads).
+        await state.markChatMessageDeleted('d1', 'alice');
+        expect(llm.listMessagesBetween('alice', from, to, 10)).toHaveLength(3);
+        // excludeDeleted (public clip/moment panels): the retired message drops.
+        const live = llm.listMessagesBetween('alice', from, to, 10, { excludeDeleted: true });
+        expect(live).toHaveLength(2);
+        expect(live.some((m: any) => m.msg_id === 'd1')).toBe(false);
+    });
+
     it('reads captured chat by window and counts bursts', async () => {
         const { llm, state } = await freshRepos();
         const base = Date.UTC(2026, 5, 1, 12, 0, 0);

@@ -151,7 +151,7 @@ export function createClipsPublicRouter(deps: { llmRepo: any, userRepo: any, sta
             };
             const clippedMs = new Date(String(row.clipped_at || row.created_at || '')).getTime() || Date.now();
             const chatRows = (llmRepo?.listMessagesBetween
-                ? llmRepo.listMessagesBetween(String(row.channel || ''), new Date(clippedMs - clipChatWindowMs).toISOString(), new Date(clippedMs).toISOString(), clipChatLines)
+                ? llmRepo.listMessagesBetween(String(row.channel || ''), new Date(clippedMs - clipChatWindowMs).toISOString(), new Date(clippedMs).toISOString(), clipChatLines, { excludeDeleted: true })
                 : []) as Array<Record<string, any>>;
             const clipChat = chatRows.slice().reverse().map((m) => ({
                 username: m.username != null ? String(m.username) : null,
