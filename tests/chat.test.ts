@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { StreamerStateRepository } from '../src/streamerStateRepository';
-import { composePanels, sanitizeChannelParam, MAX_CHATS, ChatService } from '../src/services/chat.service';
+import { composePanels, sanitizeChannelParam, validateChatCursor, MAX_CHATS, ChatService } from '../src/services/chat.service';
 import { applyUserStateMod } from '../src/utils/twitchChat';
 import { TwitchClient } from '../src/clients/twitch.client';
 import axios from 'axios';
@@ -274,5 +274,83 @@ describe('twitchChat.applyUserStateMod — USERSTATE mod policy', () => {
         const map = new Map<string, boolean>([['alice', true]]);
         expect(applyUserStateMod(map, 'alice', true)).toBe('ignored');
         expect(map.get('alice')).toBe(true);
+    });
+});
+
+describe('validateChatCursor — /api/chat/messages paging guard', () => {
+    it('accepts before OR after alone (or neither)', () => {
+        expect(validateChatCursor({})).toEqual({ ok: true });
+        expect(validateChatCursor({ before: 100 })).toEqual({ ok: true });
+        expect(validateChatCursor({ after: 100 })).toEqual({ ok: true });
+    });
+
+    it('rejects using both directions at once', () => {
+        const r = validateChatCursor({ before: 200, after: 100 });
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toMatch(/either before or after/);
+    });
+
+    it('rejects NaN / junk cursors', () => {
+        expect(validateChatCursor({ before: NaN }).ok).toBe(false);
+        expect(validateChatCursor({ after: Number('abc') }).ok).toBe(false);
+        expect(validateChatCursor({ before: null, after: null }).ok).toBe(true);
+        expect(validateChatCursor({ before: undefined }).ok).toBe(true);
+    });
+});
+
+describe('chat_messages shared-chat mirror dedupe (getChatMessages)', () => {
+    const files: string[] = [];
+    const freshRepo = async () => {
+        const p = path.join(os.tmpdir(), `chat-shared-test-${Date.now()}-${files.length}.db`);
+        files.push(p);
+        process.env.DATABASE_PATH = p;
+        const repo = new StreamerStateRepository();
+        await repo.init();
+        return repo;
+    };
+    afterAll(() => {
+        process.env.DATABASE_PATH = './data/streamers.db';
+        for (const f of files) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
+    });
+
+    // The real shared-chat capture: one message delivered to EVERY room, each
+    // mirror with its OWN msg_id but the SAME source_id (= the origin's id).
+    // The origin row carries msg_id === source_id (like the observed puddotv
+    // row). INSERT OR IGNORE on msg_id never dedupes these — getChatMessages must.
+    it('shows a shared message ONCE across a multi-channel feed, attributed to the origin', async () => {
+        const repo = await freshRepo();
+        await repo.insertChatMessage({ msg_id: 'm1', channel: 'alice', source_id: 'm1', source_room_id: 'r1', message: 'gang vs 4 super hard ai', username: 'sir' });
+        await repo.insertChatMessage({ msg_id: 'b1', channel: 'bob', source_id: 'm1', source_room_id: 'r1', message: 'gang vs 4 super hard ai', username: 'sir' });
+        await repo.insertChatMessage({ msg_id: 'c1', channel: 'carol', source_id: 'm1', source_room_id: 'r1', message: 'gang vs 4 super hard ai', username: 'sir' });
+        await repo.insertChatMessage({ msg_id: 'm2', channel: 'alice', message: 'another thing', username: 'zoe' });
+
+        const rows = await repo.getChatMessages({ channels: ['alice', 'bob', 'carol'], limit: 50 });
+        // 2 unique messages (m1 once + m2), never the mirrors b1/c1.
+        expect(rows).toHaveLength(2);
+        const ids = new Set(rows.map((r: any) => r.msg_id));
+        expect(ids.has('b1') || ids.has('c1')).toBe(false);
+        // Attribution prefers the true-source (origin) chat.
+        expect(rows.find((r: any) => r.source_id === 'm1')?.channel).toBe('alice');
+    });
+
+    it('keeps a mirror when only a non-source chat is selected (partial selection still works)', async () => {
+        const repo = await freshRepo();
+        await repo.insertChatMessage({ msg_id: 'm1', channel: 'alice', source_id: 'm1', source_room_id: 'r1', message: 'hello shared', username: 'sir' });
+        await repo.insertChatMessage({ msg_id: 'b1', channel: 'bob', source_id: 'm1', source_room_id: 'r1', message: 'hello shared', username: 'sir' });
+        await repo.insertChatMessage({ msg_id: 'm2', channel: 'bob', message: 'bob local', username: 'bob' });
+
+        const rows = await repo.getChatMessages({ channels: ['bob'], limit: 50 });
+        expect(rows).toHaveLength(2); // b1 (mirror, its own row) + m2
+        expect(rows.map((r: any) => r.msg_id).sort()).toEqual(['b1', 'm2']);
+    });
+
+    it('leaves plain (non-shared) messages untouched even across calls', async () => {
+        const repo = await freshRepo();
+        await repo.insertChatMessage({ msg_id: 'x1', channel: 'alice', message: 'a', username: 'u1' });
+        await repo.insertChatMessage({ msg_id: 'x2', channel: 'alice', message: 'b', username: 'u2' });
+        await repo.insertChatMessage({ msg_id: 'x3', channel: 'bob', message: 'c', username: 'u3' });
+        const rows = await repo.getChatMessages({ channels: ['alice', 'bob'], limit: 50 });
+        expect(rows).toHaveLength(3);
+        expect(rows.map((r: any) => r.msg_id).sort()).toEqual(['x1', 'x2', 'x3']);
     });
 });

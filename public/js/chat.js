@@ -24,6 +24,8 @@
     var embeds = document.querySelector('.chat-embeds');
     var embedsList = document.querySelector('[data-embeds-list]');
     var livePulse = document.querySelector('[data-live-pulse]');
+    var allLiveBtn = document.querySelector('[data-chat-all-live]');
+    var sharedAddBtns = document.querySelectorAll('[data-shared-add]');
 
     var selected = [];
     var selSet = {};
@@ -94,15 +96,64 @@
 
     function updateCounter() {
         if (counter) counter.textContent = selected.length + ' / ' + MAX + ' selected';
+        updateSharedAddButtons();
+    }
+
+    // ---- one-click bulk selection --------------------------------------------
+    function liveUsernames() {
+        return streamers.filter(function (s) { return s.isLive; }).map(function (s) { return String(s.username).toLowerCase(); });
+    }
+    function updateAllLiveButton() {
+        if (!allLiveBtn) return;
+        var live = liveUsernames();
+        allLiveBtn.disabled = live.length === 0;
+        if (live.length === 0) allLiveBtn.title = 'No one is live right now';
+    }
+    // Each active shared chat gets an "Add @a × @b" button; it greys out once
+    // every participant is selected, leaving room to keep picking more chips.
+    function updateSharedAddButtons() {
+        sharedAddBtns.forEach(function (btn) {
+            var group = String(btn.getAttribute('data-shared-add') || '').split(',').map(function (u) { return String(u).toLowerCase().trim(); }).filter(Boolean);
+            var allSel = group.length > 0 && group.every(function (u) { return selSet[u]; });
+            btn.disabled = allSel;
+            btn.title = allSel ? 'Everyone in this shared chat is already selected' : 'Add everyone in this shared chat';
+        });
     }
 
     // ---- live embeds (official Twitch widgets, on demand) -------------------
+    // One iframe PER PANEL: participants of an active shared-chat session merge
+    // into a single embed of the HOST channel (the conversation is identical
+    // across all of them), so selecting two halves of a session no longer
+    // renders the same chat twice. Mirrors composePanels() in chat.service.ts.
+    function composePanels(selection, groups) {
+        var sel = Array.from(new Set((selection || []).map(function (s) { return String(s).toLowerCase().trim(); }))).filter(Boolean);
+        var panels = [];
+        var used = {};
+        (groups || []).forEach(function (g) {
+            var parts = (g.participants || []).filter(function (p) { return sel.indexOf(p) !== -1; });
+            if (parts.length >= 2) {
+                parts.forEach(function (p) { used[p] = true; });
+                panels.push({ type: 'shared', host: String(g.host || parts[0]), participants: parts });
+            }
+        });
+        sel.forEach(function (u) {
+            if (!used[u]) panels.push({ type: 'single', username: u });
+        });
+        return panels;
+    }
+    function displayLabel(u) {
+        var st = streamerSet[u] || {};
+        return String(st.displayName || u);
+    }
     function renderEmbeds() {
         if (!embedsList) return;
         var parent = window.location.hostname;
         embedsList.innerHTML = '';
-        selected.forEach(function (ch) {
-            var st = streamerSet[ch] || {};
+        composePanels(selected, data.sharedChats).forEach(function (p) {
+            var ch = p.type === 'shared' ? p.host : p.username;
+            var display = p.type === 'shared'
+                ? 'Shared Chat: ' + p.participants.map(displayLabel).join(' × ')
+                : displayLabel(p.username);
             var panel = document.createElement('div');
             panel.className = 'chat-panel';
             var head = document.createElement('header');
@@ -112,11 +163,11 @@
             link.target = '_blank';
             link.rel = 'noopener';
             link.className = 'chat-panel-lede';
-            link.textContent = '@' + String(st.displayName || ch);
+            link.textContent = '@' + display;
             head.appendChild(link);
             var iframe = document.createElement('iframe');
             iframe.src = 'https://www.twitch.tv/embed/' + encodeURIComponent(ch) + '/chat?parent=' + encodeURIComponent(parent);
-            iframe.title = ch + ' chat';
+            iframe.title = display + ' chat';
             iframe.loading = 'lazy';
             iframe.setAttribute('sandbox', 'allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals');
             iframe.setAttribute('allowfullscreen', '');
@@ -181,6 +232,22 @@
         }
     });
 
+    if (allLiveBtn) allLiveBtn.addEventListener('click', function () {
+        var live = liveUsernames();
+        if (!live.length) return;
+        var merged = selected.concat(live.filter(function (u) { return selected.indexOf(u) === -1; })).slice(0, MAX);
+        setSelection(merged);
+    });
+
+    sharedAddBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var group = String(btn.getAttribute('data-shared-add') || '').split(',').map(function (u) { return String(u).toLowerCase().trim(); }).filter(Boolean);
+            if (!group.length) return;
+            var merged = selected.concat(group.filter(function (u) { return selected.indexOf(u) === -1; })).slice(0, MAX);
+            setSelection(merged);
+        });
+    });
+
     if (copyBtn) copyBtn.addEventListener('click', function () {
         var target = window.location.href;
         function done(msg) {
@@ -207,6 +274,7 @@
 
     // ---- boot -----------------------------------------------------------------
     (function init() {
+        updateAllLiveButton();
         var fromUrl = parseChannels(urlChannels());
         if (fromUrl.length) {
             setSelection(fromUrl);

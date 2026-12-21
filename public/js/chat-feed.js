@@ -81,14 +81,35 @@
                 if (c) c.forEach((m) => out.push(m));
             });
             out.sort((a, b) => Number(a.id) - Number(b.id));
+            // Shared-chat mirrors: the same message is captured once per room —
+            // distinct msg_ids, one shared source_id. Show each message ONCE,
+            // preferring the true-source row (msg_id === source_id, the chat it
+            // was actually sent in). Server-side getChatMessages already dedupes,
+            // but a rowid page boundary can still land origin + mirror on
+            // different fetches, so the client enforces it too.
+            const seen = new Map();
+            const uniq = [];
+            for (const m of out) {
+                const key = String(m.source_id || m.msg_id || m.id || '');
+                const idx = seen.get(key);
+                if (idx === undefined) {
+                    seen.set(key, uniq.length);
+                    uniq.push(m);
+                } else {
+                    const cur = uniq[idx];
+                    if ((!cur.source_id || cur.msg_id !== cur.source_id) && m.source_id && m.msg_id === m.source_id) {
+                        uniq[idx] = m;
+                    }
+                }
+            }
             const t = this.filterText();
             if (t) {
-                return out.filter((m) =>
+                return uniq.filter((m) =>
                     String(m.message || '').toLowerCase().indexOf(t) !== -1 ||
                     String(m.display_name || m.username || '').toLowerCase().indexOf(t) !== -1 ||
                     String(m.channel || '').toLowerCase().indexOf(t) !== -1);
             }
-            return out;
+            return uniq;
         },
         rowEl(m) {
             const st = this.channelMeta(String(m.channel).toLowerCase());

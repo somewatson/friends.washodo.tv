@@ -43,3 +43,43 @@ Feature owner: Some Watson / crew. Status: in progress (Build mode).
 ## Verification
 - `npm run lint` → `npm run build` → `npm test` (47/47 baseline) before commit.
 - Visual-loop captures of `/chat` (Live + History) and `/warden/bot` (chatbot card).
+
+## Follow-up shipped (2026-12-21): shared-chat dedupe + one-click selection
+
+Observed bug: with everyone in one Shared Chat, the same message appeared **once per
+room** on `/chat`. Root cause: the runner captures every delivery of a shared
+message (each room's mirror carries its **own `msg_id`** but the same `source_id`),
+so the `INSERT OR IGNORE` on the `msg_id` PK never dedupes — the feed showed N
+copies. Confirmed against the live DB (6 rows / 1 message, origin = sender's chat).
+
+Fix — **read-time dedupe only** (no capture change, no deletions):
+- `getChatMessages` (multi-channel) collapses rows by `source_id || msg_id`,
+  preferring the true-source row (`msg_id === source_id` → the chat it was sent
+  in); multi-channel fetches top up raw rows so `limit` unique messages still
+  come back. Single-channel queries are naturally unaffected, so partial
+  selections (one non-source participant) still see that chat's shared messages.
+- The same key in `chat-feed.js` merged() guarantees no mirror resurfaces across
+  a rowid page boundary.
+- Live-DB check: 6 raw rows → 1, attributed to the origin chat. Same-page note
+  ("their messages merge naturally into the feed") is now true.
+
+UI on `/chat` in the same pass:
+- **"Add shared chat"** buttons in the active-shared note — one click selects
+  the whole group (capped to 12), then keep picking chips.
+- **"● All live"** button in the controls selects every friend who is live right
+  now (disabled when nobody is).
+- **Clear button** restyled: it used `btn-danger` (an admin-only class — the
+  public page loads only `style.css`, so it rendered unstyled). Now
+  `btn-outline-primary`, consistent with Copy link.
+- **Embeds merge per panel**: a shared session renders ONE Twitch iframe (host
+  channel) instead of N identical iframes; `composePanels` (previously dead
+  code) is now mirrored client-side and used live.
+
+Cleanup on the API landed alongside:
+- Removed the dead `GET /api/chat/:channel/messages` (zero callers).
+- `/api/chat/messages`: `Cache-Control: no-store`, validated cursors (`before`
+  + `after` together → 400, non-finite rejected via pure `validateChatCursor`),
+  and 500s no longer leak `error.details` (logged server-side instead).
+- Tests: `validateChatCursor` matrix + `getChatMessages` mirror-dedupe
+  (multi-channel collapse w/ origin preference, partial-selection mirror kept,
+  plain messages untouched). Suite green: 84 suites / 759 tests.

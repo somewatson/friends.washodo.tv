@@ -22,9 +22,10 @@
             <div class="card chat-controls">
                 <input type="search" class="chat-search" data-chat-search placeholder="Search friends…" aria-label="Search friends">
                 <span class="chat-counter" data-chat-counter>0 / <%= maxChats %> selected</span>
+                <button class="btn-outline-primary" data-chat-all-live type="button" title="Select every friend who is live right now">● All live</button>
                 <span class="chat-copy-status" data-chat-copy-status role="status"></span>
                 <button class="btn-primary" data-chat-copy type="button">Copy link</button>
-                <button class="btn-danger" data-chat-clear type="button">Clear</button>
+                <button class="btn-outline-primary" data-chat-clear type="button">Clear</button>
             </div>
 
             <div class="chat-picker" data-chat-picker>
@@ -42,11 +43,18 @@
 
             <% if (sharedChats.length) { %>
                 <div class="chat-shared-note">
-                    <strong>Shared Chats active right now:</strong>
-                    <% sharedChats.forEach(function (g) { %>
-                        <span class="chat-shared-chip">@<%= g.participants.join(', @') %></span>
-                    <% }) %>
-                    Their messages merge naturally into the feed, attributed to the chat they were sent in.
+                    <div>
+                        <strong>Shared Chats active right now:</strong>
+                        <% sharedChats.forEach(function (g) { %>
+                            <span class="chat-shared-chip">@<%= g.participants.join(', @') %></span>
+                        <% }) %>
+                        Their messages merge into the feed, attributed to the chat they were sent in.
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                        <% sharedChats.forEach(function (g) { %>
+                            <button type="button" class="btn-outline-primary chat-shared-add" data-shared-add="<%= g.participants.join(',') %>" style="padding:6px 14px; font-size:0.85rem;">+ Add @<%= g.participants.join(' × ') %></button>
+                        <% }) %>
+                    </div>
                 </div>
             <% } %>
 

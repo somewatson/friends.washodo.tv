@@ -1319,6 +1319,11 @@ export class StreamerStateRepository {
             : (opts.channel ? [String(opts.channel).toLowerCase().replace(/^#/, '')] : []);
         if (channels.length === 0) return [];
         const limit = Math.min(Math.max(1, Number(opts.limit) || 50), 200);
+        // Shared-chat messages are captured once PER ROOM (each mirror carries its
+        // own msg_id but the same source_id), so a multi-channel query needs slack
+        // to still yield `limit` UNIQUE messages after the dedupe below — a busy
+        // 6-way shared session could otherwise return far too few rows.
+        const rawCap = channels.length > 1 ? Math.min(400, Math.max(limit, limit * 6)) : limit;
 
         const placeholders = channels.map(() => '?').join(',');
         let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, bot_reply, badges, moderator, deleted_at, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
@@ -1331,9 +1336,35 @@ export class StreamerStateRepository {
             params.push(`%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
         }
         sql += ' ORDER BY rowid DESC LIMIT ?';
-        params.push(limit);
+        params.push(rawCap);
         const stmt = this.db.prepare(sql);
-        return stmt.all(...params) as unknown as Array<Record<string, any>>;
+        const rows = stmt.all(...params) as unknown as Array<Record<string, any>>;
+
+        // Shared-chat dedupe: the same message was delivered (and captured) once
+        // in EVERY room of the session — N rows, distinct msg_ids, one shared
+        // source_id (the origin message's id). Present each message ONCE in the
+        // combined feed, preferring the true-source row (msg_id === source_id —
+        // the delivery captured in the chat it was actually sent in), so a
+        // message is attributed to the chat it came from. Plain messages have no
+        // source_id → keyed by their own msg_id → untouched. Single-channel
+        // queries can't contain two rows of one message, so this is a no-op there.
+        const out: Array<Record<string, any>> = [];
+        const seenIdx = new Map<string, number>();
+        for (const r of rows) {
+            const key = String(r.source_id || r.msg_id || '');
+            if (!key) { out.push(r); continue; }
+            const existing = seenIdx.get(key);
+            if (existing === undefined) {
+                seenIdx.set(key, out.length);
+                out.push(r);
+            } else {
+                const cur = out[existing]!;
+                if ((!cur.source_id || cur.msg_id !== cur.source_id) && r.source_id && r.msg_id === r.source_id) {
+                    out[existing] = r; // swap in the true-source row for attribution
+                }
+            }
+        }
+        return out.slice(0, limit);
     }
 
     /** Delete chat messages older than `days` days; returns the row count removed. */

@@ -66,6 +66,27 @@ export function sanitizeChannelParam(raw: string | undefined, known: Set<string>
     return out;
 }
 
+/**
+ * Validate the /api/chat/messages cursor pair. `before` and `after` are two
+ * independent paging directions; sending both would silently clamp to a
+ * window (`rowid > after AND rowid < before`) — reject it — and non-finite
+ * (NaN) cursors must not fall through to the SQL. Pure + unit-testable.
+ */
+export function validateChatCursor(opts: { before?: number | null, after?: number | null }): { ok: true } | { ok: false, error: string } {
+    const toNum = (v: number | null | undefined, name: string): number | null | { error: string } => {
+        if (v === null || v === undefined) return null;
+        const n = Number(v);
+        if (!Number.isFinite(n)) return { error: `${name} must be a valid row id` };
+        return n;
+    };
+    const before = toNum(opts.before, 'before');
+    if (before && typeof before === 'object') return { ok: false, error: before.error };
+    const after = toNum(opts.after, 'after');
+    if (after && typeof after === 'object') return { ok: false, error: after.error };
+    if (before !== null && after !== null) return { ok: false, error: 'Use either before or after to page, not both' };
+    return { ok: true };
+}
+
 export class ChatService {
     private static GROUP_TTL_MS = 60000;
     private groupCache: { at: number, key: string, groups: SharedChatGroup[] } | null = null;

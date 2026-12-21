@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { Logger } from '../services/logger.service';
-import { ChatService, composePanels, sanitizeChannelParam, MAX_CHATS } from '../services/chat.service';
+import { ChatService, sanitizeChannelParam, validateChatCursor, MAX_CHATS } from '../services/chat.service';
 
 export function createChatRouter(deps: { stateRepo: any, twitch: any, mainApp: any, umamiLocals: () => any }): Router {
-    const { stateRepo, twitch, mainApp } = deps;
+    const { stateRepo, twitch } = deps;
     const umamiLocals = deps.umamiLocals || (() => ({}));
     const router = Router();
     const chat = new ChatService(stateRepo, twitch);
@@ -24,7 +24,6 @@ export function createChatRouter(deps: { stateRepo: any, twitch: any, mainApp: a
             const known = new Set(streamers.map((s: any) => s.username));
             const initial = sanitizeChannelParam(typeof req.query.channels === 'string' ? req.query.channels : undefined, known);
             const sharedChats = await chat.detectSharedChats(streamers);
-            const panels = composePanels(initial, sharedChats);
             const parentHost = String(req.headers.host || req.hostname || 'friends.washodo.tv');
 
             res.render('chat', {
@@ -37,7 +36,6 @@ export function createChatRouter(deps: { stateRepo: any, twitch: any, mainApp: a
                 streamers,
                 sharedChats,
                 initialChannels: initial,
-                initialPanels: panels,
                 maxChats: MAX_CHATS,
                 parentHost,
             });
@@ -49,37 +47,30 @@ export function createChatRouter(deps: { stateRepo: any, twitch: any, mainApp: a
 
     // Captured chat history — combined query across several channels (the
     // unified /chat feed). Cursor-paginated; ?after=<rowid> returns only
-    // messages newer than the cursor (live polling). Public and noindexed.
+    // messages newer than the cursor (live polling). Public + noindexed. Never
+    // cached — it IS the live feed. Shared-chat mirrors are collapsed server-side
+    // (see getChatMessages), so one message is never shown once per room.
     router.get('/api/chat/messages', async (req, res) => {
         try {
+            res.set('Cache-Control', 'no-store');
             const channels = typeof req.query.channels === 'string'
                 ? String(req.query.channels).split(',').map((s) => s.trim().toLowerCase().replace(/^#/, '')).filter(Boolean)
                 : [];
             if (channels.length === 0) return res.json({ items: [], nextBefore: null });
             const limit = Math.min(Math.max(1, Number(req.query.limit) || 100), 200);
-            const beforeRowId = req.query.before ? Number(req.query.before) : null;
-            const afterRowId = req.query.after ? Number(req.query.after) : null;
+            const cursor = validateChatCursor({
+                before: req.query.before != null ? Number(req.query.before) : null,
+                after: req.query.after != null ? Number(req.query.after) : null,
+            });
+            if (!cursor.ok) return res.status(400).json({ error: cursor.error });
+            const beforeRowId = req.query.before != null ? Number(req.query.before) : null;
+            const afterRowId = req.query.after != null ? Number(req.query.after) : null;
             const q = typeof req.query.q === 'string' ? req.query.q : null;
             const items = await stateRepo.getChatMessages({ channels, limit, beforeRowId, afterRowId, q });
             res.json({ items, nextBefore: items.length === limit ? items[items.length - 1].id : null });
         } catch (error: any) {
-            res.status(500).json({ error: 'Failed to fetch chat history', details: error?.message });
-        }
-    });
-
-    // Captured chat history (public read API, single channel). Cursor-paginated,
-    // optional text search.
-    router.get('/api/chat/:channel/messages', async (req, res) => {
-        try {
-            const channel = String(req.params.channel || '').toLowerCase().replace(/^#/, '');
-            const limit = Math.min(Math.max(1, Number(req.query.limit) || 50), 200);
-            const beforeRowId = req.query.before ? Number(req.query.before) : null;
-            const q = typeof req.query.q === 'string' ? req.query.q : null;
-            const items = await stateRepo.getChatMessages({ channel, limit, beforeRowId, q });
-            const nextBefore = items.length === limit ? items[items.length - 1].id : null;
-            res.json({ items, nextBefore });
-        } catch (error: any) {
-            res.status(500).json({ error: 'Failed to fetch chat history', details: error?.message });
+            Logger.warn('Chat', `Failed to fetch chat history | Context: ${error?.message}`);
+            res.status(500).json({ error: 'Failed to fetch chat history' });
         }
     });
 
