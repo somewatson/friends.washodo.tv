@@ -75,12 +75,13 @@
                     </div>
                 <% } %>
                 <% if (clipChat && clipChat.length) { %>
-                    <details class="clip-details" style="margin-top:12px;">
-                        <summary class="post-muted" style="cursor:pointer;">💬 what chat said around this clip (<%= clipChat.length %>)</summary>
-                        <div style="display:flex; flex-direction:column; gap:3px; margin-top:6px;">
-                            <% clipChat.forEach(function (c) { %><div><strong><%= c.username || '?' %>:</strong> <span><%- c.html %></span></div><% }) %>
+                    <section class="clip-chat" aria-label="Twitch chat around this clip">
+                        <h2 class="clip-chat-title">💬 Chat around this clip <span class="clip-chat-count">(<%= clipChat.length %>)</span></h2>
+                        <p class="clip-chat-note">Public Twitch chat from the minutes before this clip was cut.</p>
+                        <div class="clip-chat-log">
+                            <% clipChat.forEach(function (c) { %><div class="clip-chat-line"><span class="clip-chat-user"><%= c.username || '?' %>:</span> <span class="clip-chat-msg"><%- c.html %></span></div><% }) %>
                         </div>
-                    </details>
+                    </section>
                 <% } %>
             </article>
 

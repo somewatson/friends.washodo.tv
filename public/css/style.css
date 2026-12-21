@@ -4207,6 +4207,59 @@ a.feed-actor-clear:hover {
     background: var(--color-secondary-fixed-dim);
 }
 
+/* Public chat around a clip/moment: always-visible panel, styled like the
+   summary card. One line per message; username in the accent color. */
+.clip-chat {
+    margin-top: 16px;
+    padding: 14px 16px;
+    background: var(--color-surface-container-low);
+    border: 1px solid var(--color-outline-variant);
+    border-left: 3px solid var(--color-secondary);
+    border-radius: 10px;
+}
+
+.clip-chat-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 0 0 4px;
+    font-family: var(--font-headline);
+    font-size: var(--fs-headline-md);
+    color: var(--color-on-background);
+}
+
+.clip-chat-count {
+    font-family: var(--font-body);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--color-on-surface-variant);
+}
+
+.clip-chat-note {
+    margin: 0 0 10px;
+    font-size: 0.85rem;
+    color: var(--color-on-surface-variant);
+}
+
+.clip-chat-log {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.clip-chat-line {
+    font-size: 0.92rem;
+    line-height: 1.45;
+    color: var(--color-on-background);
+    overflow-wrap: anywhere;
+}
+
+.clip-chat-user {
+    font-weight: 700;
+    color: var(--color-secondary);
+}
+
 /* Clip frame lightbox (in-page zoom): one shared overlay. Click a frame thumb
    → zoom in place; backdrop / ✕ / Esc close; ← / → step through the frames. */
 #clip-lightbox {
