@@ -83,3 +83,39 @@ Cleanup on the API landed alongside:
 - Tests: `validateChatCursor` matrix + `getChatMessages` mirror-dedupe
   (multi-channel collapse w/ origin preference, partial-selection mirror kept,
   plain messages untouched). Suite green: 84 suites / 759 tests.
+
+## Follow-up shipped (2026-12-21, second pass): chatter-first rows + badges + avatars + emotes
+
+The feed rows were rebuilt around "who said it" being the primary signal:
+
+- **Row redesign**: the channel's bold magenta name (which led every row and
+  dominated scanning) is gone. Head is now `[chatter avatar] [Name] [MOD/VIP/SUB
+  pills] … [● #channel chip] [time]`. The chatter name sits in a fixed left
+  column (700/0.92rem) so names scan as one line; the chat a message came from
+  is a small muted, per-channel-color chip (`--chat-hue` from a stable hash)
+  rendered ONLY when 2+ chats are selected (single-chat views drop it entirely).
+  Same markup/styles in the public sheet and the Warden admin viewer (`admin.css`
+  mirrors `style.css`).
+- **Status badges (zero API)**: `chat_messages.badge_info` persists the sub
+  tier/months tag; minutes count nothing. `parseBadgePills()` (TS util + browser
+  mirror) renders MOD / VIP / `SUB [2|3] · Nmo` / BROADCAST pills from the badges
+  already captured per message.
+- **Chatter avatars (bounded cache)**: new `chat_users_cache` (user_id PK +
+  username index). The chat-runner queues unseen `user-id`s at capture and drains
+  ≤100/call via Helix `GET /users` (app token; works anonymous) every 30s, with
+  a 4-attempt backoff and a boot-time `resolvedUsers` prime. One lookup per
+  viewer, ever. `getChatMessages` LEFT-joins the cache (avatar + canonical
+  display name); the row shows the real avatar with an initial-letter fallback.
+- **Emote images (bounded cache)**: IRC carries emote IDs only — the CDN URL
+  needs the emote set. New `chat_emote_cache` (id → name/set/image_url) refreshed
+  ~daily: 1× `GET /helix/chat/emotes/global` + 1× `GET /helix/chat/emotes
+  ?broadcaster_id=` per tracked channel (TwitchClient gained both, cursored +
+  normalized). `/api/chat/messages` attaches a per-page `emotes: {id: url}` map
+  for exactly the ids shown; chat-feed.js injects `<img height:1.3em>` per range
+  with an `onerror`→text fallback (content never lost). LUL/Kappa/HolidaySanta
+  and channel sub-emotes all render.
+- **Never on the poll path**: profile + emote lookups only run on the runner's
+  batched ticks, never in the 7s public-feed requests.
+- **Tests**: `parseBadgePills`, `buildEmoteOccurrences` (string + object ranges,
+  overlap/out-of-range), users/emote cache round-trips, `getChatMessages`
+  enrichment attach/no-op. Suite green: 84 suites / 768 tests, lint + build clean.

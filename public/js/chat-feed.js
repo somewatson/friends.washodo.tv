@@ -28,10 +28,89 @@
         return Math.floor(hrs / 24) + 'd ago';
     }
 
+    // Stable per-channel hue so each chat's "\u25CF #channel" chip keeps one
+    // color: you can spot which chat a message came from without reading it.
+    function channelHue(name) {
+        var h = 0;
+        var s = String(name || '');
+        for (var i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) >>> 0;
+        return h % 360;
+    }
+
+    function escapes(s) {
+        return String(s == null ? '' : s);
+    }
+
+    // Browser mirror of src/utils/twitchChat.ts buildEmoteOccurrences: parse a
+    // stored emote tag { "<id>": ["0-4", ...] | [{start,end}, ...] } into
+    // sorted, non-overlapping spans (with the chat's text code for alt/fallback).
+    function emoteSpans(message, emotesJson) {
+        var text = escapes(message);
+        var out = [];
+        if (!text || !emotesJson) return out;
+        var parsed = null;
+        try { parsed = JSON.parse(emotesJson); } catch (e) { return out; }
+        if (!parsed || typeof parsed !== 'object') return out;
+        var occ = [];
+        Object.keys(parsed).forEach(function (id) {
+            var ranges = parsed[id];
+            if (!Array.isArray(ranges)) return;
+            ranges.forEach(function (r) {
+                var start = -1, end = -1;
+                if (r && typeof r === 'object' && r.start !== undefined && r.end !== undefined) {
+                    start = Number(r.start); end = Number(r.end);
+                } else if (typeof r === 'string') {
+                    var mm = String(r).match(/^(\d+)-(\d+)$/);
+                    if (mm) { start = Number(mm[1]); end = Number(mm[2]); }
+                }
+                if (!isFinite(start) || !isFinite(end) || start < 0 || end < start) return;
+                occ.push({ id: String(id), start: start, end: end });
+            });
+        });
+        occ.sort(function (a, b) { return a.start - b.start || (a.end - b.end); });
+        var covered = [];
+        occ.forEach(function (o) {
+            for (var i = 0; i < covered.length; i++) {
+                if (o.start <= covered[i].end && o.end >= covered[i].start) return; // overlap — drop
+            }
+            var code = text.slice(o.start, o.end + 1);
+            if (!code) return;
+            covered.push({ start: o.start, end: o.end });
+            out.push({ id: o.id, start: o.start, end: o.end, code: code });
+        });
+        return out;
+    }
+
+    // Browser mirror of parseBadgePills: { kind, label } pills for mod / vip /
+    // sub (tier + months) / broadcaster. Never throws; unparseable → [].
+    function chatBadgePills(badgesJson, badgeInfo) {
+        var map = {};
+        if (badgesJson) { try { var p = JSON.parse(badgesJson); if (p && typeof p === 'object') map = p; } catch (e) { /* tolerate */ } }
+        var pills = [];
+        function has(k) { return map[k] !== undefined && map[k] !== null && String(map[k]) !== '0' && String(map[k]) !== 'false' && String(map[k]) !== ''; }
+        if (has('broadcaster') || has('staff') || has('admin') || has('global_mod')) pills.push({ kind: 'broadcaster', label: 'BROADCAST' });
+        if (has('moderator')) pills.push({ kind: 'mod', label: 'MOD' });
+        if (has('vip')) pills.push({ kind: 'vip', label: 'VIP' });
+        if (Object.prototype.hasOwnProperty.call(map, 'subscriber') || Object.prototype.hasOwnProperty.call(map, 'founder')) {
+            var tierRaw = map.subscriber !== undefined ? String(map.subscriber) : (map.founder !== undefined ? String(map.founder) : '0');
+            var tier = tierRaw === '2000' ? 2 : (tierRaw === '3000' ? 3 : null);
+            var label = (tier === 2 || tier === 3) ? ('SUB ' + tier) : 'SUB';
+            var months = 0;
+            var bi = String(badgeInfo || '');
+            var mm = bi.match(/subscriber\/(\d+)/);
+            if (mm) months = Math.max(0, Number(mm[1]));
+            else { var jm = bi.match(/"subscriber"\s*:\s*"?(\d+)"?/); if (jm) months = Math.max(0, Number(jm[1])); }
+            if (months > 0) label += ' \u00B7 ' + months + 'mo';
+            pills.push({ kind: 'sub', label: label });
+        }
+        return pills;
+    }
+
     function ChatFeed(el, opts) {
         this.el = el;
         this.opts = opts || {};
         this.cache = {};          // channel -> Map(rowid -> message)
+        this.emotes = {};         // emote id -> CDN image URL (merged from responses)
         this.globalMax = 0;       // highest rowid seen (live poll cursor)
         this.minRowId = Infinity; // lowest rowid seen ("load older" cursor)
         this.paused = false;
@@ -111,44 +190,99 @@
             }
             return uniq;
         },
+        /** Fill the message body, replacing emote spans with images when we have
+         *  their cached CDN URL. Anything unresolvable falls back to plain text —
+         *  content is never lost. */
+        renderBody(body, m) {
+            const text = String(m.message || '');
+            const spans = emoteSpans(text, m.emotes);
+            if (!spans.length) {
+                body.textContent = text;
+                return;
+            }
+            let cursor = 0;
+            spans.forEach((s) => {
+                if (s.start > cursor) body.appendChild(document.createTextNode(text.slice(cursor, s.start)));
+                const url = this.emotes[s.id];
+                if (url) {
+                    const img = document.createElement('img');
+                    img.className = 'chat-row-emote';
+                    img.src = url;
+                    img.alt = s.code;
+                    img.title = s.code;
+                    img.loading = 'lazy';
+                    img.addEventListener('error', () => {
+                        const back = document.createElement('span');
+                        back.className = 'chat-row-emote-fallback';
+                        back.textContent = s.code;
+                        img.replaceWith(back);
+                    });
+                    body.appendChild(img);
+                } else {
+                    body.appendChild(document.createTextNode(s.code));
+                }
+                cursor = s.end + 1;
+            });
+            if (cursor < text.length) body.appendChild(document.createTextNode(text.slice(cursor)));
+        },
         rowEl(m) {
-            const st = this.channelMeta(String(m.channel).toLowerCase());
-            const display = st.displayName || m.channel;
+            const channel = String(m.channel || '').toLowerCase();
+            const track = this.channels().length > 1; // show the source chip only in combined views
             const row = document.createElement('div');
             row.className = 'chat-row';
 
             const head = document.createElement('div');
             head.className = 'chat-row-head';
 
+            const chatterName = String(m.display_name || m.username || 'viewer');
+            const initial = String(chatterName.charAt(0) || '?').toUpperCase();
+
+            // Chatter avatar (NOT the channel's) — cached real pic with an
+            // initial-letter fallback until the runner resolves it.
             const avatar = document.createElement('span');
             avatar.className = 'chat-row-avatar';
-            if (st.profilePic) {
+            if (m.avatar) {
                 const img = document.createElement('img');
-                img.src = st.profilePic;
+                img.src = m.avatar;
                 img.alt = '';
                 img.loading = 'lazy';
                 img.addEventListener('error', () => {
                     img.style.display = 'none';
-                    avatar.textContent = String((display || '?').charAt(0)).toUpperCase();
+                    avatar.textContent = initial;
                 });
                 avatar.appendChild(img);
             } else {
-                avatar.textContent = String((display || '?').charAt(0)).toUpperCase();
+                avatar.textContent = initial;
             }
             head.appendChild(avatar);
 
-            const ch = document.createElement('a');
-            ch.className = 'chat-row-channel';
-            ch.href = 'https://twitch.tv/' + encodeURIComponent(m.channel);
-            ch.target = '_blank';
-            ch.rel = 'noopener';
-            ch.textContent = '@' + display;
-            head.appendChild(ch);
-
             const user = document.createElement('span');
             user.className = 'chat-row-user';
-            user.textContent = String(m.display_name || m.username || 'viewer');
+            user.textContent = chatterName;
             head.appendChild(user);
+
+            // Status pills (mod / vip / sub / broadcaster) from the stored badge tags.
+            const pills = chatBadgePills(m.badges, m.badge_info);
+            pills.forEach((p) => {
+                const pill = document.createElement('span');
+                pill.className = 'chat-row-pill is-' + p.kind;
+                pill.textContent = p.label;
+                head.appendChild(pill);
+            });
+
+            // Chat-source chip — muted, small, per-channel hue. Only rendered
+            // when 2+ chats are selected; in a single chat it's redundant noise.
+            if (track) {
+                const chip = document.createElement('a');
+                chip.className = 'chat-row-channel';
+                chip.href = 'https://twitch.tv/' + encodeURIComponent(channel);
+                chip.target = '_blank';
+                chip.rel = 'noopener';
+                chip.title = 'Message was posted in @' + channel + '\u2019s chat (opens Twitch)';
+                chip.style.setProperty('--chat-hue', String(channelHue(channel)));
+                chip.textContent = '#' + channel;
+                head.appendChild(chip);
+            }
 
             const time = document.createElement('span');
             time.className = 'chat-row-time';
@@ -181,7 +315,7 @@
 
             const body = document.createElement('div');
             body.className = 'chat-row-body';
-            body.textContent = String(m.message || '');
+            this.renderBody(body, m);
             row.appendChild(head);
             row.appendChild(body);
             // The bot's reply (when washodobot answered this message) shown
@@ -218,14 +352,24 @@
                 return;
             }
             const jobs = toLoad.map((ch) =>
-                this.fetchList([ch], { limit: LIMIT }).then((data) => this.absorb(data.items)));
+                this.fetchList([ch], { limit: LIMIT }).then((data) => {
+                    this.mergeEmotes(data);
+                    return this.absorb(data.items);
+                }));
             Promise.all(jobs).then(() => this.render(true)).catch(() => this.render(true));
+        },
+        mergeEmotes(data) {
+            if (!data || !data.emotes) return;
+            for (const id in data.emotes) {
+                if (data.emotes[id]) this.emotes[id] = data.emotes[id];
+            }
         },
         loadOlder() {
             const chs = this.channels();
             if (!chs.length || !Number.isFinite(this.minRowId)) return;
             this.fetchList(chs, { limit: LIMIT, before: this.minRowId - 1 })
                 .then((data) => {
+                    this.mergeEmotes(data);
                     if (data.items && data.items.length) {
                         this.absorb(data.items);
                         this.render(false, true);
@@ -244,6 +388,7 @@
             if (this.paused || document.hidden || !this.channels().length) return;
             this.fetchList(this.channels(), { limit: LIMIT, after: this.globalMax })
                 .then((data) => {
+                    this.mergeEmotes(data);
                     if (data.items && data.items.length) {
                         this.absorb(data.items);
                         this.render(false);

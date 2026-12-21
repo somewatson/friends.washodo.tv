@@ -354,3 +354,63 @@ describe('chat_messages shared-chat mirror dedupe (getChatMessages)', () => {
         expect(rows.map((r: any) => r.msg_id).sort()).toEqual(['x1', 'x2', 'x3']);
     });
 });
+
+describe('chat_users_cache / chat_emote_cache + getChatMessages enrichment', () => {
+    const files: string[] = [];
+    const freshRepo = async () => {
+        const p = path.join(os.tmpdir(), `chat-enrich-test-${Date.now()}-${files.length}.db`);
+        files.push(p);
+        process.env.DATABASE_PATH = p;
+        const repo = new StreamerStateRepository();
+        await repo.init();
+        return repo;
+    };
+    afterAll(() => {
+        process.env.DATABASE_PATH = './data/streamers.db';
+        for (const f of files) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
+    });
+
+    it('upserts viewer profiles and reports all cached user ids', async () => {
+        const repo = await freshRepo();
+        await repo.upsertChatUsers([
+            { user_id: 'u1', username: 'sir', display_name: 'Sir', avatar_url: 'https://cdn/a.png' },
+        ]);
+        await repo.upsertChatUsers([
+            { user_id: 'u1', username: 'sir', display_name: 'Sir2', avatar_url: 'https://cdn/a2.png' },
+            { user_id: 'u2', username: 'zoe', display_name: 'Zoe', avatar_url: null },
+        ]);
+        const all = await repo.getAllChatUserIds();
+        expect(all.map((r: any) => r.user_id).sort()).toEqual(['u1', 'u2']);
+    });
+
+    it('attaches cached avatar + display to feed rows; no-op when the cache is empty', async () => {
+        const repo = await freshRepo();
+        await repo.insertChatMessage({ msg_id: 'a1', channel: 'alice', user_id: 'u1', username: 'sir', display_name: 'Sir', message: 'hello' });
+        await repo.insertChatMessage({ msg_id: 'a2', channel: 'alice', user_id: 'u99', username: 'anon', display_name: 'Anon', message: 'hi' });
+
+        // Before the profile exists: no avatar key, stale display untouched.
+        const bare = await repo.getChatMessages({ channel: 'alice', limit: 10 });
+        expect(bare.every((r: any) => r.avatar === undefined)).toBe(true);
+
+        await repo.upsertChatUsers([{ user_id: 'u1', username: 'sir', display_name: 'Canonical Sir', avatar_url: 'https://cdn/s.png' }]);
+        const rows = await repo.getChatMessages({ channel: 'alice', limit: 10 });
+        const sir = rows.find((r: any) => r.user_id === 'u1');
+        expect(sir.avatar).toBe('https://cdn/s.png');
+        expect(sir.chatter_display).toBe('Canonical Sir');
+        const anon = rows.find((r: any) => r.user_id === 'u99');
+        expect(anon.avatar).toBeUndefined();
+    });
+
+    it('emote cache: upsert + lookup by a subset of ids (unknown ids omitted)', async () => {
+        const repo = await freshRepo();
+        await repo.upsertChatEmotes([
+            { emote_id: '25', name: 'LUL', set_id: 'default', image_url: 'https://cdn/lul.png' },
+            { emote_id: '33', name: 'Kappa', set_id: 'default', image_url: 'https://cdn/kappa.png' },
+        ]);
+        const map = await repo.getChatEmotesByIds(['25', '999', '33']);
+        expect(map.get('25')).toBe('https://cdn/lul.png');
+        expect(map.get('33')).toBe('https://cdn/kappa.png');
+        expect(map.has('999')).toBe(false);
+        expect(await repo.getChatEmotesByIds([])).toEqual(new Map());
+    });
+});

@@ -1,4 +1,4 @@
-import { twitchPlainText, stripBotMention, sameTwitchMessage, evaluateSendDedup } from '../src/utils/twitchChat';
+import { twitchPlainText, stripBotMention, sameTwitchMessage, evaluateSendDedup, parseBadgePills, buildEmoteOccurrences } from '../src/utils/twitchChat';
 
 describe('twitchPlainText (strip Markdown for Twitch chat)', () => {
     it('removes bold and code markers, keeping the words', () => {
@@ -83,5 +83,58 @@ describe('evaluateSendDedup (broadcast/greeting dedup decision)', () => {
 
     it('an empty payload never dedups', () => {
         expect(evaluateSendDedup({ text: '', lastBotMessage: BROADCAST })).toEqual({ duplicate: false, reason: null });
+    });
+});
+
+describe('parseBadgePills (feed status pills from stored badges)', () => {
+    it('renders mod, VIP and broadcaster pills', () => {
+        expect(parseBadgePills(JSON.stringify({ moderator: 1, vip: 1, broadcaster: 1 }))).toEqual([
+            { kind: 'broadcaster', label: 'BROADCAST' },
+            { kind: 'mod', label: 'MOD' },
+            { kind: 'vip', label: 'VIP' },
+        ]);
+    });
+
+    it('renders a subscriber pill with tier + months', () => {
+        expect(parseBadgePills(JSON.stringify({ subscriber: '2000' }), 'subscriber/12'))
+            .toEqual([{ kind: 'sub', label: 'SUB 2 · 12mo' }]);
+        expect(parseBadgePills(JSON.stringify({ subscriber: '3000' }))).toEqual([{ kind: 'sub', label: 'SUB 3' }]);
+        expect(parseBadgePills(JSON.stringify({ subscriber: '1000' }))).toEqual([{ kind: 'sub', label: 'SUB' }]);
+        // '0' = Prime/base sub — the badge is PRESENT, so it still shows SUB.
+        expect(parseBadgePills(JSON.stringify({ subscriber: '0' }))).toEqual([{ kind: 'sub', label: 'SUB' }]);
+    });
+
+    it('handles "founder" and zero/absent badges', () => {
+        expect(parseBadgePills(JSON.stringify({ founder: '1' }), '{}')).toEqual([{ kind: 'sub', label: 'SUB' }]);
+        expect(parseBadgePills(null)).toEqual([]);
+        expect(parseBadgePills('not json')).toEqual([]);
+    });
+});
+
+describe('buildEmoteOccurrences (stored emote tags → spans)', () => {
+    it('parses the stored string-range form and derives the emote code text', () => {
+        const msg = 'Hey LUL that was Kappa PogChamp';
+        // Real Twitch ranges: LUL at 4-6, Kappa at 17-21, PogChamp at 23-30.
+        const occ = buildEmoteOccurrences(msg, JSON.stringify({ '25': ['4-6'], '33': ['17-21'], '88': ['23-30'] }));
+        expect(occ).toEqual([
+            { id: '25', start: 4, end: 6, code: 'LUL' },
+            { id: '33', start: 17, end: 21, code: 'Kappa' },
+            { id: '88', start: 23, end: 30, code: 'PogChamp' },
+        ]);
+    });
+
+    it('also accepts the object-range form and sorts by position', () => {
+        const occ = buildEmoteOccurrences('aa :D bb :D', JSON.stringify({ 'x': [{ start: 3, end: 4 }, { start: 8, end: 9 }] }));
+        expect(occ.map((o) => o.start)).toEqual([3, 8]);
+        expect(occ[0].code).toBe(':D');
+    });
+
+    it('drops overlapping/out-of-range spans and empty messages', () => {
+        const msg = 'hello there';
+        expect(buildEmoteOccurrences(msg, JSON.stringify({ '1': ['0-2', '1-3'] }))).toHaveLength(1); // overlap deduped
+        expect(buildEmoteOccurrences(msg, JSON.stringify({ '2': ['50-60'] }))).toEqual([]);          // out of range
+        expect(buildEmoteOccurrences('', JSON.stringify({ '1': ['0-0'] }))).toEqual([]);
+        expect(buildEmoteOccurrences(msg, 'garbage')).toEqual([]);
+        expect(buildEmoteOccurrences(msg, null)).toEqual([]);
     });
 });

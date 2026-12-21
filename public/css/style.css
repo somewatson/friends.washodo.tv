@@ -2332,23 +2332,26 @@ a.feed-actor-clear:hover {
 
 .chat-row-head {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 8px;
 }
 
+/* Chatter avatar (real pic when cached, initial-letter fallback otherwise). */
 .chat-row-avatar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
+    align-self: center;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
     overflow: hidden;
+    flex: none;
     background: var(--color-surface-dim, #dbdad5);
     color: var(--color-on-surface-variant, #444748);
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 700;
-    flex: none;
 }
 
 .chat-row-avatar img {
@@ -2357,21 +2360,78 @@ a.feed-actor-clear:hover {
     object-fit: cover;
 }
 
-.chat-row-channel {
-    font-size: 0.85rem;
+/* The chatter name leads the row: bold, fixed left column after the avatar,
+   so usernames scan as one vertical line. The chat a message came from is a
+   small muted chip trailing (see .chat-row-channel), NOT a competing title. */
+.chat-row-user {
+    font-size: 0.92rem;
     font-weight: 700;
-    color: var(--color-secondary, #b60076);
+    color: var(--color-on-surface, #1b1c19);
+    white-space: nowrap;
+}
+
+/* Status pills (mod / vip / sub / broadcaster). */
+.chat-row-pill {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    line-height: 1.5;
+    align-self: center;
+}
+
+.chat-row-pill.is-mod {
+    background: rgb(169 112 255 / 14%);
+    color: #7c3aed;
+}
+
+.chat-row-pill.is-vip {
+    background: rgb(56 189 248 / 16%);
+    color: #0369a1;
+}
+
+.chat-row-pill.is-sub {
+    background: rgb(255 193 7 / 18%);
+    color: #92600a;
+}
+
+.chat-row-pill.is-broadcaster {
+    background: rgb(239 68 68 / 12%);
+    color: #b91c1c;
+}
+
+/* Chat-source chip: muted, small, with a stable per-channel color dot. Only
+   rendered when 2+ chats are in the feed. */
+.chat-row-channel {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: hsl(var(--chat-hue, 0) 55% 28%);
+    background: hsl(var(--chat-hue, 0) 72% 92%);
+    border: 1px solid hsl(var(--chat-hue, 0) 60% 84%);
+    border-radius: 999px;
+    padding: 0 8px 1px;
     text-decoration: none;
+    white-space: nowrap;
+    line-height: 1.6;
+    align-self: center;
+}
+
+.chat-row-channel::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: hsl(var(--chat-hue, 0) 75% 42%);
+    flex: none;
 }
 
 .chat-row-channel:hover {
     text-decoration: underline;
-}
-
-.chat-row-user {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--color-on-surface, #1b1c19);
 }
 
 .chat-row-time {
@@ -2387,6 +2447,17 @@ a.feed-actor-clear:hover {
     color: var(--color-on-surface, #1b1c19);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.chat-row-emote {
+    height: 1.3em;
+    width: auto;
+    vertical-align: middle;
+    display: inline;
+}
+
+.chat-row-emote-fallback {
+    display: inline;
 }
 
 /* washodobot's inline reply under the chatter's message (tagged in chat_messages). */

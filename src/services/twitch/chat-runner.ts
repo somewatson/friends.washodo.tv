@@ -80,6 +80,17 @@ const RECENT_DEDUP_RING = 20;
 /** Echo-confirmed bot messages captured this session (for /status). */
 let botSendCount = 0;
 
+// ---- viewer profile enrichment (avatars + display names) -------------------
+/** user_id → username waiting to be resolved via Helix (batched, app token). */
+const pendingUserLookups = new Map<string, string>();
+const pendingLookupAttempts = new Map<string, number>();
+/** user_ids we already tried (cached in chat_users_cache or failed) — never re-queue. */
+const resolvedUsers = new Set<string>();
+const MAX_PENDING_USERS = 2000;
+const USER_LOOKUP_MAX_ATTEMPTS = 4;
+const USER_FLUSH_MS = 30_000;
+const USER_FLUSH_BATCH = 100;
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -244,6 +255,113 @@ async function isDuplicateSend(room: string, text: string, force?: boolean): Pro
     return true;
 }
 
+// ---- viewer profile enrichment (avatars) -----------------------------------
+
+/** Queue a chat participant for a (batched, app-token) Helix user lookup. */
+function queueChatterProfile(tags: any): void {
+    try {
+        const uid = tags?.['user-id'] != null ? String(tags['user-id']) : null;
+        if (!uid || !uid.trim()) return;
+        if (resolvedUsers.has(uid) || pendingUserLookups.has(uid)) return;
+        if (pendingUserLookups.size >= MAX_PENDING_USERS) return;
+        const name = String(tags?.username || '').toLowerCase();
+        if (!name) return;
+        pendingUserLookups.set(uid, name);
+    } catch { /* never disturb the message path */ }
+}
+
+/**
+ * Resolve queued chatters via Helix GET /users (batched, ≤100, app token —
+ * works even when the runner is anonymous). Never on the message path, never
+ * on the feed poll path. One lookup per unique viewer, forever; transient
+ * failures retry on the next tick and give up after a few attempts so a broken
+ * API can't make us chase users (they render as initial-letter circles).
+ */
+async function flushUserLookups(): Promise<void> {
+    if (!pendingUserLookups.size) return;
+    const batch = Array.from(pendingUserLookups.entries()).slice(0, USER_FLUSH_BATCH);
+    try {
+        const users = await twitchApi.getUsers(batch.map(([, name]) => name));
+        const entries = (users || [])
+            .map((u: any) => ({
+                user_id: String(u?.id || ''),
+                username: String(u?.login || '').toLowerCase(),
+                display_name: String(u?.display_name || u?.login || '') || null,
+                avatar_url: String(u?.profile_image_url || '') || null,
+            }))
+            .filter((e: any) => e.user_id);
+        if (entries.length) await stateRepo.upsertChatUsers(entries);
+        for (const [uid] of batch) {
+            resolvedUsers.add(uid);
+            pendingUserLookups.delete(uid);
+            pendingLookupAttempts.delete(uid);
+        }
+        if (entries.length) Logger.debug('ChatRunner', `Resolved ${entries.length}/${batch.length} viewer profile(s).`);
+    } catch (error: any) {
+        Logger.debug('ChatRunner', `Viewer profile flush failed | Context: ${error?.message}`);
+        for (const [uid] of batch) {
+            const n = (pendingLookupAttempts.get(uid) || 0) + 1;
+            if (n >= USER_LOOKUP_MAX_ATTEMPTS) {
+                resolvedUsers.add(uid); // give up quietly — initials fallback
+                pendingUserLookups.delete(uid);
+                pendingLookupAttempts.delete(uid);
+            } else {
+                pendingLookupAttempts.set(uid, n);
+            }
+        }
+    }
+}
+
+/** Seed the in-process "already resolved" guard from the cache (avoids re-querying). */
+async function primeResolvedUsers(): Promise<void> {
+    try {
+        const rows = await stateRepo.getAllChatUserIds().catch(() => []);
+        for (const r of rows || []) {
+            const id = (r as any)?.user_id;
+            if (id) resolvedUsers.add(String(id));
+            if (resolvedUsers.size >= MAX_PENDING_USERS * 8) break;
+        }
+    } catch { /* cache read is best-effort */ }
+}
+
+// ---- emote image cache -------------------------------------------------------
+
+/**
+ * Refresh the emote image cache: all global emotes + each tracked channel's
+ * emotes (sub/channel emotes have per-set CDN URLs). Bounded: one global fetch
+ * (~a few pages) + one call per tracked channel, run at boot and every 24h.
+ * Failures are logged and retried on the next tick — never blocks chat capture.
+ */
+async function refreshEmoteCache(): Promise<void> {
+    let total = 0;
+    try {
+        const globals = await twitchApi.getGlobalEmotes();
+        if (globals?.length) {
+            await stateRepo.upsertChatEmotes(globals.map((e: any) => ({ emote_id: e.id, name: e.name, set_id: e.set_id, image_url: e.image_url })));
+            total += globals.length;
+        }
+        const streamers = (await stateRepo.getStreamers().catch(() => [])) || [];
+        const logins = [...new Set(streamers
+            .map((s: any) => String(s?.username || '').toLowerCase().replace(/^#/, '').trim())
+            .filter(Boolean))];
+        if (logins.length) {
+            const users = await twitchApi.getUsers(logins);
+            for (const u of users || []) {
+                if (!u?.id) continue;
+                const ch = await twitchApi.getChannelEmotes(String(u.id));
+                if (ch?.length) {
+                    await stateRepo.upsertChatEmotes(ch.map((e: any) => ({ emote_id: e.id, name: e.name, set_id: e.set_id, image_url: e.image_url })));
+                    total += ch.length;
+                }
+                await sleep(500); // gentle pacing between channels
+            }
+        }
+        Logger.info('ChatRunner', `Emote cache refreshed (${total} entries).`);
+    } catch (error: any) {
+        Logger.warn('ChatRunner', `Emote cache refresh failed | Context: ${error?.message}`);
+    }
+}
+
 /**
  * Fire-and-forget bookkeeping for a bot-directed interaction: persist to the
  * interaction log + count in Umami. Never blocks or retries chat delivery —
@@ -329,8 +447,13 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                 source_id: sourceId,
                 tmi_sent_ts: tags?.['tmi-sent-ts'] != null ? Number(tags['tmi-sent-ts']) : null,
                 badges: tags?.badges && typeof tags.badges === 'object' ? JSON.stringify(tags.badges) : null,
+                badge_info: tags?.['badge-info'] != null
+                    ? (typeof tags['badge-info'] === 'string' ? tags['badge-info'] : JSON.stringify(tags['badge-info']))
+                    : null,
                 moderator: tagsAreModerator(tags),
             });
+            // Resolve the chatter's avatar/name once, off the message path.
+            queueChatterProfile(tags);
         } catch (error: any) {
             Logger.debug('ChatRunner', `Could not store chat message | Context: ${error?.message}`);
         }
@@ -832,6 +955,14 @@ async function bootstrap() {
         });
         await connectClient(); // connectClient also runs the Helix mod refresh
 
+        // Viewer enrichment: prime the resolver from the cache, fire the emote
+        // cache refresh, and run the first profile flush. All fire-and-forget —
+        // enrichment must never block the chat connection.
+        primeResolvedUsers()
+            .then(() => flushUserLookups())
+            .catch(() => { /* non-critical */ });
+        refreshEmoteCache().catch(() => { /* non-critical — 24h tick retries */ });
+
         // Daily retention prune: 30-day raw chat window + 180-day interaction log.
         setInterval(() => {
             stateRepo.pruneChatMessages(30).then((n) => {
@@ -847,6 +978,11 @@ async function bootstrap() {
                 if (n > 0) Logger.info('ChatRunner', `Pruned ${n} raid event(s) older than 48h.`);
             }).catch(() => { /* non-critical */ });
         }, 24 * 3600 * 1000).unref();
+
+        // Profile enrichment tick (avatars via batched Helix lookups).
+        setInterval(() => { flushUserLookups().catch(() => { /* non-critical */ }); }, USER_FLUSH_MS).unref();
+        // Emote cache refresh (~daily): global + per-channel image URLs.
+        setInterval(() => { refreshEmoteCache().catch(() => { /* non-critical */ }); }, 24 * 3600 * 1000).unref();
 
         // Periodic channel resync (streamers added/removed in the admin) + token freshness.
         setInterval(() => { refreshJoinedChannels().catch(() => { /* non-critical */ }); }, 60000).unref();

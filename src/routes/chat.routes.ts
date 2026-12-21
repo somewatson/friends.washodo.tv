@@ -67,7 +67,26 @@ export function createChatRouter(deps: { stateRepo: any, twitch: any, mainApp: a
             const afterRowId = req.query.after != null ? Number(req.query.after) : null;
             const q = typeof req.query.q === 'string' ? req.query.q : null;
             const items = await stateRepo.getChatMessages({ channels, limit, beforeRowId, afterRowId, q });
-            res.json({ items, nextBefore: items.length === limit ? items[items.length - 1].id : null });
+            // Resolve every emote id referenced on this page (the IRC tags only
+            // carry emote IDs; the runner caches the CDN image URLs). Only ids
+            // actually shown are attached, so the payload stays tiny.
+            const emoteIds = new Set<string>();
+            if (items.length) {
+                for (const it of items) {
+                    const raw = it?.emotes;
+                    if (!raw) continue;
+                    try {
+                        const parsed = JSON.parse(String(raw));
+                        if (parsed && typeof parsed === 'object') for (const id of Object.keys(parsed)) emoteIds.add(id);
+                    } catch { /* invalid emote JSON — ignore */ }
+                }
+            }
+            const emotes: Record<string, string> = {};
+            if (emoteIds.size) {
+                const map = await stateRepo.getChatEmotesByIds([...emoteIds]);
+                for (const [id, url] of map) emotes[id] = url;
+            }
+            res.json({ items, nextBefore: items.length === limit ? items[items.length - 1].id : null, emotes });
         } catch (error: any) {
             Logger.warn('Chat', `Failed to fetch chat history | Context: ${error?.message}`);
             res.status(500).json({ error: 'Failed to fetch chat history' });

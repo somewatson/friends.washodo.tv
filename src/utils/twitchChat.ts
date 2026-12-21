@@ -110,3 +110,126 @@ export function evaluateSendDedup(opts: {
     }
     return { duplicate: false, reason: null };
 }
+
+export interface ChatterBadgePill {
+    kind: 'mod' | 'vip' | 'sub' | 'broadcaster';
+    label: string;
+}
+
+/**
+ * Reduce a message's badge map to the small status pills the feed renders next
+ * to the chatter name (mod / VIP / subscriber w/ tier + months / broadcaster).
+ * `badges` is the stored JSON (a tmi object keyed by badge kind, e.g.
+ * `{ subscriber: "2000", moderator: 1, vip: 1 }`); `badgeInfo` is the stored
+ * badge-info string (subscriber months, e.g. `subscriber/12`). Pure + tolerant:
+ * anything unparseable simply yields no pill. Only chat-relevant badges are
+ * emitted — follower/etc. are ignored.
+ */
+export function parseBadgePills(badges: string | null | undefined, badgeInfo?: string | null): ChatterBadgePill[] {
+    let map: Record<string, any> = {};
+    if (badges) {
+        try {
+            const parsed = JSON.parse(badges);
+            if (parsed && typeof parsed === 'object') map = parsed;
+        } catch { /* tolerate */ }
+    }
+    const pills: ChatterBadgePill[] = [];
+    const has = (k: string) => map[k] != null && String(map[k]) !== '0' && String(map[k]) !== 'false' && String(map[k]) !== '';
+
+    if (has('broadcaster') || has('staff') || has('admin') || has('global_mod')) {
+        pills.push({ kind: 'broadcaster', label: 'BROADCAST' });
+    }
+    if (has('moderator')) pills.push({ kind: 'mod', label: 'MOD' });
+    if (has('vip')) pills.push({ kind: 'vip', label: 'VIP' });
+
+    if (Object.prototype.hasOwnProperty.call(map, 'subscriber') || Object.prototype.hasOwnProperty.call(map, 'founder')) {
+        const tierRaw = map.subscriber != null ? String(map.subscriber) : (map.founder != null ? String(map.founder) : '0');
+        // Real Twitch tier codes: "1000"/"2000"/"3000" (and "0" for Prime/base).
+        // Anything else (e.g. "1") is not a tier — keep the base SUB label.
+        let tier: number | null = null;
+        if (tierRaw === '2000') tier = 2;
+        else if (tierRaw === '3000') tier = 3;
+        let label = tier === 2 || tier === 3 ? `SUB ${tier}` : 'SUB';
+        const months = badgeMonths(badgeInfo);
+        if (months > 0) label += ` · ${months}mo`;
+        pills.push({ kind: 'sub', label });
+    }
+
+    return pills;
+}
+
+/** Pull the subscriber month count out of the stored badge-info tag. */
+function badgeMonths(badgeInfo: string | null | undefined): number {
+    if (!badgeInfo) return 0;
+    let raw = String(badgeInfo);
+    const m = raw.match(/subscriber\/(\d+)/);
+    if (m) return Math.max(0, Number(m[1]));
+    const jsonM = raw.match(/"subscriber"\s*:\s*"?(\d+)"?/);
+    if (jsonM) return Math.max(0, Number(jsonM[1]));
+    return 0;
+}
+
+export interface EmoteOccurrence {
+    id: string;
+    start: number;
+    end: number;
+    code: string;
+}
+
+/**
+ * Parse a stored emote tag (`{ "<id>": ["start-end", …] | [{start,end},…] }`)
+ * into sorted, non-overlapping occurrences with the emote's code text (what
+ * the chat actually displays). The runner stores `JSON.stringify(tags.emotes)`
+ * as delivered by tmi.js. Ranges are Twitch's positions into the raw message;
+ * out-of-range or overlapping spans are dropped so rendering never corrupts
+ * the text. Pure + unit-tested; the browser mirror lives in chat-feed.js.
+ */
+export function buildEmoteOccurrences(message: string | null | undefined, emotesJson: string | null | undefined): EmoteOccurrence[] {
+    const text = String(message || '');
+    const out: EmoteOccurrence[] = [];
+    if (!text || !emotesJson) return out;
+    let parsed: Record<string, any> = {};
+    try {
+        const p = JSON.parse(emotesJson);
+        if (p && typeof p === 'object') parsed = p;
+    } catch {
+        return out;
+    }
+
+    const occ: Array<{ id: string, start: number, end: number }> = [];
+    for (const [id, ranges] of Object.entries(parsed)) {
+        if (!Array.isArray(ranges)) continue;
+        for (const r of ranges) {
+            let start = -1;
+            let end = -1;
+            if (r && typeof r === 'object' && 'start' in r && 'end' in r) {
+                start = Number(r.start);
+                end = Number(r.end);
+            } else if (typeof r === 'string') {
+                const mm = r.match(/^(\d+)-(\d+)$/);
+                if (!mm) continue;
+                start = Number(mm[1]);
+                end = Number(mm[2]);
+            }
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) continue;
+            occ.push({ id: String(id), start, end });
+        }
+    }
+    // Newest-first iteration, then keep the earliest-occurring span per emote
+    // and drop any span that overlaps a previously kept one.
+    const kept: EmoteOccurrence[] = [];
+    const covered = new Map<number, number>(); // start -> end of kept spans
+    const sorted = occ.sort((a, b) => a.start - b.start || (a.end - b.end));
+    for (const o of sorted) {
+        let overlaps = false;
+        for (const [s, e] of covered) {
+            if (o.start <= e && o.end >= s) { overlaps = true; break; }
+        }
+        if (overlaps) continue;
+        const code = text.slice(o.start, o.end + 1);
+        if (!code) continue;
+        covered.set(o.start, o.end);
+        kept.push({ id: o.id, start: o.start, end: o.end, code });
+    }
+    return kept;
+}

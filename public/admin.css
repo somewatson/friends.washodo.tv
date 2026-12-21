@@ -1451,22 +1451,24 @@ a.btn-icon {
 
 .chat-row-head {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 8px;
 }
 
 .chat-row-avatar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
+    align-self: center;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
     overflow: hidden;
     flex: none;
     background: #e4e2dd;
     color: #444748;
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 700;
 }
 
@@ -1477,10 +1479,29 @@ a.btn-icon {
 }
 
 .chat-row-channel {
-    color: var(--accent-color, #b60076);
-    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: hsl(var(--chat-hue, 0) 55% 28%);
+    background: hsl(var(--chat-hue, 0) 72% 92%);
+    border: 1px solid hsl(var(--chat-hue, 0) 60% 84%);
+    border-radius: 999px;
+    padding: 0 8px 1px;
     text-decoration: none;
-    font-size: 0.85rem;
+    white-space: nowrap;
+    line-height: 1.6;
+    align-self: center;
+}
+
+.chat-row-channel::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: hsl(var(--chat-hue, 0) 75% 42%);
+    flex: none;
 }
 
 .chat-row-channel:hover {
@@ -1488,9 +1509,41 @@ a.btn-icon {
 }
 
 .chat-row-user {
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-color, #1b1c19);
-    font-size: 0.85rem;
+    font-size: 0.92rem;
+    white-space: nowrap;
+}
+
+.chat-row-pill {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    line-height: 1.5;
+    align-self: center;
+}
+
+.chat-row-pill.is-mod {
+    background: rgb(169 112 255 / 14%);
+    color: #7c3aed;
+}
+
+.chat-row-pill.is-vip {
+    background: rgb(56 189 248 / 18%);
+    color: #0369a1;
+}
+
+.chat-row-pill.is-sub {
+    background: rgb(255 193 7 / 18%);
+    color: #8a6009;
+}
+
+.chat-row-pill.is-broadcaster {
+    background: rgb(239 68 68 / 12%);
+    color: #b91c1c;
 }
 
 .chat-row-time {
@@ -1505,6 +1558,17 @@ a.btn-icon {
     color: #374151;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.chat-row-emote {
+    height: 1.3em;
+    width: auto;
+    vertical-align: middle;
+    display: inline;
+}
+
+.chat-row-emote-fallback {
+    display: inline;
 }
 
 /* --- Hey GIF preview on /warden/bot (bot.ejs) --- */

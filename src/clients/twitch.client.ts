@@ -159,6 +159,57 @@ export class TwitchClient {
     }
   }
 
+  /**
+   * All global Twitch emotes (GET /helix/chat/emotes/global) — the chat-runner
+   * caches these so the feed can render LUL/Kappa/etc. Normalized to
+   * `{ id, name, set_id, image_url }` (2x image preferred). Bounded + cursored.
+   */
+  async getGlobalEmotes(): Promise<Array<{ id: string, name: string, set_id: string, image_url: string }>> {
+    return this.fetchEmotePages('https://api.twitch.tv/helix/chat/emotes/global');
+  }
+
+  /**
+   * A channel's emotes (GET /helix/chat/emotes?broadcaster_id=) — sub/channel
+   * emotes use per-set CDN URLs the runner needs cached. Normalized like
+   * getGlobalEmotes. Bounded + cursored.
+   */
+  async getChannelEmotes(broadcasterId: string): Promise<Array<{ id: string, name: string, set_id: string, image_url: string }>> {
+    const id = String(broadcasterId || '').trim();
+    if (!id) return [];
+    return this.fetchEmotePages('https://api.twitch.tv/helix/chat/emotes', { broadcaster_id: id, first: 100 });
+  }
+
+  /** Shared GET /helix/chat/emotes paginator → normalized emote entries. */
+  private async fetchEmotePages(url: string, baseParams: Record<string, any> = {}): Promise<Array<{ id: string, name: string, set_id: string, image_url: string }>> {
+    const out: Array<{ id: string, name: string, set_id: string, image_url: string }> = [];
+    try {
+      let cursor: string | null = null;
+      for (let page = 0; page < 20; page++) {
+        const params: Record<string, any> = { first: 100, ...baseParams };
+        if (cursor) params.after = cursor;
+        const result = await this.request(url, { params });
+        const data = Array.isArray(result?.data) ? result.data : [];
+        for (const e of data) {
+          const images = e?.images || {};
+          const imageUrl = String(images.url_2x || images.url_3x || images.url_1x || '').trim();
+          if (!e?.id || !imageUrl) continue;
+          out.push({
+            id: String(e.id),
+            name: String(e.name || ''),
+            set_id: String(e.set_id || 'default'),
+            image_url: imageUrl,
+          });
+        }
+        cursor = result?.pagination?.cursor || null;
+        if (!cursor) break;
+      }
+    } catch (error: any) {
+      Logger.warn('TwitchClient', `Emote fetch failed (${url}) | Context: ${error?.response?.status || error?.message}`);
+      return [];
+    }
+    return out;
+  }
+
   async getLiveStreamers(usernames: string[]): Promise<any[]> {
     const filteredUsernames = (usernames || []).filter(u => u && typeof u === 'string' && u.trim() !== '');
     if (filteredUsernames.length === 0) {

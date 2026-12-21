@@ -227,6 +227,7 @@ export class StreamerStateRepository {
                 tmi_sent_ts INTEGER,
                 bot_reply TEXT,
                 badges TEXT,
+                badge_info TEXT,
                 moderator INTEGER DEFAULT 0,
                 deleted_at TEXT,
                 created_at TEXT
@@ -303,6 +304,39 @@ export class StreamerStateRepository {
             )
         `);
         try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_bot_messages_channel ON chat_bot_messages (channel, id)'); } catch { /* index best-effort */ }
+
+        // Chat viewer enrichment caches — fed by the chat-runner's batched
+        // lookups, read by getChatMessages so the feed can render chatter
+        // avatars, canonical display names, and emote images.
+        //
+        // Per-viewer profile (avatar + display name). Twitch IRC never carries
+        // avatars, so the runner resolves each unseen user ONCE via Helix
+        // (batched, app token) and stores the result here forever. Keyed by
+        // user_id; username indexed for lookups when only the login is known.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS chat_users_cache (
+                user_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                display_name TEXT,
+                avatar_url TEXT,
+                resolved_at TEXT
+            )
+        `);
+        try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_users_cache_username ON chat_users_cache (lower(username))'); } catch { /* index best-effort */ }
+
+        // Per-emote image URL (id → resolved CDN URL). The IRC emotes tag only
+        // carries emote IDs; the CDN URL needs the emote's set, so the runner
+        // refreshes the global + per-channel emote lists (bounded, ~daily) and
+        // the feed resolves only the ids on the current page against this.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS chat_emote_cache (
+                emote_id TEXT PRIMARY KEY,
+                name TEXT,
+                set_id TEXT,
+                image_url TEXT,
+                refreshed_at TEXT
+            )
+        `);
 
         // Connected Twitch chatbot account (OAuth user token with chat:read/edit).
         // Single row; secrets live only here, never rendered to the UI or logged.
@@ -694,6 +728,12 @@ export class StreamerStateRepository {
         if (!haveCol('badges')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding badges column to chat_messages...');
             try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN badges TEXT'); } catch { /* concurrent migration */ }
+        }
+        // Sub tier + months (the badge-info tag) so the feed can show a "SUB2 · 12mo"
+        // pill, not just "has any badge".
+        if (!haveCol('badge_info')) {
+            Logger.info('StreamerStateRepository', 'Migrating: Adding badge_info column to chat_messages...');
+            try { this.db.exec('ALTER TABLE chat_messages ADD COLUMN badge_info TEXT'); } catch { /* concurrent migration */ }
         }
         if (!haveCol('moderator')) {
             Logger.info('StreamerStateRepository', 'Migrating: Adding moderator column to chat_messages...');
@@ -1280,14 +1320,15 @@ export class StreamerStateRepository {
         source_id?: string | null,
         tmi_sent_ts?: number | null,
         badges?: string | null,
+        badge_info?: string | null,
         moderator?: boolean | number | null,
     }) {
         if (!this.db) throw new Error('Database not initialized');
         const m = msg || {} as any;
         this.db.prepare(`
             INSERT OR IGNORE INTO chat_messages
-                (msg_id, room_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, badges, moderator, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (msg_id, room_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, badges, badge_info, moderator, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             String(m.msg_id || ''),
             m.room_id ?? null,
@@ -1301,6 +1342,7 @@ export class StreamerStateRepository {
             m.source_id ?? null,
             m.tmi_sent_ts ?? null,
             m.badges ?? null,
+            m.badge_info ?? null,
             m.moderator ? 1 : 0,
             new Date().toISOString(),
         );
@@ -1326,7 +1368,7 @@ export class StreamerStateRepository {
         const rawCap = channels.length > 1 ? Math.min(400, Math.max(limit, limit * 6)) : limit;
 
         const placeholders = channels.map(() => '?').join(',');
-        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, bot_reply, badges, moderator, deleted_at, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
+        let sql = `SELECT rowid AS id, msg_id, channel, user_id, username, display_name, message, emotes, source_room_id, source_id, tmi_sent_ts, bot_reply, badges, badge_info, moderator, deleted_at, created_at FROM chat_messages WHERE channel IN (${placeholders})`;
         const params: any[] = [...channels];
         if (opts.beforeRowId) { sql += ' AND rowid < ?'; params.push(Number(opts.beforeRowId)); }
         if (opts.afterRowId) { sql += ' AND rowid > ?'; params.push(Number(opts.afterRowId)); }
@@ -1364,7 +1406,27 @@ export class StreamerStateRepository {
                 }
             }
         }
-        return out.slice(0, limit);
+
+        // Attach viewer enrichment from chat_users_cache (avatar + canonical
+        // display name) so the feed can render a real chatter avatar with an
+        // initial-letter fallback. No-op when the cache is empty; keyed on
+        // user_id (present on tmi messages).
+        const results = out.slice(0, limit);
+        const seenUids = new Set<string>();
+        for (const r of results) if (r.user_id && !seenUids.has(String(r.user_id))) seenUids.add(String(r.user_id));
+        if (seenUids.size) {
+            const ids = [...seenUids].map((u) => String(u));
+            const marks = ids.map(() => '?').join(',');
+            const profs = this.db.prepare(`SELECT user_id, display_name, avatar_url FROM chat_users_cache WHERE user_id IN (${marks})`).all(...ids) as any[];
+            const profByUid = new Map<string, any>();
+            for (const p of profs || []) profByUid.set(String(p.user_id), p);
+            for (const r of results) {
+                const p = r.user_id ? profByUid.get(String(r.user_id)) : null;
+                if (p?.avatar_url) r.avatar = String(p.avatar_url);
+                if (p?.display_name) r.chatter_display = String(p.display_name);
+            }
+        }
+        return results;
     }
 
     /** Delete chat messages older than `days` days; returns the row count removed. */
@@ -1421,6 +1483,64 @@ export class StreamerStateRepository {
         const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
         const res = this.db.prepare('DELETE FROM chat_bot_messages WHERE sent_at < ?').run(cutoff);
         return Number(res.changes || 0);
+    }
+
+    /** Upsert resolved viewer profiles (the chat-runner's batched Helix lookups).
+     * Rows are permanent: a user's avatar/login don't change often, and
+     * re-resolving only happens when the runner re-sees profiles on refresh.
+     */
+    async upsertChatUsers(entries: Array<{ user_id: string, username: string, display_name?: string | null, avatar_url?: string | null }>): Promise<void> {
+        if (!this.db || !entries?.length) return;
+        const stmt = this.db.prepare(`
+            INSERT INTO chat_users_cache (user_id, username, display_name, avatar_url, resolved_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                display_name = COALESCE(excluded.display_name, chat_users_cache.display_name),
+                avatar_url = COALESCE(excluded.avatar_url, chat_users_cache.avatar_url),
+                resolved_at = excluded.resolved_at
+        `);
+        const now = new Date().toISOString();
+        for (const e of entries) {
+            if (!e || !e.user_id) continue;
+            stmt.run(String(e.user_id), String(e.username || ''), e.display_name ?? null, e.avatar_url ?? null, now);
+        }
+    }
+
+    /** Upsert resolved emote image URLs (global + per-channel refetches). */
+    async upsertChatEmotes(entries: Array<{ emote_id: string, name?: string | null, set_id?: string | null, image_url?: string | null }>): Promise<void> {
+        if (!this.db || !entries?.length) return;
+        const stmt = this.db.prepare(`
+            INSERT INTO chat_emote_cache (emote_id, name, set_id, image_url, refreshed_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(emote_id) DO UPDATE SET
+                name = COALESCE(excluded.name, chat_emote_cache.name),
+                set_id = COALESCE(excluded.set_id, chat_emote_cache.set_id),
+                image_url = COALESCE(excluded.image_url, chat_emote_cache.image_url),
+                refreshed_at = excluded.refreshed_at
+        `);
+        const now = new Date().toISOString();
+        for (const e of entries) {
+            if (!e || !e.emote_id) continue;
+            stmt.run(String(e.emote_id), e.name ?? null, e.set_id ?? null, e.image_url ?? null, now);
+        }
+    }
+
+    /** Emote image URLs for the given ids (id → image_url; only found rows). */
+    async getChatEmotesByIds(ids: string[]): Promise<Map<string, string>> {
+        const out = new Map<string, string>();
+        if (!this.db || !ids?.length) return out;
+        const uniq = [...new Set(ids.map((i) => String(i || '').trim()).filter(Boolean))];
+        if (!uniq.length) return out;
+        const marks = uniq.map(() => '?').join(',');
+        const rows = this.db.prepare(`SELECT emote_id, image_url FROM chat_emote_cache WHERE emote_id IN (${marks})`).all(...uniq) as any[];
+        for (const r of rows || []) if (r?.image_url) out.set(String(r.emote_id), String(r.image_url));
+        return out;
+    }
+
+    /** All user_ids already in the profile cache (for the runner's in-process guard). */
+    async getAllChatUserIds(): Promise<Array<{ user_id: string }>> {
+        if (!this.db) return [];
+        return this.db.prepare('SELECT user_id FROM chat_users_cache').all() as Array<{ user_id: string }>;
     }
 
     /** Attach the bot's reply to the captured row under that chatter's message. */
