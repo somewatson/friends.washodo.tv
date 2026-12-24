@@ -80,6 +80,47 @@ const RECENT_DEDUP_RING = 20;
 /** Echo-confirmed bot messages captured this session (for /status). */
 let botSendCount = 0;
 
+// ---- reply dedup (commands + chat-back) ------------------------------------
+// A single Twitch PRIVMSG can reach onMessage twice inside one process — tmi
+// re-emits buffered messages after an IRC reconnect, and an overlapping
+// reconnect can briefly leave two live clients. The capture is safe (msg_id
+// dedupes the store) but the REPLY path has no guard, so a duplicate delivery
+// used to answer the same command/chat-back twice. The msg_id ring is the
+// precise guard (a duplicate delivery always reuses the same msg_id); a very
+// short reply-TEXT fallback covers the rare no-msg_id message without ever
+// swallowing a genuinely new identical request. Entries expire, so a NEW
+// identical request still gets its reply.
+const REPLY_DEDUP_TTL_MS = 15_000;
+/** Near-simultaneous same-reply guard when msg_id is missing (2.5s only). */
+const REPLY_TEXT_DEDUP_TTL_MS = 2_500;
+const replySeen = new Map<string, number>(); // key → at (ms)
+/** Push a dedup-skip onto the /status ring (visible, never silent). */
+function noteReplyDedup(room: string, preview: string, reason: string): void {
+    recentDedups.push({ channel: room, preview: preview.slice(0, 60), at: Date.now(), reason });
+    if (recentDedups.length > RECENT_DEDUP_RING) recentDedups.shift();
+}
+/** True when `key` was recorded within the given TTL window. */
+function recentlySeen(key: string, ttlMs: number): boolean {
+    const at = replySeen.get(key);
+    if (at == null) return false;
+    if (Date.now() - at > ttlMs) { replySeen.delete(key); return false; }
+    return true;
+}
+const replySeenRecently = (key: string) => recentlySeen(key, REPLY_DEDUP_TTL_MS);
+const replyTextSeenRecently = (key: string) => recentlySeen(key, REPLY_TEXT_DEDUP_TTL_MS);
+function rememberReply(key: string): void { replySeen.set(key, Date.now()); }
+const rememberReplyText = rememberReply;
+/** Prune stale reply-dedup entries (bounded — never grows unbounded). */
+function trimReplySeen(): void {
+    const cutoff = Date.now() - REPLY_DEDUP_TTL_MS;
+    for (const [k, at] of replySeen) if (at < cutoff) replySeen.delete(k);
+    if (replySeen.size > 500) { const oldest = [...replySeen.entries()].sort((a, b) => a[1] - b[1]).slice(0, replySeen.size - 500); for (const [k] of oldest) replySeen.delete(k); }
+}
+
+/** A reconnect is already in flight — a second one must wait on it, never
+ *  build a parallel tmi client (two live clients = duplicate replies). */
+let connectingPromise: Promise<void> | null = null;
+
 // ---- viewer profile enrichment (avatars + display names) -------------------
 /** user_id → username waiting to be resolved via Helix (batched, app token). */
 const pendingUserLookups = new Map<string, string>();
@@ -253,6 +294,53 @@ async function isDuplicateSend(room: string, text: string, force?: boolean): Pro
     if (recentDedups.length > RECENT_DEDUP_RING) recentDedups.shift();
     Logger.info('ChatRunner', `Dedup-skip #${room} — identical to an already-displayed bot message | Context: { reason: ${reason || '?'}, sent: ${refAgeSec != null ? `${refAgeSec}s ago` : 'recently'}, message: ${trimmed.slice(0, 60)} }`);
     return true;
+}
+
+/**
+ * Reply dedup for a single command/chat-back send. A message can reach onMessage
+ * twice in practice — tmi re-emits buffered PRIVMSGs after an IRC reconnect,
+ * and (historically) an unguarded reconnect could leave two live clients — and
+ * without a guard the bot answered the SAME message twice (the duplicate
+ * `!recap` replies). Two layers:
+ *   1. in-process: a short-TTL ring of (room, msg_id) — the duplicate delivery
+ *      ALWAYS reuses the same msg_id, so this is the precise, safe key. The
+ *      reply-TEXT is only used as a very short fallback when msg_id is missing,
+ *      so a genuinely new identical request (two users both typing !recap) is
+ *      never swallowed;
+ *   2. cross-process: an INSERT OR IGNORE claim row in the shared DB, so even
+ *      two runners/containers sharing ./data only ever send one reply per
+ *      message (the first claims, the rest skip).
+ * Returns true when the send should be SKIPPED (already answered), false to
+ * proceed. Mirrors the broadcast-dedup visibility: every skip is logged.
+ */
+async function shouldSkipReply(room: string, msgId: string, replyText: string, kind: string): Promise<boolean> {
+    trimReplySeen();
+    const hasId = Boolean(String(msgId || '').trim());
+    const idKey = hasId ? `msg:${room}:${msgId}` : null;
+    const textKey = hasId ? null : `txt:${room}:${replyText}`;
+    // 1. In-process ring: same message (or, only for a missing msg_id, the same
+    //    reply text within the short fallback window) already answered.
+    if ((idKey && replySeenRecently(idKey)) || (textKey && replyTextSeenRecently(textKey))) {
+        const reason = idKey && replySeenRecently(idKey)
+            ? 'same msg_id already replied (duplicate delivery)'
+            : `identical reply already sent (<${Math.round(REPLY_TEXT_DEDUP_TTL_MS / 1000)}s, no msg_id)`;
+        noteReplyDedup(room, replyText, `reply-dedup: ${reason}`);
+        Logger.debug('ChatRunner', `Reply dedup-skip #${room} | Context: { kind: ${kind}, msg_id: ${msgId || '(none)'}, reason: ${reason} }`);
+        return true;
+    }
+    // 2. Cross-process claim: whoever inserts the row first is the only sender.
+    const claimed = await stateRepo.claimChatReply(room, msgId, kind).catch(() => true);
+    if (!claimed) {
+        noteReplyDedup(room, replyText, 'reply-dedup: already answered by another runner');
+        Logger.debug('ChatRunner', `Reply dedup-skip #${room} | Context: { kind: ${kind}, msg_id: ${msgId || '(none)'}, reason: claimed by another runner }`);
+        return true;
+    }
+    // Record the key(s) so a second delivery of the same message is caught
+    // in-process too (the claim row alone would be enough; this avoids a DB hit).
+    if (idKey) rememberReply(idKey);
+    if (textKey) rememberReplyText(textKey);
+    if (replySeen.size > 1000) trimReplySeen();
+    return false;
 }
 
 // ---- viewer profile enrichment (avatars) -----------------------------------
@@ -526,9 +614,15 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
                         // the shared responder emits for Discord/Mattermost.
                         const trimmed = reply.length > 500 ? `${reply.slice(0, 497)}…` : reply;
                         const said = twitchPlainText(trimmed);
-                        await client.say(room, said);
-                        noteBotSent(room, said, 'command');
-                        tagChatReply(msgId, said);
+                        // A duplicate delivery of the same message (tmi re-emit
+                        // after reconnect / a briefly-double client) must not be
+                        // answered twice — skip the second send, visibly.
+                        if (!(await shouldSkipReply(room, msgId, said, 'command'))) {
+                            await client.say(room, said);
+                            noteBotSent(room, said, 'command');
+                            tagChatReply(msgId, said);
+                            Logger.info('ChatRunner', `Command replied in #${room} | Context: { command: ${keyword}, msg_id: ${msgId || '(none)'} }`);
+                        }
                     }
                 } catch (error: any) {
                     Logger.debug('ChatRunner', `Command handling failed in #${room} | Context: ${error?.message}`);
@@ -549,8 +643,11 @@ async function onMessage(channel: string, tags: any, message: string, self: bool
         const pure = smalltalkReply(text, cfg.pleasantries);
         const reply = smalltalk.maybeReply(text, room);
         if (reply) {
-            try { await client.say(room, reply); noteBotSent(room, reply, 'chatback'); tagChatReply(msgId, reply); }
-            catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
+            const skip = await shouldSkipReply(room, msgId, reply, 'chatback').catch(() => false);
+            if (!skip) {
+                try { await client.say(room, reply); noteBotSent(room, reply, 'chatback'); tagChatReply(msgId, reply); }
+                catch (error: any) { Logger.debug('ChatRunner', `Chat-back failed in #${room} | Context: ${error?.message}`); }
+            }
         }
         // Interaction logging: every chat-back the bot SENDS counts (it talked
         // to someone), even without being @-mentioned; bot-addressed messages
@@ -645,7 +742,7 @@ function onRaided(channel: string, username: string, viewers: number, tags: any)
 }
 
 /** Build + connect the tmi client with the current identity (or anonymous). */
-async function connectClient(): Promise<void> {
+async function openClient(): Promise<void> {
     identity = await chatbotService.getValidAccessToken();
     const opts: tmi.Options = {
         options: { debug: false },
@@ -714,6 +811,23 @@ async function connectClient(): Promise<void> {
     // gate to them alone — the Helix refresh restores true state immediately,
     // also covering the reconnect path used by token refreshes.
     await refreshModState().catch(() => { /* non-critical — the 10-min tick retries */ });
+}
+
+/** Build + connect the tmi client with the current identity (or anonymous).
+ *  In-flight guarded: overlapping reconnect paths (the 60s token-freshness
+ *  tick, the warden /reload, refreshJoinedChannels) can all call this while a
+ *  connection is already being established. Without the guard each call builds
+ *  a SEPARATE live tmi client — both receive every message and both reply,
+ *  which is exactly the "bot replied twice" bug. A concurrent call awaits the
+ *  one in flight instead of building a parallel connection. */
+async function connectClient(): Promise<void> {
+    if (connectingPromise) {
+        await connectingPromise;
+        return;
+    }
+    const run = (async () => { await openClient(); })().finally(() => { connectingPromise = null; });
+    connectingPromise = run;
+    await run;
 }
 
 async function reconnect(): Promise<void> {
@@ -976,6 +1090,9 @@ async function bootstrap() {
             }).catch(() => { /* non-critical */ });
             stateRepo.pruneChatRaidEvents(48).then((n) => {
                 if (n > 0) Logger.info('ChatRunner', `Pruned ${n} raid event(s) older than 48h.`);
+            }).catch(() => { /* non-critical */ });
+            stateRepo.pruneChatReplyClaims(7).then((n) => {
+                if (n > 0) Logger.info('ChatRunner', `Pruned ${n} reply-dedup claim(s) older than 7 days.`);
             }).catch(() => { /* non-critical */ });
         }, 24 * 3600 * 1000).unref();
 

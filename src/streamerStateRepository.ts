@@ -305,6 +305,22 @@ export class StreamerStateRepository {
         `);
         try { this.db.exec('CREATE INDEX IF NOT EXISTS idx_chat_bot_messages_channel ON chat_bot_messages (channel, id)'); } catch { /* index best-effort */ }
 
+        // Reply dedup claims — cross-process guard against a single PRIVMSG
+        // being answered twice (tmi re-emit after reconnect, or two runners
+        // sharing ./data). The runner INSERT OR IGNOREs one row per
+        // (channel, msg_id) BEFORE client.say; only the writer that got the
+        // row replies, every other writer skips. Rows are tiny and pruned by
+        // the runner's daily retention so the table never grows unbounded.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS chat_reply_claims (
+                channel TEXT NOT NULL,
+                msg_id TEXT NOT NULL,
+                kind TEXT,
+                claimed_at TEXT,
+                PRIMARY KEY (channel, msg_id)
+            )
+        `);
+
         // Chat viewer enrichment caches — fed by the chat-runner's batched
         // lookups, read by getChatMessages so the feed can render chatter
         // avatars, canonical display names, and emote images.
@@ -1547,6 +1563,41 @@ export class StreamerStateRepository {
     async tagChatMessageReply(msgId: string, reply: string | null): Promise<void> {
         if (!this.db) return;
         this.db.prepare('UPDATE chat_messages SET bot_reply = ? WHERE msg_id = ?').run(reply || null, msgId);
+    }
+
+    /**
+     * Cross-process reply guard: try to claim the right to answer a message.
+     * INSERT OR IGNORE on (channel, msg_id) — returns true ONLY for the first
+     * writer. A second runner (or a re-emitted duplicate delivery) sharing this
+     * DB sees the row already exists and gets false, so the same PRIVMSG is
+     * never answered twice even across processes. Rows are pruned via
+     * pruneChatReplyClaims, so the claim is a short-lived dedup, not history.
+     */
+    async claimChatReply(channel: string, msgId: string, kind?: string | null): Promise<boolean> {
+        if (!this.db) return true; // no DB → claim freely (never block chat)
+        const ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+        const id = String(msgId || '').trim();
+        if (!ch || !id) return true; // no key → allow (can't dedup without one)
+        try {
+            const res = this.db.prepare(
+                'INSERT OR IGNORE INTO chat_reply_claims (channel, msg_id, kind, claimed_at) VALUES (?, ?, ?, ?)'
+            ).run(ch, id, kind ? String(kind).slice(0, 20) : null, new Date().toISOString());
+            return Number(res.changes || 0) > 0;
+        } catch {
+            return true; // DB hiccup → claim freely (never block chat)
+        }
+    }
+
+    /** Prune reply-dedup claims older than `days` (the runner's daily retention). */
+    async pruneChatReplyClaims(days = 7): Promise<number> {
+        if (!this.db) return 0;
+        try {
+            const cutoff = new Date(Date.now() - Number(days) * 86400000).toISOString();
+            const res = this.db.prepare('DELETE FROM chat_reply_claims WHERE claimed_at < ?').run(cutoff);
+            return Number(res.changes || 0);
+        } catch {
+            return 0;
+        }
     }
 
     /**

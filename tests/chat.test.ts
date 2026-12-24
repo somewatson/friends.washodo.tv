@@ -51,6 +51,51 @@ describe('chat_messages bot_reply tagging', () => {
     });
 });
 
+describe('chat_reply_claims (cross-process reply dedup)', () => {
+    const files: string[] = [];
+    const freshRepo = async () => {
+        const p = path.join(os.tmpdir(), `chat-claims-test-${Date.now()}-${files.length}.db`);
+        files.push(p);
+        process.env.DATABASE_PATH = p;
+        const repo = new StreamerStateRepository();
+        await repo.init();
+        return repo;
+    };
+    afterAll(() => {
+        process.env.DATABASE_PATH = './data/streamers.db';
+        for (const f of files) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
+    });
+
+    it('first writer claims the reply, the second is told to skip', async () => {
+        const repo = await freshRepo();
+        expect(await repo.claimChatReply('alice', 'm1', 'command')).toBe(true);
+        expect(await repo.claimChatReply('alice', 'm1', 'command')).toBe(false); // second runner
+        // A different message is a fresh claim.
+        expect(await repo.claimChatReply('alice', 'm2', 'chatback')).toBe(true);
+    });
+
+    it('claims are per-channel (same msg_id in two chats can both reply)', async () => {
+        const repo = await freshRepo();
+        expect(await repo.claimChatReply('alice', 'm1', 'command')).toBe(true);
+        expect(await repo.claimChatReply('bob', 'm1', 'command')).toBe(true); // mirror room, own reply
+    });
+
+    it('a missing channel/msg_id never blocks chat (claims freely)', async () => {
+        const repo = await freshRepo();
+        expect(await repo.claimChatReply('', '', 'command')).toBe(true);
+        expect(await repo.claimChatReply('alice', '', 'command')).toBe(true);
+    });
+
+    it('pruneChatReplyClaims removes old claims', async () => {
+        const repo = await freshRepo();
+        await repo.claimChatReply('alice', 'old', 'command');
+        // Give the clock a tick so claimed_at is strictly before the prune cutoff.
+        await new Promise((r) => setTimeout(r, 5));
+        expect(await repo.pruneChatReplyClaims(0)).toBeGreaterThanOrEqual(1);
+        expect(await repo.claimChatReply('alice', 'old', 'command')).toBe(true); // claimable again
+    });
+});
+
 describe('chat.service — pure composition', () => {
     const groups = [
         { session_id: 's1', host: 'alice', participants: ['alice', 'bob', 'carol'] },
